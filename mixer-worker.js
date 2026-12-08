@@ -1,7 +1,8 @@
 // Module Worker for the Mixer tab: reads a .zip or loose audio files, parses WAV and AIFF headers, unpacks every
 // track round-robin into 16-bit stereo-or-mono pieces at the AudioContext rate, stores them in the origin private
 // file system, and serves chunks to each track's AudioWorklet node over that track's own MessagePort. One worker per
-// loaded session.
+// loaded session. In a split session the tracks are stems, which separation-worker.js posts here over a MessagePort as
+// it finishes each range of the song.
 
 const AUDIO_EXT = /\.(wav|wave|aif|aiff|aifc|flac|mp3|m4a|ogg|opus)$/i;
 const PIECE_SECONDS = 5;
@@ -33,11 +34,18 @@ let decodeWaiter = null;
 // where OPFS is unavailable and `store` stays null.
 let store = null;
 let storeEnd = 0;
+// A split session's port from the separation worker, and the power-of-two storage scale of its stems.
+let splitPort = null;
+let splitScale = 2;
 
 self.onmessage = ({ data }) => {
   if (data.type === 'open') open(data.files);
+  else if (data.type === 'split') split(data);
   else if (data.type === 'extract') extract(data.sampleRate);
   else if (data.type === 'connect') connect(data.id, data.port);
+  else if (data.type === 'split-stopped') haltSplit();
+  else if (data.type === 'as-wav') asWav(data.file);
+  else if (data.type === 'length') songLength(data.file);
   else if ((data.type === 'pcm' || data.type === 'pcm-error') && decodeWaiter?.id === data.id) decodeWaiter.resolve(data);
 };
 
@@ -634,13 +642,17 @@ async function extract(sampleRate) {
   const decoding = [];
   for (const t of tracks) {
     const k = t.kind === 'pcm' ? t.rate / rate : 0;
-    if (t.kind === 'error') t.failed = true;
+    // Checked first: storage() reads a sample format that a stem does not have.
+    if (t.split) streaming.push(Object.assign(t, stemStorage(t)));
+    else if (t.kind === 'error') t.failed = true;
     else if (k === 1 || k === 2 || k === 4) streaming.push(Object.assign(t, { k, total: Math.ceil(t.frames / k), streaming: true }, storage(t)));
     else decoding.push(t);
   }
   for (const t of streaming) postMessage({ type: 'format', id: t.id, channels: t.channels, frames: t.total });
   progress();
-  unpackAll(streaming);
+  // Ranges queue on the port until now, when the store is open and the piece size is known.
+  if (splitPort) splitPort.onmessage = ({ data }) => receiveSplit(data);
+  unpackAll(streaming.filter((t) => !t.split));
   decodeAll(decoding);
 }
 
@@ -652,6 +664,14 @@ function storage(t) {
     channels: Math.min(t.channels, 2),
     gain: (hot ? 1 / HEADROOM : 1) * foldGain(t.channels),
     unit: hot ? INT16 * HEADROOM : INT16,
+  };
+}
+
+/** Stored layout of a stem: stereo at the context rate, at the fixed scale split() chose from the song's peak. */
+function stemStorage(t) {
+  return {
+    k: 1, total: t.frames, streaming: true, inChannels: 2, channels: 2, gain: 1 / splitScale, unit: INT16 * splitScale,
+    stage: null, staged: 0, received: 0,
   };
 }
 
@@ -765,7 +785,10 @@ function storageFailed(err) {
     closeReader(t);
     drain(t);
   }
-  postMessage({ type: 'error', id: null, storage: true, message: `The browser ran out of storage space for unpacked audio, so unpacking stopped. What is already unpacked still plays. (${err?.name ?? 'Error'})` });
+  const message = splitPort
+    ? 'The browser ran out of storage space for the split stems, so splitting stopped. What is already split still plays.'
+    : 'The browser ran out of storage space for unpacked audio, so unpacking stopped. What is already unpacked still plays.';
+  postMessage({ type: 'error', id: null, storage: true, message: `${message} (${err?.name ?? 'Error'})` });
   progress(true);
 }
 
@@ -825,8 +848,10 @@ async function aiffAsWav(t) {
   await openReader(t);
   const ch = t.channels;
   const parts = [wavHeader(ch, t.rate, t.frames)];
-  for (let f = 0; f < t.frames; f += blockFrames) {
-    const n = Math.min(blockFrames, t.frames - f);
+  // A song to split is rewritten before extract sets blockFrames.
+  const step = blockFrames || 65536;
+  for (let f = 0; f < t.frames; f += step) {
+    const n = Math.min(step, t.frames - f);
     const bytes = await take(t, n);
     const s = scratchFor(ch, n);
     toFloat(bytes, n, ch, t.sample, t.le, s, 0);
@@ -886,6 +911,136 @@ async function storeDecoded(t, channels) {
   if (stopped) throw new Error('There was not enough storage left.');
   postMessage({ type: 'format', id: t.id, channels: t.channels, frames: t.total });
   finish(t);
+}
+
+/** Main asks for this when decodeAudioData rejects a song to split: a readable AIFF comes back as a float WAV. */
+async function asWav(file) {
+  let blob = null;
+  try {
+    const t = { file, path: file.name, method: 0, start: 0, size: file.size, usize: file.size };
+    await classify(t);
+    if (t.kind === 'pcm' && t.aiff) blob = await aiffAsWav(t);
+  } catch {
+    blob = null;
+  }
+  postMessage({ type: 'as-wav', blob });
+}
+
+/** Main asks for this before it decodes a song to split: a WAV's or AIFF's length in seconds from its header, else null. */
+async function songLength(file) {
+  let seconds = null;
+  try {
+    const t = { file, path: file.name, method: 0, start: 0, size: file.size, usize: file.size };
+    await classify(t);
+    if (t.kind === 'pcm') seconds = t.frames / t.rate;
+  } catch {
+    seconds = null;
+  }
+  postMessage({ type: 'length', seconds });
+}
+
+// --- Split sessions ---
+// Each stem is a streaming track with k = 1 and a fixed scale, so it gets its format and player at extract and fills
+// in as ranges arrive, the way an unpacking track does. Ranges come in order, the same for every stem.
+
+/**
+ * Opens a split session in place of `open`: one 2-channel track per stem, at the song's length and the model's rate.
+ * @param {{rate: number, frames: number, peak: number, stems: {name: string, path: string, stem: number}[], port: MessagePort}} msg
+ *   `peak` is the song's largest sample, and `stem` is the stem's index in the separation worker's output.
+ */
+function split({ rate: stemRate, frames, peak, stems, port }) {
+  splitPort = port;
+  // The stems sum to the song, so one can reach about twice the song's peak: 6 dB of headroom above it, at least ×2.
+  splitScale = 2 ** Math.max(1, peak > 0 ? Math.ceil(Math.log2(peak)) + 1 : 1);
+  tracks = stems.map((s, id) => ({
+    id, name: s.name, path: s.path, stem: s.stem, split: true, kind: 'pcm', rate: stemRate, channels: 2, frames,
+    queue: [], generation: -Infinity, pieces: [], outDone: 0, finished: false, failed: false,
+  }));
+  postMessage({
+    type: 'tracks',
+    tracks: tracks.map((t) => ({
+      id: t.id, name: t.name, path: t.path, kind: t.kind, rate: t.rate, channels: t.channels, frames: t.frames,
+      stem: t.stem, error: null,
+    })),
+  });
+}
+
+/**
+ * Stores one range of every stem from the separation worker: quantized into a per-stem staging piece, which goes to
+ * storePiece() each time it fills. Synchronous, so ranges are stored in the order they arrive.
+ * @param {{type: string, start?: number, frames?: number, data?: Float32Array[]}} msg
+ */
+function receiveSplit(msg) {
+  if (msg.type === 'abort') {
+    haltSplit();
+    return;
+  }
+  if (stopped || msg.type !== 'stems') return;
+  const { start, frames, data } = msg;
+  const live = tracks.filter((t) => t.split && !t.finished);
+  const valid = Number.isInteger(frames) && frames > 0 && Array.isArray(data) && live.every((t) => start === t.received
+    && start + frames <= t.total && data[t.stem * 2]?.length >= frames && data[t.stem * 2 + 1]?.length >= frames);
+  if (!valid) {
+    // A protocol bug. `storage` tells main that storing stopped, so it stops the separation worker too.
+    console.warn('Stem range rejected', start, frames, live[0]?.received);
+    haltSplit();
+    postMessage({ type: 'error', id: null, storage: true, message: 'The stem splitter sent audio out of order, so splitting stopped. What is already split still plays.' });
+    return;
+  }
+  for (const t of live) {
+    const left = data[t.stem * 2];
+    const right = data[t.stem * 2 + 1];
+    for (let i = 0; i < frames;) {
+      // A stored stage is never reused: without OPFS, storePiece() keeps the array itself.
+      t.stage ??= new Int16Array(pieceFrames * 2);
+      const n = Math.min(frames - i, pieceFrames - t.staged);
+      const out = t.stage;
+      for (let j = i, end = i + n, q = t.staged * 2; j < end; j++, q += 2) {
+        out[q] = quantize(left[j] * t.gain);
+        out[q + 1] = quantize(right[j] * t.gain);
+      }
+      t.staged += n;
+      i += n;
+      if (t.staged === pieceFrames) {
+        storePiece(t, out, pieceFrames);
+        t.stage = null;
+        t.staged = 0;
+        if (stopped) return;
+      }
+    }
+    t.received += frames;
+    if (t.received === t.total) {
+      // Only the last piece may be short, which serve() allows.
+      if (t.staged) storeStage(t);
+      if (stopped) return;
+      finish(t);
+    }
+  }
+}
+
+/** Stores a stem's partly filled stage as its last piece. */
+function storeStage(t) {
+  const n = t.staged;
+  const piece = t.stage.subarray(0, n * 2);
+  t.stage = null;
+  t.staged = 0;
+  storePiece(t, piece, n);
+}
+
+/**
+ * Ends a split early, because the separation worker failed or main stopped it. Like storageFailed(), it keeps what is
+ * stored playable: the frontier clamps seeking, and requests past it are dropped. Idempotent.
+ */
+function haltSplit() {
+  if (!splitPort || stopped) return;
+  // A stage only holds frames once extract has run and ranges have arrived.
+  for (const t of tracks) {
+    if (stopped) break;
+    if (t.split && t.staged && !t.finished) storeStage(t);
+  }
+  stopped = true;
+  for (const t of tracks) drain(t);
+  progress(true);
 }
 
 // --- Progress ---

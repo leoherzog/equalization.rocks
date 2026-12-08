@@ -177,10 +177,27 @@ meter.level:-moz-meter-sub-sub-optimum::-moz-meter-bar {
   display: none;
 }
 
+/* The status text sits above a thin bar: wa-progress-bar renders no label while indeterminate and clips one to its fill. */
 #mx-unpack {
   inline-size: 10rem;
 }
 
-#mx-reload::part(dropzone) {
+#mx-progress {
+  --track-height: 0.5rem;
+}
+
+/* Wide enough for the status text "Downloading 216 of 216 MB". */
+#mx-unpack.split {
+  inline-size: 12rem;
+}
+
+/* The seek bar and timecode give up more of the row before the status and file inputs wrap below them, which would
+   cost the strips a row of the 900px budget. */
+#mx-position {
+  --content-percentage: 40%;
+}
+
+#mx-reload::part(dropzone),
+#mx-resplit::part(dropzone) {
   padding: var(--wa-space-2xs) var(--wa-space-s);
 }

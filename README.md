@@ -21,6 +21,7 @@
 ### Mixer
 
 - 📦 Load a .zip of multitrack WAV or AIFF files, or several audio files at once
+- ✂️ Split one finished song into drums, bass, guitar, piano, vocals, and everything else, then mix those stems like any session. The split runs on your graphics processor with WebGPU, and playback can start while the rest is still splitting.
 - 🎛️ A channel strip per track with a gate, compression, three-band EQ, drive, pan, echo and reverb sends, mute, solo, a fader, and a level meter
 - 🎯 Every track plays in sample-accurate sync, so drums recorded with several mics stay in phase
 - ⏳ Playback can start a few seconds after loading while the rest unpacks in the background
@@ -28,6 +29,8 @@
 - 🔊 A Master card with shared reverb and echo, a master fader, and stereo meters
 
 The Mixer needs Chrome 103, Firefox 114, Safari 16.4, or newer. Unpacked tracks live in your browser's storage until you load another session, so a large session can need a few gigabytes of free disk space. A private window keeps them in memory instead.
+
+Splitting a song needs a browser with WebGPU: a current Chrome or Edge, and others may work. The first split downloads the 216 MB stem model from Hugging Face and the ONNX Runtime engine (about 5 MB compressed) from jsDelivr. The model stays in your browser's storage until you clear the site's data, so later splits start right away. Your song is never uploaded.
 
 ### Everywhere
 
@@ -52,9 +55,15 @@ Then open `http://localhost:8000`. The UI comes from a [Web Awesome Pro](https:/
 uv run assets/generate.py
 ```
 
+## Credits
+
+- The stems come from HTDemucs 6-stem by Simon Rouard, Francisco Massa, and Alexandre Défossez at Meta AI ([demucs](https://github.com/facebookresearch/demucs), code under the MIT License), in the ONNX conversion [`yanivbl/stem-splitter-htdemucs-6s`](https://huggingface.co/yanivbl/stem-splitter-htdemucs-6s) at revision `c418299`. The model downloads at run time and is not redistributed here. Meta has not stated a license for the weights.
+- [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.31.1, © Microsoft Corporation, MIT License, in `vendor/onnxruntime-web/`
+- [fft.js](https://github.com/indutny/fft.js) 4.0.4, © Fedor Indutny, MIT License, in `vendor/fft.js/`
+
 ## License
 
-The source code is under the MIT License (MIT). `assets/favicon.svg` and the images rendered from it are Font Awesome Pro artwork, © Fonticons, Inc., used under the Font Awesome Pro license and not covered by the grant below.
+The source code is under the MIT License (MIT). Files under `vendor/` keep their own MIT licenses. `assets/favicon.svg` and the images rendered from it are Font Awesome Pro artwork, © Fonticons, Inc., used under the Font Awesome Pro license and not covered by the grant below.
 
 Copyright © 2026 Leo Herzog
 

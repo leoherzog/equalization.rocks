@@ -1,6 +1,7 @@
 // Mixer tab: loads a multitrack session into one channel strip per track and plays it with one shared transport.
 // mixer-worker.js unpacks and serves the audio, and each track plays through a `track-player` node from
-// mixer-worklet.js; every node starts on the same context frame, so the tracks stay sample-aligned.
+// mixer-worklet.js; every node starts on the same context frame, so the tracks stay sample-aligned. A split session
+// instead takes one finished song, which separation-worker.js splits into six stems on the GPU while they play.
 
 import { EFFECTS, makeImpulseResponse, makeDistortionCurve } from './effects.js';
 
@@ -22,6 +23,20 @@ const DRIVE_HEADROOM = 4;
 // Private windows keep unpacked audio in memory, so the threshold is sized for RAM rather than disk.
 const STORAGE_WARN_BYTES = 1.5e9;
 const ACCEPT = '.zip,.wav,.wave,.aif,.aiff,.aifc,.flac,.mp3,.m4a,.ogg,.opus,audio/*';
+const SPLIT_ACCEPT = '.wav,.wave,.aif,.aiff,.aifc,.flac,.mp3,.m4a,.ogg,.opus,audio/*';
+// Bounds main's copies of the decoded song and the separation worker's copy of the whole song. The length is read
+// before the decode too, since decodeAudioData holds the whole song as floats before it reports one.
+const SPLIT_MAX_SECONDS = 15 * 60;
+const SPLIT_MAX_BYTES = 2 ** 30;
+// How long an <audio> element may take to report a song's length before the decode is left to check it.
+const METADATA_TIMEOUT_MS = 3000;
+// Start waits until this much split audio lies past the position, so playback does not catch up at once.
+const SPLIT_LEAD_SECONDS = 2;
+// Strip order, rhythm section first and the catch-all last. `key` is the model's name for the stem.
+const STEMS = [
+  { key: 'drums', name: 'Drums' }, { key: 'bass', name: 'Bass' }, { key: 'guitar', name: 'Guitar' },
+  { key: 'piano', name: 'Piano' }, { key: 'vocals', name: 'Vocals' }, { key: 'other', name: 'Other' },
+];
 const LEVEL_ATTRS = `class="level" min="${FLOOR_DB}" max="0" low="-18" high="-3" optimum="${FLOOR_DB}" value="${FLOOR_DB}"`;
 const FADER_ATTRS = `class="fader" orientation="vertical" size="xs" label="Volume" min="${FLOOR_DB}" max="6" step="0.5" tooltip-placement="right"`;
 
@@ -50,6 +65,30 @@ const TIPS = {
   start: 'Plays every track together from the current position.',
   stop: 'Stops playback and keeps the position, like pausing a tape.',
   reload: 'Choose or drop a different .zip or set of audio files. The current session closes.',
+  stem: 'One instrument that the model separated from the song. Separation is never perfect, so a little of the other instruments can leak in. Its controls run top to bottom in the order the sound flows through them, except Delay and Reverb, which pick up the sound after Pan and Volume.',
+  resplit: 'Choose or drop one finished song to split into stems. The current session closes.',
+};
+
+// Every other reason a split cannot run needs the worker's async adapter probe, so it shows only after a pick.
+const HAS_WEBGPU = 'gpu' in navigator;
+const NO_WEBGPU = 'Splitting a song needs WebGPU, which this browser does not offer. Try a current version of Chrome, Edge, or Safari.';
+if (!HAS_WEBGPU) TIPS.resplit = NO_WEBGPU;
+
+// Keyed by the separation worker's error code, plus `crash` for the worker failing outright.
+const SPLIT_ERRORS = {
+  'no-webgpu': 'Splitting a song uses the graphics processor through WebGPU, which this browser does not offer. Try a current version of Chrome, Edge, or Safari.',
+  'no-shared-memory': 'This browser blocks a WebAssembly feature that the stem splitter needs on this site. Try a current version of Chrome or Edge.',
+  'no-adapter': 'This browser found no graphics processor it can use for WebGPU, so the song cannot be split here. Turning on hardware acceleration in the browser’s settings may help.',
+  'fallback-adapter': 'This browser only offers a software stand-in for a graphics processor, which is far too slow to split a song.',
+  'gpu-limits': 'This graphics processor cannot hold the model’s largest step, so the song cannot be split here.',
+  runtime: 'The stem splitter’s engine could not be loaded. Check your connection and try again.',
+  download: 'The stem model could not be downloaded from Hugging Face. Check your connection and try again.',
+  integrity: 'The downloaded stem model was damaged, so it was thrown away. Try again later.',
+  session: 'The graphics processor could not load the stem model. Closing other tabs and apps may free enough memory.',
+  'gpu-mismatch': 'The graphics processor gave two different answers for the same audio, so its stems would not be reliable.',
+  nan: 'The graphics processor returned invalid audio, so splitting stopped.',
+  failed: 'Splitting stopped because of a graphics processor error.',
+  crash: 'The stem splitter stopped unexpectedly. Reload the page and try again.',
 };
 
 const signedDb = (v) => `${v > 0 ? '+' : ''}${v} dB`;
@@ -89,8 +128,8 @@ const dbToGain = (db) => (db <= FLOOR_DB ? 0 : 10 ** (db / 20));
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 // Screen readers announce a control's hint, so it carries the teaching text; styles.css hides it on screen.
 const hintAttr = (key) => `hint="${escapeHtml(TIPS[key])}"`;
-const calloutHtml = (variant, size, message) =>
-  `<wa-callout variant="${variant}" size="${size}"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>${escapeHtml(message)}</wa-callout>`;
+const calloutHtml = (variant, size, message, icon = 'triangle-exclamation') =>
+  `<wa-callout variant="${variant}" size="${size}"><wa-icon slot="icon" name="${icon}"></wa-icon>${escapeHtml(message)}</wa-callout>`;
 
 /** Soft-clip curve over ±DRIVE_HEADROOM with the drive's makeup gain built in, so one curve swap changes both. */
 function driveCurve(drive) {
@@ -105,12 +144,14 @@ function driveCurve(drive) {
 const root = document.getElementById('mixer');
 root.innerHTML = `
   <div id="mx-empty">
-    <div class="wa-stack wa-gap-s">
+    <div class="wa-stack wa-gap-m">
       <p class="wa-body-m">
         Songs are usually recorded one instrument at a time, each on its own track.
-        Mixing balances those tracks into one finished song. Your files stay on this computer.
+        Mixing balances those tracks into one finished song. If you only have the finished song,
+        the Mixer can split it into instrument stems for you. Your files stay on this computer.
       </p>
       <wa-file-input id="mx-load" label="Load a session" hint="A .zip of WAV files, or several audio files." multiple accept="${ACCEPT}"></wa-file-input>
+      <wa-file-input id="mx-split" label="Split a song into stems" hint="${escapeHtml(HAS_WEBGPU ? 'One finished song, split on this computer into drums, bass, guitar, piano, vocals, and everything else. The first split downloads a 216 MB model from Hugging Face; your song is never uploaded.' : NO_WEBGPU)}" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}></wa-file-input>
     </div>
   </div>
   <div id="mx-session" hidden>
@@ -123,17 +164,27 @@ root.innerHTML = `
           <wa-tooltip for="mx-stop">${TIPS.stop}</wa-tooltip>
         </div>
         <div class="wa-flank:end wa-gap-m wa-align-items-center">
-          <div class="wa-flank:end wa-gap-s wa-align-items-center">
+          <div id="mx-position" class="wa-flank:end wa-gap-s wa-align-items-center">
             <wa-slider id="mx-seek" label="Position" ${hintAttr('seek')} size="s" min="0" max="1" step="0.1" value="0" with-tooltip disabled></wa-slider>
             <wa-tooltip for="mx-seek">${TIPS.seek}</wa-tooltip>
             <span id="mx-clock" class="wa-caption-m">0:00 / 0:00</span>
           </div>
           <div class="wa-cluster wa-flex-nowrap wa-gap-m wa-align-items-center">
-            <div id="mx-unpack" hidden><wa-progress-bar id="mx-progress" label="Unpacking"></wa-progress-bar></div>
+            <div id="mx-unpack" hidden>
+              <div class="wa-stack wa-gap-2xs">
+                <div id="mx-status" class="wa-caption-s wa-text-truncate"></div>
+                <wa-progress-bar id="mx-progress" label="Unpacking"></wa-progress-bar>
+              </div>
+            </div>
+            <span id="mx-announce" class="wa-visually-hidden" role="status"></span>
             <wa-file-input id="mx-reload" size="xs" multiple accept="${ACCEPT}">
               <span slot="dropzone" class="wa-cluster wa-gap-xs wa-caption-m"><wa-icon name="folder-open"></wa-icon>Load another session</span>
             </wa-file-input>
             <wa-tooltip for="mx-reload">${TIPS.reload}</wa-tooltip>
+            <wa-file-input id="mx-resplit" size="xs" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}>
+              <span slot="dropzone" class="wa-cluster wa-gap-xs wa-caption-m"><wa-icon name="scissors"></wa-icon>Split a song</span>
+            </wa-file-input>
+            <wa-tooltip for="mx-resplit">${TIPS.resplit}</wa-tooltip>
           </div>
         </div>
       </div>
@@ -154,15 +205,39 @@ const stopButton = document.getElementById('mx-stop');
 const seek = document.getElementById('mx-seek');
 const clockEl = document.getElementById('mx-clock');
 const unpackEl = document.getElementById('mx-unpack');
+const statusEl = document.getElementById('mx-status');
 const progressBar = document.getElementById('mx-progress');
+const announceEl = document.getElementById('mx-announce');
 const noticesEl = document.getElementById('mx-notices');
 const stripsEl = document.getElementById('mx-strips');
 const masterSlot = document.getElementById('mx-master');
 
 seek.valueFormatter = clock;
 
-function notice(variant, message) {
-  noticesEl.insertAdjacentHTML('beforeend', calloutHtml(variant, 's', message));
+/** Adds a callout above the strips and returns it, so a notice that goes stale can be removed. */
+function notice(variant, message, icon) {
+  noticesEl.insertAdjacentHTML('beforeend', calloutHtml(variant, 's', message, icon));
+  return noticesEl.lastElementChild;
+}
+
+/**
+ * Writes the toolbar status line: `text` above the bar, which fills to `value` percent, or moves while `value` is null.
+ * wa-progress-bar renders no label while indeterminate and clips one to its filled part, so the text sits outside it.
+ * Showing and hiding the line is left to the caller.
+ */
+function setStatus(label, text, value) {
+  statusEl.textContent = text;
+  progressBar.label = label;
+  progressBar.indeterminate = value === null;
+  if (value !== null) progressBar.value = value;
+  // An indeterminate bar still reports 0%, so it leaves the accessibility tree and the text speaks for it.
+  if (value === null) progressBar.setAttribute('aria-hidden', 'true');
+  else progressBar.removeAttribute('aria-hidden');
+}
+
+/** Reads `text` out through the status live region; writing the same text again announces nothing. */
+function announce(text) {
+  if (announceEl.textContent !== text) announceEl.textContent = text;
 }
 
 // --- Session ---
@@ -170,7 +245,8 @@ function notice(variant, message) {
 let loadId = 0;
 let mix = null;
 
-function load(files) {
+/** Closes the current session and opens an empty one with its own worker, shared by `load()` and `split()`. */
+function startSession() {
   const session = ++loadId;
   teardown();
   const worker = new Worker('mixer-worker.js', { type: 'module' });
@@ -179,24 +255,36 @@ function load(files) {
     position: 0, duration: 0, frontier: 0, done: false,
     generation: 0, transport: null, primeWait: null, decay: 2, delaySeconds: 0.35, feedbackGain: 0.35,
     autoStopTimer: 0, suspendTimer: 0, seekTimer: 0, shownSecond: null,
+    files: null, split: null, separator: null, asWav: null, songLength: null,
   };
   mix = m;
   worker.onmessage = (e) => {
     if (session === loadId) onWorkerMessage(m, e.data);
   };
   worker.onerror = () => {
-    if (session === loadId) notice('danger', 'The mixer stopped reading the files unexpectedly. Reload the page and try again.');
+    if (session !== loadId) return;
+    m.asWav?.(null);
+    m.songLength?.(null);
+    if (m.split) stopSplit(m);
+    notice('danger', 'The mixer stopped reading the files unexpectedly. Reload the page and try again.');
   };
   seek.value = 0;
   seek.max = 1;
   emptyEl.hidden = true;
   sessionEl.hidden = false;
   unpackEl.hidden = false;
-  progressBar.indeterminate = true;
-  progressBar.textContent = '';
+  unpackEl.classList.remove('split');
+  setStatus('Unpacking', 'Unpacking', null);
+  announce('');
   updateClock(m, true);
   updateTransport();
-  worker.postMessage({ type: 'open', files });
+  return m;
+}
+
+function load(files) {
+  const m = startSession();
+  m.files = Array.from(files);
+  m.worker.postMessage({ type: 'open', files });
 }
 
 function teardown() {
@@ -208,6 +296,8 @@ function teardown() {
   clearTimeout(m.suspendTimer);
   clearTimeout(m.seekTimer);
   m.worker.terminate();
+  // Terminating stops ORT, the GPU device, and any model download at once; a partial download resumes next time.
+  m.separator?.terminate();
   m.ctx?.close().catch(() => {});
   stripObserver.disconnect();
   stripsEl.replaceChildren();
@@ -220,6 +310,8 @@ function onWorkerMessage(m, msg) {
   else if (msg.type === 'format') onFormat(m, msg.id, msg.channels, msg.frames);
   else if (msg.type === 'progress') onProgress(m, msg.frontier, msg.done);
   else if (msg.type === 'decode') onDecode(m, msg.id, msg.blob);
+  else if (msg.type === 'as-wav') m.asWav?.(msg.blob);
+  else if (msg.type === 'length') m.songLength?.(msg.seconds);
   else if (msg.type === 'error') onError(m, msg);
 }
 
@@ -245,11 +337,13 @@ async function onTracks(m, tracks) {
     notice('warning', 'No audio files were found. Choose a .zip of WAV files, or several audio files.');
     return;
   }
-  const rate = sessionRate(tracks);
+  // Stems come out at the model's rate, and a streaming track needs the context at exactly that rate.
+  const rate = m.split ? m.split.rate : sessionRate(tracks);
   try {
     m.ctx = rate ? new AudioContext({ sampleRate: rate, latencyHint: LATENCY }) : new AudioContext({ latencyHint: LATENCY });
   } catch {
     unpackEl.hidden = true;
+    if (m.split) stopSplit(m);
     notice('danger', `This browser cannot mix audio recorded at ${rate} Hz.`);
     return;
   }
@@ -257,15 +351,19 @@ async function onTracks(m, tracks) {
     // Constructing an AudioWorkletNode before this resolves throws.
     await m.ctx.audioWorklet.addModule('mixer-worklet.js');
   } catch {
-    if (m.id === loadId) notice('danger', 'The mixer could not start its audio engine. Reload the page and try again.');
+    if (m.id !== loadId) return;
+    if (m.split) stopSplit(m);
+    notice('danger', 'The mixer could not start its audio engine. Reload the page and try again.');
     return;
   }
   if (m.id !== loadId) return;
   m.rate = m.ctx.sampleRate;
   const playable = tracks.filter((t) => t.kind !== 'error').length;
-  buildMaster(m, playable);
+  // The stems sum back to the song's own level, so a split session's master starts at 0 dB.
+  buildMaster(m, m.split ? 1 : playable);
   buildStrips(m, tracks);
   warnStorage(m, tracks);
+  offerSplit(m, tracks);
   m.state = 'stopped';
   m.worker.postMessage({ type: 'extract', sampleRate: m.rate });
   scheduleSuspend(m);
@@ -281,6 +379,20 @@ function warnStorage(m, tracks) {
   }
   if (bytes <= STORAGE_WARN_BYTES) return;
   notice('warning', `This session unpacks to about ${(bytes / 1e9).toFixed(1)} GB. The browser keeps that in its own storage while you mix, and a private window keeps it in memory, so it may run out of room.`);
+}
+
+// One loose song was probably meant to be split; splitting is never chosen for the user.
+function offerSplit(m, tracks) {
+  const one = m.files?.length === 1 && !/\.zip$/i.test(m.files[0].name);
+  if (!HAS_WEBGPU || !one || tracks.length !== 1 || tracks[0].kind === 'error') return;
+  noticesEl.insertAdjacentHTML('beforeend', `
+    <wa-callout variant="brand" size="s">
+      <wa-icon slot="icon" name="scissors"></wa-icon>
+      <div class="wa-cluster wa-gap-s wa-align-items-center">
+        <span>This is one track. To mix its instruments separately, split it into stems.</span>
+        <wa-button id="mx-offer-split" size="xs" appearance="outlined">Split into stems</wa-button>
+      </div>
+    </wa-callout>`);
 }
 
 function onFormat(m, id, channels, frames) {
@@ -300,14 +412,19 @@ function onFormat(m, id, channels, frames) {
 function onProgress(m, frontier, done) {
   m.frontier = frontier;
   m.done = done;
+  // The split status owns the bar while the song splits. A grown frontier moves the stop at its edge.
+  if (m.split) {
+    if (done) endSplit(m);
+    if (m.state === 'playing') scheduleAutoStop(m);
+    updateTransport();
+    return;
+  }
   // Decode-path strips show their own progress, so the bar hides once every streaming track is unpacked.
   if (done || (m.duration && frontier >= m.duration)) {
     unpackEl.hidden = true;
   } else if (m.duration) {
     const pct = Math.min(100, Math.floor((frontier / m.duration) * 100));
-    progressBar.indeterminate = false;
-    progressBar.value = pct;
-    progressBar.textContent = `Unpacking ${pct}%`;
+    setStatus('Unpacking', `Unpacking ${pct}%`, pct);
   }
   updateTransport();
 }
@@ -317,7 +434,11 @@ function onError(m, msg) {
     failStrip(m, m.strips[msg.id], msg.message);
     return;
   }
-  if (msg.storage) unpackEl.hidden = true;
+  // The worker stopped storing audio; what it stored stays playable. Its message is the notice.
+  if (msg.storage) {
+    unpackEl.hidden = true;
+    if (m.split) stopSplit(m);
+  }
   notice('danger', msg.message);
 }
 
@@ -347,6 +468,326 @@ for (const input of [document.getElementById('mx-load'), document.getElementById
     input.files = [];
     load(files);
   });
+}
+
+for (const input of [document.getElementById('mx-split'), document.getElementById('mx-resplit')]) {
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    if (!file) return;
+    input.files = [];
+    split(file);
+  });
+}
+
+noticesEl.addEventListener('click', (e) => {
+  const m = mix;
+  if (e.target.closest('#mx-offer-split') && m?.files?.length) split(m.files[0]);
+});
+
+// --- Splitting ---
+// separation-worker.js splits the song and posts each finished range of stems straight to mixer-worker.js over a
+// MessagePort, which stores them as streaming tracks. Main only decodes the song and relays control messages.
+
+/**
+ * Opens a split session: probes the GPU, decodes the song at the model's rate, then connects the separation worker to
+ * mixer-worker, which answers with six stem tracks. Playback can start once the first ranges are stored.
+ * @param {File} file One finished song.
+ */
+async function split(file) {
+  const m = startSession();
+  unpackEl.classList.add('split');
+  if (file.size > SPLIT_MAX_BYTES) {
+    unpackEl.hidden = true;
+    notice('danger', 'This file is too large to split. Songs up to 15 minutes long can be split.');
+    return;
+  }
+  const separator = new Worker('separation-worker.js', { type: 'module' });
+  m.separator = separator;
+  separator.onmessage = (e) => {
+    if (m.id === loadId) onSeparatorMessage(m, e.data);
+  };
+  separator.onerror = (e) => {
+    if (m.id === loadId) splitFailed(m, 'crash', e.message || 'The worker failed to load or threw.');
+  };
+  let supported;
+  m.split = {
+    file, phase: 'check', decoding: false, failed: false, stopped: false, caughtUp: false,
+    loaded: 0, total: 0, segment: 0, segments: 0, rate: 0, stems: null, adapter: null,
+    downloadNotice: null, caughtUpNotice: null,
+    supported: new Promise((resolve) => { supported = resolve; }),
+  };
+  m.split.resolveSupported = supported;
+  separator.postMessage({ type: 'init', ...splitOverrides() });
+  showSplitStatus(m);
+  const fail = (message) => {
+    stopSplit(m);
+    notice('danger', message);
+  };
+
+  // The length is read while the GPU is probed, so a song far too long to split stops before decodeAudioData holds it
+  // whole as floats. An estimated length refuses a song only past twice the limit, so a wrong estimate cannot refuse a
+  // song that fits; the decode checks the exact length.
+  const { seconds, exact } = await songSeconds(m, file);
+  if (m.id !== loadId || m.split.stopped) return;
+  if (seconds !== null && seconds > (exact ? 1 : 2) * SPLIT_MAX_SECONDS) {
+    fail(`Songs up to 15 minutes long can be split. This one is ${clock(seconds)}.`);
+    return;
+  }
+  // The probe runs before any download, so an unusable GPU costs no time and no bandwidth.
+  if (!await m.split.supported || m.id !== loadId) return;
+  m.split.decoding = true;
+  showSplitStatus(m);
+  const rate = m.split.rate;
+  let song;
+  try {
+    song = await decodeMix(m, file);
+  } catch (err) {
+    // Only the copies can throw, when a long song leaves too little memory for them.
+    console.warn('Song decode failed', err);
+    song = { frames: Infinity };
+  }
+  // A download error, or mixer-worker failing, may have stopped the split while the song decoded.
+  if (m.id !== loadId || m.split.stopped) return;
+  if (!song) {
+    fail('This browser cannot read this song’s format.');
+    return;
+  }
+  const { channels, frames, peak } = song;
+  if (frames === Infinity) {
+    fail('This file is too large to split. Songs up to 15 minutes long can be split.');
+    return;
+  }
+  if (frames > SPLIT_MAX_SECONDS * rate) {
+    fail(`Songs up to 15 minutes long can be split. This one is ${clock(frames / rate)}.`);
+    return;
+  }
+  if (!frames || !peak) {
+    fail('This song has no audio.');
+    return;
+  }
+  const stems = STEMS.map((s) => ({ name: s.name, path: `Separated from ${file.name}`, stem: m.split.stems.indexOf(s.key) }));
+  if (stems.some((s) => s.stem < 0)) {
+    splitFailed(m, 'crash', `Unexpected stem names: ${m.split.stems.join(', ')}`);
+    return;
+  }
+  const { port1, port2 } = new MessageChannel();
+  m.worker.postMessage({ type: 'split', rate, frames, peak, stems, port: port2 }, [port2]);
+  m.separator.postMessage({ type: 'separate', channels, frames, port: port1 }, [channels[0].buffer, channels[1].buffer, port1]);
+  m.split.decoding = false;
+  showSplitStatus(m);
+}
+
+/**
+ * The song's length in seconds, read without decoding it: mixer-worker parses a WAV or AIFF header, and any other
+ * format loads only its metadata into an <audio> element.
+ * @returns {Promise<{seconds: number|null, exact: boolean}>} `seconds` is null when neither can tell. Only a header's
+ *   length is `exact`: a media element estimates some, such as a VBR MP3's without a Xing header, from the first frames.
+ */
+async function songSeconds(m, file) {
+  const header = await new Promise((resolve) => {
+    m.songLength = resolve;
+    m.worker.postMessage({ type: 'length', file });
+  });
+  m.songLength = null;
+  if (header !== null || m.id !== loadId) return { seconds: header, exact: true };
+  return { seconds: await mediaSeconds(file).catch(() => null), exact: false };
+}
+
+/** An <audio> element's duration for the file, or null when it cannot read the format or does not say in time. */
+function mediaSeconds(file) {
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    const url = URL.createObjectURL(file);
+    const finish = (seconds) => {
+      clearTimeout(timer);
+      audio.onloadedmetadata = audio.onerror = null;
+      // Dropping the source releases the element's decoder.
+      audio.removeAttribute('src');
+      audio.load();
+      URL.revokeObjectURL(url);
+      resolve(seconds);
+    };
+    const timer = setTimeout(() => finish(null), METADATA_TIMEOUT_MS);
+    // A stream without a known length reports Infinity.
+    audio.onloadedmetadata = () => finish(Number.isFinite(audio.duration) ? audio.duration : null);
+    audio.onerror = () => finish(null);
+    audio.preload = 'metadata';
+    audio.src = url;
+  });
+}
+
+/**
+ * Decodes the song at the model's rate and folds it to two finite channels, the way mixer-worker folds tracks.
+ * @returns {Promise<{channels: Float32Array[]|null, frames: number, peak: number}|null>} null when the browser cannot
+ *   read it. A song too long to split comes back with its length only.
+ */
+async function decodeMix(m, file) {
+  const rate = m.split.rate;
+  // decodeAudioData resamples to its context's rate, and an OfflineAudioContext needs no audio device.
+  const decode = async (blob) => new OfflineAudioContext(2, 1, rate).decodeAudioData(await blob.arrayBuffer());
+  let buffer = null;
+  try {
+    buffer = await decode(file);
+  } catch {
+    // decodeAudioData in Chrome and Firefox cannot read AIFF, so mixer-worker rewrites one as a float WAV.
+    if (m.id !== loadId) return null;
+    const wav = await new Promise((resolve) => {
+      m.asWav = resolve;
+      m.worker.postMessage({ type: 'as-wav', file });
+    });
+    m.asWav = null;
+    if (m.id !== loadId || !wav) return null;
+    buffer = await decode(wav).catch(() => null);
+  }
+  if (m.id !== loadId || !buffer) return null;
+  const n = buffer.numberOfChannels;
+  const frames = buffer.length;
+  if (frames > SPLIT_MAX_SECONDS * rate) return { channels: null, frames, peak: 0 };
+  const channels = [new Float32Array(frames), new Float32Array(frames)];
+  if (n === 1) {
+    buffer.copyFromChannel(channels[0], 0);
+    channels[1].set(channels[0]);
+  } else if (n === 2) {
+    buffer.copyFromChannel(channels[0], 0);
+    buffer.copyFromChannel(channels[1], 1);
+  } else {
+    // Channel c adds into c mod 2, scaled so the fold stays near the original level.
+    const gain = 1 / Math.sqrt(Math.ceil(n / 2));
+    for (let c = 0; c < n; c++) {
+      const src = buffer.getChannelData(c);
+      const dst = channels[c % 2];
+      for (let i = 0; i < frames; i++) dst[i] += src[i];
+    }
+    for (const d of channels) for (let i = 0; i < frames; i++) d[i] *= gain;
+  }
+  // The separation worker needs finite input, and mixer-worker sizes the stems' storage scale from the peak.
+  let peak = 0;
+  for (const d of channels) {
+    for (let i = 0; i < frames; i++) {
+      const v = d[i];
+      if (v - v !== 0) d[i] = 0;
+      else if (Math.abs(v) > peak) peak = Math.abs(v);
+    }
+  }
+  return { channels, frames, peak };
+}
+
+function onSeparatorMessage(m, msg) {
+  const s = m.split;
+  if (s.stopped) return;
+  if (msg.type === 'gpu') {
+    Object.assign(s, { rate: msg.sampleRate, stems: msg.stems, adapter: msg.adapter });
+    s.resolveSupported(true);
+  } else if (msg.type === 'progress') {
+    s.phase = msg.phase;
+    if (msg.phase === 'download') {
+      Object.assign(s, { loaded: msg.loaded, total: msg.total });
+      s.downloadNotice ??= notice('brand', 'Downloading the stem model, 216 MB, from Hugging Face. This happens once; the browser keeps it for later splits. Your song stays on this computer.', 'cloud-arrow-down');
+    } else {
+      removeDownloadNotice(s);
+      if (msg.phase === 'separate') Object.assign(s, { segment: msg.segment, segments: msg.segments });
+    }
+    showSplitStatus(m);
+  } else if (msg.type === 'notice' && msg.code === 'model-not-saved') {
+    console.warn('Stem model not saved', msg.detail);
+    notice('warning', 'This browser could not keep the stem model, so the next split downloads it again.');
+  } else if (msg.type === 'done') {
+    // Ranges already posted on the port still arrive after the sender is gone.
+    console.info('Stems split', msg);
+    m.separator?.terminate();
+    m.separator = null;
+  } else if (msg.type === 'error') {
+    splitFailed(m, msg.code, msg.detail);
+  }
+}
+
+/**
+ * Writes the one status line, with precedence download > reading the song > loading > splitting > checking. The live
+ * region reads out each phase once; only the visible line carries the numbers.
+ */
+function showSplitStatus(m) {
+  const s = m.split;
+  if (s.stopped || m.done) return;
+  let phase = 'Checking graphics';
+  let detail = '';
+  let value = null;
+  if (s.phase === 'download') {
+    phase = 'Downloading';
+    value = s.total ? Math.floor((s.loaded / s.total) * 100) : 0;
+    detail = ` ${Math.round(s.loaded / 1e6)} of ${Math.round(s.total / 1e6)} MB`;
+  } else if (s.decoding) {
+    phase = 'Reading song';
+  } else if (s.phase === 'load') {
+    phase = 'Loading model';
+  } else if (s.phase === 'separate') {
+    phase = 'Splitting';
+    value = s.segments ? Math.floor((s.segment / s.segments) * 100) : 0;
+    detail = ` ${value}%`;
+  }
+  unpackEl.hidden = false;
+  setStatus(phase, phase + detail, value);
+  announce(phase);
+}
+
+function removeDownloadNotice(s) {
+  s.downloadNotice?.remove();
+  s.downloadNotice = null;
+}
+
+/** Removes the notices that hold only while the song splits. */
+function removeSplitNotices(s) {
+  removeDownloadNotice(s);
+  s.caughtUpNotice?.remove();
+  s.caughtUpNotice = null;
+}
+
+/** Ends a split with the copy for `code`. Idempotent: only the first failure shows. */
+function splitFailed(m, code, detail) {
+  const s = m.split;
+  if (s.failed) return;
+  s.failed = true;
+  console.warn('Stem split failed', code, detail);
+  s.resolveSupported(false);
+  stopSplit(m);
+  const kept = m.frontier > 0 ? ' What is already split still plays.' : '';
+  notice('danger', (SPLIT_ERRORS[code] ?? SPLIT_ERRORS.failed) + kept);
+  updateTransport();
+}
+
+/** Stops splitting for good; mixer-worker keeps what it stored playable, the way it does after a storage error. */
+function stopSplit(m) {
+  const s = m.split;
+  m.separator?.terminate();
+  m.separator = null;
+  if (s.stopped) return;
+  s.stopped = true;
+  m.worker.postMessage({ type: 'split-stopped' });
+  unpackEl.hidden = true;
+  removeSplitNotices(s);
+  announce('');
+}
+
+/** Every stem is stored, so the whole song plays and seeks. */
+function endSplit(m) {
+  unpackEl.hidden = true;
+  removeSplitNotices(m.split);
+  // A split that stopped early has a notice saying what still plays.
+  if (!m.split.stopped) announce('All six stems are ready.');
+}
+
+// Test hook: lets a harness fetch the model or ONNX Runtime's wasm from another URL. The worker still checks the
+// pinned SHA-256 and SRI hash, so an override can change only where identical bytes come from.
+function splitOverrides() {
+  const overrides = {};
+  try {
+    const modelUrl = localStorage.getItem('equalization.rocks:model-url');
+    const wasmUrl = localStorage.getItem('equalization.rocks:ort-wasm-url');
+    if (modelUrl !== null) overrides.modelUrl = modelUrl;
+    if (wasmUrl !== null) overrides.wasmUrl = wasmUrl;
+  } catch {
+    // Expected where site storage is blocked.
+  }
+  return overrides;
 }
 
 // --- Audio graph ---
@@ -445,10 +886,12 @@ function showValueBubbles(t) {
 }
 
 function createStrip(m, info) {
-  const side = /\.([LR])\.[^.]+$/i.exec(info.path)?.[1].toUpperCase();
-  const mute = /click/i.test(info.name);
+  // Every stem shares the song's file name, so a name like x.L.wav or one with "click" in it must not pan or mute them.
+  const stem = info.stem !== undefined;
+  const side = stem ? undefined : /\.([LR])\.[^.]+$/i.exec(info.path)?.[1].toUpperCase();
+  const mute = !stem && /click/i.test(info.name);
   const t = {
-    id: info.id, name: info.name, path: info.path,
+    id: info.id, name: info.name, path: info.path, stem: info.stem,
     streaming: info.kind === 'pcm' && STREAM_FACTORS.includes(info.rate / m.rate),
     values: { gate: GATE_OFF, comp: 0, low: 0, mid: 0, high: 0, drive: 0, pan: side === 'L' ? -100 : side === 'R' ? 100 : 0, delay: 0, reverb: 0, fader: 0 },
     mute, solo: false, audible: !mute, failed: false, player: null, bubbles: false,
@@ -657,7 +1100,7 @@ function onTipContact(e) {
   const tip = document.createElement('wa-tooltip');
   tip.setAttribute('for', el.id);
   if (key === 'fader') tip.placement = 'left';
-  tip.innerHTML = key === 'name' ? `${escapeHtml(t.path)}<br>${TIPS.name}` : TIPS[key];
+  tip.innerHTML = key === 'name' ? `${escapeHtml(t.path)}<br>${TIPS[t.stem === undefined ? 'name' : 'stem']}` : TIPS[key];
   el.after(tip);
   tip.open = true;
 }
@@ -668,7 +1111,15 @@ stripsEl.addEventListener('focusin', onTipContact);
 // --- Transport ---
 
 function canStart(m) {
-  return m.strips.every((t) => !t.streaming || t.player || t.failed) && m.frontier > 0;
+  if (!(m.strips.every((t) => !t.streaming || t.player || t.failed) && m.frontier > 0)) return false;
+  // While a song splits, Start waits for some audio past the position, so playback does not stop again at once.
+  // A split that stopped early plays what it has.
+  return !m.split || m.done || m.split.stopped || m.frontier >= m.position + SPLIT_LEAD_SECONDS * m.rate;
+}
+
+/** The frame where playback must stop: the split frontier while a split is unfinished, else the song's end. */
+function playableEnd(m) {
+  return m.split && !m.done ? Math.min(m.duration, m.frontier) : m.duration;
 }
 
 function livePlayers(m) {
@@ -752,7 +1203,7 @@ function lead(m, min) {
 async function play(m) {
   const resumed = m.ctx.resume().catch(() => {});
   clearTimeout(m.suspendTimer);
-  if (m.position >= m.duration) m.position = 0;
+  if (m.position >= playableEnd(m)) m.position = 0;
   const generation = ++m.generation;
   const frame = m.position;
   m.state = 'priming';
@@ -793,21 +1244,28 @@ function stop(m) {
   updateTransport();
 }
 
-// rAF pauses in hidden tabs, so the end of the song is caught by a timer.
+// rAF pauses in hidden tabs, so the end of the song, or of what is split so far, is caught by a timer.
 function scheduleAutoStop(m) {
   clearTimeout(m.autoStopTimer);
   if (m.state !== 'playing') return;
-  const seconds = (m.duration - positionFrames(m, m.ctx.currentTime)) / m.rate + Math.max(0, m.transport.when - m.ctx.currentTime);
+  const end = playableEnd(m);
+  const seconds = (end - positionFrames(m, m.ctx.currentTime)) / m.rate + Math.max(0, m.transport.when - m.ctx.currentTime);
   m.autoStopTimer = setTimeout(() => {
     if (m.id !== loadId || m.state !== 'playing') return;
     // An overloaded audio thread lets the context clock fall behind the wall clock, so check before stopping.
-    if (m.duration - positionFrames(m, m.ctx.currentTime) > 0.01 * m.rate) {
+    if (end - positionFrames(m, m.ctx.currentTime) > 0.01 * m.rate) {
       scheduleAutoStop(m);
       return;
     }
     stop(m);
-    m.position = m.duration;
+    m.position = end;
+    if (end < m.duration && !m.split.stopped && !m.split.caughtUp) {
+      m.split.caughtUp = true;
+      m.split.caughtUpNotice = notice('brand', 'Playback caught up with the split, so it stopped. Press Start again once more of the song is ready.', 'circle-info');
+    }
     updateClock(m, true);
+    // Start's state depends on the position while a song splits.
+    updateTransport();
   }, Math.max(0, seconds * 1000));
 }
 
@@ -830,15 +1288,17 @@ function seekTo(m, seconds) {
     frame = m.frontier;
     seek.value = Math.floor((frame / m.rate) * 10) / 10;
   }
-  if (m.state !== 'playing' && m.state !== 'priming') {
-    m.position = frame;
-    updateClock(m, true);
+  const moving = m.state === 'playing' || m.state === 'priming';
+  if (moving) stop(m);
+  m.position = frame;
+  // A seek near a split's frontier stays stopped until more of the song is ready.
+  if (moving && frame < playableEnd(m) && canStart(m)) {
+    play(m);
     return;
   }
-  stop(m);
-  m.position = frame;
-  if (frame < m.duration) play(m);
-  else updateClock(m, true);
+  updateClock(m, true);
+  // Start's state depends on the position while a song splits.
+  updateTransport();
 }
 
 startButton.addEventListener('click', () => {

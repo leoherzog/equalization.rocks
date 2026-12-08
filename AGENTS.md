@@ -1,12 +1,13 @@
 # equalization.rocks
 
-A client-side audio workbench with two tabs, built on the Web Audio API. **Signal Chain** plays one audio file through effect cards that the user adds, reorders, and removes between a fixed Source and Output. **Mixer** loads a multitrack session, a .zip or several loose audio files, into one channel strip per track and plays every track in sample-accurate sync. Nothing is uploaded; all decoding and processing happen in the browser.
+A client-side audio workbench with two tabs, built on the Web Audio API. **Signal Chain** plays one audio file through effect cards that the user adds, reorders, and removes between a fixed Source and Output. **Mixer** loads a multitrack session, a .zip or several loose audio files, into one channel strip per track and plays every track in sample-accurate sync. It can also split one finished song on the GPU into six instrument stems, which then play like any session. Nothing is uploaded; all decoding and processing happen in the browser.
 
 ## Tech Stack
 
 - **Web Awesome Pro** loaded via CDN kit script -- all UI components (`wa-page`, `wa-tab-group`, `wa-card`, `wa-dropdown`, `wa-button`, `wa-icon`, `wa-slider`, `wa-file-input`, `wa-scroller`, `wa-tooltip`, `wa-progress-bar`, `wa-callout`, `wa-divider`) and Font Awesome icons
 - **Web Audio API** -- native nodes for both tabs, plus an AudioWorklet processor that streams Mixer tracks
 - **Web Worker, DecompressionStream, OPFS** -- the Mixer reads zips, unpacks audio, and stores it off the main thread
+- **WebGPU and ONNX Runtime Web 1.31.1** -- split a song into stems with the HTDemucs-6s model. The runtime's entry module and wasm glue are vendored in `vendor/`; its 28.7 MB wasm comes from jsDelivr (unpkg as a second mirror) with Subresource Integrity, because Cloudflare Pages caps an asset at 25 MiB. The 216 MB model downloads from Hugging Face at a pinned revision
 - **Vanilla JS modules** -- no framework, no bundler, no build step
 - Static HTML/CSS/JS served directly
 
@@ -18,9 +19,14 @@ A client-side audio workbench with two tabs, built on the Web Audio API. **Signa
 | `app.js` | Entry module: imports `signalchain.js` and `mixer.js`, then applies the color theme from the header picker |
 | `signalchain.js` | Signal Chain tab: chain state, render loop, add/delete/move/reset logic, Web Audio graph, and the Add button's visibility |
 | `effects.js` | `EFFECTS` metadata and the `makeImpulseResponse` and `makeDistortionCurve` DSP helpers, shared by both tabs |
-| `mixer.js` | Mixer tab: panel UI, AudioContext, strip and bus graph, transport, meters, and teaching tooltips |
-| `mixer-worker.js` | Module Worker, one per session: zip, WAV, and AIFF reading, unpacking, 16-bit storage, and chunk serving |
+| `mixer.js` | Mixer tab: panel UI, AudioContext, strip and bus graph, transport, meters, teaching tooltips, and the split flow (song decode, status, errors) |
+| `mixer-worker.js` | Module Worker, one per session: zip, WAV, and AIFF reading, unpacking, 16-bit storage of tracks or split stems, and chunk serving |
 | `mixer-worklet.js` | AudioWorklet processor `track-player`: plays one track from streamed chunks at absolute context frames, with a built-in gate and compressor |
+| `separation-worker.js` | Module Worker, one per split: the protocol with main, the segment loop that runs the model and the inverse STFT, the repeat check, and error codes |
+| `separation-runtime.js` | Loads ONNX Runtime (vendored entry, SRI-checked wasm), probes WebGPU, and creates the inference session |
+| `separation-model.js` | The pinned HTDemucs-6s model: Hugging Face download with Range resume, OPFS cache, SHA-256 check, and a memory fallback |
+| `separation-dsp.js` | Pure DSP for the model: segment schedule, overlap-add, input normalization, the inverse STFT, and checks. No browser globals at import, so Node can import it |
+| `vendor/` | Byte copies of ONNX Runtime Web 1.31.1 and fft.js 4.0.4 with their MIT licenses; `vendor/README.md` records sources and SHA-256 hashes |
 | `styles.css` | Chain layout, connector lines, EQ slider sizing, the Add button, and the Mixer's layout, strips, faders, and meters |
 | `assets/` | Favicons, app icons, web app manifest, Open Graph card, and `generate.py`, which renders the raster images |
 | `robots.txt`, `sitemap.xml` | Crawler directives; must stay at the site root |
@@ -54,17 +60,18 @@ A client-side audio workbench with two tabs, built on the Web Audio API. **Signa
 
 ## Mixer
 
-`mixer.js` builds the panel once at import. Each file pick calls `load(files)`, which bumps `loadId`, tears down the previous session's worker and AudioContext, and starts a new session. Every await continuation and message handler compares its session with `loadId` and returns early once a newer load has started.
+`mixer.js` builds the panel once at import. A session pick calls `load(files)` and a song to split calls `split(file)`. Both begin with `startSession()`, which bumps `loadId`, tears down the previous session's workers and AudioContext, and starts a new session. Every await continuation and message handler compares its session with `loadId` and returns early once a newer load has started.
 
 ### Threads
 
-The work is split across three threads, so unpacking gigabytes of audio never blocks the UI and every track plays on one sample clock. The Mixer needs Chrome 103, Firefox 114, or Safari 16.4 for `DecompressionStream('deflate-raw')`, module Workers, and AudioWorklet.
+The work is split across three threads, and a fourth in a split session, so unpacking gigabytes of audio never blocks the UI and every track plays on one sample clock. The Mixer needs Chrome 103, Firefox 114, or Safari 16.4 for `DecompressionStream('deflate-raw')`, module Workers, and AudioWorklet; splitting a song also needs WebGPU.
 
 - **Main** (`mixer.js`): UI, the AudioContext and native nodes, the transport, and meters
 - **Worker** (`mixer-worker.js`, one per session): all file I/O, unzipping, WAV and AIFF parsing, PCM conversion, decimation, storage, and chunk serving. A Worker cannot create AudioNodes.
 - **Audio thread**: one `track-player` AudioWorkletNode per track, plus the native nodes
+- **Separation worker** (`separation-worker.js`, split sessions only, one per split): the GPU probe, ONNX Runtime, the model, and the segment loop
 
-Each track gets its own `MessageChannel`. `port1` goes to the track's node and `port2` to the worker, so chunks flow from worker to worklet without touching the main thread. A port queues messages until the other side listens, so the order of the two `connect` messages does not matter.
+Each track gets its own `MessageChannel`. `port1` goes to the track's node and `port2` to the worker, so chunks flow from worker to worklet without touching the main thread. A port queues messages until the other side listens, so the order of the two `connect` messages does not matter. A split session adds one more channel, from the separation worker to mixer-worker, so the stems never pass through the main thread either.
 
 ### Sample Rate and Formats
 
@@ -98,6 +105,52 @@ Stop posts `stop { when }`, and each node fades out over 256 frames from that co
 
 The end of the song is caught by a `setTimeout`, because rAF pauses in hidden tabs, and it reschedules itself while the context clock lags the wall clock. A stopped context still renders every strip, so `scheduleSuspend()` suspends it 2 seconds after the longer of the reverb decay and the echo tail, which falls 60 dB after ln(10⁻³) / ln(feedback) repeats. Changing a Master reverb or delay setting while the stopped context still runs restarts that timer. Leaving the Mixer tab stops the transport.
 
+### Splitting a Song
+
+`split(file)` turns one finished song into a session of six stems. The separation worker runs HTDemucs-6s (the `yanivbl/stem-splitter-htdemucs-6s` ONNX export, whose graph stops before the inverse STFT, which `separation-dsp.js` does in JS) on WebGPU through ONNX Runtime Web, and posts each finished range of the stems to mixer-worker, which stores them as streaming tracks. Playback can start a few seconds after the model is ready, while the rest of the song splits. The DSP, the model pin, and the safeguards are ported from the session project.
+
+1. `split()` starts a session, creates the separation worker, and posts `init`. The worker probes WebGPU before anything downloads and answers `gpu` with the model's rate, 44.1 kHz, and its stem order. It then loads the runtime and the model while main decodes the song.
+2. While the GPU is probed, main reads the song's length without decoding it: mixer-worker's `length` parses a WAV or AIFF header, and any other format loads only its metadata into an `<audio>` element, for up to 3 seconds. `decodeAudioData` holds the whole song as floats before it reports a length, about 2.5 GB for a two-hour MP3, so a song too long stops here: over 15 minutes by a header, and over 30 by the element, which estimates some lengths from the first frames, such as a VBR MP3's without a Xing header. A file over 1 GiB is refused unread. The decoded length is checked against 15 minutes again, which also covers songs whose length neither source knows, such as a stream that reports Infinity. So the 15-minute limit bounds the separation worker's whole-song copy, and the checks before the decode bound main's to about 30 minutes of audio, except for a song whose length neither source knows.
+3. Main decodes with `OfflineAudioContext(2, 1, 44100).decodeAudioData`, which resamples any source rate and needs no audio device. When that rejects, mixer-worker's `as-wav` rewrites an AIFF as a float WAV. The song folds to stereo by the mixer's rule (channel c into c mod 2, times 1 / √⌈n / 2⌉; mono is duplicated), non-finite samples become 0, and main measures the peak.
+4. Main posts `split` to mixer-worker with one end of a new `MessageChannel`, and `separate` with the other end and both channels, transferred, to the separation worker. mixer-worker answers with six `tracks`, and the session builds like any other, on a 44.1 kHz AudioContext, so every stem streams at k = 1.
+5. Main terminates the separation worker after `done`, after `error`, and in `teardown()`. There is no cancel message: `terminate()` stops ORT, the GPU device, the wasm heap, and any download at once.
+
+| From → to | Message | Meaning |
+|---|---|---|
+| main → separation | `init { modelUrl?, wasmUrl? }` | Once, first. Both URLs are test overrides |
+| main → separation | `separate { channels, frames, port }` | Once, after `gpu` and the decode; it may arrive before the model is ready |
+| separation → main | `gpu { adapter, sampleRate, stems }` | The probe passed, before any download. `stems` is the order of `data` on the port |
+| separation → main | `progress { phase: 'load' }` | Verifying the cached model, or starting the engine after a download |
+| separation → main | `progress { phase: 'download', loaded, total }` | Bytes, monotonic, at most every 250 ms |
+| separation → main | `progress { phase: 'separate', segment, segments }` | Segments finished so far |
+| separation → main | `notice { code: 'model-not-saved', detail }` | The model works but the browser could not keep it |
+| separation → main | `done { segments, seconds, rtf, repeatDb, timings }` | Every range is posted; main logs it. `repeatDb` is the weakest stem's agreement between the two runs of segment 0 |
+| separation → main | `error { code, detail }` | Terminal. Main shows `SPLIT_ERRORS[code]` and logs `detail` |
+| separation → mixer-worker | `stems { start, frames, data }` | `data[s * 2 + c]` is stem s (in `gpu.stems` order), channel c, at true level. Ranges run contiguously from frame 0 to the song's end |
+| separation → mixer-worker | `abort` | No more ranges will come |
+| main → mixer-worker | `split { rate, frames, peak, stems, port }` | Replaces `open`. `stems` lists `{ name, path, stem }` in strip order, `stem` being the index in `gpu.stems` |
+| main → mixer-worker | `split-stopped` | The same as `abort` |
+| main ↔ mixer-worker | `as-wav { file }`, then `as-wav { blob }` | A float WAV copy of a readable AIFF, else `null` |
+| main ↔ mixer-worker | `length { file }`, then `length { seconds }` | A WAV's or AIFF's length from its header, else `null` |
+
+**Storage.** Each stem is a streaming track with k = 1, two channels, and `total` equal to the song's length, so it gets its `format` and player at extract and fills in like an unpacking track. Its scale is fixed before splitting: 2^max(1, ⌈log2(peak)⌉ + 1), 6 dB above the song's peak and at least 2, because the stems sum to the song and one rarely exceeds twice its peak. `receiveSplit()` quantizes each range into a per-stem Int16 stage one piece long, stores every full stage through `storePiece()`, and stores the remainder as the short last piece, so the frontier advances in 5-second steps. `haltSplit()` handles `abort` and `split-stopped` alike: it stores the partial stages and stops, as `storageFailed()` does, so what is split stays playable.
+
+**Strips.** The stems run Drums, Bass, Guitar, Piano, Vocals, Other, the rhythm section first and the catch-all last; `STEMS` maps them by name from the model's own order (drums, bass, other, vocals, guitar, piano). Each starts centered, at 0 dB, and unmuted, and its path reads "Separated from" the song's file name.
+
+**Transport.** While the split runs, Start waits until the frontier is at least `SPLIT_LEAD_SECONDS` (2 s) past the position, and the auto-stop timer ends at the frontier rather than the song's end. Every progress message reschedules it, since a grown frontier moves the stop. A stop at the frontier shows a one-time notice, which goes when the split ends or stops. Seeking clamps to the frontier, as during unpacking, and a seek that lands too close to it stays stopped. Start's state depends on the position, so every seek and the frontier stop call `updateTransport()`. A split that stopped early plays what it has and restarts from the top at its end. Leaving the tab stops playback; splitting continues.
+
+**Status.** The toolbar's `#mx-unpack` is the one status line, for unpacking too: the text in `#mx-status` above a thin progress bar, widened from 10rem to 12rem by the `split` class. `showSplitStatus()` picks, in order of precedence: downloading (with a notice that the model downloads once), reading the song, loading the model, splitting with a percentage, and checking the graphics processor. mixer-worker's `done` hides it. The visually hidden `role="status"` region `#mx-announce` reads out each phase's name once, never its numbers, and "All six stems are ready." at the end; a split that stops clears it, since its notice is read out instead.
+
+**Model cache.** The worker keeps the model in the OPFS directory `models/`, writes it through a sync access handle, and resumes an interrupted download with a Range request; Hugging Face supports Range, and the Cache API cannot resume. Every load verifies the file's SHA-256, about 1 second, so a partial or corrupt file is never trusted and no record file is needed. A Web Lock, `separation-model`, serializes tabs and the worker that replaces a terminated one. Without OPFS or room in it, the model downloads into memory and main warns that the next split downloads it again. Only an OPFS failure costs the cached file: a browser that cannot allocate the model's 216 MB throws a RangeError, which keeps a complete file and shows the `session` copy about memory. The cache never calls `navigator.storage.persist()`, because Firefox prompts for it.
+
+**Runtime.** `ort.webgpu.min.mjs` and its glue `ort-wasm-simd-threaded.asyncify.mjs` are vendored, because a cross-origin `import()` cannot carry integrity. The worker fetches the wasm itself with SRI, from jsDelivr and then unpkg, and passes it as `env.wasm.wasmBinary`, so ORT fetches nothing. It runs with `numThreads = 1` and no proxy; the WebGPU kernels do not depend on threads. The session uses the WebGPU provider with graph optimization off and no graph capture. There is no WebAssembly fallback: one non-isolated thread would split several times slower than real time and need 1 to 1.5 GB more memory.
+
+**Safeguards.** Kept from the session project: the adapter probe (no fallback adapter, buffers of at least 256 MiB for the attention step's 231 MB input) before the download; a check of the device's limits and the model's input and output names; a NaN and infinity check on every output; the repeat check, which runs segment 0 twice and requires 60 dB or more per stem before any audio reaches the player; running segment k + 1 during the iSTFT of segment k, with macrotask yields; never two runs in flight, and awaiting a pending run before release; a `device.lost` watch; and terminating the worker after the job, since wasm memory never shrinks. Dropped: the GPU-versus-WASM parity check (a second 216 MB session at one thread), the end-of-song spot check (replaced by the repeat check), resuming a half-split song, throttling, and int16 input.
+
+**Browsers.** Splitting needs WebGPU and WebAssembly shared memory without cross-origin isolation, which ORT's glue always allocates. No browser has run this site's non-isolated, one-thread path yet. Chrome is expected to work, since the session project runs the same runtime and model there; Firefox and Safari are unverified. Main disables both split inputs when `navigator.gpu` is missing; every other failure needs the worker's async probe and shows after a pick, with copy from `SPLIT_ERRORS`. A session loaded from one loose file offers to split it instead.
+
+**Test overrides.** Main passes the `localStorage` keys `equalization.rocks:model-url` and `equalization.rocks:ort-wasm-url`, when set, as `init`'s `modelUrl` and `wasmUrl`. The worker resolves them against its own URL and still checks the pinned SHA-256 and SRI hash, so an override changes only where identical bytes come from.
+
 ### Dynamics in track-player
 
 The strip's gate and compressor run inside `track-player` on one shared peak detector that follows the loudest channel. They only scale samples, so they add no latency. A separate gate node per track costs about 75% more CPU, and switching a DynamicsCompressorNode in and out shifts a track by about 6 ms, which comb-filters multi-mic sources. At their off values, gate −80 dB and comp 0, the processor skips the math.
@@ -110,9 +163,9 @@ Each strip runs player → low shelf 100 Hz → peaking 1 kHz → high shelf 10 
 
 Every node in a strip must add zero latency, or the track shifts against the others, so the WaveShaper uses `oversample: 'none'`; Chrome's 2x and 4x add latency. The headroom gain scales by 1/4 and `driveCurve()` spans ±4, so EQ boosts past full scale bend softly instead of clipping at the curve's ends. The curve has the drive's makeup gain baked in, so one curve swap changes both. Drive 0 is a two-point straight line that undoes the headroom gain; a `null` curve would leave the track 12 dB down.
 
-The master bus feeds the master fader, which feeds the destination. The reverb bus sums its input to mono, so the stereo impulse response stays wide for any pan, and it rebuilds the impulse response on the decay slider's `change`, not `input`. The delay bus feeds back through a gain capped at 0.95. The master fader starts at −10 × log10(track count) dB, rounded and clamped to −24..0, so many summed tracks do not clip.
+The master bus feeds the master fader, which feeds the destination. The reverb bus sums its input to mono, so the stereo impulse response stays wide for any pan, and it rebuilds the impulse response on the decay slider's `change`, not `input`. The delay bus feeds back through a gain capped at 0.95. The master fader starts at −10 × log10(track count) dB, rounded and clamped to −24..0, so many summed tracks do not clip. A split session's master starts at 0 dB, because its stems sum back to the song's own level.
 
-Track names set defaults. Names containing "click" start muted, and `.L` or `.R` right before the extension pans hard left or right. A space-separated ` R` marks a rack tom, so only the dot form counts.
+Track names set defaults. Names containing "click" start muted, and `.L` or `.R` right before the extension pans hard left or right. A space-separated ` R` marks a rack tom, so only the dot form counts. Stems skip these defaults: they all carry the song's file name, which must not pan or mute every one of them.
 
 ### Meters
 
@@ -122,11 +175,11 @@ One rAF loop reads the meters at most every 30 ms and redraws the clock once per
 
 ### Layout
 
-The empty state is centered at the Signal Chain's 600px width, and a loaded session spans the window. Whole strips, through the fader and Mute/Solo, must fit a 900px-tall window; that sets the condensed labels, the 7rem faders, and the tight panel margins. `#mx-desk` pins the Master card beside the strip scroller and wraps it below when fewer than two strips would fit.
+The empty state is centered at the Signal Chain's 600px width, and a loaded session spans the window. Whole strips, through the fader and Mute/Solo, must fit a 900px-tall window; that sets the condensed labels, the 7rem faders, and the tight panel margins. `#mx-desk` pins the Master card beside the strip scroller and wraps it below when fewer than two strips would fit. In the toolbar, `#mx-position` (the seek bar and timecode) yields down to 40% of its row, not `wa-flank`'s default 50%, before the status line and the two file inputs wrap below it, because a second toolbar row would cost the strips that height.
 
 ### Tooltips and Hints
 
-Copy comes from the `TIPS` table, which reuses `EFFECTS` descriptions where they fit. Every Mixer slider carries its tip in `hint` for screen readers, and `styles.css` hides the hint part on screen. Mute and Solo carry theirs as `aria-description`. Strip meters are `aria-hidden`; the master meters are labeled Left level and Right level, and their visible L and R are `aria-hidden`.
+Copy comes from the `TIPS` table, which reuses `EFFECTS` descriptions where they fit. A stem's name tooltip uses `TIPS.stem` in place of `TIPS.name`. Every Mixer slider carries its tip in `hint` for screen readers, and `styles.css` hides the hint part on screen. Mute and Solo carry theirs as `aria-description`. Strip meters are `aria-hidden`; the master meters are labeled Left level and Right level, and their visible L and R are `aria-hidden`.
 
 Strip tooltips are created on a control's first `focusin` or first `pointermove` with nonzero movement, delegated on the strips container, because one per control up front would double first paint. Strips that render under a resting pointer get `pointerover` and, in some browsers, a motionless `pointermove`, and neither opens a tooltip. Slider value bubbles (`withTooltip`) are switched on four strips per task after the first frame, and at once for a strip the user reaches first. The Master card and transport tooltips are created eagerly.
 
@@ -143,9 +196,20 @@ Strip tooltips are created on a control's first `focusin` or first `pointermove`
 - **wa-file-input**: handle `change` only; the component leaks its inner input's `input` event, which carries the previous files. After reading `files`, set `files = []`, which fires no event and keeps the `multiple` list from growing with every pick.
 - **Sizes**: Web Awesome sizes are `xs`, `s`, `m`, `l`, and `xl`. `small`, `medium`, and `large` are deprecated and log warnings.
 - **wa-tab**: it has only a default slot, so an icon with `slot="start"` does not render.
+- **wa-progress-bar**: it renders no label while `indeterminate`, clips a label to its filled part, and reports `aria-valuenow` 0 while indeterminate. The Mixer's status text therefore sits above the bar, and `setStatus()` hides an indeterminate bar from assistive technology.
 - **Toggles**: Mute and Solo are `wa-button`s, solid red (`danger`, `accent`) when on and neutral `outlined` when off. A `wa-button` has no pressed state and does not forward ARIA from its host, so `setToggle()` sets `aria-pressed` and `aria-description` on the inner `<button>` in its open shadow root.
 - **Slider values**: a value whose distance from `min` is not a whole number of `step`s makes the slider invalid.
 - **Fader length**: a vertical `wa-slider` track's length is set only through `::part(track)`; host height does nothing.
+- **Not cross-origin isolated**: the site sends no COOP or COEP headers, so there is no SharedArrayBuffer and no wasm threads. ORT runs with `numThreads = 1`; never assert `crossOriginIsolated`.
+- **Probe adapter**: never call `requestDevice` on the adapter the probe gets, and leave `ort.env.webgpu.adapter` unset. ORT requests its own adapter with that adapter's maximum limits.
+- **Model fetch**: use `cache: 'no-store'` and `credentials: 'omit'`, and no `integrity`, which would buffer the whole 216 MB body and stall progress. Re-resolve the pinned Hugging Face URL for every request; never keep the signed CDN URL it redirects to.
+- **OPFS names**: `openStore()` deletes every entry whose name starts with `mixer-`, so the model lives in `models/`.
+- **Sync access handles** are exclusive. The Web Lock serializes tabs, and opening one retries `NoModificationAllowedError` while a terminated worker's handle is released.
+- **Workers cannot `decodeAudioData`**: main decodes the song to split, and mixer-worker only rewrites an AIFF for it.
+- **ORT runs**: never start a second `session.run()` while one is in flight, and await a pending run before releasing the session. Decoding a segment yields a macrotask before each stem's iSTFT and once between the two NaN checks, seven per segment, or ORT's WebGPU continuations, which are promise callbacks, never overlap it.
+- **Stem defaults**: stems skip the `.L`/`.R` pan and the "click" mute, since every stem carries the song's file name.
+- **Stem stages**: never reuse a stored stage. Without OPFS, `storePiece()` keeps the array itself.
+- **`aiffAsWav` before `extract`**: `blockFrames` is 0 until extract, so it steps by `blockFrames || 65536`.
 
 ## Web Awesome Utilities Used
 
@@ -153,8 +217,9 @@ Strip tooltips are created on a control's first `focusin` or first `pointermove`
 - `wa-flex-nowrap` -- keeps Mixer strips and fader rows on one line
 - `wa-gap-*` -- spacing between items
 - `wa-align-items-center`, `wa-align-items-start`, `wa-align-self-stretch`, `wa-justify-content-center` -- alignment
-- `wa-heading-xl`, `wa-body-m`, `wa-caption-m`, `wa-form-control-label`, `wa-font-size-xs` -- typography
-- `wa-text-truncate` -- clips long track names in strip headers; it needs a block element
+- `wa-heading-xl`, `wa-body-m`, `wa-caption-m`, `wa-caption-s`, `wa-form-control-label`, `wa-font-size-xs` -- typography
+- `wa-text-truncate` -- clips long track names in strip headers and the toolbar status text; it needs a block element
+- `wa-visually-hidden` -- the Mixer's status live region, which screen readers hear and the page does not show
 - `wa-tooltip` -- hover descriptions on effect card headers, EQ band sliders, and every Mixer control
 - `wa-slider[hint]` -- inline descriptions on Signal Chain effect sliders, and screen-reader text on Mixer controls
 
@@ -165,6 +230,8 @@ uv run python -m http.server
 ```
 
 Open `http://localhost:8000`. Use `localhost`, not `127.0.0.1`: the kit's domain allowlist rejects 127.0.0.1, so icons fail to load.
+
+Splitting a song needs WebGPU, which needs a secure context; `localhost` is one. The first split downloads the 216 MB model from Hugging Face and the runtime's wasm from jsDelivr.
 
 ## NPM with `.dev.vars`
 
