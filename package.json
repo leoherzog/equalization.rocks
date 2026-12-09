@@ -11,6 +11,6 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@web.awesome.me/webawesome-pro": "^3.12.0"
+    "@web.awesome.me/webawesome-pro": "^3.16.0"
   }
 }

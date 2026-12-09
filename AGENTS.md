@@ -254,7 +254,7 @@ Two version knobs exist, and they are independent:
 1. **The kit** (`https://kit.webawesome.com/<token>.js`) pins `product_version` server-side -- this is what the browser actually loads. Change it in the kit settings at <https://webawesome.com/> (account dashboard); it cannot be bumped from this repo.
 2. **The npm package** (`@web.awesome.me/webawesome-pro` in `package.json`) is local reference/tooling only -- nothing the page loads imports from `node_modules`. It is still tracked in git: `package.json` and `package-lock.json` are the only record of which version the bundled `webawesome` skill docs and type definitions came from, and the lockfile is what makes the install reproducible and dependency versions auditable. `node_modules/` stays ignored.
 
-When updating, bump both and keep them in sync. Both are currently on **3.12.0**.
+When updating, bump both and keep them in sync. Both are currently on **3.16.0**.
 
 The generic `base` CSS part is deprecated in favor of a part named after the component itself -- `wa-button` exposes `button`, `wa-details` exposes `details`. Existing `::part(base)` selectors keep working until the next major version, but new styles should target the component's own name, as the FAB button's `::part(button)` rule in `styles.css` does. `wa-button` still emits `part="base button"`.
 
