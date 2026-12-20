@@ -4,7 +4,7 @@
 //   flagged with `<mark>your part</mark>`. Each control is named by its column and row headers
 //   (`aria-labelledby="mute-h mix-name-<stem>"` → "Mute Drums", "Volume Guitar", "Level Bass").
 // - Mute and solo are checkboxes, volume a −60…+6 dB range with an `<output>` and a dB `aria-valuetext`; one
-//   delegated `input` listener on `#mixer` sends every change to `ctx.services.session.setStem`.
+//   delegated `input` listener on `#stems` sends every change to `ctx.services.session.setStem`.
 // - While Follow mode is on without headphones (§8.6) the instrument's mute box is checked and disabled with
 //   the hint "Muted while following without headphones".
 // - Fix round 4 (T4): the instrument row also says what muting "your part" takes away with it, worded per
@@ -27,6 +27,7 @@ import { STEM_LABELS } from '../contracts/stems.js';
 import { MODELS } from '../contracts/models.js';
 import { legacyRefStem, partMissing, partPresence } from '../contracts/instruments.js';
 import { fmtDb } from './format.js';
+import { onViewChange } from './router.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../contracts/types.js').StemName} StemName */
@@ -131,7 +132,7 @@ class MixerView {
     this.session = session;
     const $ = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
     this.card = $('mixer-card');
-    this.form = $('mixer');
+    this.form = $('stems');
     this.body = $('mixer-rows');
     /** @type {HTMLTemplateElement} */ this.tpl = $('tpl-mixer-row');
     this.view = $('play');
@@ -148,7 +149,7 @@ class MixerView {
     settings.subscribe('headphones', () => this.sync());
     settings.subscribe('instrument', () => this.render());
     this.session.addEventListener('closed', () => this.render());
-    addEventListener('hashchange', () => this.kick());
+    onViewChange(() => this.kick());
     this.render();
   }
 

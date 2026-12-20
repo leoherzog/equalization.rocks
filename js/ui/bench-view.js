@@ -26,6 +26,7 @@ import { decodeRef } from '../follow/reference.js';
 import { monoMean } from '../dsp/resample.js';
 import { tokenColor, onThemeChange } from './token-color.js';
 import { fmtTime, fmtPct } from './format.js';
+import { onViewChange } from './router.js';
 import { replayTake } from '../bench/replay.js';
 import { TakeError, takeText, partOfSession } from '../bench/takes.js';
 import { formEquivalence } from '../bench/ground-truth.js';
@@ -461,7 +462,7 @@ export function mount(ctx) {
   }
   const kick = () => { if (raf === null && takes.status.recording && !view.hidden) raf = requestAnimationFrame(frame); };
   takes.onChange(() => { syncForm(); kick(); });
-  addEventListener('hashchange', () => kick());
+  onViewChange(() => kick());
   syncForm();
 
   // ---- results

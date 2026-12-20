@@ -22,6 +22,8 @@ import { EV, on } from '../contracts/events.js';
 import { TEMPO_WARN_PCT } from '../play/session.js';
 import { chordAt, chordLane, keyName, spokenNotes } from './chord-names.js';
 import { barBeat, fmtBpm, fmtIsoDuration, fmtTime } from './format.js';
+import { sessionActive } from './host-tab.js';
+import { onViewChange } from './router.js';
 import { TimelineCanvas } from './timeline-canvas.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -111,7 +113,7 @@ class PlayView {
   }
 
   mount() {
-    this.view?.querySelector(':scope > [data-placeholder]')?.remove();
+    this.view?.querySelector('[data-placeholder]')?.remove();
     if (this.canvas) {
       this.timeline = new TimelineCanvas(this.canvas, { onSeek: (x) => this.session.seek(x, { quantize: 'beat' }) });
     }
@@ -132,7 +134,7 @@ class PlayView {
     on(bus, EV.EDGE_COMMITTED, (d) => this.onEdge(/** @type {any} */ (d).edge, true));
     on(bus, EV.EDGE_PASSED, (d) => this.onEdge(/** @type {any} */ (d).edge, false));
     on(bus, EV.EDGE_CANCELLED, (d) => this.onEdge(/** @type {any} */ (d).edge, false));
-    addEventListener('hashchange', () => this.kick());
+    onViewChange(() => this.kick());
     this.setDebug(Boolean(settings.get('debugOverlay')));
     this.setStatus(s.status);
     if (s.loaded) this.onLoaded();
@@ -405,7 +407,9 @@ class PlayView {
     if (!s.loaded || !engine) return;
     const visible = this.view && !this.view.hidden;
     const debugOn = this.debug && !this.debug.hidden;
-    if (!visible && !debugOn) return; // the next hashchange or transport change restarts the loop
+    // The next view change or transport change restarts the loop. On a host tab the debug overlay is not
+    // showing either, so it must not keep the loop alive.
+    if ((!visible && !debugOn) || !sessionActive()) return;
     const st = s.position() ?? engine.audibleState();
     const playing = st.state === 'playing' || st.state === 'count-in';
     if (visible) {

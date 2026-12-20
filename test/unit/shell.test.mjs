@@ -14,6 +14,9 @@ import { fmtTime, fmtIsoDuration, fmtDb, fmtBytes, fmtBpm, fmtPct, barBeat } fro
 import { createAnnouncer } from '../../js/ui/announcer.js';
 import { commandForKey, isEditableTarget, usesKeyNatively, shouldIgnore } from '../../js/ui/shortcuts.js';
 import { normalizeError } from '../../js/ui/errors.js';
+import { VIEWS, currentView, onViewChange, route as routeTo, startRouter, viewVisible } from '../../js/ui/router.js';
+import { onSessionTab, sessionActive } from '../../js/ui/host-tab.js';
+import { SESSION_VIEWS, initTabs, route as hostRoute } from '../../tabs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MINUS = '−';
@@ -46,7 +49,7 @@ describe('module purity', () => {
     const modules = [
       'js/features.js', 'js/state/store.js', 'js/state/settings.js', 'js/ui/format.js', 'js/ui/announcer.js',
       'js/ui/shortcuts.js', 'js/ui/router.js', 'js/ui/modal.js', 'js/ui/errors.js', 'js/ui/settings-view.js',
-      'js/ui/token-color.js',
+      'js/ui/token-color.js', 'js/ui/host-tab.js',
     ];
     const trapped = ['window', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'self',
       'AudioContext', 'OfflineAudioContext', 'AudioWorkletNode', 'matchMedia', 'innerWidth', 'addEventListener'];
@@ -64,6 +67,177 @@ describe('module purity', () => {
     const counts = JSON.parse(r.stdout);
     assert.equal(counts.length, modules.length);
     assert.ok(counts.every((n) => n > 0), 'every module has exports');
+  });
+});
+
+// =============================================================================================
+describe('router on the host tab owner', () => {
+  const STATIC_TITLE = 'Equalization Rocks! · Effects Chain and Multitrack Mixer';
+  const LABEL = { library: 'Songs', play: 'Play', footswitch: 'Footswitch', bench: 'Test bench' };
+
+  /** A fake page: the host tab group, the nested group, four sections and their headings. */
+  function fakePage(hash) {
+    const listeners = { win: {}, tabs: {}, views: {} };
+    const add = (bag) => (type, fn) => { (bag[type] ??= []).push(fn); };
+    const writes = [];
+    const focused = [];
+    const location = { hash };
+    const win = {
+      location,
+      history: { state: null, replaceState(_s, _u, url) { writes.push(url); location.hash = url; } },
+      addEventListener: add(listeners.win),
+    };
+    const sessionTab = { localName: 'wa-tab' };
+    const tabsEl = { active: '', setAttribute() {}, addEventListener: add(listeners.tabs) };
+    const sessionViews = { active: '', updateComplete: Promise.resolve(true), addEventListener: add(listeners.views) };
+    const els = { tabs: tabsEl, 'session-views': sessionViews };
+    for (const id of SESSION_VIEWS) {
+      els[id] = { id, hidden: id !== 'library' };
+      els[`${id}-title`] = { textContent: ` ${LABEL[id]} `, focus: () => focused.push(id) };
+    }
+    const body = {};
+    const doc = {
+      title: STATIC_TITLE, body, activeElement: body,
+      getElementById: (id) => els[id] ?? null,
+      querySelector: (sel) => (sel === '#tabs > wa-tab[panel="session"]' ? sessionTab : null),
+    };
+    return {
+      doc, win, els, writes, focused, sessionTab, sessionViews, tabsEl,
+      shown: () => SESSION_VIEWS.filter((id) => !els[id].hidden),
+      go(next) { location.hash = next; for (const fn of listeners.win.hashchange ?? []) fn({}); },
+      pickTab(name) { tabsEl.active = name; for (const fn of listeners.tabs['wa-tab-show'] ?? []) fn({ target: tabsEl, detail: { name } }); },
+      pickView(name, target = sessionViews) { for (const fn of listeners.views['wa-tab-show'] ?? []) fn({ target, detail: { name } }); },
+    };
+  }
+  /** Long enough for the router's "panel rendered, one frame later" focus move. */
+  const settle = async () => { for (let i = 0; i < 4; i++) await tick(); };
+
+  test('VIEWS is the host list', () => {
+    assert.equal(VIEWS, SESSION_VIEWS);
+    assert.deepEqual([...VIEWS], ['library', 'play', 'footswitch', 'bench']);
+  });
+
+  test('views follow the route; only the showing view of the selected tab is un-hidden', async () => {
+    const page = fakePage('');
+    const saved = ['document', 'requestAnimationFrame'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: page.doc });
+    Object.defineProperty(globalThis, 'requestAnimationFrame', { configurable: true, value: (fn) => setTimeout(fn, 0) });
+    try {
+      assert.equal(currentView(), null);
+      assert.equal(viewVisible('library'), false);
+      initTabs(page.doc, page.win);
+      const bus = new EventTarget();
+      let kicks = 0;
+      onViewChange(() => { kicks++; });
+      const tabChanges = [];
+      onSessionTab((active) => tabChanges.push(active));
+      startRouter({ bus });
+
+      // Load on the empty hash: the default view, no focus move, nothing written.
+      await settle();
+      assert.deepEqual(page.shown(), ['library']);
+      assert.equal(currentView(), 'library');
+      assert.equal(page.sessionViews.active, 'library');
+      assert.ok(viewVisible('library') && !viewVisible('play'));
+      assert.deepEqual(page.focused, []);
+      assert.deepEqual(page.writes, []);
+      assert.equal(page.doc.title, STATIC_TITLE);
+      assert.equal(kicks, 1);
+      assert.deepEqual(tabChanges, [], 'onSessionTab is not called on joining');
+
+      // A song opens: the default view becomes Play, and our own `active = 'play'` (echoed by the group) writes no hash.
+      bus.dispatchEvent(new Event(EV.SONG_OPENED));
+      assert.deepEqual(page.shown(), ['play']);
+      assert.equal(page.sessionViews.active, 'play');
+      page.pickView('play');
+      assert.deepEqual(page.writes, []);
+      assert.deepEqual(hostRoute(), { tab: 'session', sub: null });
+      await settle();
+      assert.deepEqual(page.focused, [], 'following the song moves no focus');
+
+      // The user picks a nested tab: hash, title and focus follow; no history entry (replaceState only).
+      page.sessionViews.active = 'bench';
+      page.pickView('bench');
+      assert.deepEqual(page.writes, ['#session/bench']);
+      assert.deepEqual(page.shown(), ['bench']);
+      assert.equal(page.doc.title, 'Test bench · Session Musician · Equalization Rocks!');
+      await settle();
+      assert.deepEqual(page.focused, ['bench']);
+      // An event of some other tab group that bubbles through is not ours.
+      page.pickView('library', {});
+      assert.deepEqual(page.shown(), ['bench']);
+
+      // With a view in the route the song events change nothing.
+      bus.dispatchEvent(new Event(EV.SONG_CLOSED));
+      assert.deepEqual(page.shown(), ['bench']);
+
+      // route(): code navigation, focus on the heading.
+      routeTo('play');
+      assert.deepEqual(page.writes, ['#session/bench', '#session/play']);
+      assert.deepEqual(page.shown(), ['play']);
+      assert.equal(page.sessionViews.active, 'play');
+      await settle();
+      assert.deepEqual(page.focused, ['bench', 'play']);
+      assert.throws(() => routeTo('nope'), TypeError);
+      assert.throws(() => routeTo('mixer'), TypeError);
+
+      // Leaving the tab hides all four sections; the showing view is kept for the return.
+      const before = kicks;
+      page.pickTab('mixer');
+      assert.deepEqual(page.shown(), []);
+      assert.equal(sessionActive(), false);
+      assert.equal(viewVisible('play'), false);
+      assert.equal(currentView(), 'play');
+      assert.equal(kicks, before + 1);
+      assert.deepEqual(tabChanges, [false]);
+      await settle();
+      assert.deepEqual(page.focused, ['bench', 'play'], 'a host tab keeps focus on the tab');
+
+      page.pickTab('session');
+      assert.deepEqual(page.shown(), ['play']);
+      assert.deepEqual(hostRoute(), { tab: 'session', sub: 'play' });
+      assert.deepEqual(tabChanges, [false, true]);
+      await settle();
+      assert.deepEqual(page.focused, ['bench', 'play', 'play']);
+
+      // Back to the landing URL: the default view (no song is open now), the hash stays empty, the static title returns.
+      page.go('');
+      assert.deepEqual(page.shown(), ['library']);
+      assert.equal(page.win.location.hash, '');
+      assert.equal(page.doc.title, STATIC_TITLE);
+      await settle();
+      assert.equal(page.focused.at(-1), 'library');
+
+      // A foreign hash (the skip link) changes nothing.
+      const n = page.focused.length;
+      page.go('#main-content');
+      await settle();
+      assert.deepEqual(page.shown(), ['library']);
+      assert.equal(page.focused.length, n);
+
+      // A router that joins after a tab pick (the page opened on another tab) focuses the heading on its first
+      // call, unless the user has moved focus elsewhere while Session was loading.
+      page.pickTab('mixer');
+      page.pickTab('session');
+      await settle();
+      const late = async (activeElement) => {
+        page.doc.activeElement = activeElement;
+        page.focused.length = 0;
+        const fresh = await import(`../../js/ui/router.js?late=${Math.random()}`);
+        fresh.startRouter({});
+        await settle();
+        return [...page.focused];
+      };
+      assert.deepEqual(await late(page.sessionTab), ['library']);
+      assert.deepEqual(await late(page.doc.body), ['library']);
+      assert.deepEqual(await late(null), ['library']);
+      assert.deepEqual(await late({ localName: 'input' }), []);
+    } finally {
+      for (const [k, d] of saved) {
+        if (d) Object.defineProperty(globalThis, k, d);
+        else delete globalThis[k];
+      }
+    }
   });
 });
 

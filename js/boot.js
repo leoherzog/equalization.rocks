@@ -1,9 +1,10 @@
-// Browser gate (ARCHITECTURE.md §11.3, [UI §3a]). The only static module script of index.html.
-// Checks run in this order and the first failure decides what #gate shows:
-//   (file:// is handled by a classic inline script in index.html: module scripts do not run there)
+// Browser gate of Session Musician (ARCHITECTURE.md §11.3, [UI §3a]). The host's app.js imports this module the
+// first time the Session Musician tab is the route; nothing of Session loads before that.
+// Checks run in this order and the first failure decides what the gate says:
 //   1. insecure context  2. brand  3. cross-origin isolation  4. blocking features  5. one-tab Web Lock
-// Only when everything passes are the header, #app and footer shown and ./app.js imported, so nothing
-// else loads in a rejected browser. Optional APIs (WebGPU, MIDI, HID, USB, Bluetooth) degrade in the app.
+// A failed check shows the gate inside the Session Musician panel only; the other tabs keep working. When
+// everything passes, Session's markup is cloned from its template into the panel and ./app.js is imported, so
+// nothing else loads in a rejected browser. Optional APIs (WebGPU, MIDI, HID, USB, Bluetooth) degrade in the app.
 
 const DEV_URL = 'http://localhost:8642/';
 const LOCK_NAME = 'session-app';
@@ -11,41 +12,69 @@ const LOCK_NAME = 'session-app';
 const LOCK_GRACE_MS = 1500;
 
 const TEXT = Object.freeze({
-  insecureTitle: 'Open Session from its dev server',
-  insecureReason: `Session needs a secure origin. Open ${DEV_URL} on this computer.`,
-  brandTitle: 'Session runs in Google Chrome or Microsoft Edge',
-  brandReason: 'This prototype uses WebGPU, Web MIDI, WebUSB, Web Bluetooth and WebHID together, which only '
+  insecureTitle: 'Open Session Musician from its dev server',
+  insecureReason: `Session Musician needs a secure origin. Open ${DEV_URL} on this computer.`,
+  brandTitle: 'Session Musician runs in Google Chrome or Microsoft Edge',
+  brandReason: 'It uses WebGPU, Web MIDI, WebUSB, Web Bluetooth and WebHID together, which only '
     + 'Chrome and Edge ship. Open this page in one of them to continue.',
   isolationTitle: 'The server is misconfigured',
-  isolationReason: 'Session needs cross-origin isolation. Start it with the project’s dev server (tools/serve.py).',
+  isolationReason: 'Session Musician needs cross-origin isolation. Start it with the project’s dev server (tools/serve.py).',
   // The same two gates on the published site, where the dev server means nothing to a visitor.
-  insecureTitlePublic: 'Session needs a secure connection',
+  insecureTitlePublic: 'Session Musician needs a secure connection',
   insecureReasonPublic: 'Open this page over https:// to continue.',
-  isolationReasonPublic: 'Session needs cross-origin isolation, but this server does not send the COOP and COEP headers '
+  isolationReasonPublic: 'Session Musician needs cross-origin isolation, but this server does not send the COOP and COEP headers '
     + 'that turn it on.',
   oldTitle: 'Please update your browser',
-  oldReason: 'This version of Chrome or Edge is too old for Session.',
-  lockTitle: 'Session is already open',
-  lockReason: 'Session is already open in another tab. Close it there, then reload.',
-  failedTitle: 'Session failed to start',
-  failedReason: 'Session could not load. Reload the page; if this keeps happening, check the console.',
+  oldReason: 'This version of Chrome or Edge is too old for Session Musician.',
+  lockTitle: 'Session Musician is already open',
+  lockReason: 'Session Musician is already open in another tab. Close it there, then reload.',
+  failedTitle: 'Session Musician failed to start',
+  failedReason: 'Session Musician could not load. Reload the page; if this keeps happening, check the console.',
 });
 
 /**
- * Show the gate instead of the app.
+ * Show the gate in the Session Musician panel instead of the app. The header, the other tabs and the title
+ * are the host's and stay as they are.
  * @param {{ title: string, reason: string, missing?: string[], getBrowser?: boolean }} opts
  */
 function showGate({ title, reason, missing = [], getBrowser = false }) {
-  const $ = (/** @type {string} */ id) => document.getElementById(id);
-  for (const el of document.querySelectorAll('body > header, #app, body > footer')) /** @type {HTMLElement} */ (el).hidden = true;
+  const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
+  if (!$('gate')) {
+    const tpl = /** @type {HTMLTemplateElement} */ ($('tpl-session-gate'));
+    $('session-root').replaceChildren(tpl.content.cloneNode(true));
+  }
   $('gate-title').textContent = title;
   $('gate-reason').textContent = reason;
   $('gate-missing').replaceChildren(...missing.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
-  const details = $('gate-missing').closest('details');
+  const details = /** @type {HTMLElement|null} */ ($('gate-missing').closest('wa-details, details'));
   if (details) details.hidden = missing.length === 0;
-  $('gate-get-browser').hidden = !getBrowser;
-  document.title = `${title} · Session`;
-  $('gate').hidden = false;
+  // The row is a class-less wrapper: `hidden` does not hide an element that has a layout class.
+  $('gate-get-browser-row').hidden = !getBrowser;
+}
+
+/**
+ * Clone Session's markup into the page; resolves when its components are defined or after 2 s.
+ * The app goes into the panel; the dialogs go to the body-level overlay container, because a dialog inside
+ * an inactive tab panel cannot show.
+ */
+async function mountSession() {
+  const tpl = /** @type {HTMLTemplateElement} */ (document.getElementById('tpl-session'));
+  const frag = /** @type {DocumentFragment} */ (tpl.content.cloneNode(true));
+  const app = /** @type {HTMLElement} */ (frag.getElementById('app'));
+  const dialogs = /** @type {HTMLElement} */ (frag.getElementById('session-dialogs'));
+  /** @type {HTMLElement} */ (document.getElementById('session-overlays')).append(dialogs);
+  /** @type {HTMLElement} */ (document.getElementById('session-root')).replaceChildren(app); // #app is still hidden
+  // The tags to wait for: those in the live clone, plus those that occur only in row templates or are made by JS.
+  const pending = new Set();
+  for (const root of [app, dialogs]) {
+    for (const el of root.querySelectorAll(':not(:defined)')) if (el.localName.startsWith('wa-')) pending.add(el.localName);
+    for (const name of (root.dataset.waPreload ?? '').split(/\s+/)) if (name) pending.add(name);
+  }
+  await Promise.race([
+    Promise.all([...pending].map((t) => customElements.whenDefined(t))),
+    new Promise((r) => setTimeout(r, 2000)),
+  ]);
+  app.hidden = false;
 }
 
 /** @returns {string[]} browser brands (Chromium-only API; empty elsewhere) */
@@ -93,7 +122,8 @@ function blockingMissing() {
     ['SharedArrayBuffer', typeof SharedArrayBuffer === 'function'],
     ['AudioWorklet', typeof AudioWorkletNode === 'function'],
     ['Origin private file system', typeof navigator.storage?.getDirectory === 'function'],
-    ['Invoker commands (Chrome or Edge 135 or later)', 'commandForElement' in HTMLButtonElement.prototype],
+    // Invoker commands arrived in 135; the test stands for that version floor.
+    ['Chrome or Edge 135 or later', 'commandForElement' in HTMLButtonElement.prototype],
     ['Web Locks', typeof navigator.locks?.request === 'function'],
   ];
   return features.filter(([, ok]) => !ok).map(([name]) => /** @type {string} */ (name));
@@ -145,11 +175,11 @@ async function boot() {
     showGate({ title: TEXT.lockTitle, reason: TEXT.lockReason });
     return;
   }
-  for (const el of document.querySelectorAll('body > header, #app, body > footer')) /** @type {HTMLElement} */ (el).hidden = false;
   try {
+    await mountSession();
     await import('./app.js');
   } catch (err) {
-    console.error('Session: js/app.js failed to load', err);
+    console.error('Session Musician: js/app.js failed to load', err);
     showGate({ title: TEXT.failedTitle, reason: TEXT.failedReason });
   }
 }

@@ -52,7 +52,7 @@
 <body>
   <wa-page>
     <header slot="header">
-      <span class="wa-heading-xl"><wa-icon name="message-music"></wa-icon> Equalization Rocks!</span>
+      <h1 class="wa-heading-xl"><wa-icon name="message-music"></wa-icon> Equalization Rocks!</h1>
       <wa-dropdown id="theme-dropdown">
         <wa-button slot="trigger" appearance="plain">
           <wa-icon id="theme-icon" name="circle-half-stroke"></wa-icon>
@@ -72,27 +72,38 @@
       </wa-dropdown>
     </header>
 
-    <wa-tab-group id="tabs">
-      <wa-tab slot="nav" panel="signal-chain">
-        <wa-icon name="diagram-project"></wa-icon>
-        Signal Chain
-      </wa-tab>
-      <wa-tab slot="nav" panel="mixer">
-        <wa-icon name="sliders-up"></wa-icon>
-        Mixer
-      </wa-tab>
+    <!-- One main landmark around the tabs. With the id taken, wa-page does not add its own #main-content div. -->
+    <main id="main-content" tabindex="-1">
+      <wa-tab-group id="tabs" activation="manual">
+        <wa-tab slot="nav" panel="session">
+          <wa-icon name="guitar"></wa-icon>
+          Session Musician
+        </wa-tab>
+        <wa-tab slot="nav" panel="signal-chain">
+          <wa-icon name="diagram-project"></wa-icon>
+          Signal Chain
+        </wa-tab>
+        <wa-tab slot="nav" panel="mixer">
+          <wa-icon name="sliders-up"></wa-icon>
+          Mixer
+        </wa-tab>
 
-      <wa-tab-panel name="signal-chain">
-        <div id="chain" class="wa-stack wa-align-items-center wa-gap-0"></div>
-      </wa-tab-panel>
+        <wa-tab-panel name="session">
+          <div id="session-root"><p id="session-loading" class="wa-caption-m">Starting Session Musician…</p></div>
+        </wa-tab-panel>
 
-      <wa-tab-panel name="mixer">
-        <div id="mixer"></div>
-      </wa-tab-panel>
-    </wa-tab-group>
+        <wa-tab-panel name="signal-chain">
+          <div id="chain" class="wa-stack wa-align-items-center wa-gap-0"></div>
+        </wa-tab-panel>
+
+        <wa-tab-panel name="mixer">
+          <div id="mixer"></div>
+        </wa-tab-panel>
+      </wa-tab-group>
+    </main>
   </wa-page>
 
-  <div class="fab">
+  <div class="fab" hidden>
   <wa-dropdown id="add-dropdown" placement="top-end" distance="8">
     <wa-button slot="trigger" variant="brand" size="l" pill>
       <wa-icon name="plus"></wa-icon>
@@ -127,6 +138,694 @@
     </wa-dropdown-item>
   </wa-dropdown>
   </div>
+
+  <!-- Session Musician's page-level live region and dialogs live outside #tabs: an inactive panel is display:none and aria-hidden. -->
+  <div id="session-overlays"><output id="announcer" class="wa-visually-hidden"></output></div>
+
+  <!-- Session Musician's browser gate: cloned into #session-root by js/boot.js when a check fails. -->
+  <template id="tpl-session-gate">
+    <article id="gate" aria-labelledby="gate-title">
+      <header><h1 id="gate-title"></h1></header>
+      <p id="gate-reason"></p>
+      <details>
+        <summary>What this browser is missing</summary>
+        <ul id="gate-missing"></ul>
+      </details>
+      <div id="gate-get-browser-row">
+        <footer id="gate-get-browser">
+          <a href="https://www.google.com/chrome/" role="button">Get Chrome</a>
+          <a href="https://www.microsoft.com/edge" role="button" class="secondary">Get Edge</a>
+        </footer>
+      </div>
+    </article>
+  </template>
+
+  <!-- Session Musician's markup: cloned by js/boot.js the first time its tab is shown. #app goes into
+       #session-root, #session-dialogs into #session-overlays. -->
+  <template id="tpl-session">
+    <div id="app" hidden data-wa-preload="wa-button-group wa-progress-bar wa-badge wa-tooltip wa-option wa-checkbox wa-slider wa-spinner wa-callout wa-icon wa-details">
+      <div class="wa-stack wa-gap-m">
+        <!-- Non-blocking errors: <article role="alert"> cards added by js/ui/errors.js. -->
+        <div id="alerts" class="wa-stack wa-gap-s"></div>
+        <div class="wa-cluster wa-justify-content-end">
+          <button type="button" id="open-settings" commandfor="settings" command="show-modal">Settings</button>
+        </div>
+
+        <wa-tab-group id="session-views" activation="manual">
+          <wa-tab slot="nav" panel="library">Songs</wa-tab>
+          <wa-tab slot="nav" panel="play">Play</wa-tab>
+          <wa-tab slot="nav" panel="footswitch">Footswitch</wa-tab>
+          <wa-tab slot="nav" panel="bench">Test bench</wa-tab>
+
+          <!-- ============================== Songs ============================== -->
+          <wa-tab-panel name="library"><section id="library"><div class="wa-stack wa-gap-l">
+            <h1 id="library-title" tabindex="-1">Songs</h1>
+            <p data-placeholder class="wa-caption-m">Coming in a later phase.</p>
+
+            <article id="import" aria-labelledby="import-title" hidden>
+              <header><h2 id="import-title">Add a song</h2></header>
+              <form id="import-form">
+                <label for="song-file">Audio file</label>
+                <input type="file" id="song-file" name="song" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" aria-describedby="song-file-help">
+                <small id="song-file-help">Or drop a file on this card. The song is separated on this computer and never uploaded.</small>
+              </form>
+            </article>
+
+            <div id="import-jobs"></div>
+            <template id="tpl-import-job">
+              <article>
+                <header><h2>Importing <cite data-field="title"></cite></h2></header>
+                <ol>
+                  <li data-stage="hash"><label>Read the file</label><progress max="1" value="0">Waiting</progress></li>
+                  <li data-stage="decode"><label>Decode audio</label><progress max="1" value="0">Waiting</progress></li>
+                  <li data-stage="model"><label>Download the separation model <small>(first time only)</small></label><progress max="1" value="0">Waiting</progress></li>
+                  <li data-stage="separate"><label>Separate stems</label><progress max="1" value="0">Waiting</progress></li>
+                  <li data-stage="analyze-a"><label>Find beats, bars and sections</label><progress max="1" value="0">Waiting</progress></li>
+                  <li data-stage="analyze-b"><label>Find chords, key and jump points</label><progress max="1" value="0">Waiting</progress></li>
+                  <li data-stage="save"><label>Save to this computer</label><progress max="1" value="0">Waiting</progress></li>
+                </ol>
+                <footer><button type="button" class="secondary" data-action="cancel-import">Cancel</button></footer>
+              </article>
+            </template>
+
+            <article id="library-card" aria-labelledby="library-list-title" hidden>
+              <header><h2 id="library-list-title">Your songs</h2></header>
+              <search>
+                <label for="library-filter">Find a song</label>
+                <input type="search" id="library-filter" name="q" placeholder="Title or file name">
+              </search>
+              <div class="overflow-auto">
+                <table id="library-table" class="striped" aria-labelledby="library-list-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Song</th><th scope="col">Length</th><th scope="col">Tempo</th>
+                      <th scope="col">Stems</th><th scope="col">On this computer</th><th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="library-rows"></tbody>
+                </table>
+              </div>
+              <template id="tpl-library-row">
+                <tr>
+                  <th scope="row" data-field="title"></th>
+                  <td data-field="length"></td>
+                  <td data-field="tempo"></td>
+                  <td data-field="stems"></td>
+                  <td data-field="size"></td>
+                  <td>
+                    <div role="group">
+                      <button type="button" data-action="open">Play</button>
+                      <button type="button" class="secondary" data-action="resume" hidden>Resume</button>
+                      <button type="button" class="secondary outline" data-action="delete">Delete</button>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+              <p id="library-empty">No songs yet. Add one above.</p>
+              <footer>
+                <label for="storage-use">Stem cache</label>
+                <meter id="storage-use" min="0" max="1" high="0.8" value="0"></meter>
+                <small id="storage-use-text"></small>
+              </footer>
+            </article>
+          </div></section></wa-tab-panel>
+
+          <!-- ============================== Play ============================== -->
+          <wa-tab-panel name="play"><section id="play" hidden><div class="wa-stack wa-gap-l">
+            <hgroup>
+              <h1 id="play-title" tabindex="-1">Play</h1>
+              <p id="play-song-title"></p>
+            </hgroup>
+            <p data-placeholder class="wa-caption-m">Coming in a later phase.</p>
+            <p id="play-empty" hidden>No song is open. Choose one under <a href="#session/library">Songs</a>.</p>
+            <p><output id="play-status"></output></p>
+
+            <div id="play-main" class="grid">
+              <div id="play-left">
+                <article id="transport" aria-labelledby="transport-title" hidden>
+                  <header><h2 id="transport-title">Transport</h2></header>
+                  <figure>
+                    <label for="position">Position</label>
+                    <canvas id="timeline" aria-hidden="true"></canvas>
+                    <input type="range" id="position" name="position" min="0" step="0.01" value="0">
+                    <figcaption><output id="position-readout" for="position" aria-live="off"></output></figcaption>
+                  </figure>
+
+                  <div role="group" aria-label="Transport">
+                    <button type="button" id="play-pause" aria-keyshortcuts="Space">Play</button>
+                    <button type="button" class="secondary" id="stop">Stop</button>
+                    <button type="button" class="secondary" id="to-start" aria-keyshortcuts="Home">To start</button>
+                  </div>
+
+                  <nav id="song-sections" aria-label="Song sections">
+                    <ol id="section-list"></ol>
+                  </nav>
+                  <template id="tpl-section-item">
+                    <li><button type="button" class="outline secondary" data-section></button></li>
+                  </template>
+
+                  <form id="transport-settings">
+                    <div class="grid">
+                      <div>
+                        <label for="tempo">Tempo</label>
+                        <input type="range" id="tempo" name="tempo" min="50" max="150" step="1" value="100" aria-keyshortcuts="[ ]">
+                        <small id="tempo-warning" hidden></small>
+                        <output id="tempo-readout" for="tempo" aria-live="off">100%</output>
+                      </div>
+                      <fieldset>
+                        <legend>Count-in</legend>
+                        <label><input type="checkbox" role="switch" id="count-in" name="countIn" aria-keyshortcuts="C"> Count in before playing</label>
+                        <label for="count-in-bars">Length</label>
+                        <select id="count-in-bars" name="countInBars">
+                          <option value="1">1 bar</option>
+                          <option value="2">2 bars</option>
+                        </select>
+                      </fieldset>
+                    </div>
+                    <fieldset>
+                      <legend>Loop</legend>
+                      <label><input type="checkbox" role="switch" id="loop" name="loop" aria-keyshortcuts="L"> Loop these sections</label>
+                      <div class="grid">
+                        <div>
+                          <label for="loop-from">From</label>
+                          <select id="loop-from" name="loopFrom"></select>
+                        </div>
+                        <div>
+                          <label for="loop-to">To</label>
+                          <select id="loop-to" name="loopTo"></select>
+                        </div>
+                      </div>
+                    </fieldset>
+                  </form>
+
+                  <details id="grid-tools">
+                    <summary>Beat grid</summary>
+                    <p id="grid-uncertain" hidden>The beat grid is uncertain for this song. Check that the count-in lands on the one.</p>
+                    <div role="group" aria-label="Tempo of the grid">
+                      <button type="button" class="secondary outline" data-grid="double">Tempo &times;2</button>
+                      <button type="button" class="secondary outline" data-grid="half">Tempo &divide;2</button>
+                    </div>
+                    <label for="meter-select">Meter</label>
+                    <select id="meter-select" name="meter">
+                      <option value="auto">As detected</option>
+                      <option value="3">3/4</option>
+                      <option value="4">4/4</option>
+                    </select>
+                    <div role="group" aria-label="Where the one falls">
+                      <button type="button" class="secondary outline" data-grid="shift-back">Shift the one a beat earlier</button>
+                      <button type="button" class="secondary outline" data-grid="shift-forward">Shift the one a beat later</button>
+                    </div>
+                  </details>
+
+                  <p><small>Keys: <kbd>Space</kbd> play or pause, <kbd>Home</kbd> to start, <kbd>L</kbd> loop the current section,
+                    <kbd>[</kbd> <kbd>]</kbd> tempo &minus;1&nbsp;% or +1&nbsp;% (with <kbd>Shift</kbd> &plusmn;5&nbsp;%), <kbd>C</kbd> count-in,
+                    <kbd>M</kbd> mute or unmute your part, <kbd>F</kbd> follow mode, <kbd>T</kbd> tap tempo.</small></p>
+                </article>
+
+                <article id="cues" aria-labelledby="cues-title" hidden>
+                  <header><h2 id="cues-title">Cues</h2></header>
+                  <div class="grid">
+                    <button type="button" data-cue="again" class="secondary" aria-keyshortcuts="PageUp">Again</button>
+                    <button type="button" data-cue="next" aria-keyshortcuts="PageDown">Next</button>
+                    <button type="button" data-cue="vamp" aria-pressed="false" aria-keyshortcuts="V">Vamp</button>
+                    <button type="button" data-cue="out" class="contrast" aria-keyshortcuts="End">Out</button>
+                  </div>
+                  <p><output id="cue-status"></output></p>
+                  <label><input type="checkbox" role="switch" id="improvise" name="improvise" hidden> Improvise (light arrangement changes)</label>
+                </article>
+              </div>
+
+              <div id="play-right">
+                <article id="mixer-card" aria-labelledby="mixer-title" hidden>
+                  <header><h2 id="mixer-title">Stems</h2></header>
+                  <form id="stems">
+                    <div class="overflow-auto">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th scope="col">Stem</th>
+                            <th scope="col" id="mute-h">Mute</th>
+                            <th scope="col" id="solo-h">Solo</th>
+                            <th scope="col" id="vol-h">Volume</th>
+                            <th scope="col" id="lvl-h">Level</th>
+                          </tr>
+                        </thead>
+                        <tbody id="mixer-rows"></tbody>
+                      </table>
+                    </div>
+                    <template id="tpl-mixer-row">
+                      <tr>
+                        <th scope="row" data-field="name"></th>
+                        <td><input type="checkbox" name="mute"></td>
+                        <td><input type="checkbox" name="solo"></td>
+                        <td>
+                          <input type="range" name="vol" min="-60" max="6" step="0.5" value="0">
+                          <output aria-live="off">0.0 dB</output>
+                        </td>
+                        <td><meter min="-60" max="0" low="-18" high="-6" optimum="-30" value="-60"></meter></td>
+                      </tr>
+                    </template>
+                  </form>
+                  <footer>
+                    <label><input type="checkbox" role="switch" id="intensity-follow" name="intensityFollow" hidden> Follow my intensity</label>
+                    <label>Band intensity <meter id="band-intensity" min="0" max="1" value="0" hidden></meter></label>
+                  </footer>
+                </article>
+
+                <article id="follow" aria-labelledby="follow-title" hidden>
+                  <header><h2 id="follow-title">Follow me</h2></header>
+                  <article id="follow-warning" role="alert" hidden>
+                    <p id="follow-warning-text"></p>
+                    <p><a href="#session/bench">Open the test bench</a></p>
+                  </article>
+                  <form id="follow-form">
+                    <label><input type="checkbox" role="switch" id="follow-toggle" name="follow" aria-keyshortcuts="F"> Follow my tempo and position</label>
+                    <button type="button" class="secondary" id="allow-input">Allow audio input</button>
+                    <div class="grid">
+                      <div>
+                        <label for="input-device">Input device</label>
+                        <select id="input-device" name="inputDevice">
+                          <option value="">Allow audio input first</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label for="input-channel">Input channel</label>
+                        <select id="input-channel" name="inputChannel">
+                          <option value="0">Input 1</option>
+                          <option value="1">Input 2</option>
+                          <option value="sum">Both</option>
+                        </select>
+                      </div>
+                    </div>
+                    <label for="input-level">Input level</label>
+                    <meter id="input-level" min="-60" max="0" low="-40" high="-6" optimum="-18" value="-60"></meter>
+                    <label for="follow-lead">The band</label>
+                    <input type="range" id="follow-lead" name="followLead" min="0" max="1" step="0.05" value="0.6">
+                    <p class="range-ends"><small>Leads</small><small>Follows</small></p>
+                  </form>
+                  <dl>
+                    <dt>State</dt><dd><output id="follow-state">Off</output></dd>
+                    <dt>Your tempo</dt><dd><output id="follow-tempo" aria-live="off">&mdash;</output></dd>
+                    <dt>Your position</dt><dd><output id="follow-position" aria-live="off">&mdash;</output></dd>
+                    <dt id="follow-confidence-label">Confidence</dt>
+                    <dd><meter id="follow-confidence" min="0" max="1" low="0.4" high="0.7" optimum="1" value="0" aria-labelledby="follow-confidence-label"></meter></dd>
+                  </dl>
+                  <footer><small>Hear yourself through your amp, the room or your interface&rsquo;s direct monitoring. Session never plays your input back.</small></footer>
+                </article>
+              </div>
+            </div>
+          </div></section></wa-tab-panel>
+
+          <!-- ============================== Footswitch ============================== -->
+          <wa-tab-panel name="footswitch"><section id="footswitch" hidden><div class="wa-stack wa-gap-l">
+            <h1 id="footswitch-title" tabindex="-1">Footswitch</h1>
+            <p data-placeholder class="wa-caption-m">Coming in a later phase.</p>
+
+            <article id="connect" aria-labelledby="connect-title" hidden>
+              <header><h2 id="connect-title">Connect a pedal</h2></header>
+              <p>Pedals that type keys (most page turners) work without connecting. Press one to test it below.</p>
+              <div class="grid">
+                <button type="button" data-connect="midi" aria-describedby="midi-why">MIDI (USB or paired Bluetooth)</button>
+                <button type="button" data-connect="ble-midi" class="secondary" aria-describedby="ble-why">Bluetooth MIDI (direct)</button>
+                <button type="button" data-connect="hid" class="secondary" aria-describedby="hid-why">HID device</button>
+                <button type="button" data-connect="usb" class="secondary" aria-describedby="usb-why">USB device</button>
+              </div>
+              <button type="button" id="reconnect-ble" class="secondary outline" hidden>Reconnect the last Bluetooth pedal</button>
+              <ul>
+                <li><small id="midi-why"></small></li>
+                <li><small id="ble-why"></small></li>
+                <li><small id="hid-why"></small></li>
+                <li><small id="usb-why"></small></li>
+              </ul>
+            </article>
+
+            <article id="devices-card" aria-labelledby="devices-title" hidden>
+              <header><h2 id="devices-title">Devices</h2></header>
+              <div class="overflow-auto">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Device</th><th scope="col">Connection</th><th scope="col">Status</th>
+                      <th scope="col">Last input</th><th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="devices-rows"></tbody>
+                </table>
+              </div>
+              <template id="tpl-device-row">
+                <tr>
+                  <th scope="row" data-field="name"></th>
+                  <td data-field="source"></td>
+                  <td data-field="status"></td>
+                  <td data-field="last"></td>
+                  <td><button type="button" class="secondary outline" data-action="disconnect">Disconnect</button></td>
+                </tr>
+              </template>
+            </article>
+
+            <article id="mapping-card" aria-labelledby="mapping-title" hidden>
+              <header><h2 id="mapping-title">Pedal mapping</h2></header>
+              <form id="mapping">
+                <div class="overflow-auto">
+                  <table class="striped">
+                    <thead>
+                      <tr>
+                        <th scope="col">Cue</th><th scope="col">Bound to</th>
+                        <th scope="col" id="action-h">Pedal action</th><th scope="col">Change</th>
+                      </tr>
+                    </thead>
+                    <tbody id="mapping-rows"></tbody>
+                  </table>
+                </div>
+                <template id="tpl-mapping-row">
+                  <tr>
+                    <th scope="row" data-field="cue"></th>
+                    <td data-field="binding"></td>
+                    <td>
+                      <select name="action">
+                        <option value="press">Press</option>
+                        <option value="release">Release</option>
+                      </select>
+                    </td>
+                    <td>
+                      <div role="group">
+                        <button type="button" data-learn>Learn</button>
+                        <button type="button" class="secondary outline" data-clear>Clear</button>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
+                <label for="hold-ms">Hold time (ms)</label>
+                <input type="number" id="hold-ms" name="holdMs" min="200" max="1000" step="10" value="450" aria-describedby="hold-ms-help">
+                <small id="hold-ms-help">How long a pedal stays down before a press counts as a hold.</small>
+              </form>
+            </article>
+
+            <article id="raw-monitor-card" aria-labelledby="raw-monitor-title" hidden>
+              <header><h2 id="raw-monitor-title">Raw input monitor</h2></header>
+              <p><small>The last 20 messages from pedals and keys.</small></p>
+              <ol id="raw-monitor"></ol>
+            </article>
+          </div></section></wa-tab-panel>
+
+          <!-- ============================== Test bench ============================== -->
+          <wa-tab-panel name="bench"><section id="bench" hidden><div class="wa-stack wa-gap-l">
+            <h1 id="bench-title" tabindex="-1">Test bench</h1>
+            <p data-placeholder class="wa-caption-m">Coming in a later phase.</p>
+
+            <div class="grid">
+              <article id="latency-card" aria-labelledby="latency-title" hidden>
+                <header><h2 id="latency-title">Latency calibration</h2></header>
+                <ol>
+                  <li>Connect an output of your interface to its second input with a cable, or hold a microphone to a speaker.</li>
+                  <li>Choose that input and channel below.</li>
+                  <li>Press Measure. You will hear a few short sweeps.</li>
+                </ol>
+                <button type="button" class="secondary" id="latency-allow-input">Allow audio input</button>
+                <div class="grid">
+                  <div>
+                    <label for="latency-input">Input device</label>
+                    <select id="latency-input" name="latencyInput">
+                      <option value="">Allow audio input first</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="latency-channel">Loopback channel</label>
+                    <select id="latency-channel" name="latencyChannel">
+                      <option value="0">Input 1</option>
+                      <option value="1">Input 2</option>
+                    </select>
+                  </div>
+                </div>
+                <label for="latency-method">Method</label>
+                <select id="latency-method" name="latencyMethod">
+                  <option value="cable">Cable from an output to an input</option>
+                  <option value="acoustic">Microphone near a speaker</option>
+                </select>
+                <button type="button" id="measure-latency">Measure round trip</button>
+                <dl>
+                  <dt>Round trip</dt><dd><output id="rtt">&mdash;</output></dd>
+                  <dt>Browser reports</dt><dd><output id="rtt-reported">&mdash;</output></dd>
+                  <dt>Spread</dt><dd><output id="rtt-spread">&mdash;</output></dd>
+                  <dt>Engine offset</dt><dd><output id="engine-offset">&mdash;</output></dd>
+                </dl>
+                <label><input type="checkbox" role="switch" id="headphones" name="headphones"> I use headphones</label>
+                <button type="button" class="secondary" id="measure-bleed">Measure speaker bleed</button>
+                <label for="latency-offset">Feel offset (ms)</label>
+                <input type="number" id="latency-offset" name="latencyOffset" min="-50" max="50" step="1" value="0" aria-describedby="latency-offset-help">
+                <small id="latency-offset-help">Raise it if the band sounds early, lower it if the band sounds late.</small>
+                <button type="button" class="secondary outline" id="use-estimate">Use the browser&rsquo;s estimate instead</button>
+                <p><output id="calibration-status"></output></p>
+              </article>
+
+              <article id="take-card" aria-labelledby="take-title" hidden>
+                <header><h2 id="take-title">Record a take</h2></header>
+                <form id="take-form">
+                  <label for="take-song">Song</label>
+                  <select id="take-song" name="song"></select>
+                  <fieldset>
+                    <legend>Mode</legend>
+                    <label><input type="radio" name="mode" value="fixed" checked> Fixed rate (gives exact ground truth)</label>
+                    <label><input type="radio" name="mode" value="follow"> Follow me (closed loop)</label>
+                  </fieldset>
+                  <label for="take-rate">Rate</label>
+                  <select id="take-rate" name="rate">
+                    <option value="0.9">90 %</option>
+                    <option value="1" selected>100 %</option>
+                    <option value="1.1">110 %</option>
+                  </select>
+                  <button type="button" id="take-record">Record take</button>
+                </form>
+                <label for="take-progress">Take</label>
+                <progress id="take-progress" max="1" value="0"></progress>
+                <p><output id="take-readout" for="take-progress" aria-live="off"></output></p>
+              </article>
+            </div>
+
+            <article id="results-card" aria-labelledby="results-title" hidden>
+              <header><h2 id="results-title">Results</h2></header>
+              <figure>
+                <canvas id="error-plot" aria-hidden="true"></canvas>
+                <figcaption>Alignment error over time for the selected take. The table has the numbers.</figcaption>
+              </figure>
+              <div class="overflow-auto">
+                <table class="striped">
+                  <thead>
+                    <tr>
+                      <th scope="col">Take</th><th scope="col">Song</th><th scope="col">Recorded</th>
+                      <th scope="col">Median error</th><th scope="col">95th percentile</th><th scope="col">Worst</th>
+                      <th scope="col">Lock lost</th><th scope="col">Tempo error</th><th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="results-rows"></tbody>
+                </table>
+              </div>
+              <template id="tpl-result-row">
+                <tr>
+                  <th scope="row" data-field="take"></th>
+                  <td data-field="song"></td>
+                  <td data-field="recorded"></td>
+                  <td data-field="median"></td>
+                  <td data-field="p95"></td>
+                  <td data-field="worst"></td>
+                  <td data-field="lost"></td>
+                  <td data-field="tempo"></td>
+                  <td>
+                    <div role="group">
+                      <button type="button" class="secondary outline" data-action="show">Show</button>
+                      <button type="button" class="secondary outline" data-action="replay">Replay</button>
+                      <button type="button" class="secondary outline" data-action="export">Export</button>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+              <dl id="result-detail"></dl>
+            </article>
+
+            <article id="selftests" aria-labelledby="selftests-title" hidden>
+              <header><h2 id="selftests-title">Self-tests</h2></header>
+              <div class="grid">
+                <button type="button" class="secondary" data-selftest="benchmark">Separation speed</button>
+                <button type="button" class="secondary" data-selftest="istft">iSTFT exactness</button>
+                <button type="button" class="secondary" data-selftest="gpu-vs-cpu">GPU against CPU</button>
+                <button type="button" class="secondary" data-selftest="full-parity">Full-graph parity</button>
+                <button type="button" class="secondary" data-selftest="tier-b">Follower tier B</button>
+              </div>
+              <div class="overflow-auto">
+                <table class="striped">
+                  <thead>
+                    <tr><th scope="col">Test</th><th scope="col">Status</th><th scope="col">Result</th><th scope="col">Details</th></tr>
+                  </thead>
+                  <tbody id="selftest-rows"></tbody>
+                </table>
+              </div>
+              <template id="tpl-selftest-row">
+                <tr>
+                  <th scope="row" data-field="name"></th>
+                  <td data-field="status"></td>
+                  <td data-field="result"></td>
+                  <td data-field="detail"></td>
+                </tr>
+              </template>
+            </article>
+          </div></section></wa-tab-panel>
+        </wa-tab-group>
+
+        <details id="about">
+          <summary>About and credits</summary>
+          <p class="wa-caption-s">Session Musician separates a song into stems on this computer and plays the band back
+            without your part. Stems are separated with HTDemucs (Meta&rsquo;s <cite>demucs</cite>, MIT code; ONNX conversions by
+            yanivbl and kramp, MIT; the licence of the HTDemucs weights is not stated upstream) or SCNet (audiojs, MIT). Beats
+            come from Beat This! (JKU Linz, ONNX export by openmirlab, MIT) and chords from ChordMini (musetric, MIT). The models
+            are downloaded from Hugging Face at run time, and ONNX Runtime&rsquo;s WebAssembly binary from jsDelivr; neither is
+            redistributed.</p>
+          <p class="wa-caption-s">This application uses the LinkSeg 7-class music structure model by M. Buisson, B. McFee and S. Essid, from
+            &ldquo;Using Pairwise Link Prediction and Graph Attention Networks for Music Structure Analysis&rdquo;, ISMIR 2024
+            (<a href="https://github.com/morgan76/LinkSeg">github.com/morgan76/LinkSeg</a>), in the ONNX conversion
+            <a href="https://huggingface.co/elicwhite/linkseg-7c-onnx">elicwhite/linkseg-7c-onnx</a> (revision
+            <code>b15f9d9f5f68409cbd2cc0e78beb208df497c6f5</code>). The model is licensed under the Creative Commons Attribution
+            4.0 International licence (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). It is used
+            unmodified, downloaded at run time and not redistributed.</p>
+          <p class="wa-caption-s">Built with ONNX Runtime Web 1.31.1 (Microsoft, MIT), Signalsmith Stretch 1.3.2 (Signalsmith Audio, MIT,
+            with local patches) and fft.js 4.0.4 (Fedor Indutny, MIT). The interface uses Web Awesome. Versions, hashes and
+            ported code are listed in <code>vendor/VENDOR.md</code>.</p>
+        </details>
+      </div>
+      <pre id="debug-overlay" hidden></pre>
+    </div>
+
+    <!-- ============================== Dialogs ============================== -->
+    <div id="session-dialogs">
+    <dialog id="settings" aria-labelledby="settings-title">
+      <article>
+        <header>
+          <button type="button" rel="prev" aria-label="Close" commandfor="settings" command="close"></button>
+          <h2 id="settings-title">Settings</h2>
+        </header>
+
+        <form id="settings-form" method="dialog">
+          <fieldset>
+            <legend>Stem separation</legend>
+            <label><input type="radio" name="modelPolicy" value="auto"> Automatic (HTDemucs, 6 stems; on the GPU when it can)</label>
+            <label><input type="radio" name="modelPolicy" value="htdemucs6s"> HTDemucs, 6 stems</label>
+            <label><input type="radio" name="modelPolicy" value="scnet4"> SCNet, 4 stems (faster on the CPU)</label>
+          </fieldset>
+          <small>A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem.</small>
+
+          <label for="instrument">Your instrument</label>
+          <select id="instrument" name="instrument">
+            <option value="guitar">Guitar</option>
+            <option value="bass">Bass</option>
+            <option value="keys">Keys</option>
+            <option value="vocals">Vocals</option>
+            <option value="drums">Drums</option>
+          </select>
+          <small>Changing it while a song is open reopens the song (playback stops) and prepares Follow mode for that part. On a 4-stem (SCNet) song, Guitar and Keys share the Other stem, so switching between them only renames the part. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other.</small>
+
+          <fieldset>
+            <legend>Audio</legend>
+            <label for="output-device">Output device</label>
+            <select id="output-device" name="sinkId">
+              <option value="">System default</option>
+            </select>
+            <label for="click-volume">Click volume</label>
+            <input type="range" id="click-volume" name="clickVolume" min="0" max="1" step="0.05" value="0.6">
+            <output id="click-volume-readout" for="click-volume" aria-live="off">60%</output>
+            <fieldset>
+              <legend>Audio block size</legend>
+              <label><input type="radio" name="renderSize" value="default" aria-describedby="render-size-help"> Browser default</label>
+              <label><input type="radio" name="renderSize" value="64" aria-describedby="render-size-help"> 64 samples (lower latency, more work for the computer)</label>
+            </fieldset>
+            <small id="render-size-help">Applies after a reload.</small>
+            <button type="button" class="secondary" data-action="reload" hidden>Reload now</button>
+          </fieldset>
+
+          <fieldset>
+            <legend>Appearance</legend>
+            <label><input type="radio" name="colorScheme" value=""> Match the system</label>
+            <label><input type="radio" name="colorScheme" value="dark"> Dark (best on stage)</label>
+            <label><input type="radio" name="colorScheme" value="light"> Light</label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Count-in</legend>
+            <label><input type="checkbox" role="switch" name="countIn"> Count in before playing</label>
+            <label for="default-count-in-bars">Default count-in length</label>
+            <select id="default-count-in-bars" name="countInBars">
+              <option value="1">1 bar</option>
+              <option value="2">2 bars</option>
+            </select>
+            <small>A song&rsquo;s own count-in on the Play screen takes precedence.</small>
+          </fieldset>
+
+          <fieldset>
+            <legend>Vamp length</legend>
+            <label><input type="radio" name="vampBars" value="1"> 1 bar</label>
+            <label><input type="radio" name="vampBars" value="2"> 2 bars</label>
+            <label><input type="radio" name="vampBars" value="4"> 4 bars</label>
+          </fieldset>
+
+          <fieldset>
+            <legend>&ldquo;Next&rdquo; moves on at</legend>
+            <label><input type="radio" name="nextQuantize" value="bar"> The next bar line</label>
+            <label><input type="radio" name="nextQuantize" value="phrase"> The end of the phrase</label>
+          </fieldset>
+
+          <label for="default-xfade">Jump crossfade (ms)</label>
+          <input type="number" id="default-xfade" name="defaultXfadeMs" min="10" max="200" step="10" value="30" aria-describedby="default-xfade-help">
+          <small id="default-xfade-help">Used for jumps that have no better crossfade of their own.</small>
+
+          <fieldset>
+            <legend>Performance</legend>
+            <label><input type="checkbox" role="switch" name="pauseSeparationWhilePlaying"> Pause stem separation while a song plays</label>
+            <label><input type="checkbox" role="switch" name="debugOverlay"> Show the timing overlay</label>
+          </fieldset>
+
+          <details>
+            <summary>Storage</summary>
+            <label for="settings-storage">Stem cache</label>
+            <meter id="settings-storage" min="0" max="1" high="0.8" value="0"></meter>
+            <p><small id="settings-storage-text"></small></p>
+            <p>Removing cached stems means the next import of a song separates it again.</p>
+            <button type="button" class="secondary outline" data-action="clear-cache">Clear the stem cache&hellip;</button>
+          </details>
+        </form>
+
+        <footer>
+          <button form="settings-form" value="cancel" formnovalidate class="secondary">Cancel</button>
+          <button form="settings-form" value="save">Save</button>
+        </footer>
+      </article>
+    </dialog>
+
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+      <article>
+        <header><h2 id="confirm-title">Are you sure?</h2></header>
+        <form id="confirm-form" method="dialog">
+          <p id="confirm-body"></p>
+        </form>
+        <footer>
+          <button form="confirm-form" value="cancel" class="secondary">Cancel</button>
+          <button form="confirm-form" value="ok">OK</button>
+        </footer>
+      </article>
+    </dialog>
+
+    <dialog id="error-dialog" aria-labelledby="error-title" aria-describedby="error-body">
+      <article>
+        <header><h2 id="error-title">Session stopped working</h2></header>
+        <form id="error-form" method="dialog">
+          <p id="error-body"></p>
+          <div data-field="detail"></div>
+        </form>
+        <footer>
+          <button form="error-form" value="close" class="secondary">Close</button>
+          <button form="error-form" value="reload">Reload Session</button>
+        </footer>
+      </article>
+    </dialog>
+    </div>
+  </template>
 
   <script type="module" src="app.js"></script>
 </body>

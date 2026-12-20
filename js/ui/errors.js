@@ -4,6 +4,7 @@
 
 import { EV, on } from '../contracts/events.js';
 import { openModal } from './modal.js';
+import { currentView } from './router.js';
 
 const MAX_ALERTS = 5;
 
@@ -91,7 +92,7 @@ export function installErrors(ctx) {
     article?.remove();
     if (hadFocus) {
       const next = alerts?.querySelector('button[data-action="dismiss-alert"]');
-      const heading = document.querySelector('#app > section:not([hidden]) h1');
+      const heading = document.getElementById(`${currentView()}-title`);
       /** @type {HTMLElement|null} */ (next ?? heading)?.focus();
     }
   };

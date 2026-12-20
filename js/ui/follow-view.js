@@ -16,6 +16,7 @@
 // The card shows while a song is open (like the mixer). No DOM access at import time.
 
 import { fmtBpm, barBeat, fmtDb } from './format.js';
+import { onViewChange } from './router.js';
 import { STATE_TEXT } from '../follow/follow-service.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -202,7 +203,7 @@ export function mount(ctx) {
   store.subscribe('song', () => syncFollow());
   store.subscribe('input', () => syncInput());
   settings.subscribe('followKnob', () => syncKnob());
-  addEventListener('hashchange', () => kick());
+  onViewChange(() => kick());
   card.hidden = !store.get('song');
   syncKnob();
   syncInput();

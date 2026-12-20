@@ -619,15 +619,16 @@ document.getElementById('chain').addEventListener('click', (e) => {
 
 // --- Tab visibility ---
 
+import { activeTab } from './tabs.js';
+
 const tabs = document.getElementById('tabs');
 const fab = document.querySelector('.fab');
 
-// `tabs.active` is '' until the first selection, which fires no event; that state means this tab.
 function syncFab(panel) {
-  fab.hidden = (panel || 'signal-chain') !== 'signal-chain';
+  fab.hidden = panel !== 'signal-chain';
 }
 
-syncFab(tabs.active);
+syncFab(activeTab());
 
 tabs.addEventListener('wa-tab-show', (e) => {
   if (e.target === tabs) syncFab(e.detail.name);
