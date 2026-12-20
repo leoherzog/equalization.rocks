@@ -35,7 +35,8 @@ export function cueButtonOf(target) {
 /**
  * Attach the on-screen source.
  * @param {ManagerLike} manager
- * @param {ParentNode & EventTarget} [root] where to listen (default: document)
+ * @param {ParentNode & EventTarget} [root] where to listen (default: document; the footswitch service passes
+ *   Session's #app, so nothing outside Session Musician's tab is watched)
  * @returns {() => void} detach
  */
 export function attachScreenButtons(manager, root = globalThis.document) {

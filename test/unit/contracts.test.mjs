@@ -112,12 +112,12 @@ describe('constants', () => {
     assert.equal(C.TEST_PORT, 8643);
     assert.deepEqual({ ...C.TIMING }, { tickMs: 25, horizonS: 0.6, commitMarginS: 0.05, clipGuardS: 0.35, defaultXfadeMs: 30, holdMs: 450, debounceMs: 25, followUpdateHz: 50 });
     assert.deepEqual({ ...C.LS }, {
-      settings: 'session.settings.v1', colorScheme: 'session.colorScheme', footswitch: 'session.footswitch.v1',
+      settings: 'session.settings.v1', footswitch: 'session.footswitch.v1',
       footswitchLastBle: 'session.footswitch.lastBle', latency: 'session.latency.v1', modelSource: 'session.dev.modelSource',
       input: 'session.input.v1',
     });
     assert.deepEqual({ ...C.DEFAULT_SETTINGS }, {
-      modelPolicy: 'auto', instrument: 'guitar', sinkId: '', clickVolume: 0.6, colorScheme: '', renderSize: 'default',
+      modelPolicy: 'auto', instrument: 'guitar', sinkId: '', clickVolume: 0.6, renderSize: 'default',
       countIn: true, countInBars: 1, followKnob: 0.6, feelOffsetMs: 0, headphones: false, vampBars: 2, nextQuantize: 'bar',
       defaultXfadeMs: 30, improvise: false, intensityFollow: false, pauseSeparationWhilePlaying: true, debugOverlay: false,
     });

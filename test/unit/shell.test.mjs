@@ -12,7 +12,8 @@ import { createStore } from '../../js/state/store.js';
 import { createSettings, mergeSettings, normalizeSetting } from '../../js/state/settings.js';
 import { fmtTime, fmtIsoDuration, fmtDb, fmtBytes, fmtBpm, fmtPct, barBeat } from '../../js/ui/format.js';
 import { createAnnouncer } from '../../js/ui/announcer.js';
-import { commandForKey, isEditableTarget, usesKeyNatively, shouldIgnore } from '../../js/ui/shortcuts.js';
+import { commandForKey, installShortcuts, isEditableTarget, usesKeyNatively, shouldIgnore } from '../../js/ui/shortcuts.js';
+import { dialogOpen, inPopup, innerTarget } from '../../js/ui/key-target.js';
 import { normalizeError } from '../../js/ui/errors.js';
 import { VIEWS, currentView, onViewChange, route as routeTo, startRouter, viewVisible } from '../../js/ui/router.js';
 import { onSessionTab, sessionActive } from '../../js/ui/host-tab.js';
@@ -33,23 +34,13 @@ function memoryStorage(initial = {}) {
   };
 }
 
-/** A minimal element stand-in for data-theme. */
-function fakeRoot() {
-  const attrs = new Map();
-  return {
-    attrs,
-    setAttribute: (k, v) => attrs.set(k, String(v)),
-    removeAttribute: (k) => attrs.delete(k),
-  };
-}
-
 // =============================================================================================
 describe('module purity', () => {
   test('shell modules import in Node with DOM globals trapped (no window/document/navigator at import)', () => {
     const modules = [
       'js/features.js', 'js/state/store.js', 'js/state/settings.js', 'js/ui/format.js', 'js/ui/announcer.js',
       'js/ui/shortcuts.js', 'js/ui/router.js', 'js/ui/modal.js', 'js/ui/errors.js', 'js/ui/settings-view.js',
-      'js/ui/token-color.js', 'js/ui/host-tab.js',
+      'js/ui/token-color.js', 'js/ui/host-tab.js', 'js/ui/key-target.js', 'js/ui/leave.js',
     ];
     const trapped = ['window', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'self',
       'AudioContext', 'OfflineAudioContext', 'AudioWorkletNode', 'matchMedia', 'innerWidth', 'addEventListener'];
@@ -465,7 +456,7 @@ describe('format.js', () => {
 describe('settings', () => {
   test('defaults when nothing is stored; the snapshot is a copy', () => {
     const storage = memoryStorage();
-    const s = createSettings({ storage, root: null });
+    const s = createSettings({ storage });
     assert.deepEqual(s.snapshot(), { ...DEFAULT_SETTINGS });
     const snap = s.snapshot();
     snap.clickVolume = 0;
@@ -474,9 +465,9 @@ describe('settings', () => {
 
   test('stored values merge over the defaults; unknown keys and bad values are dropped', () => {
     const stored = { colorScheme: 'dark', vampBars: 4, clickVolume: 2, modelPolicy: 'bogus', extra: 1, renderSize: 64, countInBars: '2' };
-    const s = createSettings({ storage: memoryStorage({ [LS.settings]: JSON.stringify(stored) }), root: null });
+    const s = createSettings({ storage: memoryStorage({ [LS.settings]: JSON.stringify(stored) }) });
     const v = s.snapshot();
-    assert.equal(v.colorScheme, 'dark');
+    assert.equal('colorScheme' in v, false, 'the retired colour scheme of a stored Session is dropped');
     assert.equal(v.vampBars, 4);
     assert.equal(v.renderSize, 64);
     assert.equal(v.countInBars, 2, 'numeric strings are accepted for number settings');
@@ -489,7 +480,7 @@ describe('settings', () => {
 
   test('unreadable stored JSON falls back to the defaults', (t) => {
     t.mock.method(console, 'warn', () => {});
-    const s = createSettings({ storage: memoryStorage({ [LS.settings]: '{oops' }), root: null });
+    const s = createSettings({ storage: memoryStorage({ [LS.settings]: '{oops' }) });
     assert.deepEqual(s.snapshot(), { ...DEFAULT_SETTINGS });
   });
 
@@ -498,7 +489,7 @@ describe('settings', () => {
     const bus = new EventTarget();
     const events = [];
     on(bus, EV.SETTINGS_CHANGED, (d) => events.push(d));
-    const s = createSettings({ storage, bus, root: null });
+    const s = createSettings({ storage, bus });
     const seen = [];
     const off = s.subscribe('vampBars', (v) => seen.push(v));
     s.set('vampBars', 4);
@@ -512,13 +503,13 @@ describe('settings', () => {
     assert.equal(persisted.vampBars, 1);
     assert.equal(persisted.defaultXfadeMs, 60);
     // a new instance on the same storage reads the saved values
-    const again = createSettings({ storage, root: null });
+    const again = createSettings({ storage });
     assert.equal(again.get('vampBars'), 1);
     assert.equal(again.get('defaultXfadeMs'), 60);
   });
 
   test('unknown keys and invalid values throw', () => {
-    const s = createSettings({ storage: memoryStorage(), root: null });
+    const s = createSettings({ storage: memoryStorage() });
     assert.throws(() => s.set('nope', 1), TypeError);
     assert.throws(() => s.get('nope'), TypeError);
     assert.throws(() => s.set('vampBars', 3), TypeError);
@@ -531,7 +522,7 @@ describe('settings', () => {
   });
 
   test('instrument: stored values are validated, piano means keys, set() throws on an unknown instrument', () => {
-    const stored = (v) => createSettings({ storage: memoryStorage({ [LS.settings]: JSON.stringify({ instrument: v }) }), root: null }).get('instrument');
+    const stored = (v) => createSettings({ storage: memoryStorage({ [LS.settings]: JSON.stringify({ instrument: v }) }) }).get('instrument');
     for (const v of ['banjo', '', 'Bass', 'other', 'guitar ', 3, null]) assert.equal(stored(v), 'guitar', `stored ${JSON.stringify(v)}`);
     assert.equal(stored('piano'), 'keys');
     for (const i of ['guitar', 'bass', 'keys', 'vocals', 'drums']) assert.equal(stored(i), i);
@@ -543,7 +534,7 @@ describe('settings', () => {
     const bus = new EventTarget();
     const events = [];
     on(bus, EV.SETTINGS_CHANGED, (d) => events.push(d));
-    const s = createSettings({ storage, bus, root: null });
+    const s = createSettings({ storage, bus });
     const seen = [];
     s.subscribe('instrument', (v) => seen.push(v));
     s.set('instrument', 'bass');
@@ -551,7 +542,7 @@ describe('settings', () => {
     assert.deepEqual(seen, ['bass']);
     assert.deepEqual(events, [{ key: 'instrument', value: 'bass' }]);
     assert.equal(JSON.parse(storage.getItem(LS.settings)).instrument, 'bass');
-    assert.equal(createSettings({ storage, root: null }).get('instrument'), 'bass', 'persisted');
+    assert.equal(createSettings({ storage }).get('instrument'), 'bass', 'persisted');
     assert.throws(() => s.set('instrument', 'ukulele'), TypeError);
     assert.throws(() => s.set('instrument', ''), TypeError);
     assert.throws(() => s.set('instrument', 'Bass'), TypeError);
@@ -563,24 +554,26 @@ describe('settings', () => {
     assert.deepEqual(events.at(-1), { key: 'instrument', value: 'keys' });
   });
 
-  test('colorScheme drives data-theme and the head script key', () => {
-    const storage = memoryStorage({ [LS.settings]: JSON.stringify({ colorScheme: 'light' }) });
-    const root = fakeRoot();
-    const s = createSettings({ storage, root });
-    assert.equal(root.attrs.get('data-theme'), 'light');
-    assert.equal(storage.getItem(LS.colorScheme), 'light', 'the head-script key is synced at start');
-    s.set('colorScheme', 'dark');
-    assert.equal(root.attrs.get('data-theme'), 'dark');
-    assert.equal(storage.getItem(LS.colorScheme), 'dark');
-    s.set('colorScheme', '');
-    assert.equal(root.attrs.has('data-theme'), false);
-    assert.equal(storage.getItem(LS.colorScheme), '');
+  test('the colour scheme is the host page\'s: no such setting, the old key is removed once, the host key stays', () => {
+    const storage = memoryStorage({
+      [LS.settings]: JSON.stringify({ colorScheme: 'light', vampBars: 1 }), 'session.colorScheme': 'light', colorScheme: 'dark',
+    });
+    const s = createSettings({ storage });
+    assert.equal(storage.getItem('session.colorScheme'), null, 'the old head-script key is removed at load');
+    assert.equal(storage.getItem('colorScheme'), 'dark', 'the host page\'s own key is left alone');
+    assert.equal('colorScheme' in LS, false);
+    assert.equal('colorScheme' in DEFAULT_SETTINGS, false);
+    assert.throws(() => s.get('colorScheme'), TypeError);
+    assert.throws(() => s.set('colorScheme', 'dark'), TypeError);
+    s.set('vampBars', 4);
+    assert.equal('colorScheme' in JSON.parse(storage.getItem(LS.settings)), false, 'the next save drops the stale value');
+    assert.equal(storage.getItem('session.colorScheme'), null, 'and does not write the old key again');
   });
 
   test('a storage that throws on write keeps working in memory', (t) => {
     const warn = t.mock.method(console, 'warn', () => {});
     const storage = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } };
-    const s = createSettings({ storage, root: null });
+    const s = createSettings({ storage });
     s.set('debugOverlay', true);
     assert.equal(s.get('debugOverlay'), true);
     assert.ok(warn.mock.callCount() >= 1);
@@ -655,6 +648,96 @@ describe('shortcuts helpers', () => {
     assert.equal(shouldIgnore(ev({ code: 'KeyL', target: el('button', 'submit') })), false);
     assert.equal(shouldIgnore(ev({ code: 'Home', target: el('input', 'range') })), true);
     assert.equal(shouldIgnore(ev({ code: 'BracketLeft', target: el('input', 'range') })), false);
+  });
+
+  // Web Awesome controls: the window sees the host; composedPath()[0] is the element that has focus.
+  const host = (localName, inner, extra = {}) => ({ ...el(localName, undefined, extra), inner });
+  const viaPath = (code, path) => ({ code, target: path.at(-1), composedPath: () => path, defaultPrevented: false,
+    repeat: false, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false });
+
+  test('innerTarget: the first element of the composed path, else the target', () => {
+    const inner = el('input', 'text');
+    const wa = host('wa-input', inner);
+    assert.equal(innerTarget(viaPath('KeyL', [inner, { nodeType: 11 }, wa])), inner);
+    assert.equal(innerTarget({ target: wa, composedPath: () => [{ nodeType: 9 }, wa] }), wa, 'a non-element first: the target');
+    assert.equal(innerTarget({ target: wa }), wa, 'no composedPath');
+  });
+
+  test('shouldIgnore looks through shadow roots: inner text fields, switches, buttons, sliders, tabs, comboboxes', () => {
+    const cases = [
+      ['KeyL', el('input', 'search'), 'wa-input'],
+      ['Space', el('input', 'checkbox', { role: 'switch' }), 'wa-switch'],
+      ['Space', el('input', 'checkbox'), 'wa-checkbox'],
+      ['Space', el('button', 'button'), 'wa-button'],
+      ['Home', el('div', undefined, { role: 'slider' }), 'wa-slider'],
+      ['Space', el('div', undefined, { role: 'slider' }), 'wa-slider'],
+    ];
+    for (const [code, inner, tag] of cases) {
+      const wa = host(tag, inner);
+      assert.equal(shouldIgnore(viaPath(code, [inner, wa])), true, `${code} in ${tag}`);
+      assert.equal(shouldIgnore({ ...viaPath(code, [wa]), composedPath: () => [wa] }), false, `${code} on a bare ${tag} host`);
+    }
+    for (const role of ['tab', 'combobox', 'menuitem']) {
+      assert.equal(usesKeyNatively(el('div', undefined, { role }), 'Space'), true, role);
+      assert.equal(shouldIgnore(viaPath('Space', [el('wa-tab', undefined, { role })])), true, role);
+    }
+    assert.equal(shouldIgnore(viaPath('KeyL', [el('wa-tab', undefined, { role: 'tab' })])), false, 'L on a tab is a shortcut');
+  });
+
+  test('dialogOpen sees native and Web Awesome dialogs', () => {
+    const doc = (open) => ({ querySelector: (sel) => (sel === 'wa-dialog[open], dialog[open]' && open ? {} : null) });
+    assert.equal(dialogOpen(doc(true)), true);
+    assert.equal(dialogOpen(doc(false)), false);
+    assert.equal(dialogOpen(undefined), false);
+  });
+
+  test('inPopup: an open dropdown or popover, any select, role menu or listbox; a closed dropdown does not count', () => {
+    const trigger = el('button', 'button');
+    const triggerHost = host('wa-button', trigger);
+    const dropdown = (open) => ({ ...el('wa-dropdown'), open });
+    assert.equal(inPopup(viaPath('PageDown', [trigger, triggerHost, dropdown(true)])), true, 'open theme menu');
+    assert.equal(inPopup(viaPath('PageDown', [trigger, triggerHost, dropdown(false)])), false, 'closed: focus back on the trigger');
+    assert.equal(inPopup(viaPath('PageDown', [el('div'), { ...el('wa-popover'), open: true }])), true);
+    assert.equal(inPopup(viaPath('PageDown', [el('div'), { ...el('wa-popover'), open: false }])), false);
+    assert.equal(inPopup(viaPath('PageDown', [el('input', 'text'), el('wa-select')])), true, 'a select, open or not');
+    assert.equal(inPopup(viaPath('PageDown', [el('div', undefined, { role: 'menu' })])), true);
+    assert.equal(inPopup(viaPath('PageDown', [el('div', undefined, { role: 'listbox' })])), true);
+    assert.equal(inPopup(viaPath('PageDown', [el('body')])), false);
+    assert.equal(inPopup({ target: { ...el('div'), parentNode: el('wa-select') } }), true, 'no composedPath: the parents');
+    assert.equal(shouldIgnore(viaPath('KeyL', [trigger, triggerHost, dropdown(true)])), true, 'shortcuts leave an open menu alone');
+    assert.equal(shouldIgnore(viaPath('KeyL', [trigger, triggerHost, dropdown(false)])), false);
+  });
+
+  test('installShortcuts acts only while active() is true and then prevents nothing', (t) => {
+    const win = new EventTarget();
+    const saved = { add: globalThis.addEventListener, remove: globalThis.removeEventListener, doc: globalThis.document };
+    globalThis.addEventListener = win.addEventListener.bind(win);
+    globalThis.removeEventListener = win.removeEventListener.bind(win);
+    globalThis.document = /** @type {any} */ ({ querySelector: () => null });
+    t.after(() => {
+      globalThis.addEventListener = saved.add;
+      globalThis.removeEventListener = saved.remove;
+      if (saved.doc === undefined) delete globalThis.document; else globalThis.document = saved.doc;
+    });
+    const bus = new EventTarget();
+    const cmds = [];
+    on(bus, EV.COMMAND, (d) => cmds.push(d.command));
+    let active = false;
+    const off = installShortcuts({ bus }, { active: () => active });
+    const press = (type, code) => {
+      const e = new Event(type, { cancelable: true });
+      Object.assign(e, { code, repeat: false, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false });
+      win.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    assert.equal(press('keydown', 'Space'), false, 'another tab: Space is left to the page');
+    assert.equal(press('keyup', 'Space'), false);
+    assert.deepEqual(cmds, []);
+    active = true;
+    assert.equal(press('keydown', 'Space'), true);
+    assert.equal(press('keyup', 'Space'), true, 'the keyup of a handled Space is swallowed');
+    assert.deepEqual(cmds, ['play-pause']);
+    off();
   });
 });
 

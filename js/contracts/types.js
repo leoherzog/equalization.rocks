@@ -67,7 +67,7 @@
  * The persisted settings values (§4.6); `DEFAULT_SETTINGS` has this shape. §4.6 calls the stored
  * object "Settings"; in code `Settings` is the service below and this is its `snapshot()`.
  * @typedef {{ modelPolicy: 'auto'|'htdemucs6s'|'scnet4', instrument: Instrument, sinkId: string,
- *             clickVolume: number, colorScheme: ''|'dark'|'light', renderSize: 'default'|64|'64',
+ *             clickVolume: number, renderSize: 'default'|64|'64',
  *             countIn: boolean, countInBars: 1|2, followKnob: number, feelOffsetMs: number,
  *             headphones: boolean, vampBars: 1|2|4, nextQuantize: 'bar'|'phrase', defaultXfadeMs: number,
  *             improvise: boolean, intensityFollow: boolean, pauseSeparationWhilePlaying: boolean,

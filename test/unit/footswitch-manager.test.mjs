@@ -11,7 +11,7 @@ import {
   DEFAULT_BINDINGS, KEYBOARD_DEFAULTS, SCREEN_BINDINGS, actionOptions, describeBinding, describeControl, describeEvent, keyLabel,
 } from '../../js/input/default-bindings.js';
 import { attachKeyboard, controlUsesKey, decideKey, dialogOpen, isEditable } from '../../js/input/sources/keyboard.js';
-import { attachScreenButtons } from '../../js/input/sources/screen.js';
+import { attachScreenButtons, CUE_BUTTON } from '../../js/input/sources/screen.js';
 import { BUILTIN_DEVICES, createFootswitchService, toBusCue } from '../../js/input/footswitch-service.js';
 import { CUES, EV } from '../../js/contracts/events.js';
 import { LS, TIMING } from '../../js/contracts/constants.js';
@@ -686,12 +686,20 @@ describe('keyboard source rules (§2.12)', () => {
     assert.equal(inDialog('KeyQ', false, false), 'ignore', 'not even the raw monitor');
     assert.equal(inDialog('KeyN', true, false), 'ignore', 'not learned');
     assert.equal(inDialog('Escape', true, false), 'cancel-learn');
-    const node = (inside) => ({ closest: (sel) => (sel === 'dialog[open]' && inside ? {} : null) });
-    const doc = (open) => ({ querySelector: (sel) => (sel === 'dialog[open]' && open ? {} : null) });
+    const node = (inside) => ({ closest: (sel) => (sel === 'wa-dialog[open], dialog[open]' && inside ? {} : null) });
+    const doc = (open) => ({ querySelector: (sel) => (sel === 'wa-dialog[open], dialog[open]' && open ? {} : null) });
     assert.equal(dialogOpen(node(true), doc(false)), true);
     assert.equal(dialogOpen(node(false), doc(true)), true);
     assert.equal(dialogOpen(node(false), doc(false)), false);
     assert.equal(dialogOpen(null, undefined), false);
+  });
+
+  test('Home and End belong to a focused tab; an open popup keeps every bound key', () => {
+    assert.equal(play('End', el('div', { role: 'tab' })), 'ignore', 'End on a tab moves to the last tab');
+    assert.equal(play('Home', el('div', { role: 'tab' })), 'ignore');
+    assert.equal(play('PageDown', el('div', { role: 'tab' })), 'claim');
+    assert.equal(decideKey({ code: 'PageDown', target: el('button') }, { learning: false, bound: true, inLearnControls: false, inPopup: true }), 'ignore');
+    assert.equal(decideKey({ code: 'KeyQ', target: el('button') }, { learning: false, bound: false, inLearnControls: false, inPopup: true }), 'monitor');
   });
 });
 
@@ -767,7 +775,7 @@ describe('attachKeyboard with a fake window', { timeout: 10_000 }, () => {
     mgr.addEventListener('raw', (e) => raws.push(e.detail.control));
     const { win, doc, fire } = fakeWindow();
     let open = false;
-    doc.querySelector = (sel) => (sel === 'dialog[open]' && open ? {} : null);
+    doc.querySelector = (sel) => (sel === 'wa-dialog[open], dialog[open]' && open ? {} : null);
     attachKeyboard(mgr, { target: win, doc, monitor: () => true });
     fire('keydown', 'KeyV', { time: 1000 });             // vamp hold starts, then a dialog opens
     open = true;
@@ -789,6 +797,68 @@ describe('attachKeyboard with a fake window', { timeout: 10_000 }, () => {
     clock.advance(2000);
     assert.equal(fire('keydown', 'PageDown', { time: 2000 }).defaultPrevented, true);
     assert.deepEqual(cues.at(-1), ['next', 'tap']);
+  });
+
+  test('composed path: the inner control decides; learn buttons are found through their host', async () => {
+    const mgr = new FootswitchManager({ storage: mapStorage() });
+    const cues = [];
+    mgr.addEventListener('cue', (e) => cues.push(e.detail.cue));
+    const { win, doc, fire } = fakeWindow();
+    attachKeyboard(mgr, { target: win, doc });
+    const inner = (localName, attrs = {}) => ({ nodeType: 1, localName, ...attrs, getAttribute: (k) => attrs[k] ?? null, closest: () => null });
+    const host = (localName, attrs = {}) => ({ ...inner(localName, attrs), closest: (sel) => (attrs.learn && sel.includes('[data-learn]') ? {} : null) });
+    const path = (...els) => ({ composedPath: () => els });
+    // A wa-input's inner text field owns every key; the bare host would not.
+    assert.equal(fire('keydown', 'PageDown', path(inner('input', { type: 'search' }), host('wa-input'))).defaultPrevented, false);
+    // An open theme menu keeps the key; once it is closed the same key on its trigger is a cue again.
+    const menu = (open) => ({ ...host('wa-dropdown'), open });
+    assert.equal(fire('keydown', 'PageDown', path(inner('button'), host('wa-button'), menu(true))).defaultPrevented, false);
+    assert.deepEqual(cues, []);
+    assert.equal(fire('keydown', 'PageDown', path(inner('button'), host('wa-button'), menu(false))).defaultPrevented, true);
+    fire('keyup', 'PageDown');
+    assert.deepEqual(cues, ['next']);
+    // During a learn, Space on a learn button that is a wa-button host is not learned.
+    const p = mgr.learn('again');
+    assert.equal(fire('keydown', 'Space', path(inner('button'), host('wa-button', { learn: true }))).defaultPrevented, false);
+    assert.equal(mgr.learning, true);
+    mgr.cancelLearn();
+    await assert.rejects(p, (e) => e.name === 'AbortError');
+  });
+
+  test('active(): nothing is claimed, learned or monitored on another tab; a key claimed before still releases', async () => {
+    const clock = new FakeClock();
+    const mgr = new FootswitchManager({ storage: mapStorage(), timers: clock, now: () => clock.now });
+    const cues = [];
+    mgr.addEventListener('cue', (e) => cues.push([e.detail.cue, e.detail.phase]));
+    const raws = [];
+    mgr.addEventListener('raw', (e) => raws.push(e.detail.control));
+    const { win, doc, fire } = fakeWindow();
+    let active = true;
+    const detach = attachKeyboard(mgr, { target: win, doc, monitor: () => true, active: () => active });
+    fire('keydown', 'KeyV', { time: 1000 });             // vamp held, then the tab is left
+    active = false;
+    assert.equal(fire('keydown', 'PageDown', { time: 1100 }).defaultPrevented, false);
+    fire('keyup', 'PageDown', { time: 1150 });
+    fire('keydown', 'KeyQ', { time: 1200 });
+    fire('keyup', 'KeyQ', { time: 1250 });
+    assert.equal(fire('keyup', 'KeyV', { time: 1400 }).defaultPrevented, true, 'the claimed key releases');
+    assert.deepEqual(cues, [['vamp', 'hold-start'], ['vamp', 'hold-end']]);
+    assert.deepEqual(raws, ['key:KeyV', 'key:KeyV']);
+    const p = mgr.learn('next');
+    assert.equal(fire('keydown', 'KeyN', { time: 1500 }).defaultPrevented, false, 'not learned on another tab');
+    assert.equal(mgr.learning, true);
+    mgr.cancelLearn();
+    await assert.rejects(p, (e) => e.name === 'AbortError');
+    // releaseKeys() on the detach function lets go of a held key.
+    active = true;
+    clock.advance(2000);
+    fire('keydown', 'KeyV', { time: 3000 });
+    clock.advance(1100);
+    assert.equal(typeof detach.releaseKeys, 'function');
+    detach.releaseKeys();
+    assert.deepEqual(cues.at(-1), ['vamp', 'hold-end']);
+    assert.equal(fire('keyup', 'KeyV', { time: 3200 }).defaultPrevented, false, 'already released');
+    detach();
   });
 
   test('monitor(): unbound keys reach the raw monitor but are not prevented', () => {
@@ -813,7 +883,7 @@ function fakeRoot() {
   const root = new EventTarget();
   const button = (cue, { disabled = false } = {}) => ({
     disabled, dataset: { cue }, captured: [],
-    closest(sel) { return sel === 'button[data-cue]' ? this : null; },
+    closest(sel) { return sel === CUE_BUTTON ? this : null; },
     setPointerCapture(id) { this.captured.push(id); },
   });
   const fire = (type, target, extra = {}) => {
@@ -943,6 +1013,46 @@ describe('footswitch service: bus, store and availability', { timeout: 10_000 },
     assert.deepEqual(cues.at(-1), { cue: 'again', phase: 'tap', time: 2000, source: 'keyboard', deviceKey: 'keyboard' });
     assert.equal(svc.modeFor('vamp'), 'hold');
     assert.equal(svc.modeFor('next'), 'tap');
+    svc.stop();
+  });
+
+  test('on another tab every cue is dropped (pedals too); releaseKeys() lets go of held keys; screen buttons watch #app', () => {
+    const bus = new EventTarget();
+    const { win, doc, fire } = fakeWindow();
+    const app = new EventTarget();
+    doc.getElementById = (id) => (id === 'app' ? app : null);
+    let active = true;
+    const clock = new FakeClock();
+    const manager = new FootswitchManager({ storage: mapStorage(), timers: clock, now: () => clock.now });
+    const svc = createFootswitchService({ bus, store: fakeStore() }, { storage: mapStorage(), nav: {}, win, doc, manager, active: () => active });
+    svc.start();
+    const cues = [];
+    bus.addEventListener(EV.CUE, (e) => cues.push([e.detail.cue, e.detail.phase, e.detail.source]));
+    // A cue injected straight into the manager, as a pedal source does (no window key event involved).
+    const pedal = (pressed, time) => { clock.advance(time - clock.now); svc.manager.ingest({ source: 'keyboard', deviceKey: 'keyboard', deviceName: 'Pedal', control: 'key:PageDown', value: pressed ? 1 : 0, pressed, time }); };
+    pedal(true, 100);
+    pedal(false, 150);
+    assert.deepEqual(cues, [['next', 'tap', 'keyboard']]);
+    active = false;
+    pedal(true, 1000);
+    pedal(false, 1050);
+    assert.equal(fire('keydown', 'PageUp', { time: 1100 }).defaultPrevented, false, 'keys are not claimed');
+    assert.equal(cues.length, 1, 'a cue injected through the manager is dropped');
+    active = true;
+    clock.advance(2000 - clock.now);
+    fire('keydown', 'KeyV', { time: 2000 });
+    clock.advance(500);
+    svc.releaseKeys();
+    assert.deepEqual(cues.slice(-2).map((c) => c[1]), ['hold-start', 'hold-end']);
+    // The on-screen source listens on #app, not on the document.
+    const button = { disabled: false, dataset: { cue: 'out' }, closest(sel) { return sel === CUE_BUTTON ? this : null; } };
+    const click = new Event('click');
+    Object.defineProperty(click, 'target', { value: button });
+    Object.assign(click, { detail: 0 });
+    Object.defineProperty(click, 'timeStamp', { value: 3000 });
+    clock.advance(3000 - clock.now);
+    app.dispatchEvent(click);
+    assert.deepEqual(cues.at(-1), ['out', 'tap', 'screen']);
     svc.stop();
   });
 

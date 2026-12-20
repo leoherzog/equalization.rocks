@@ -1,11 +1,12 @@
-// Resolve femto colour tokens for canvas drawing ([UI §6.4], ARCHITECTURE.md §2.4).
-// `getPropertyValue('--femto-primary')` returns `light-dark(...)` text that a canvas cannot use; a probe
-// element's computed `color` resolves it to rgb() for the current scheme.
+// Resolve theme colour tokens for canvas drawing (ARCHITECTURE.md §2.4).
+// A token such as `--wa-color-brand-fill-loud` may hold `light-dark(...)` or `var(...)` text that a canvas cannot
+// use; a probe element's computed `color` resolves it to rgb() for the current colour scheme.
+// The page's colour scheme belongs to the host: its header theme menu toggles the class `wa-dark` on <html>.
 
 /**
- * Resolve a femto colour token (which may be `light-dark()`) to an `rgb()`/`rgba()` string.
+ * Resolve a colour token (which may be `light-dark()` or a chain of `var()`) to an `rgb()`/`rgba()` string.
  * @param {Element} scope element whose cascade the token is read from (e.g. the canvas's parent)
- * @param {string} token custom property name, e.g. '--femto-primary'
+ * @param {string} token custom property name, e.g. '--wa-color-brand-fill-loud'
  * @returns {string}
  */
 export function tokenColor(scope, token) {
@@ -19,20 +20,39 @@ export function tokenColor(scope, token) {
 }
 
 /**
- * Call `fn` whenever the effective colour scheme may have changed: the system preference changes, or
- * Settings changes `data-theme` on `<html>`. femto animates form colours for 0.2 s after a switch, so
- * canvases that copy control colours may want to redraw again after ~300 ms.
+ * Call `fn` whenever the effective colour scheme may have changed: the system preference changes (the host's
+ * "Auto" follows it), or the host's theme menu adds or removes the class `wa-dark` on <html>. Several changes in
+ * one frame give one call, in the next animation frame, when the
+ * new colours are in the cascade. Canvases that copy control colours may want to redraw again after ~300 ms,
+ * in case a control animates its colour change.
  * @param {() => void} fn
  * @returns {() => void} unsubscribe
  */
 export function onThemeChange(fn) {
+  let frame = 0;
+  const schedule = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      fn();
+    });
+  };
   const media = matchMedia('(prefers-color-scheme: dark)');
-  const onMedia = () => fn();
-  media.addEventListener('change', onMedia);
-  const observer = new MutationObserver(() => fn());
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  media.addEventListener('change', schedule);
+  // Other classes come and go on <html> too (open dialogs); only a change of `wa-dark` is a theme change.
+  const root = document.documentElement;
+  let dark = root.classList.contains('wa-dark');
+  const observer = new MutationObserver(() => {
+    const now = root.classList.contains('wa-dark');
+    if (now === dark) return;
+    dark = now;
+    schedule();
+  });
+  observer.observe(root, { attributes: true, attributeFilter: ['class'] });
   return () => {
-    media.removeEventListener('change', onMedia);
+    media.removeEventListener('change', schedule);
     observer.disconnect();
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
   };
 }

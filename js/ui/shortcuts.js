@@ -1,17 +1,24 @@
 // App keyboard shortcuts (ARCHITECTURE.md §2.4, §11.4). They emit EV.COMMAND {command}; S8 and R3 act.
 //
-// - Listens on `window` keydown in the bubble phase and matches `e.code`, so Shift+[ still works.
+// - Listens on `window` keydown in the bubble phase and matches `e.code`, so Shift+[ still works. Session Musician
+//   is one tab of the host page: the listeners do nothing (and prevent nothing) unless `active()` says its tab is
+//   the selected one, so Space on Signal Chain's player or on a Mixer button stays theirs (DESIGN E.2).
+// - The tests look at the element that really has focus (innerTarget: inside a Web Awesome control that is
+//   the inner <input>, <button> or role element of its shadow root, not the host the window sees).
 // - Ignores: events already defaultPrevented (the footswitch keyboard source claims bound cue keys in
 //   the capture phase), auto-repeat, IME composition, modifiers other than Shift, editable targets
-//   (text inputs, textarea, select, contenteditable) and any open dialog. An auto-repeat of a key that
+//   (text inputs, textarea, select, contenteditable), any open dialog (native or wa-dialog) and keys inside an
+//   open popup (the header theme menu, any wa-select, role menu or listbox). An auto-repeat of a key that
 //   would be a shortcut emits nothing but is still preventDefault()ed (a held Space must not scroll).
-// - Space, Home and End are left to a focused button, checkbox, radio, range, select or summary.
+// - Space, Home and End are left to a focused button, checkbox, radio, range, select, summary, tab, combobox
+//   or menu item.
 // - Every handled key is preventDefault()ed; the keyup of a handled Space is swallowed too, otherwise a
 //   button that gained focus meanwhile would "click" on keyup.
 // The helpers are pure (no browser globals at import) so other modules (N1's keyboard source) can share
 // the same rules.
 
 import { COMMANDS, EV, emit } from '../contracts/events.js';
+import { dialogOpen as anyDialogOpen, inPopup, innerTarget } from './key-target.js';
 
 /** @typedef {import('../contracts/types.js').Command} Command */
 
@@ -36,7 +43,7 @@ export const NATIVE_KEYS = Object.freeze(['Space', 'Home', 'End']);
 
 const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image', 'hidden']);
 const KEY_USING_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image']);
-const KEY_USING_ROLES = new Set(['button', 'checkbox', 'switch', 'radio', 'slider', 'spinbutton']);
+const KEY_USING_ROLES = new Set(['button', 'checkbox', 'switch', 'radio', 'slider', 'spinbutton', 'tab', 'combobox', 'menuitem']);
 
 /**
  * The command for a key event, or null when the key is not an app shortcut.
@@ -78,7 +85,8 @@ export function usesKeyNatively(el, code) {
 }
 
 /**
- * Whether a keydown should be left alone (not an app shortcut in this situation).
+ * Whether a keydown should be left alone (not an app shortcut in this situation). The control tests look at
+ * innerTarget(e), and a key from inside an open popup is left to it.
  * @param {KeyboardEvent} e
  * @param {{ dialogOpen?: boolean }} [state]
  */
@@ -86,27 +94,31 @@ export function shouldIgnore(e, { dialogOpen = false } = {}) {
   if (e.defaultPrevented || e.repeat || e.isComposing) return true;
   if (e.ctrlKey || e.altKey || e.metaKey) return true;
   if (dialogOpen) return true;
-  if (isEditableTarget(e.target)) return true;
-  if (usesKeyNatively(e.target, e.code)) return true;
+  const target = innerTarget(e);
+  if (isEditableTarget(target)) return true;
+  if (usesKeyNatively(target, e.code)) return true;
+  if (inPopup(e)) return true;
   return false;
 }
 
 /**
  * Install the shortcut listeners on `window`.
  * @param {import('../contracts/types.js').AppContext} ctx
+ * @param {{ active?: () => boolean }} [opts] `active()`: whether Session Musician's tab is the selected one
  * @returns {() => void} uninstall
  */
-export function installShortcuts(ctx) {
+export function installShortcuts(ctx, { active = () => true } = {}) {
   let swallowSpaceUp = false;
   const onKeyDown = (/** @type {KeyboardEvent} */ e) => {
+    if (!active()) return;
     const command = commandForKey(e);
     if (!command) return;
-    const dialogOpen = document.querySelector('dialog[open]') !== null;
+    const dialogOpen = anyDialogOpen(document);
     if (e.repeat) {
       // Auto-repeat of a key that would be a shortcut: no second command, but still preventDefault() so
       // a held Space does not scroll the page, and keep a pending Space keyup swallowed.
       const first = {
-        code: e.code, target: e.target, defaultPrevented: e.defaultPrevented, repeat: false,
+        code: e.code, target: e.target, composedPath: () => e.composedPath(), defaultPrevented: e.defaultPrevented, repeat: false,
         isComposing: e.isComposing, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey,
       };
       if (!shouldIgnore(/** @type {any} */ (first), { dialogOpen })) e.preventDefault();
@@ -120,6 +132,10 @@ export function installShortcuts(ctx) {
   };
   const onKeyUp = (/** @type {KeyboardEvent} */ e) => {
     if (e.code !== 'Space') return;
+    if (!active()) {
+      swallowSpaceUp = false;
+      return;
+    }
     if (swallowSpaceUp) e.preventDefault();
     swallowSpaceUp = false;
   };

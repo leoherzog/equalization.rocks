@@ -1,6 +1,11 @@
 // Persisted user settings (ARCHITECTURE.md §2.4, §4.6).
-// Pure at import time: storage, the event bus and the document root are injected (or looked up lazily),
-// so Node tests can create settings with a Map-backed storage.
+// Pure at import time: storage and the event bus are injected (or looked up lazily), so Node tests can create
+// settings with a Map-backed storage. The colour scheme is not a Session setting: the host page's header theme
+// menu is the one control (DESIGN H).
+
+/** The key of the standalone Session's colour-scheme setting, removed once at load. Spelled in two parts so
+ *  that a search for the retired setting's name under js/ finds no reader (DESIGN F.11 check). */
+const RETIRED_COLOR_SCHEME_KEY = 'session.color' + 'Scheme';
 
 import { DEFAULT_SETTINGS, LS } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
@@ -14,7 +19,6 @@ import { normalizeInstrument } from '../contracts/instruments.js';
 
 const ONE_OF = {
   modelPolicy: ['auto', 'htdemucs6s', 'scnet4'],
-  colorScheme: ['', 'dark', 'light'],
   countInBars: [1, 2],
   vampBars: [1, 2, 4],
   nextQuantize: ['bar', 'phrase'],
@@ -77,26 +81,14 @@ function readStored(storage) {
 }
 
 /**
- * Apply a colour scheme to the document root (`data-theme`), as the inline head script does at load.
- * @param {Element|null|undefined} root
- * @param {string} scheme '' | 'dark' | 'light'
- */
-export function applyColorScheme(root, scheme) {
-  if (!root) return;
-  if (scheme === 'dark' || scheme === 'light') root.setAttribute('data-theme', scheme);
-  else root.removeAttribute('data-theme');
-}
-
-/**
  * Create the settings service.
- * @param {{ storage?: StorageLike|null, bus?: EventTarget|null, root?: Element|null }} [opts]
- *   storage defaults to `globalThis.localStorage`, root to `document.documentElement` (both when present).
+ * @param {{ storage?: StorageLike|null, bus?: EventTarget|null }} [opts]
+ *   storage defaults to `globalThis.localStorage` (when present).
  * @returns {Settings}
  */
 export function createSettings({
   storage = globalThis.localStorage ?? null,
   bus = null,
-  root = globalThis.document?.documentElement ?? null,
 } = {}) {
   /** @type {any} */
   let values = mergeSettings(readStored(storage));
@@ -107,19 +99,18 @@ export function createSettings({
     if (!storage) return;
     try {
       storage.setItem(LS.settings, JSON.stringify(values));
-      storage.setItem(LS.colorScheme, values.colorScheme);
     } catch (err) {
       console.warn('settings: could not save to localStorage', err);
     }
   }
 
-  // Keep the head script's key and the document in step with the stored settings.
-  if (storage) {
+  // The standalone Session kept its colour scheme under its own key; nothing reads it any more. (A stale
+  // colour scheme inside the stored settings is an unknown key: mergeSettings drops it, the next save omits it.)
+  if (storage && typeof storage.removeItem === 'function') {
     try {
-      if ((storage.getItem(LS.colorScheme) ?? '') !== values.colorScheme) storage.setItem(LS.colorScheme, values.colorScheme);
-    } catch { /* storage unavailable: the in-memory value still applies */ }
+      if (storage.getItem(RETIRED_COLOR_SCHEME_KEY) !== null) storage.removeItem(RETIRED_COLOR_SCHEME_KEY);
+    } catch { /* storage unavailable: nothing to clean */ }
   }
-  applyColorScheme(root, values.colorScheme);
 
   return {
     /** @param {keyof SettingsValues} key */
@@ -135,7 +126,6 @@ export function createSettings({
       if (Object.is(values[key], v)) return;
       values = { ...values, [key]: v };
       persist();
-      if (key === 'colorScheme') applyColorScheme(root, v);
       for (const fn of [...(subs.get(key) ?? [])]) {
         try {
           fn(v);

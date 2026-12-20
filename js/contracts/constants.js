@@ -37,9 +37,9 @@ export const DEV_PORT = 8642;
 export const TEST_PORT = 8643;
 
 /**
- * localStorage keys (§4.6).
+ * localStorage keys (§4.6). The colour scheme belongs to the host page; the standalone Session's own
+ * colour-scheme key is removed once at load by js/state/settings.js.
  * - `settings`: Settings values merged over DEFAULT_SETTINGS (F4)
- * - `colorScheme`: '' | 'dark' | 'light', read by the inline head script (F4)
  * - `footswitch`: `{version: 1, holdMs, bindings}` (N1)
  * - `footswitchLastBle`: last BLE device name (N1)
  * - `latency`: `Record<calibrationKey, Calibration>` (B1)
@@ -48,7 +48,6 @@ export const TEST_PORT = 8643;
  */
 export const LS = Object.freeze({
   settings: 'session.settings.v1',
-  colorScheme: 'session.colorScheme',
   footswitch: 'session.footswitch.v1',
   footswitchLastBle: 'session.footswitch.lastBle',
   latency: 'session.latency.v1',
@@ -88,7 +87,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   instrument: 'guitar',
   sinkId: '',
   clickVolume: 0.6,
-  colorScheme: '',
   renderSize: 'default',
   countIn: true,
   countInBars: 1,

@@ -9,6 +9,8 @@ import { createStore } from './state/store.js';
 import { createSettings } from './state/settings.js';
 import { createAnnouncer } from './ui/announcer.js';
 import { installErrors } from './ui/errors.js';
+import { sessionActive } from './ui/host-tab.js';
+import { installLeave } from './ui/leave.js';
 import { enhanceAll } from './ui/modal.js';
 import { startRouter } from './ui/router.js';
 import { installSettingsView } from './ui/settings-view.js';
@@ -20,6 +22,24 @@ import { installShortcuts } from './ui/shortcuts.js';
  */
 
 const MISSING_MODULE = /^Failed to fetch dynamically imported module/;
+
+/** Absolute URL prefixes of Session's own code. A bare '/js/' substring is not enough: the kit's and CDN stack
+ *  frames contain it too. */
+const BASE = new URL('../', import.meta.url).href;
+const SESSION_ROOTS = Object.freeze(['js/', 'workers/', 'worklets/', 'vendor/signalsmith-stretch/'].map((d) => BASE + d));
+
+/**
+ * Whether an uncaught error belongs to Session Musician (and so becomes an alert in its tab): its file or a stack
+ * frame lies under one of Session's roots. Errors of the host page and the kit stay in the console. An error with
+ * neither a file nor a stack cannot be placed: it counts only while Session's tab is the selected one.
+ * @param {string|undefined|null} filename @param {unknown} stack
+ */
+function isSessionError(filename, stack) {
+  const file = typeof filename === 'string' ? filename : '';
+  const text = typeof stack === 'string' ? stack : '';
+  if (!file && !text) return sessionActive();
+  return SESSION_ROOTS.some((root) => file.startsWith(root) || text.includes(root));
+}
 
 /**
  * Neutral starting values for every store path (§2.3), so readers never see `undefined` for a path
@@ -119,27 +139,35 @@ function start() {
       reporting = false;
     }
   };
+  // Only Session's own errors: the host page and the kit share the window (DESIGN E.1).
   addEventListener('error', (e) => {
     if (/ResizeObserver loop/.test(e.message ?? '')) return;
+    if (!isSessionError(e.filename, e.error?.stack)) return;
     toBus(e.message || 'Unexpected error.', e.error ?? undefined);
   });
   addEventListener('unhandledrejection', (e) => {
     const reason = e.reason;
+    if (!isSessionError('', reason?.stack)) return;
     toBus(reason instanceof Error ? reason.message : String(reason ?? 'Unexpected error.'),
       reason instanceof Error ? reason : undefined);
   });
-  // This is a single-page app: no form ever navigates. Dialog forms are handled by modal.js.
-  document.addEventListener('submit', (e) => {
+  // No Session form ever navigates. Only Session's own containers are watched, so a future host form keeps
+  // working. Dialog forms are still handled by modal.js until the dialogs are converted (F5).
+  const cancelSubmit = (/** @type {Event} */ e) => {
     if (/** @type {HTMLFormElement} */ (e.target).method !== 'dialog') e.preventDefault();
-  });
-  // A file dropped outside the import card must not navigate the tab away [UI §3b].
-  addEventListener('dragover', (e) => e.preventDefault());
-  addEventListener('drop', (e) => e.preventDefault());
+  };
+  document.getElementById('app')?.addEventListener('submit', cancelSubmit);
+  document.getElementById('session-overlays')?.addEventListener('submit', cancelSubmit);
+  // A file dropped outside the import card must not navigate the page away; only while Session's tab shows,
+  // so the host's own drop zones and default behaviour are left alone on the other tabs.
+  const guardDrop = (/** @type {DragEvent} */ e) => { if (sessionActive()) e.preventDefault(); };
+  addEventListener('dragover', guardDrop);
+  addEventListener('drop', guardDrop);
 
   installErrors(ctx);
   enhanceAll(document);
   installSettingsView(ctx);
-  installShortcuts(ctx);
+  installShortcuts(ctx, { active: sessionActive });
   startRouter(ctx);
 
   ctx.ready = (async () => {
@@ -170,6 +198,7 @@ function start() {
         reportBroken(ctx, path, 'mount', err);
       }
     }
+    installLeave(ctx);
   })();
   // Test hook (§12): automation on localhost only. `ctx.ready` settles once every install and mount has run.
   if (testHooksEnabled()) /** @type {any} */ (globalThis).__session = ctx;

@@ -8,19 +8,26 @@
 // Rules (decideKey below is the pure version, unit-tested):
 //  - Never: IME composition, Ctrl/Meta/Alt chords, lone modifier keys, anything typed into an editable
 //    control (text-like inputs, textarea, select, contenteditable), and any key while a dialog is open
-//    ([UI §3f], as js/ui/shortcuts.js) — not even during learn, except Escape (below).
+//    (native or wa-dialog, as js/ui/shortcuts.js) — not even during learn, except Escape (below).
 //  - During learn: Escape cancels the learn wherever focus is (it is not learned and not prevented, so
 //    an open dialog still closes); Tab is never learned (no keyboard trap); Enter and Space are not learned when the
 //    target is inside the mapping table or a learn control (so they still operate the focused control);
 //    every other key is learned (claimed and prevented).
 //  - Outside learn: only bound keys are claimed and prevented, and a bound key is left to the focused
 //    control when that control uses it natively (Space/Enter on a button, checkbox, radio, summary or
-//    link; Home, End, PageUp, PageDown and arrows on a range or slider; arrows on a radio).
+//    link; Home, End, PageUp, PageDown and arrows on a range or slider; Home, End and arrows on a tab; arrows on
+//    a radio).
 //  - A claimed keydown's keyup is always claimed too (release, preventDefault), wherever focus went.
 //    Auto-repeat keydowns of a claimed key are prevented and dropped (keyup is the release).
 //  - Unbound keys can still be reported to the raw monitor (`monitor()` true): they are ingested as
 //    'raw' only and never prevented.
 //  - Window blur and a hidden page release every held key (no stuck vamp).
+//  - Session Musician is one tab of the host page: nothing is claimed, learned or monitored unless `active()`
+//    says its tab is the selected one (DESIGN E.2). A key claimed before the tab was left still releases.
+//  - Every test looks at the element that really has focus (innerTarget: the inner control of a Web Awesome
+//    host), and a bound key pressed inside an open popup (the header theme menu, a wa-select) is left to it.
+
+import { dialogOpen as anyDialogOpen, inPopup, innerTarget, pathElements } from '../../ui/key-target.js';
 
 /** @typedef {{ ingest(ev: object): void, releaseAll(pred: (ev: any) => boolean): void,
  *              isBound(source: string, control: string, deviceKey?: string): boolean,
@@ -73,6 +80,8 @@ export function controlUsesKey(el, code) {
   if (RANGE_KEYS.has(code)) {
     if (type === 'range' || RANGE_ROLES.has(role)) return true;
   }
+  // A tab list moves to its first or last tab on Home and End (Session's own view tabs, the host's tabs).
+  if ((code === 'Home' || code === 'End') && role === 'tab') return true;
   if (ARROW_KEYS.has(code)) {
     if (type === 'radio' || role === 'radio' || role === 'tab' || role === 'option' || role === 'radiogroup' || role === 'tablist' || role === 'listbox') return true;
   }
@@ -82,26 +91,31 @@ export function controlUsesKey(el, code) {
 /** The control id of a key event: `key:<code>` (falling back to `key:<key>`). @param {{ code?: string, key?: string }} e */
 export const keyControl = (e) => `key:${e.code || e.key}`;
 
+/** Open dialogs, native or Web Awesome. */
+const OPEN_DIALOG = 'wa-dialog[open], dialog[open]';
+
 /**
- * True while a dialog is open: the event target is inside an open `<dialog>`, or the document has one
- * open (every dialog of the app is modal). Pure with element-like and document-like objects.
+ * True while a dialog is open: the target is inside an open dialog, or the document has one open (every
+ * dialog of the app is modal). Kept for its callers and tests; the document test is key-target.js's.
+ * Pure with element-like and document-like objects.
  * @param {any} target @param {any} [doc]
  */
 export function dialogOpen(target, doc) {
-  if (target && typeof target.closest === 'function' && target.closest('dialog[open]')) return true;
-  return Boolean(doc && typeof doc.querySelector === 'function' && doc.querySelector('dialog[open]'));
+  if (target && typeof target.closest === 'function' && target.closest(OPEN_DIALOG)) return true;
+  return Boolean(doc) && anyDialogOpen(doc);
 }
 
 /**
  * Decide what the keyboard source does with a keydown.
  * @param {{ code?: string, key?: string, isComposing?: boolean, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean,
  *           target?: any }} e
- * @param {{ learning: boolean, bound: boolean, inLearnControls: boolean, inDialog?: boolean }} state
+ * @param {{ learning: boolean, bound: boolean, inLearnControls: boolean, inDialog?: boolean, inPopup?: boolean }} state
  *   `inLearnControls`: the target is inside the mapping table or is a learn control; `inDialog`: a
- *   dialog is open (dialogOpen())
+ *   dialog is open (dialogOpen()); `inPopup`: the key comes from inside an open popup (inPopup()), which uses
+ *   every key itself
  * @returns {'ignore'|'cancel-learn'|'learn'|'claim'|'monitor'}
  */
-export function decideKey(e, { learning, bound, inLearnControls, inDialog = false }) {
+export function decideKey(e, { learning, bound, inLearnControls, inDialog = false, inPopup: popup = false }) {
   if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return 'ignore';
   const code = e.code || e.key || '';
   if (!code || MODIFIER_CODES.has(code)) return 'ignore';
@@ -113,25 +127,26 @@ export function decideKey(e, { learning, bound, inLearnControls, inDialog = fals
     return 'learn';
   }
   if (!bound) return 'monitor';
-  if (controlUsesKey(e.target, code)) return 'ignore';
+  if (popup || controlUsesKey(e.target, code)) return 'ignore';
   return 'claim';
 }
 
-/** Selector of the mapping table and its learn controls (Enter/Space there are never learned). */
+/** Selector of the mapping table and its learn controls (Enter/Space there are never learned). Matched on every
+ *  element of the composed path, so a learn button that is a wa-button host still counts. */
 export const LEARN_CONTROLS = '#mapping, [data-learn], [data-clear]';
 
 /**
  * Attach the keyboard source.
  * @param {ManagerLike} manager
  * @param {{ target?: EventTarget, doc?: Document, monitor?: () => boolean, learnControls?: string,
- *           onCancelLearn?: () => void }} [opts]
+ *           onCancelLearn?: () => void, active?: () => boolean }} [opts]
  *   `monitor()`: report unbound keys to the raw monitor; `onCancelLearn`: called on Escape during learn
- *   (default: manager.cancelLearn()).
- * @returns {() => void} detach
+ *   (default: manager.cancelLearn()); `active()`: whether Session Musician's tab is the selected one.
+ * @returns {(() => void) & { releaseKeys: () => void }} detach, carrying `releaseKeys()` (release every held key)
  */
 export function attachKeyboard(manager, {
   target = globalThis.window, doc = globalThis.document, monitor = () => false, learnControls = LEARN_CONTROLS,
-  onCancelLearn,
+  onCancelLearn, active = () => true,
 } = {}) {
   /** codes whose keydown was claimed, so their keyup is claimed too */
   const claimed = new Set();
@@ -144,10 +159,17 @@ export function attachKeyboard(manager, {
       e.preventDefault();
       if (e.repeat) return;
     }
-    const t = /** @type {any} */ (e.target);
-    const inLearnControls = Boolean(t && typeof t.closest === 'function' && t.closest(learnControls));
-    const action = decideKey(e, {
-      learning: manager.learning, bound: manager.isBound('keyboard', control, 'keyboard'), inLearnControls, inDialog: dialogOpen(t, doc),
+    if (!active()) return;
+    const t = /** @type {any} */ (innerTarget(e));
+    const path = pathElements(e);
+    if (!path.length && t) path.push(t);
+    const inLearnControls = path.some((el) => typeof el.closest === 'function' && el.closest(learnControls));
+    const fields = {
+      code: e.code, key: e.key, isComposing: e.isComposing, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target: t,
+    };
+    const action = decideKey(fields, {
+      learning: manager.learning, bound: manager.isBound('keyboard', control, 'keyboard'), inLearnControls,
+      inDialog: dialogOpen(t, doc), inPopup: inPopup(e),
     });
     if (action === 'ignore') return;
     if (action === 'cancel-learn') {
@@ -175,7 +197,9 @@ export function attachKeyboard(manager, {
       manager.ingest({ ...base, control, value: 0, pressed: false, time: e.timeStamp });
       return;
     }
-    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || MODIFIER_CODES.has(code) || isEditable(e.target) || dialogOpen(e.target, doc)) return;
+    if (!active()) return;
+    const t = innerTarget(e);
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || MODIFIER_CODES.has(code) || isEditable(t) || dialogOpen(t, doc)) return;
     if (!manager.isBound('keyboard', control, 'keyboard') && monitor()) {
       manager.ingest({ ...base, control, value: 0, pressed: false, time: e.timeStamp, monitorOnly: true });
     }
@@ -191,10 +215,11 @@ export function attachKeyboard(manager, {
   target.addEventListener('keyup', onKeyUp, { capture: true });
   target.addEventListener('blur', releaseKeys);
   doc?.addEventListener('visibilitychange', onVisibility);
-  return () => {
+  const detach = () => {
     target.removeEventListener('keydown', onKeyDown, { capture: true });
     target.removeEventListener('keyup', onKeyUp, { capture: true });
     target.removeEventListener('blur', releaseKeys);
     doc?.removeEventListener('visibilitychange', onVisibility);
   };
+  return Object.assign(detach, { releaseKeys });
 }

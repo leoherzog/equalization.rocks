@@ -1,7 +1,7 @@
 // Footswitch service, `ctx.services.footswitch` (ARCHITECTURE.md §2.12, §9.3; [IN §7]).
 //
 // - install(ctx) creates one FootswitchManager (bindings in localStorage `session.footswitch.v1`),
-//   attaches the keyboard source (capture phase on window) and the on-screen cue buttons at once, then
+//   attaches the keyboard source (capture phase on window) and the on-screen cue buttons (on #app) at once, then
 //   restores MIDI (only when the permission is already granted: no prompt), HID and USB grants in the
 //   background and watches HID/USB hot-plug.
 // - Manager cues are re-emitted on the bus as EV.CUE `CueEvent {cue, phase, time, source}` (§3.6). On the
@@ -14,6 +14,11 @@
 // - Learn: learn(cue, {mode}) also starts a byte/bit learn on every open HID/USB decoder, so a HID or USB
 //   pedal can be learned like any other; HID/USB decoders get their controls from the bindings.
 //
+// - Session Musician is one tab of the host page (DESIGN E.2): the keyboard source acts only while its tab is the
+//   selected one, and every cue (MIDI, HID, USB and Bluetooth pedals included) is dropped while another tab shows,
+//   so a pedal pressed on the Mixer tab does not move Session's song. releaseKeys() lets go of held keys when the
+//   tab is left.
+//
 // The module is pure at import; install() and the returned service use browser globals.
 
 import { LS } from '../contracts/constants.js';
@@ -25,6 +30,7 @@ import { hidUnavailableReason, requestHid, restoreHid, watchHid } from './source
 import { attachKeyboard } from './sources/keyboard.js';
 import { attachMidi, midiUnavailableReason } from './sources/midi.js';
 import { attachScreenButtons } from './sources/screen.js';
+import { sessionActive } from '../ui/host-tab.js';
 import { requestUsb, restoreUsb, usbUnavailableReason, watchUsb } from './sources/usb.js';
 
 /** @typedef {import('../contracts/types.js').Cue} Cue */
@@ -94,10 +100,12 @@ export function install(ctx) {
 /**
  * Build the service without registering it.
  * @param {Partial<import('../contracts/types.js').AppContext> & { bus: EventTarget }} ctx
- * @param {{ storage?: any, nav?: any, win?: any, doc?: any, manager?: FootswitchManager }} [env]
+ * @param {{ storage?: any, nav?: any, win?: any, doc?: any, manager?: FootswitchManager, active?: () => boolean }} [env]
+ *   `active()`: whether Session Musician's tab is the selected one (default: the host's tab owner)
  */
 export function createFootswitchService(ctx, {
   storage = globalThis.localStorage, nav = globalThis.navigator, win = globalThis.window, doc = globalThis.document, manager,
+  active = sessionActive,
 } = {}) {
   const mgr = manager ?? new FootswitchManager({ storage });
   /** @type {Map<string, DeviceInfo & { last: string }>} */
@@ -112,6 +120,8 @@ export function createFootswitchService(ctx, {
   let learning = null;
   /** @type {any} */ let midiAccess = null;
   /** @type {(() => void)[]} */ const detach = [];
+  /** @type {(() => void) | null} the keyboard source's releaseKeys, once attached */
+  let releaseKeyboard = null;
   let publishQueued = false;
   const events = new EventTarget();
 
@@ -163,6 +173,7 @@ export function createFootswitchService(ctx, {
   };
 
   const onCue = (/** @type {Event} */ e) => {
+    if (!active()) return;
     const c = toBusCue(/** @type {CustomEvent<ManagerCue>} */ (e).detail);
     if (c) emit(ctx.bus, EV.CUE, c);
   };
@@ -203,12 +214,14 @@ export function createFootswitchService(ctx, {
       mgr.addEventListener('change', syncDecoders);
       detach.push(() => { mgr.removeEventListener('cue', onCue); mgr.removeEventListener('raw', onRaw); mgr.removeEventListener('change', syncDecoders); });
       if (win) {
-        detach.push(attachKeyboard(mgr, {
-          target: win, doc, monitor: viewVisible,
+        const off = attachKeyboard(mgr, {
+          target: win, doc, monitor: viewVisible, active,
           onCancelLearn: () => { if (svc.cancelLearn()) ctx.announce?.('Learning cancelled.'); },
-        }));
+        });
+        releaseKeyboard = off.releaseKeys;
+        detach.push(() => { releaseKeyboard = null; off(); });
       }
-      if (doc) detach.push(attachScreenButtons(mgr, doc));
+      if (doc) detach.push(attachScreenButtons(mgr, doc.getElementById?.('app') ?? doc));
       if (nav) {
         detach.push(watchHid(mgr, { nav, hooks, controlsFor }));
         detach.push(watchUsb(mgr, { nav, hooks, controlsFor }));
@@ -364,6 +377,12 @@ export function createFootswitchService(ctx, {
           publish();
         }
       }
+    },
+
+    /** Release every held key (no stuck vamp after the tab is left). */
+    releaseKeys() {
+      if (releaseKeyboard) releaseKeyboard();
+      else mgr.releaseAll((ev) => ev.source === 'keyboard');
     },
 
     /** Stop a running learn. @returns {boolean} whether one was running */

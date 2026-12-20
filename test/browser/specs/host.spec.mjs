@@ -1,6 +1,7 @@
 // Host shell spec: node tools/run-browser-tests.mjs host
-// The three tabs, the tab and hash owner (tabs.js) and the lazy start of Session Musician (DESIGN C.1 to C.3,
-// I.4). No models and no songs.
+// The three tabs, the tab and hash owner (tabs.js), the lazy start of Session Musician, and what Session does at
+// page level: keys only on its own tab, its own errors only, the host theme, and leaving the tab (DESIGN C.1 to
+// C.3, E, I.4). No models; the leave step seeds one song from the test files straight into storage.
 //
 // Step names are fixed: SESSION_STEPS selects steps by substring, and the first two ("mixer restores",
 // "signal-chain restores") are run on their own while Session's views are being converted. No other step name
@@ -12,7 +13,7 @@ import path from 'node:path';
 
 import { openSession, selectTab, selectView, wantStep } from '../wa.mjs';
 
-export const timeout = 180;
+export const timeout = 300;
 
 const SITE = 'Equalization Rocks!';
 const STATIC_TITLE = `${SITE} · Effects Chain and Multitrack Mixer`;
@@ -277,6 +278,327 @@ export default async ({ page, baseURL, log }) => {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.getElementById('settings').open, null, { timeout: 3000 }).catch(() => {});
     check(await page.evaluate(() => !document.getElementById('settings').open), 'Settings did not close');
+  });
+
+  /** Record Session's commands and cues in the page (window.__cmds, window.__cues). */
+  const recordBus = () => page.evaluate(() => {
+    window.__cmds = [];
+    window.__cues = [];
+    window.__session.bus.addEventListener('command', (e) => window.__cmds.push(e.detail.command));
+    window.__session.bus.addEventListener('cue', (e) => window.__cues.push(`${e.detail.cue}:${e.detail.phase}`));
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn, arg, timeoutMs, what) => {
+    const t0 = Date.now();
+    for (;;) {
+      const v = await page.evaluate(fn, arg);
+      if (v) return v;
+      if (Date.now() - t0 > timeoutMs) throw new Error(`timed out waiting for ${what}`);
+      await sleep(100);
+    }
+  };
+
+  await step('space after the tab click', async () => {
+    // Session already running: leave for Signal Chain, where Space belongs to the page and its player.
+    await open('/');
+    await ready();
+    await recordBus();
+    await selectTab(page, 'signal-chain');
+    await page.evaluate(() => {
+      document.activeElement?.blur();
+      window.__spaceDown = [];
+      // Registered after Session's own listener, so it sees whether Session prevented the key.
+      addEventListener('keydown', (e) => { if (e.code === 'Space') window.__spaceDown.push(e.defaultPrevented); });
+    });
+    await page.keyboard.press('Space');
+    await sleep(200);
+    const body = await page.evaluate(() => ({ cmds: window.__cmds, prevented: window.__spaceDown, focus: document.activeElement?.localName }));
+    check(body.cmds.length === 0, `Space on Signal Chain emitted ${JSON.stringify(body.cmds)}`);
+    check(body.prevented.length === 1 && body.prevented[0] === false, `Space on Signal Chain was prevented: ${JSON.stringify(body)}`);
+    // The Signal Chain source player keeps its own Space.
+    const loaded = await page.evaluate(async () => {
+      const p = document.querySelector('.source-player');
+      p.style.display = '';
+      p.src = '/_testsongs/basic/mix.wav';
+      await new Promise((resolve) => {
+        p.addEventListener('canplay', resolve, { once: true });
+        setTimeout(resolve, 5000);
+      });
+      p.focus();
+      return { ready: p.readyState, focused: document.activeElement === p, paused: p.paused };
+    });
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => !document.querySelector('.source-player').paused, null, { timeout: 3000 }).catch(() => {});
+    const player = await page.evaluate(() => {
+      const p = document.querySelector('.source-player');
+      const r = { paused: p.paused, cmds: window.__cmds, prevented: window.__spaceDown };
+      p.pause();
+      p.removeAttribute('src');
+      p.load();
+      p.style.display = 'none';
+      return r;
+    });
+    metrics.player = { ...loaded, ...player };
+    check(loaded.focused && player.paused === false, `Space on the Signal Chain player did not play it: ${JSON.stringify(metrics.player)}`);
+    check(player.cmds.length === 0, `Space on the player emitted ${JSON.stringify(player.cmds)}`);
+    // Back on Session Musician by a click: the heading takes focus and Space plays.
+    await selectTab(page, 'session');
+    await page.waitForFunction(() => document.activeElement?.id === 'library-title', null, { timeout: 5000 }).catch(() => {});
+    check((await state()).focus === 'library-title', `focus after the tab click: ${(await state()).focus}`);
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => window.__cmds.includes('play-pause'), null, { timeout: 3000 }).catch(() => {});
+    check(await page.evaluate(() => window.__cmds.includes('play-pause')), `Space after clicking the tab emitted ${JSON.stringify(await page.evaluate(() => window.__cmds))}`);
+
+    // First activation by a click: the page opens on the Mixer and Session starts when its tab is chosen (L row 15).
+    await open('/#mixer');
+    await page.waitForSelector('#mx-empty');
+    check((await state()).session === 'undefined', 'Session started on the Mixer tab');
+    await selectTab(page, 'session');
+    await ready();
+    await page.waitForFunction(() => document.activeElement?.id === 'library-title', null, { timeout: 5000 }).catch(() => {});
+    const first = await state();
+    check(first.focus === 'library-title', `focus after the first activation: ${first.focus}`);
+    await recordBus();
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => window.__cmds.includes('play-pause'), null, { timeout: 3000 }).catch(() => {});
+    check(await page.evaluate(() => window.__cmds.includes('play-pause')), `Space after the first activation emitted ${JSON.stringify(await page.evaluate(() => window.__cmds))}`);
+  });
+
+  await step('host errors stay out of the alerts', async () => {
+    await open('/');
+    await ready();
+    const r = await page.evaluate(async () => {
+      const count = () => document.querySelectorAll('#alerts article[role="alert"]').length;
+      const before = count();
+      // Handled here so the browser does not report them as uncaught (the runner fails a spec on those);
+      // cancelling the event does not stop Session's own listener from seeing it.
+      const mark = 'host-side test error';
+      const cancel = (e) => {
+        const msg = e.message ?? e.reason?.message ?? '';
+        if (String(msg).includes(mark)) e.preventDefault();
+      };
+      addEventListener('error', cancel, { capture: true });
+      addEventListener('unhandledrejection', cancel, { capture: true });
+      setTimeout(() => { throw new Error(`${mark} (timeout)`); }, 0);
+      Promise.reject(new Error(`${mark} (rejection)`));
+      await new Promise((res) => setTimeout(res, 500));
+      const afterHost = count();
+      // A file under Session's own js/ still becomes an alert: the listener is alive.
+      dispatchEvent(new ErrorEvent('error', { message: 'session-side test error', filename: new URL('/js/fake.js', location.href).href }));
+      await new Promise((res) => setTimeout(res, 100));
+      return { before, afterHost, afterSession: count(), active: document.getElementById('tabs').active };
+    });
+    metrics.errors = r;
+    check(r.active === 'session', `not on the Session tab: ${r.active}`);
+    check(r.afterHost === r.before, `a host-side error made an alert: ${JSON.stringify(r)}`);
+    check(r.afterSession === r.before + 1, `a Session error made no alert: ${JSON.stringify(r)}`);
+  });
+
+  await step('theme menu and cue keys', async () => {
+    await open('/');
+    await ready();
+    await recordBus();
+    const start = await page.evaluate(async () => {
+      const { onThemeChange } = await import('/js/ui/token-color.js');
+      window.__themeCalls = 0;
+      onThemeChange(() => { window.__themeCalls++; });
+      return {
+        dark: document.documentElement.classList.contains('wa-dark'),
+        stored: localStorage.getItem('colorScheme'),
+        bound: window.__session.services.footswitch.manager.isBound('keyboard', 'key:PageDown', 'keyboard'),
+      };
+    });
+    check(start.bound, 'PageDown is not bound to a cue (default bindings expected)');
+    const dropdownOpen = () => page.evaluate(() => document.getElementById('theme-dropdown').open === true);
+    await page.click('#theme-dropdown > wa-button[slot="trigger"]');
+    await page.waitForFunction(() => document.getElementById('theme-dropdown').open === true, null, { timeout: 5000 });
+    await page.keyboard.press('PageDown');
+    await sleep(300);
+    const whileOpen = await page.evaluate(() => ({ cues: window.__cues.slice(), focus: document.activeElement?.localName }));
+    check(whileOpen.cues.length === 0, `a cue key in the open theme menu fired ${JSON.stringify(whileOpen)}`);
+    const pick = start.dark ? 'light' : 'dark';
+    if (await dropdownOpen()) await page.click(`#theme-dropdown > wa-dropdown-item[value="${pick}"]`);
+    await page.waitForFunction(() => document.getElementById('theme-dropdown').open === false, null, { timeout: 5000 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const after = await page.evaluate(() => ({
+      dark: document.documentElement.classList.contains('wa-dark'),
+      calls: window.__themeCalls,
+      focusInTrigger: document.activeElement === document.querySelector('#theme-dropdown > wa-button[slot="trigger"]'),
+      focus: document.activeElement?.localName,
+    }));
+    metrics.theme = { start, whileOpen, after };
+    check(after.dark === !start.dark, `the theme menu did not toggle wa-dark: ${JSON.stringify(after)}`);
+    check(after.calls === 1, `onThemeChange calls after one pick: ${after.calls}`);
+    check(after.focusInTrigger, `focus after the pick: ${after.focus}`);
+    await page.keyboard.press('PageDown');
+    await sleep(300);
+    const cues = await page.evaluate(() => window.__cues);
+    check(JSON.stringify(cues) === '["next:tap"]', `the cue key on the closed menu's trigger fired ${JSON.stringify(cues)}`);
+    // Put the host's theme back as it was.
+    await page.evaluate((s0) => {
+      if (s0.stored === null) localStorage.removeItem('colorScheme');
+      else localStorage.setItem('colorScheme', s0.stored);
+      document.documentElement.classList.toggle('wa-dark', s0.dark);
+    }, start);
+  });
+
+  await step('leaving pauses and suspends', async () => {
+    await openSession(page, baseURL, 'play');
+    // Seed `basic` with its truth stems straight into storage (as bench.spec and follow.spec do): no import, no model.
+    const seeded = await page.evaluate(async () => {
+      const S = window.__session;
+      const { decodeWav } = await import('/js/dsp/wav.js');
+      const { encodeS16 } = await import('/js/storage/pcm-file.js');
+      const { writeFile, writeJson } = await import('/js/storage/opfs.js');
+      const { MODELS } = await import('/js/contracts/models.js');
+      const truth = await (await fetch('/_testsongs/basic/truth.json')).json();
+      const analysis = await (await fetch('/_testsongs/basic/truth-analysis.json')).json();
+      const load = async (u) => decodeWav(await (await fetch(u)).arrayBuffer());
+      const songs = S.services.songs;
+      const id = truth.songId;
+      const del = await songs.delete(id);
+      if (del.ok === false) throw new Error(`delete basic: ${JSON.stringify(del)}`);
+      const p = songs.paths(id);
+      const MODEL = 'htdemucs6s';
+      const mixBytes = await (await fetch('/_testsongs/basic/mix.wav')).arrayBuffer();
+      const mix = decodeWav(mixBytes);
+      const frames = mix.channels[0].length;
+      await writeFile(p.mix, encodeS16(mix.channels));
+      const map = { drums: 'drums', bass: 'bass', other: 'keys', vocals: 'vocals', guitar: 'guitar' };
+      const stems = [];
+      for (const name of ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano']) {
+        const ch = map[name] ? (await load(`/_testsongs/basic/stems/${map[name]}.wav`)).channels : [new Float32Array(frames), new Float32Array(frames)];
+        await writeFile(p.stem(MODEL, name), encodeS16(ch));
+        stems.push({ name, file: `stems/${MODEL}/${name}.s16` });
+      }
+      await writeJson(p.analysis, analysis);
+      await songs.create({
+        songId: id, fileName: 'basic.wav', fileSize: mixBytes.byteLength, fileType: 'audio/wav', frames, title: 'basic',
+        source: { sampleRate: 44100, channels: 2 },
+        separation: { status: 'done', modelId: MODEL, modelSha256: MODELS[MODEL].sha256, backend: 'webgpu', stems, segmentsDone: 1, segments: 1, seconds: 1, rtf: 0.01 },
+        analysis: { status: 'done', stageB: 'skipped' },
+      });
+      await songs.refreshLibrary?.();
+      // Stage B builds the follower reference that Follow me needs.
+      await S.services.importer.repair(id);
+      const m = await songs.get(id);
+      return { id, followerRefs: m.followerRefs.length, stageB: m.analysis.stageB };
+    });
+    check(seeded.stageB === 'done' && seeded.followerRefs === 1, `seed: ${JSON.stringify(seeded)}`);
+    await page.evaluate((id) => window.__session.services.session.open(id), seeded.id);
+    await until(() => {
+      const s = window.__session.services.session;
+      return s.loaded && !s.busy && window.__session.store.get('song')?.songId;
+    }, null, 60000, 'the song to load');
+
+    // Follow me on, with a test instrument (the live take of `basic`) as its input and a calibration for it.
+    await page.evaluate(async () => {
+      const S = window.__session;
+      const ac = await S.getAudioContext();
+      if (ac.state !== 'running') await ac.resume();
+      const { decodeWav } = await import('/js/dsp/wav.js');
+      const w = decodeWav(await (await fetch('/_testsongs/basic/live-guitar-drift.wav')).arrayBuffer());
+      const buf = new AudioBuffer({ length: w.channels[0].length, sampleRate: w.sampleRate, numberOfChannels: w.channels.length });
+      w.channels.forEach((c, i) => buf.getChannelData(i).set(c));
+      window.__liveBuf = buf;
+      window.__liveIn = new GainNode(ac, { gain: 1 });
+      window.__liveIn.connect(new AnalyserNode(ac));
+      localStorage.removeItem('session.latency.v1');
+      S.services.calibration.refresh();
+      S.services.input.setTestSource(window.__liveIn);
+      S.settings.set('headphones', false);
+    });
+    await until(() => Boolean(window.__session.store.get('input')?.label), null, 10000, 'the test input');
+    await page.evaluate(async () => {
+      const S = window.__session;
+      const ac = await S.getAudioContext();
+      const { makeCalibration, saveCalibration } = await import('/js/audio/calibrate.js');
+      const c = makeCalibration({
+        method: 'cable', rttFrames: 0, sampleRate: ac.sampleRate, runs: 5, psr: 50, renderQuantumSize: ac.renderQuantumSize ?? 128,
+        baseLatency: ac.baseLatency, outputLatency: ac.outputLatency, engineOffsetMs: 0, loopChannel: 1, headphones: false,
+        inputLabel: S.store.get('input').label, sinkId: '',
+      });
+      c.biasMs = 0;
+      saveCalibration(c);
+      return S.services.calibration.refresh();
+    });
+    await until(() => window.__session.store.get('follow')?.available === true, null, 10000, 'Follow me to become available');
+    const enabled = await page.evaluate(() => window.__session.services.follow.enable());
+    check(enabled === true && await page.evaluate(() => window.__session.services.follow.enabled), `Follow me did not switch on: ${enabled}`);
+
+    // Play (through the session service, not the view), feed the live take, and start a footswitch learn.
+    await page.evaluate(async () => {
+      const S = window.__session;
+      const eng = S.services.session.engine;
+      const src = new AudioBufferSourceNode(eng.context, { buffer: window.__liveBuf });
+      src.connect(window.__liveIn);
+      window.__src = src;
+      eng.addEventListener('run-start', (e) => src.start(e.detail.tStart), { once: true });
+      await S.services.session.play({ countIn: false });
+      window.__learn = S.services.footswitch.learn('again').then(() => 'bound', (e) => e.name);
+    });
+    await until(() => window.__session.services.session.playing && window.__session.store.get('transport').x > 1.5, null, 15000, 'playback past 1.5 s');
+    await recordBus();
+    const before = await page.evaluate(() => ({
+      x: window.__session.store.get('transport').x,
+      learning: window.__session.services.footswitch.learnState?.cue ?? null,
+      ctx: window.__session.services.session.engine.context.state,
+    }));
+    check(before.learning === 'again' && before.ctx === 'running', `before leaving: ${JSON.stringify(before)}`);
+
+    await selectTab(page, 'mixer');
+    const t0 = Date.now();
+    await until(() => !window.__session.services.session.playing && !window.__session.services.follow.enabled, null, 5000, 'pause and Follow off');
+    await sleep(300);
+    const left = await page.evaluate(async () => {
+      const S = window.__session;
+      const x1 = S.store.get('transport').x;
+      await new Promise((r) => setTimeout(r, 500));
+      return {
+        x1, x2: S.store.get('transport').x, state: S.store.get('transport').state, playing: S.services.session.playing,
+        follow: S.services.follow.enabled, learn: await window.__learn, learnState: S.services.footswitch.learnState,
+        ctx: S.services.session.engine.context.state,
+      };
+    });
+    metrics.leave = { before, left };
+    check(!left.playing && left.state !== 'stopped', `leaving did not pause: ${JSON.stringify(left)}`);
+    check(left.x1 > 1 && left.x1 === left.x2 && Math.abs(left.x1 - before.x) < 2, `the position was not kept: ${JSON.stringify({ before: before.x, ...left })}`);
+    check(left.follow === false, 'Follow me is still on after leaving');
+    check(left.learn === 'AbortError' && left.learnState === null, `the learn was not cancelled: ${left.learn} ${JSON.stringify(left.learnState)}`);
+    check(left.ctx === 'running', `the context was suspended at once: ${left.ctx}`);
+    // A cue arriving through the manager, as a pedal's does, is dropped on another tab.
+    const inject = () => page.evaluate(() => {
+      const m = window.__session.services.footswitch.manager;
+      const t = performance.now();
+      m.ingest({ source: 'keyboard', deviceKey: 'keyboard', deviceName: 'Pedal', control: 'key:PageDown', value: 1, pressed: true, time: t });
+      m.ingest({ source: 'keyboard', deviceKey: 'keyboard', deviceName: 'Pedal', control: 'key:PageDown', value: 0, pressed: false, time: t + 60 });
+    });
+    await inject();
+    await sleep(300);
+    check((await page.evaluate(() => window.__cues)).length === 0, `a cue on the Mixer tab reached Session: ${JSON.stringify(await page.evaluate(() => window.__cues))}`);
+    // Two seconds after leaving the context is suspended.
+    await sleep(Math.max(0, 2600 - (Date.now() - t0)));
+    const later = await page.evaluate(() => window.__session.services.session.engine.context.state);
+    check(later === 'suspended', `the context 2.6 s after leaving: ${later}`);
+
+    // Returning resumes the context; nothing plays by itself; cues reach Session again.
+    await selectTab(page, 'session');
+    await until(() => window.__session.services.session.engine.context.state === 'running', null, 3000, 'the context to resume').catch(() => {});
+    const back = await page.evaluate(() => ({
+      ctx: window.__session.services.session.engine.context.state, playing: window.__session.services.session.playing,
+      x: window.__session.store.get('transport').x,
+    }));
+    metrics.leave.back = back;
+    check(back.ctx === 'running', `the context after returning: ${back.ctx}`);
+    check(!back.playing && back.x === left.x2, `returning changed the transport: ${JSON.stringify(back)}`);
+    await sleep(500);
+    await inject();
+    await until(() => window.__cues.length > 0, null, 3000, 'a cue after returning').catch(() => {});
+    check(JSON.stringify(await page.evaluate(() => window.__cues)) === '["next:tap"]', `the cue after returning: ${JSON.stringify(await page.evaluate(() => window.__cues))}`);
+    await page.evaluate(() => {
+      try { window.__src.stop(); } catch { /* not started */ }
+      window.__session.services.session.stop();
+    });
   });
 
   return { ok: failures.length === 0, failures, metrics };
