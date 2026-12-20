@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="300">
+  <link rel="icon" href="data:,">
+  <title>Latency calibration test: recorder worklet, GCC-PHAT, Signalsmith offset, calibration card</title>
+</head>
+<body>
+  <h1>Latency calibration</h1>
+  <p>Checks the <code>session-recorder</code> worklet (exact context-frame windows offline, with 128- and
+    64-frame quanta, and in real time under main-thread graph churn), the loopback measurement through a
+    <code>DelayNode(0.0123 s)</code> standing in for a cable (offline and in real time), the Signalsmith
+    path's engine offset, the failure and polarity cases, and the bench's latency card with an injected
+    loopback (<code>ctx.services.input.setTestSource</code>), the learned bias and the speaker-bleed
+    estimate through the follower worker. No sound reaches the speakers and no test calls
+    <code>getUserMedia</code>. Run it with <code>node tools/run-browser-tests.mjs latency-offline</code>;
+    the result is in <code>window.__testResult</code>.</p>
+  <output id="status">running…</output>
+  <div id="card-host"></div>
+  <script type="module">
+    import { test, assert, approx, metric, log, finish } from './harness.js';
+    import { makeSweep, analyzeRun, findDelay, median, SIDELOBE_GUARD_S } from '../../js/audio/latency-math.js';
+    import { createRecorder, measureRoundTrip, calibrationKey, LoopbackError, loadCalibration, MEASURE } from '../../js/audio/calibrate.js';
+    import * as calibrationFlow from '../../js/bench/calibration-flow.js';
+    import { install as installInput } from '../../js/audio/input-service.js';
+    import { createStore } from '../../js/state/store.js';
+    import { createSettings } from '../../js/state/settings.js';
+    import { EV, on } from '../../js/contracts/events.js';
+    import { LS, SAMPLE_RATE } from '../../js/contracts/constants.js';
+    import { validateCalibration } from '../../js/contracts/schema.js';
+    import { PlaybackEngine } from '../../js/engine/engine.js';
+    import { Grid } from '../../js/contracts/grid.js';
+    import { createPcm, pcmViews } from '../../js/contracts/sab-layouts.js';
+
+    const SR = SAMPLE_RATE;
+    const DELAY_S = 0.0123;
+    const DELAY_FRAMES = DELAY_S * SR; // 542.43
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
+
+    /** @type {AudioContext|null} */
+    let rt = null;
+    async function realtime() {
+      if (!rt) {
+        rt = new AudioContext({ sampleRate: SR, latencyHint: 'interactive' });
+        await rt.resume();
+      }
+      return rt;
+    }
+
+    /** Create, connect and disconnect GainNodes until `stopAt` (holds the graph lock often). */
+    async function graphChurn(ac, stopAt) {
+      let ops = 0;
+      while (performance.now() < stopAt()) {
+        for (let i = 0; i < 100; i++) {
+          const g = new GainNode(ac);
+          g.connect(ac.destination);
+          g.disconnect();
+          ops++;
+        }
+        await sleep(1);
+      }
+      return ops;
+    }
+
+    /**
+     * A digital loopback: `tap` (where the stimulus goes) → DelayNode(delayS) → × gain → `mono`
+     * (one channel, like the input chain's mono). Nothing reaches the speakers.
+     */
+    function loopback(ac, { delayS = DELAY_S, gain = 1 } = {}) {
+      const tap = new GainNode(ac);
+      const delay = new DelayNode(ac, { delayTime: delayS, maxDelayTime: 1 });
+      const mono = new GainNode(ac, { gain, channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+      tap.connect(delay).connect(mono);
+      return { tap, delay, mono, dispose() { tap.disconnect(); delay.disconnect(); mono.disconnect(); } };
+    }
+
+    /** A ramp buffer whose sample i is (i + 1)·2^−20 (exact in float32): each value names its frame. */
+    function rampBuffer(ctx, frames) {
+      const b = new AudioBuffer({ length: frames, numberOfChannels: 1, sampleRate: ctx.sampleRate });
+      const d = b.getChannelData(0);
+      for (let i = 0; i < frames; i++) d[i] = (i + 1) / 2 ** 20;
+      return b;
+    }
+
+    /** Count samples of a recorded window [from, …) that disagree with a ramp started at frame f0. */
+    function rampMismatches(win, from, f0) {
+      let wrong = 0;
+      let firstWrong = null;
+      let nonZero = 0;
+      for (let k = 0; k < win.length; k++) {
+        const frame = from + k;
+        const want = frame >= f0 ? (frame - f0 + 1) / 2 ** 20 : 0;
+        if (win[k] !== 0) nonZero++;
+        if (win[k] !== Math.fround(want)) {
+          wrong++;
+          firstWrong ??= { frame, got: win[k] * 2 ** 20, want: want * 2 ** 20 };
+        }
+      }
+      return { wrong, firstWrong, nonZero };
+    }
+
+    // ---- 1–2. Offline: exact recorder windows; the DelayNode loopback ---------------------------
+
+    for (const rq of [128, 64]) {
+      test(`offline (${rq}-frame quanta): the recorder windows exact context frames`, async () => {
+        const len = Math.round(1.2 * SR);
+        const oc = new OfflineAudioContext({ numberOfChannels: 1, length: len, sampleRate: SR, renderSizeHint: rq });
+        assert((oc.renderQuantumSize ?? 128) === rq, `renderQuantumSize ${oc.renderQuantumSize}`);
+        const f0 = 13230; // 0.3 s, on a frame
+        const src = new AudioBufferSourceNode(oc, { buffer: rampBuffer(oc, SR) });
+        src.start(f0 / SR);
+        // A window that starts before the ramp and ends off the quantum grid.
+        const from = f0 - 1001;
+        const to = f0 + 30003;
+        const rec = await createRecorder(oc, src, { window: { from, to } });
+        const got = rec.next();
+        // A second ramp from frame 0 and a window from frame 0: the first quantum is rendered before
+        // the recorder's clock is known (it is held, then written once the clock is confirmed).
+        const src0 = new AudioBufferSourceNode(oc, { buffer: rampBuffer(oc, SR) });
+        src0.start(0);
+        const rec0 = await createRecorder(oc, src0, { window: { from: 0, to: 3 * rq + 5 } });
+        const got0 = rec0.next();
+        await oc.startRendering();
+        const win = await got;
+        assert(win instanceof Float32Array && win.length === to - from, `window length ${win?.length}`);
+        const m = rampMismatches(win, from, f0);
+        metric(`offline${rq}.windowWrongSamples`, m.wrong);
+        assert(m.nonZero === to - f0, `${m.nonZero} non-zero samples, expected ${to - f0}`);
+        assert(m.wrong === 0, `${m.wrong} samples disagree with their frame; first ${JSON.stringify(m.firstWrong)}`);
+        const m0 = rampMismatches(await got0, 0, 0);
+        metric(`offline${rq}.frame0WindowWrongSamples`, m0.wrong);
+        assert(m0.wrong === 0 && m0.nonZero === 3 * rq + 5, `window from frame 0: ${m0.wrong} wrong, ${m0.nonZero} non-zero; first ${JSON.stringify(m0.firstWrong)}`);
+        rec.dispose();
+        rec0.dispose();
+      });
+
+      test(`offline (${rq}-frame quanta): sweep → DelayNode(0.0123 s) → recorder measures 542.43 frames within 0.1 frame`, async () => {
+        const sweep = makeSweep(SR);
+        const L = sweep.length;
+        const maxLag = Math.round(MEASURE.maxLagS * SR);
+        const pre = Math.round(MEASURE.preRollS * SR);
+        const S = Math.round(0.3 * SR);
+        const oc = new OfflineAudioContext({ numberOfChannels: 1, length: S + L + maxLag + 4096, sampleRate: SR, renderSizeHint: rq });
+        const buffer = new AudioBuffer({ length: L, numberOfChannels: 1, sampleRate: SR });
+        buffer.getChannelData(0).set(sweep);
+        const src = new AudioBufferSourceNode(oc, { buffer });
+        const lb = loopback(oc);
+        src.connect(lb.tap);
+        src.start(S / SR);
+        const rec = await createRecorder(oc, lb.mono, { window: { from: S - pre, to: S + L + maxLag } });
+        const got = rec.next();
+        await oc.startRendering();
+        const r = analyzeRun(await got, sweep, { preFrames: pre, maxLag, guard: Math.round(SIDELOBE_GUARD_S * SR) });
+        metric(`offline${rq}.lagFrames`, round(r.lag), 'frames');
+        metric(`offline${rq}.errorFrames`, round(r.lag - DELAY_FRAMES), 'frames');
+        metric(`offline${rq}.psr`, round(r.psr, 1));
+        assert(r.ok, `run rejected: ${r.reason}`);
+        assert(Math.abs(r.lag - DELAY_FRAMES) <= 0.1, `lag ${r.lag} frames, expected ${DELAY_FRAMES} ± 0.1`);
+        assert(r.polarity === 1, `polarity ${r.polarity}`);
+        rec.dispose();
+      });
+    }
+
+    // ---- 3. Real time: recorder stamps under graph churn (ramp) ---------------------------------
+
+    test('real time: the recorder window is frame-exact under main-thread graph churn', async () => {
+      const ac = await realtime();
+      const src = new AudioBufferSourceNode(ac, { buffer: rampBuffer(ac, 4 * SR) });
+      const rec = await createRecorder(ac, src);
+      await sleep(200);
+      const f0 = Math.ceil(ac.currentTime * SR) + Math.round(0.3 * SR);
+      const from = f0 - 4410;
+      const to = f0 + 2 * SR + 77;
+      let stop = false;
+      const churn = graphChurn(ac, () => (stop ? 0 : Infinity));
+      const got = rec.arm(from, to);
+      src.start(f0 / SR);
+      const win = await got;
+      stop = true;
+      const ops = await churn;
+      const m = rampMismatches(win, from, f0);
+      metric('rtRamp.churnOps', ops);
+      metric('rtRamp.windowSamples', win.length);
+      metric('rtRamp.wrongSamples', m.wrong);
+      rec.dispose();
+      src.disconnect();
+      assert(ops > 2000, `only ${ops} graph operations: the churn did not run`);
+      assert(m.nonZero === to - f0, `${m.nonZero} non-zero samples, expected ${to - f0} (missed quanta?)`);
+      assert(m.wrong === 0, `${m.wrong} samples disagree with their frame; first ${JSON.stringify(m.firstWrong)}`);
+    });
+
+    // ---- 4. Real time: measureRoundTrip through the DelayNode loopback ---------------------------
+
+    /** @type {any} */
+    let bufferRun = null;
+    /** Engine offset measured directly in test 5 (ms). */
+    let directOffsetMs = null;
+
+    test('real time: measureRoundTrip through DelayNode(0.0123 s), 5 sweeps under graph churn, within 0.1 frame', async () => {
+      const ac = await realtime();
+      const lb = loopback(ac);
+      let stop = false;
+      const churn = graphChurn(ac, () => (stop ? 0 : Infinity));
+      const progress = [];
+      try {
+        bufferRun = await measureRoundTrip(ac, lb.mono, { output: lb.tap, onProgress: (p) => progress.push(p.run) });
+      } finally {
+        stop = true;
+      }
+      const ops = await churn;
+      lb.dispose();
+      const r = bufferRun;
+      metric('rtBuffer.rttFrames', round(r.rttFrames), 'frames');
+      metric('rtBuffer.errorFrames', round(r.rttFrames - DELAY_FRAMES), 'frames');
+      metric('rtBuffer.rttMs', round(r.rttMs), 'ms');
+      metric('rtBuffer.jitterMs', round(r.jitterMs, 5), 'ms');
+      metric('rtBuffer.maxRunErrorFrames', round(Math.max(...r.lags.map((l) => Math.abs(l - DELAY_FRAMES)))), 'frames');
+      metric('rtBuffer.psr', round(r.psr, 1));
+      metric('rtBuffer.runs', r.runs);
+      metric('rtBuffer.attempts', r.attempts);
+      metric('rtBuffer.churnOps', ops);
+      log(`buffer lags ${r.lags.map((l) => round(l)).join(', ')}`);
+      assert(ops > 2000, `only ${ops} graph operations: the churn did not run`);
+      assert(r.runs === 5 && r.rejected.length === 0, `${r.runs} runs accepted, rejected ${JSON.stringify(r.rejected)}`);
+      assert(JSON.stringify(progress) === '[1,2,3,4,5]', `progress ${JSON.stringify(progress)}`);
+      assert(Math.abs(r.rttFrames - DELAY_FRAMES) <= 0.1, `RTT ${r.rttFrames} frames, expected ${DELAY_FRAMES} ± 0.1`);
+      for (const l of r.lags) assert(Math.abs(l - DELAY_FRAMES) <= 0.1, `a run measured ${l} frames`);
+      assert(r.polarity === 1 && r.sampleRate === SR, `polarity ${r.polarity}, sampleRate ${r.sampleRate}`);
+      assert(r.renderQuantumSize === (ac.renderQuantumSize ?? 128), 'renderQuantumSize reported');
+    });
+
+    // ---- 5. Real time: the Signalsmith path (engine offset) --------------------------------------
+
+    test('real time: the Signalsmith path at rate 1 reports engineOffsetMs', async () => {
+      assert(bufferRun, 'needs the buffer measurement');
+      const ac = await realtime();
+      const lb = loopback(ac);
+      const quiet = await measureRoundTrip(ac, lb.mono, { output: lb.tap, via: 'stretch' });
+      // The same under graph churn (the patched stretcher's validated clock, §7.9 hunk 5).
+      let stop = false;
+      const churn = graphChurn(ac, () => (stop ? 0 : Infinity));
+      let busy;
+      try {
+        busy = await measureRoundTrip(ac, lb.mono, { output: lb.tap, via: 'stretch' });
+      } finally {
+        stop = true;
+      }
+      const ops = await churn;
+      lb.dispose();
+      const offsetMs = ((quiet.rttFrames - bufferRun.rttFrames) / SR) * 1000;
+      const offsetChurnMs = ((busy.rttFrames - bufferRun.rttFrames) / SR) * 1000;
+      directOffsetMs = offsetMs;
+      metric('stretch.rttFrames', round(quiet.rttFrames), 'frames');
+      metric('stretch.engineOffsetMs', round(offsetMs), 'ms');
+      metric('stretch.engineOffsetWithin1ms', Math.abs(offsetMs) <= 1);
+      metric('stretch.jitterMs', round(quiet.jitterMs, 5), 'ms');
+      metric('stretch.psr', round(quiet.psr, 1));
+      metric('stretch.runs', quiet.runs);
+      metric('stretchChurn.engineOffsetMs', round(offsetChurnMs), 'ms');
+      metric('stretchChurn.jitterMs', round(busy.jitterMs, 5), 'ms');
+      metric('stretchChurn.churnOps', ops);
+      log(`stretch lags ${quiet.lags.map((l) => round(l)).join(', ')}; under churn ${busy.lags.map((l) => round(l)).join(', ')}`);
+      assert(quiet.runs >= 3 && busy.runs >= 3, `accepted ${quiet.runs} / ${busy.runs} runs`);
+      assert(Number.isFinite(offsetMs) && Math.abs(offsetMs) < 10, `engine offset ${offsetMs} ms is not plausible`);
+      assert(Math.abs(offsetChurnMs - offsetMs) < 0.5, `the offset moves under churn: ${offsetMs} → ${offsetChurnMs} ms`);
+    });
+
+    // ---- 6–7. Failure and polarity ---------------------------------------------------------------
+
+    test('real time: no loopback signal → LoopbackError, nothing accepted', async () => {
+      const ac = await realtime();
+      const silent = new GainNode(ac, { channelCount: 1, channelCountMode: 'explicit' });
+      const sink = new GainNode(ac); // the stimulus goes nowhere near the input
+      let err = null;
+      try {
+        await measureRoundTrip(ac, silent, { runs: 3, output: sink, settleMs: 100 });
+      } catch (e) {
+        err = e;
+      }
+      assert(err instanceof LoopbackError, `expected a LoopbackError, got ${err}`);
+      metric('noLoopback.rejected', err?.rejected?.join(',') ?? null);
+      assert(err.accepted === 0 && err.rejected.length === 3, `accepted ${err.accepted}, rejected ${JSON.stringify(err.rejected)}`);
+      assert(/No clear loopback signal/.test(err.message), err.message);
+    });
+
+    test('real time: an inverted loopback is measured with polarity −1', async () => {
+      const ac = await realtime();
+      const lb = loopback(ac, { gain: -1 });
+      const r = await measureRoundTrip(ac, lb.mono, { runs: 3, output: lb.tap, settleMs: 100 });
+      lb.dispose();
+      metric('inverted.polarity', r.polarity);
+      metric('inverted.rttFrames', round(r.rttFrames), 'frames');
+      assert(r.polarity === -1, `polarity ${r.polarity}`);
+      assert(Math.abs(r.rttFrames - DELAY_FRAMES) <= 0.1, `RTT ${r.rttFrames}`);
+    });
+
+    // ---- 8–10. The calibration card (calibration-flow.js) with the real input service ------------
+
+    /** A minimal AppContext with the real input service, settings, store and the card's markup. */
+    let app = null;
+    async function cardApp() {
+      if (app) return app;
+      const ac = await realtime();
+      const html = await (await fetch('../../index.html')).text();
+      const dom = new DOMParser().parseFromString(html, 'text/html');
+      const card = document.importNode(dom.getElementById('latency-card'), true);
+      document.getElementById('card-host').append(card);
+      const settingsStore = new Map();
+      const bus = new EventTarget();
+      const announced = [];
+      const errors = [];
+      on(bus, EV.ERROR, (d) => errors.push(d));
+      const calEvents = [];
+      on(bus, EV.CALIBRATION, (d) => calEvents.push(d.calibration));
+      const ctx = {
+        store: createStore({
+          input: { granted: false, deviceId: '', label: '', channel: 0, channels: 0 },
+          calibration: null,
+          follow: { enabled: false },
+        }),
+        bus,
+        services: {},
+        settings: createSettings({
+          storage: { getItem: (k) => settingsStore.get(k) ?? null, setItem: (k, v) => settingsStore.set(k, String(v)) },
+          bus,
+          root: null,
+        }),
+        announce: (m) => announced.push(m),
+        getAudioContext: async () => ac,
+      };
+      localStorage.removeItem(LS.latency);
+      await installInput(ctx);
+      // Record how the flow opens input chains (the test source bypasses the channel pick, so the
+      // channel can only be checked here).
+      const chainCalls = [];
+      const openChain = ctx.services.input.openChain.bind(ctx.services.input);
+      ctx.services.input.openChain = (a, o) => {
+        chainCalls.push(o?.channel === undefined ? 'follow' : o.channel);
+        return openChain(a, o);
+      };
+      calibrationFlow.install(ctx);
+      calibrationFlow.mount(ctx);
+      // Keep the stimuli off the speakers: the loopback taps the calibration output node, which
+      // goes to a zero gain instead of the destination.
+      const out = await ctx.services.calibration.getOutput();
+      out.disconnect();
+      out.connect(new GainNode(ac, { gain: 0 })).connect(ac.destination);
+      app = { ac, ctx, card, out, announced, errors, calEvents, chainCalls };
+      return app;
+    }
+
+    const $ = (id) => document.getElementById(id);
+    const msText = (id) => Number.parseFloat(($(id)?.textContent ?? '').replace('−', '-'));
+
+    async function untilIdle(svc, ms = 90000) {
+      const end = performance.now() + ms;
+      await sleep(50);
+      while (svc.busy !== null) {
+        if (performance.now() > end) throw new Error(`still busy (${svc.busy})`);
+        await sleep(50);
+      }
+      await sleep(50); // let the store's microtask batch reach the card
+    }
+
+    function change(el, value) {
+      el.value = value;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    test('calibration card: injected loopback on channel 1 → #rtt within 0.1 ms, saved under the right key with loopChannel 1', async () => {
+      const { ac, ctx, card, out, calEvents, chainCalls, announced } = await cardApp();
+      const svc = ctx.services.calibration;
+      assert(svc && ctx.services.input?.setTestSource, 'calibration service and the input test hook exist');
+      assert(card.hidden === false, '#latency-card is un-hidden by mount()');
+      assert($('rtt').textContent === '—', `#rtt before measuring: ${$('rtt').textContent}`);
+      assert(/Not calibrated/.test($('calibration-status').textContent), $('calibration-status').textContent);
+      // The injected loopback: calibration output → DelayNode(0.0123 s) → a mono node fed to the
+      // input chains by the test hook (a mono node: the hook bypasses the channel pick).
+      const delay = new DelayNode(ac, { delayTime: DELAY_S, maxDelayTime: 1 });
+      const loop = new GainNode(ac, { channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+      out.connect(delay).connect(loop);
+      ctx.services.input.setTestSource(loop);
+      app.loop = loop;
+      await sleep(50);
+      assert(ctx.store.get('input').label === 'Test source', `store.input ${JSON.stringify(ctx.store.get('input'))}`);
+      assert($('latency-input').value === 'test-source', `#latency-input ${$('latency-input').value}`);
+      change($('latency-channel'), '1');
+      change($('latency-method'), 'cable');
+      $('measure-latency').click();
+      await sleep(30);
+      assert($('measure-latency').disabled === true, 'Measure is disabled while measuring');
+      assert(/^Measuring the round trip/.test($('calibration-status').textContent), `status: ${$('calibration-status').textContent}`);
+      await sleep(900); // past the 0.5 s settle: the first sweep reports progress
+      assert(/sweep [1-5] of 5/.test($('calibration-status').textContent), `progress: ${$('calibration-status').textContent}`);
+      await untilIdle(svc);
+      const rttMs = msText('rtt');
+      metric('card.rttText', $('rtt').textContent);
+      metric('card.rttMs', rttMs, 'ms');
+      metric('card.rttErrorMs', round(rttMs - DELAY_S * 1000), 'ms');
+      metric('card.engineOffsetText', $('engine-offset').textContent);
+      metric('card.spreadText', $('rtt-spread').textContent);
+      metric('card.reportedText', $('rtt-reported').textContent);
+      assert(Math.abs(rttMs - DELAY_S * 1000) <= 0.1, `#rtt ${$('rtt').textContent}, expected 12.30 ms ± 0.1`);
+      const key = calibrationKey({ inputLabel: 'Test source', sinkId: '', renderSize: ac.renderQuantumSize ?? 128 });
+      const all = JSON.parse(localStorage.getItem(LS.latency));
+      assert(Object.keys(all).length === 1 && all[key], `stored keys ${JSON.stringify(Object.keys(all))}, expected ${key}`);
+      const cal = all[key];
+      metric('card.key', key);
+      metric('card.stored.rttFrames', round(cal.rttFrames), 'frames');
+      metric('card.stored.engineOffsetMs', round(cal.engineOffsetMs), 'ms');
+      assert(validateCalibration(cal).length === 0, `invalid: ${validateCalibration(cal).join('; ')}`);
+      assert(cal.loopChannel === 1 && cal.method === 'cable', `loopChannel ${cal.loopChannel}, method ${cal.method}`);
+      assert(Math.abs(cal.rttFrames - DELAY_FRAMES) <= 0.1, `stored rttFrames ${cal.rttFrames}`);
+      assert(cal.inputLabel === 'Test source' && cal.sinkId === '' && cal.runs === 5, `label ${cal.inputLabel}, sink ${cal.sinkId}, runs ${cal.runs}`);
+      assert(cal.biasMs === 0 && cal.headphones === false, `biasMs ${cal.biasMs}`);
+      assert(directOffsetMs !== null && Math.abs(cal.engineOffsetMs - directOffsetMs) < 0.3,
+        `stored engineOffsetMs ${cal.engineOffsetMs}, measured directly ${directOffsetMs}`);
+      assert(JSON.stringify(chainCalls) === '[1]', `input chains opened with channels ${JSON.stringify(chainCalls)}, expected [1]`);
+      assert(announced.some((m) => /^Round trip measured: 12\.30 ms/.test(m)), `announced ${JSON.stringify(announced)}`);
+      assert(svc.key === key && JSON.stringify(svc.current) === JSON.stringify(cal), 'service current/key');
+      assert(JSON.stringify(ctx.store.get('calibration')) === JSON.stringify(cal), 'store.calibration');
+      assert(calEvents.length >= 1 && JSON.stringify(calEvents.at(-1)) === JSON.stringify(cal), `${calEvents.length} EV.CALIBRATION events`);
+      assert(/cable loopback on input 2/.test($('calibration-status').textContent), $('calibration-status').textContent);
+      assert($('engine-offset').textContent.endsWith(' ms') && $('rtt-spread').textContent.includes('5 sweeps'), 'readouts');
+      assert($('measure-latency').disabled === false, 'Measure is enabled again');
+    });
+
+    test('calibration card: saveBias(−12) persists and survives a new measurement', async () => {
+      const { ctx } = await cardApp();
+      const svc = ctx.services.calibration;
+      const key = svc.key;
+      const before = JSON.parse(localStorage.getItem(LS.latency))[key];
+      const saved = svc.saveBias(-12);
+      assert(saved && saved.biasMs === -12, `saveBias returned ${JSON.stringify(saved)}`);
+      assert(JSON.parse(localStorage.getItem(LS.latency))[key].biasMs === -12, 'biasMs −12 stored');
+      assert(loadCalibration(key).rttFrames === before.rttFrames, 'other fields kept');
+      await sleep(20);
+      assert(/bias: −12 ms/.test($('calibration-status').textContent), `#calibration-status: ${$('calibration-status').textContent}`);
+      // A new measurement (through the card) keeps it.
+      await sleep(5);
+      $('measure-latency').click();
+      await untilIdle(svc);
+      const after = JSON.parse(localStorage.getItem(LS.latency))[key];
+      metric('bias.afterNewMeasurement', after.biasMs, 'ms');
+      metric('bias.secondRttMs', round(after.rttMs), 'ms');
+      assert(after.biasMs === -12, `biasMs after a new measurement: ${after.biasMs}`);
+      assert(after.date !== before.date, 'a new measurement was stored');
+      assert(Math.abs(after.rttMs - DELAY_S * 1000) <= 0.1, `second rtt ${after.rttMs}`);
+      assert(/bias: −12 ms/.test($('calibration-status').textContent), 'status still shows the bias');
+    });
+
+    test('calibration card: the bleed estimate plays the backing and stores G from fol/estimate-bleed', async () => {
+      const { ac, ctx, chainCalls } = await cardApp();
+      const svc = ctx.services.calibration;
+      const cal0 = svc.current;
+      const nCalls = chainCalls.length;
+      assert(cal0, 'needs the cable calibration');
+      // A short song in a real engine whose output is silent; drums and bass are noise, guitar a sine.
+      const silent = new GainNode(ac, { gain: 0 });
+      silent.connect(ac.destination);
+      const engine = await PlaybackEngine.create(ac, { stems: ['drums', 'bass', 'guitar'], instrumentStem: 'guitar', settings: ctx.settings, destination: silent });
+      const durationS = 12;
+      const frames = durationS * SR;
+      let seed = 1;
+      const rand = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32) - 0.5;
+      const pcm = {};
+      for (const stem of ['drums', 'bass', 'guitar']) {
+        const p = createPcm(frames, 2);
+        const [L, R] = pcmViews(p);
+        for (let i = 0; i < frames; i++) L[i] = stem === 'guitar' ? 0.3 * Math.sin((2 * Math.PI * 196 * i) / SR) : 0.3 * rand();
+        R.set(L);
+        pcm[stem] = p;
+      }
+      const nBeats = durationS * 2;
+      const beats = Array.from({ length: nBeats }, (_, j) => j * 0.5);
+      const bars = Array.from({ length: nBeats / 4 }, (_, i) => ({ start: i * 2, end: (i + 1) * 2, firstBeat: i * 4, beatCount: 4 }));
+      const analysis = { beats, beatInBar: beats.map((_, j) => (j % 4) + 1), bars, meter: 4, durationS, sections: [{ i: 0, startBar: 0, endBar: bars.length, start: 0, end: durationS, label: 'verse', group: 'A', name: 'Verse 1' }] };
+      await engine.load({ pcm, grid: new Grid(analysis), analysis, durationS });
+      ctx.services.session = { engine };
+      engine.setStem('guitar', { mute: false }); // the flow must mute it during the test and restore it
+      // Speaker bleed: the backing tap reaches the instrument input after the round trip at −26 dB.
+      const delay = new DelayNode(ac, { delayTime: cal0.rttFrames / SR, maxDelayTime: 1 });
+      const bleed = new GainNode(ac, { gain: 0.05, channelCount: 1, channelCountMode: 'explicit' });
+      engine.backingTap.connect(delay).connect(bleed);
+      ctx.services.input.setTestSource(bleed);
+      ctx.settings.set('headphones', false);
+      await sleep(30);
+      assert($('measure-bleed').disabled === false, 'the bleed button is enabled without headphones');
+      const mutedDuring = [];
+      const watch = setInterval(() => mutedDuring.push(engine.mixer.getStem('guitar').mute), 200);
+      const t0 = performance.now();
+      $('measure-bleed').click();
+      await sleep(30);
+      assert(/Mute your guitar/.test($('calibration-status').textContent), $('calibration-status').textContent);
+      await untilIdle(svc, 60000);
+      clearInterval(watch);
+      const cal = svc.current;
+      metric('bleed.seconds', round((performance.now() - t0) / 1000, 2), 's');
+      assert(Array.isArray(cal.bleedG) && cal.bleedG.length === 77, `bleedG ${JSON.stringify(cal.bleedG)?.slice(0, 80)}`);
+      const g = median(cal.bleedG);
+      const expected = 1.5 * 0.05 ** 2;
+      metric('bleed.medianG', round(g, 6));
+      metric('bleed.expectedG', expected);
+      metric('bleed.noiseFloorDb', round(cal.noiseFloorDb, 1), 'dB');
+      assert(g > expected / 2 && g < expected * 2, `median G ${g}, expected ≈ ${expected}`);
+      assert(Number.isFinite(cal.noiseFloorDb), `noiseFloorDb ${cal.noiseFloorDb}`);
+      assert(cal.biasMs === -12 && Math.abs(cal.rttFrames - cal0.rttFrames) < 1e-9, 'the bleed estimate keeps the round trip and the bias');
+      assert(validateCalibration(cal).length === 0, validateCalibration(cal).join('; '));
+      assert(mutedDuring.includes(true), 'the guitar was muted while the backing played');
+      assert(engine.mixer.getStem('guitar').mute === false, 'the guitar mute was restored');
+      assert(engine.state === 'paused' || engine.state === 'stopped', `engine state ${engine.state} after the test`);
+      assert(/Speaker bleed measured: median gain \u221224\.\d dB/.test($('calibration-status').textContent), $('calibration-status').textContent);
+      assert(JSON.stringify(chainCalls.slice(nCalls)) === '["follow"]', `bleed chain ${JSON.stringify(chainCalls.slice(nCalls))}: the Follow (instrument) channel`);
+      // Back to the loopback (the key stays 'Test source': with no test source the label, and so the
+      // key, would change).
+      ctx.services.input.setTestSource(app.loop);
+      engine.backingTap.disconnect(delay);
+    });
+
+    test('calibration card: headphones and feel offset follow the settings; the browser estimate keeps the bias', async () => {
+      const { ac, ctx, errors } = await cardApp();
+      const svc = ctx.services.calibration;
+      const hp = $('headphones');
+      hp.click();
+      assert(ctx.settings.get('headphones') === true && hp.checked, '#headphones → settings.headphones');
+      assert(svc.current.headphones === true, 'the calibration records headphones');
+      assert($('measure-bleed').disabled === true, 'no bleed test with headphones');
+      const refused = await svc.estimateBleed({ seconds: 1 }).then(() => null, (e) => String(e?.message ?? e));
+      assert(refused && /headphones/.test(refused), `estimateBleed with headphones on: ${refused}`);
+      ctx.settings.set('headphones', false);
+      await sleep(10);
+      assert(hp.checked === false, 'settings.headphones → #headphones');
+      change($('latency-offset'), '7');
+      assert(ctx.settings.get('feelOffsetMs') === 7, `feelOffsetMs ${ctx.settings.get('feelOffsetMs')}`);
+      change($('latency-offset'), '80');
+      assert(ctx.settings.get('feelOffsetMs') === 7 && $('latency-offset').value === '7', 'out-of-range feel offset refused');
+      ctx.settings.set('feelOffsetMs', -3);
+      await sleep(10);
+      assert($('latency-offset').value === '-3', `#latency-offset ${$('latency-offset').value}`);
+
+      $('use-estimate').click();
+      await untilIdle(svc);
+      const cal = svc.current;
+      metric('estimate.rttMs', round(cal.rttMs), 'ms');
+      metric('estimate.baseLatencyMs', round(ac.baseLatency * 1000), 'ms');
+      metric('estimate.outputLatencyMs', round(ac.outputLatency * 1000), 'ms');
+      assert(cal.method === 'estimate' && cal.loopChannel === null && cal.runs === 0, JSON.stringify(cal));
+      approx(cal.rttMs, (cal.baseLatency + cal.outputLatency) * 1000, 1e-9, 'estimate = base + output (no input track for a test source)');
+      assert(cal.biasMs === -12 && Array.isArray(cal.bleedG), 'the estimate keeps the bias and the bleed');
+      assert(/\(estimate\)/.test($('rtt').textContent) && $('engine-offset').textContent === '—', `#rtt ${$('rtt').textContent}`);
+      assert(/estimate/.test($('calibration-status').textContent), $('calibration-status').textContent);
+      assert(errors.length === 0, `EV.ERROR: ${JSON.stringify(errors.map((e) => e.message))}`);
+    });
+
+    test('calibration service: errors are reported, not thrown away', async () => {
+      const { ctx, errors } = await cardApp();
+      const svc = ctx.services.calibration;
+      // No loopback: a silent test source (same label, so the same key).
+      ctx.services.input.setTestSource(new GainNode((await realtime()), { channelCount: 1, channelCountMode: 'explicit' }));
+      await sleep(20);
+      assert(svc.current?.method === 'estimate', `current ${JSON.stringify(svc.current)}`);
+      let err = null;
+      try {
+        await svc.measure({ method: 'acoustic', channel: 0, runs: 2, engineOffset: false });
+      } catch (e) {
+        err = e;
+      }
+      assert(err instanceof LoopbackError, `expected LoopbackError, got ${err}`);
+      assert(svc.busy === null, 'not left busy');
+      assert(svc.current.method === 'estimate', 'a failed measurement stores nothing');
+      let bad = null;
+      try { await svc.measure({ channel: 'sum' }); } catch (e) { bad = e; }
+      assert(bad instanceof TypeError, 'bad channel refused');
+      assert(svc.saveBias(-12).biasMs === -12, 'saveBias on the current key');
+      try { svc.saveBias(NaN); bad = null; } catch (e) { bad = e; }
+      assert(bad instanceof TypeError, 'saveBias(NaN) refused');
+      // The card reports a failed measurement on the bus and in the status line.
+      const n = errors.length;
+      $('measure-latency').click();
+      await untilIdle(svc);
+      assert(errors.length === n + 1 && /No clear loopback signal/.test(errors.at(-1).message), `EV.ERROR ${JSON.stringify(errors.slice(n))}`);
+      assert(/No clear loopback signal/.test($('calibration-status').textContent), $('calibration-status').textContent);
+      // Without a test source the input label (and so the key) changes: nothing is calibrated there.
+      ctx.services.input.setTestSource(null);
+      await sleep(20);
+      assert(ctx.store.get('calibration') === null && svc.current === null, 'a different input has no calibration');
+      assert(/Not calibrated/.test($('calibration-status').textContent), $('calibration-status').textContent);
+    });
+
+    await finish();
+    document.getElementById('status').textContent = window.__testResult.ok ? 'passed' : 'failed';
+  </script>
+</body>
+</html>

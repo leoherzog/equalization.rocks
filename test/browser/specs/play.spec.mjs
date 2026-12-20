@@ -1,0 +1,1185 @@
+// S8 play spec (ARCHITECTURE.md §2.10, §7.5–7.7, §9.1, §11, §12 S8): the Play view through the real UI.
+//
+//   node tools/run-browser-tests.mjs play --profile s8-play
+//
+// Imports `short` (and later `waltz`) itself: every run is a new origin with an empty OPFS (S7 note).
+//  1. Open `short` from the library: section buttons with names; mixer controls named "Mute Drums",
+//     "Volume Guitar", … (accessibility snapshot); guitar first, muted and marked "your part".
+//  2. Space with the focus on the body starts with a count-in (transport count-in → playing).
+//  3. The position advances 3 s ± 0.1 s in 3 s; at tempo 80 % it advances at 0.8× ± 3 %.
+//  4. Muting drums drops its level (engine analyser and `<meter>`) below −50 dBFS within 200 ms.
+//  5. Loop on section 2: the position wraps at least once and stays inside the loop.
+//  6. Mouse-clicked Play, then Space: pauses exactly once (no shortcut command, one button click).
+//  7. A synthetic EV.CUE {cue: 'start-stop'} toggles play exactly once (each way).
+//  8. "To start" resets to 0 (paused and while playing).
+//  9. Count-in: the per-song override wins over the Settings default and store.countIn shows the effective
+//     value; the click count follows it; `C` toggles it.
+// 10. Grid tools ×2 doubles the beat count (2n − 1) and re-renders the sections; ÷2 restores it.
+// 11. Repair on open: stageB set to 'skipped' → reopening shows "Finishing analysis…" and ends with stageB
+//     'done' (stage-b.js answers 200), while playback continues.
+// 12. manifest.user.tempoPct persists across a reload.
+// 13. A second song (`waltz`, 3/4) and back again: both play.
+// 14. Fix round 4 (T4): the instrument row's note on what muting "your part" also mutes, per separation model: the
+//     imported `short` (HTDemucs) and `short` seeded as an SCNet song (4 stems, "Other" first); the text, its id and
+//     the mute box's aria-describedby; screenshots light, dark and 390 px under $S/shots/round4/.
+// Chords and key (added after integration round 4): the header line ends with the detected key; the chord at the
+// position is in #position-readout (shown symbol aria-hidden, spoken copy visually hidden), in the scrubber's
+// aria-valuetext and in the timeline's hover title (`chordProbe`), on `short` after its import (1), on `waltz` (13),
+// and around the stage-B repair (11): absent while the analysis has no chords and key, present once it finishes.
+// No alerts and no EV.ERROR; the runner fails the test on any console error.
+
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const timeout = 900;
+
+const scratch = process.env.S || (process.env.SESSION_PW ? path.dirname(process.env.SESSION_PW) : '');
+const SONGS = process.env.SESSION_TESTSONGS || path.join(scratch, 'testsongs');
+const songFile = (name) => path.join(SONGS, name, 'mix.wav');
+const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const SHOTS = scratch ? path.join(scratch, 's8', 'shots') : null;
+const SHOTS4 = scratch ? path.join(scratch, 'shots', 'round4') : null;
+
+export default async ({ page, log }) => {
+  const failures = [];
+  const metrics = {};
+  const metric = (name, value, unit) => { metrics[name] = unit ? { value, unit } : { value }; };
+  const check = (cond, msg) => {
+    if (!cond) failures.push(msg);
+    return Boolean(cond);
+  };
+  const step = async (name, fn) => {
+    const t0 = Date.now();
+    try {
+      await fn();
+    } catch (e) {
+      failures.push(`${name}: ${e?.stack ?? e}`);
+    }
+    log(`${name}: ${Date.now() - t0} ms`);
+  };
+  const shot = async (name) => {
+    if (!SHOTS) return;
+    fs.mkdirSync(SHOTS, { recursive: true });
+    await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true }).catch(() => {});
+  };
+
+  for (const s of ['short', 'waltz']) {
+    if (!fs.existsSync(songFile(s))) return { ok: false, failures: [`test song missing: ${songFile(s)} (run tools/make-test-song.py)`], metrics };
+  }
+  const ids = { short: sha256(songFile('short')), waltz: sha256(songFile('waltz')) };
+
+  // ---- page helpers -------------------------------------------------------------------------------
+  const ready = async () => {
+    await page.waitForFunction(() => window.__session?.ready, null, { timeout: 30000 });
+    await page.evaluate(() => window.__session.ready);
+  };
+  /** Bus, announcer and #play-status recorders. */
+  const hook = () => page.evaluate(() => {
+    window.__ev = [];
+    const bus = window.__session.bus;
+    for (const type of ['transport', 'command', 'cue', 'error', 'song-opened', 'song-closed', 'section', 'import-done', 'import-failed', 'edge-committed', 'edge-passed', 'edge-cancelled']) {
+      bus.addEventListener(type, (e) => {
+        const d = e.detail ?? {};
+        const rec = { t: performance.now(), type };
+        for (const [k, v] of Object.entries(d)) {
+          // detail.t (context time) must not overwrite the record's page time.
+          if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) rec[k === 't' ? 'ctxT' : k] = v;
+        }
+        if (d.edge) rec.edge = { id: d.edge.id, kind: d.edge.kind, reason: d.edge.reason ?? null };
+        if (d.section && typeof d.section === 'object') rec.sectionName = d.section.name;
+        if (d.error) rec.error = String(d.error?.message ?? d.error);
+        window.__ev.push(rec);
+      });
+    }
+    window.__said = [];
+    const out = document.getElementById('announcer');
+    new MutationObserver(() => window.__said.push({ t: performance.now(), text: out.textContent }))
+      .observe(out, { childList: true, characterData: true, subtree: true });
+    window.__status = [];
+    const st = document.getElementById('play-status');
+    new MutationObserver(() => window.__status.push({ t: performance.now(), text: st.textContent }))
+      .observe(st, { childList: true, characterData: true, subtree: true });
+  });
+  const now = () => page.evaluate(() => performance.now());
+  const events = (type, since = 0) => page.evaluate(([ty, s]) => window.__ev.filter((e) => e.type === ty && e.t >= s), [type, since]);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const state = () => page.evaluate(() => {
+    const s = window.__session.services.session;
+    const a = s.engine?.audibleState();
+    return { engine: s.engine?.state ?? null, store: window.__session.store.get('transport'), x: a?.x ?? null, t: a?.t ?? null };
+  });
+  const waitState = (want, timeoutMs = 8000) => page.waitForFunction((w) => window.__session.services.session.engine?.state === w, want, { timeout: timeoutMs, polling: 20 });
+  /** Position advance over `ms` of wall time, measured in the page. */
+  const measure = (ms) => page.evaluate(async (dur) => {
+    const e = window.__session.services.session.engine;
+    const a = e.audibleState();
+    const t0 = performance.now();
+    const states = new Set([e.state]);
+    await new Promise((resolve) => {
+      const iv = setInterval(() => states.add(e.state), 50);
+      setTimeout(() => { clearInterval(iv); resolve(); }, dur);
+    });
+    const b = e.audibleState();
+    const t1 = performance.now();
+    return { dx: b.x - a.x, dt: (t1 - t0) / 1000, dtAudio: b.t - a.t, x0: a.x, x1: b.x, rate: b.rate, states: [...states] };
+  }, ms);
+  const importSong = async (name) => {
+    const t0 = await now();
+    await page.setInputFiles('#song-file', songFile(name));
+    const done = await page.waitForFunction(([id, t]) => window.__ev.find((e) => (e.type === 'import-done' || e.type === 'import-failed') && e.songId === id && e.t >= t)
+      ?? window.__ev.find((e) => e.type === 'import-failed' && e.t >= t) ?? null, [ids[name], t0], { timeout: 600000, polling: 200 }).then((h) => h.jsonValue());
+    if (done.type !== 'import-done') throw new Error(`import of ${name} failed: ${JSON.stringify(done)}`);
+    // The library row becomes playable once the job has released the song.
+    await page.waitForFunction((id) => {
+      const b = document.querySelector(`#library-rows tr[data-song-id="${id}"] button[data-action="open"]`);
+      return b && !b.disabled;
+    }, ids[name], { timeout: 60000 });
+    return (await now()) - t0;
+  };
+  const openFromLibrary = async (name) => {
+    if (!(await page.evaluate(() => location.hash === '#library'))) {
+      await page.click('body > header a[href="#library"]');
+      await page.waitForFunction(() => !document.getElementById('library').hidden);
+    }
+    const t0 = await now();
+    await page.click(`#library-rows tr[data-song-id="${ids[name]}"] button[data-action="open"]`);
+    await page.waitForFunction((id) => {
+      const s = window.__session.services.session;
+      return s.loaded && window.__session.store.get('song')?.songId === id && !document.getElementById('play').hidden;
+    }, ids[name], { timeout: 60000, polling: 50 });
+    return (await now()) - t0;
+  };
+  const manifest = (id) => page.evaluate(async (songId) => {
+    const { readJson } = await import('/js/storage/opfs.js');
+    return readJson(['songs', songId, 'manifest.json']);
+  }, id);
+  const analysisFile = (id) => page.evaluate(async (songId) => {
+    const { readJson } = await import('/js/storage/opfs.js');
+    return readJson(['songs', songId, 'analysis', 'a1', 'analysis.json']);
+  }, id);
+  /**
+   * The chord lane and key as the Play view shows them: the lane and key computed from the session's analysis, the
+   * chord at the position (or at `atX`) in the readout, the scrubber's aria-valuetext and the canvas's hover title
+   * (a synthetic pointermove), and the header line as shown and as spoken.
+   */
+  const chordProbe = (atX = null) => page.evaluate(async (at) => {
+    const { chordAt, chordLane, keyName, spokenNotes } = await import('/js/ui/chord-names.js');
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); // the view's next frame
+    const s = window.__session.services.session;
+    const a = s.analysis;
+    const lane = chordLane(a?.chords, a?.key);
+    const x = (s.position() ?? s.engine.audibleState()).x;
+    const want = chordAt(lane, x)?.name ?? null;
+    const ro = document.getElementById('position-readout');
+    const small = document.querySelector('#play-song-title small');
+    const textWithout = (el, sel) => {
+      if (!el) return null;
+      const c = el.cloneNode(true);
+      for (const n of c.querySelectorAll(sel)) n.remove();
+      return c.textContent;
+    };
+    const canvas = document.getElementById('timeline');
+    const r = canvas.getBoundingClientRect();
+    const hx = at ?? x;
+    canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + (hx / s.grid.duration) * r.width, clientY: r.bottom - 4, bubbles: true }));
+    const key = keyName(a?.key);
+    return {
+      x, key, keySpoken: spokenNotes(key), rawKey: a?.key ?? null, segments: a?.chords?.segments?.length ?? null,
+      named: lane.filter((c) => c.name).length, symbols: [...new Set(lane.filter((c) => c.name).map((c) => c.name.symbol))],
+      want: want && { symbol: want.symbol, spoken: want.spoken },
+      shown: ro.querySelector('span[aria-hidden="true"]')?.textContent ?? null, said: ro.querySelector('span.visually-hidden')?.textContent ?? null,
+      readoutShown: textWithout(ro, '.visually-hidden'), valuetext: document.getElementById('position').getAttribute('aria-valuetext'),
+      titleShown: textWithout(small, '.visually-hidden'), titleSpoken: textWithout(small, '[aria-hidden="true"]'),
+      hover: canvas.title, hoverWant: chordAt(lane, hx)?.name?.symbol ?? null,
+    };
+  }, atX);
+  /** Check what `chordProbe` saw against its own lane and key; `present`: the song must have both. */
+  const checkChords = (pr, label, { present = true } = {}) => {
+    if (present) {
+      check(pr.named > 0 && pr.key !== '', `${label}: chords ${pr.named}, key "${pr.key}" (${JSON.stringify(pr.rawKey)})`);
+      check(pr.titleShown?.endsWith(` · ${pr.key}`) && pr.titleSpoken?.endsWith(` · ${pr.keySpoken}`), `${label}: header "${pr.titleShown}" / "${pr.titleSpoken}" lacks the key "${pr.key}"`);
+    } else {
+      check(pr.named === 0 && pr.key === '', `${label}: chords or key before stage B: ${JSON.stringify(pr)}`);
+      check(!/major|minor/.test(pr.titleShown ?? ''), `${label}: header "${pr.titleShown}" names a key before stage B`);
+    }
+    if (pr.want) {
+      check(pr.shown === pr.want.symbol && pr.said === `chord ${pr.want.spoken}` && pr.readoutShown?.endsWith(` · ${pr.want.symbol}`),
+        `${label}: readout "${pr.readoutShown}" / "${pr.said}" for ${JSON.stringify(pr.want)}`);
+      check(pr.valuetext?.endsWith(`, chord ${pr.want.spoken}`), `${label}: aria-valuetext "${pr.valuetext}" for ${JSON.stringify(pr.want)}`);
+    } else {
+      check(pr.shown === null && pr.said === null && !/chord/.test(pr.valuetext ?? ''), `${label}: a chord in the readout or aria-valuetext without one: ${JSON.stringify(pr)}`);
+    }
+    if (pr.hoverWant) check(pr.hover === pr.hoverWant || pr.hover.endsWith(` · ${pr.hoverWant}`), `${label}: hover title "${pr.hover}" for ${pr.hoverWant}`);
+    else check(pr.hover.split(' · ').length <= 2 && (pr.hover === '' || / · bars? /.test(pr.hover)), `${label}: hover title "${pr.hover}" names a chord`);
+  };
+  const blurBody = () => page.evaluate(() => {
+    document.activeElement?.blur?.();
+    document.body.focus();
+  });
+  /** Pause (or stop) through the session and wait until the pause is audible (it lands L_sched ahead). */
+  const pauseNow = async () => {
+    await page.evaluate(() => window.__session.services.session.pause());
+    await page.waitForFunction(() => {
+      const e = window.__session.services.session.engine;
+      // A pause in the run's first quantum lands at its tStart, where the lead-in x already equals resumeX:
+      // also wait until the run's start (= that stop) is audible (integration round 3).
+      return ['paused', 'stopped'].includes(e.state) && e.audibleTime() >= (e.planner.run?.tStart ?? 0)
+        && e.audibleState().x === e.planner.resumeX;
+    }, null, { timeout: 5000, polling: 20 });
+  };
+  const playAndWait = async (minX = 0.2) => {
+    await page.evaluate(() => window.__session.services.session.play());
+    await waitState('playing', 10000);
+    await page.waitForFunction((m) => {
+      const e = window.__session.services.session.engine;
+      const run = e.planner.run;
+      return e.audibleTime() > run.tStart + 0.05 && e.audibleState().x >= m;
+    }, minX, { timeout: 10000, polling: 20 });
+  };
+
+  // ---- start from an empty library -----------------------------------------------------------------
+  await page.goto('/#library');
+  await ready();
+  await hook();
+  await page.evaluate(async () => {
+    const s = window.__session.services;
+    await s.importer.cancelAll();
+    const r = await s.songs.clearAll();
+    if (r.ok === false) throw new Error(`clearAll: ${JSON.stringify(r)}`);
+    await s.importer.refreshLibrary();
+    window.__session.settings.set('countIn', true);
+    window.__session.settings.set('countInBars', 1);
+  });
+
+  await step('features loaded, empty Play view', async () => {
+    const v = await page.evaluate(() => ({
+      features: Object.fromEntries(['./play/session.js', './ui/play-view.js', './ui/mixer-view.js', './ui/grid-tools.js'].map((f) => [f, window.__session.features[f]])),
+      service: Boolean(window.__session.services.session),
+      placeholder: Boolean(document.querySelector('#play > [data-placeholder]')),
+      empty: !document.getElementById('play-empty').hidden,
+      transportHidden: document.getElementById('transport').hidden,
+      mixerHidden: document.getElementById('mixer-card').hidden,
+    }));
+    check(Object.values(v.features).every((s) => s === 'loaded') && v.service, `features: ${JSON.stringify(v)}`);
+    check(!v.placeholder && v.empty && v.transportHidden && v.mixerHidden, `empty Play view: ${JSON.stringify(v)}`);
+  });
+
+  await step('import short', async () => {
+    const ms = await importSong('short');
+    metric('import.short', Math.round(ms), 'ms');
+  });
+
+  // ---- 1. open: sections, mixer, guitar ------------------------------------------------------------
+  await step('open short: section buttons, mixer names, guitar muted and marked', async () => {
+    const ms = await openFromLibrary('short');
+    metric('open.short', Math.round(ms), 'ms');
+    const sectionsSnap = await page.locator('#song-sections').ariaSnapshot();
+    const mixerSnap = await page.locator('#mixer').ariaSnapshot();
+    metric('aria.sections', sectionsSnap);
+    metric('aria.mixer', mixerSnap);
+    const info = await page.evaluate(() => {
+      const s = window.__session.services.session;
+      const names = s.grid.sections.map((x) => x.name);
+      const buttons = [...document.querySelectorAll('#section-list button')].map((b) => b.textContent);
+      const rows = [...document.querySelectorAll('#mixer-rows tr')].map((tr) => ({
+        stem: tr.dataset.stem,
+        mark: tr.querySelector('mark')?.textContent.replace(/\s+/g, ' ') ?? null,
+        mute: tr.querySelector('input[name="mute"]').checked,
+        vol: Number(tr.querySelector('input[name="vol"]').value),
+      }));
+      return {
+        names, buttons, rows, song: window.__session.store.get('song'), mix: window.__session.store.get('mix'),
+        title: document.getElementById('play-song-title').textContent, empty: !document.getElementById('play-empty').hidden,
+        engineGuitar: s.engine.mixer.getStem('guitar'), stageB: window.__session.store.get('song').stageB,
+      };
+    });
+    metric('sections', info.names.join(' | '));
+    check(info.buttons.length >= 2 && info.buttons.every((t) => t && t.trim().length > 0), `section buttons: ${JSON.stringify(info.buttons)}`);
+    check(JSON.stringify(info.buttons) === JSON.stringify(info.names), `buttons ${JSON.stringify(info.buttons)} vs sections ${JSON.stringify(info.names)}`);
+    for (const n of info.names) check(sectionsSnap.includes(`button "${n}"`), `aria snapshot lacks button "${n}": ${sectionsSnap}`);
+    for (const [stem, label] of [['drums', 'Drums'], ['bass', 'Bass'], ['other', 'Other'], ['vocals', 'Vocals'], ['guitar', 'Guitar'], ['piano', 'Keys']]) {
+      check(info.song.stems.includes(stem), `song lacks stem ${stem}`);
+      for (const pre of ['Mute', 'Solo']) check(mixerSnap.includes(`checkbox "${pre} ${label}"`), `aria snapshot lacks checkbox "${pre} ${label}"`);
+      check(mixerSnap.includes(`slider "Volume ${label}"`), `aria snapshot lacks slider "Volume ${label}"`);
+      check(mixerSnap.includes(`meter "Level ${label}"`), `aria snapshot lacks meter "Level ${label}"`);
+    }
+    check(info.rows[0]?.stem === 'guitar' && info.rows[0].mark === 'your part', `first row: ${JSON.stringify(info.rows[0])}`);
+    check(info.rows.filter((r) => r.mark).length === 1, 'more than one row marked "your part"');
+    check(info.rows[0]?.mute === true && info.rows[0].vol === -12, `guitar row not muted at −12 dB: ${JSON.stringify(info.rows[0])}`);
+    check(info.rows.slice(1).every((r) => !r.mute && r.vol === 0), `other rows: ${JSON.stringify(info.rows.slice(1))}`);
+    check(info.mix.guitar?.mute === true && info.engineGuitar.mute === true, `guitar mix: ${JSON.stringify(info.mix.guitar)} / engine ${JSON.stringify(info.engineGuitar)}`);
+    check(info.song.instrumentStem === 'guitar' && info.song.songId === ids.short, `store.song: ${JSON.stringify(info.song)}`);
+    // Fix round 4: the note on what muting "your part" also mutes, worded for the song's model.
+    const note = await page.evaluate(async () => {
+      const { partNote } = await import('/js/ui/mixer-view.js');
+      const song = window.__session.store.get('song');
+      const el = document.getElementById('mix-part-note');
+      const box = document.getElementById(`mix-mute-${song.instrumentStem}`);
+      return {
+        modelId: song.modelId, text: el?.textContent ?? null, want: partNote(song.modelId, song.instrumentStem, window.__session.settings.get('instrument')),
+        inRow: Boolean(el?.closest(`tr[data-stem="${song.instrumentStem}"]`)), hidden: el ? el.hidden || !el.checkVisibility() : null,
+        srOnly: Boolean(el?.classList.contains('visually-hidden')),
+        tooltip: el?.closest('tr')?.querySelector('mark')?.dataset.tooltip ?? null,
+        describedBy: box?.getAttribute('aria-describedby') ?? null,
+      };
+    });
+    metric('partNote.htdemucs', note);
+    check(/^htdemucs6s/.test(note.modelId) && note.text === note.want && /^HTDemucs’s guitar stem can also carry some keys and other instruments in the same range/.test(note.text ?? ''),
+      `mixer note for ${note.modelId}: ${JSON.stringify(note)}`);
+    // The note is a Femto tooltip on the "your part" mark, with a visually hidden copy the mute box names.
+    check(note.inRow && note.hidden === false && note.srOnly && note.tooltip === note.want && note.describedBy === 'mix-part-note',
+      `mixer note placement: ${JSON.stringify(note)}`);
+    check(info.title.startsWith('mix'), `title: ${info.title}`);
+    metric('song.stageB', info.stageB);
+    // Chords and key: stage B ran during the import.
+    await sleep(100); // a frame for the readout
+    const pr = await chordProbe();
+    metric('chords.short', { key: pr.key, conf: pr.rawKey?.conf ?? null, segments: pr.segments, named: pr.named, symbols: pr.symbols.join(' '), readout: pr.readoutShown, valuetext: pr.valuetext });
+    checkChords(pr, 'short after import');
+    const sec2 = await page.evaluate(() => window.__session.services.session.grid.sections[1].start + 1);
+    checkChords(await chordProbe(sec2), 'short, hover in section 2');
+    await shot('01-open-short');
+  });
+
+  // ---- 2. Space on the body starts with a count-in -------------------------------------------------
+  await step('Space on body: count-in → playing', async () => {
+    await blurBody();
+    const t0 = await now();
+    await page.keyboard.press('Space');
+    await waitState('playing', 10000);
+    const tr = (await events('transport', t0)).map((e) => e.state);
+    const cmds = (await events('command', t0)).map((e) => e.command);
+    metric('space.transport', tr.join(' → '));
+    check(tr[0] === 'count-in' && tr.includes('playing') && tr.indexOf('playing') > 0, `transport after Space: ${JSON.stringify(tr)}`);
+    check(JSON.stringify(cmds) === '["play-pause"]', `commands: ${JSON.stringify(cmds)}`);
+    const clicks = await page.evaluate(() => window.__session.services.session.engine.log.clicks.length);
+    metric('space.countInClicks', clicks);
+    check(clicks === 4, `count-in clicks: ${clicks} (1 bar of 4/4)`);
+    const st = await page.evaluate(() => window.__session.store.get('transport'));
+    check(['count-in', 'playing'].includes(st.state), `store.transport.state ${st.state}`);
+  });
+
+  // ---- 3. position rate at 100 % and 80 % ----------------------------------------------------------
+  await step('position advances 3 s ± 0.1 s in 3 s', async () => {
+    await page.waitForFunction(() => {
+      const e = window.__session.services.session.engine;
+      return e.audibleTime() > e.planner.run.tStart + 0.1;
+    }, null, { timeout: 5000, polling: 20 });
+    const m = await measure(3000);
+    metric('rate100.dx', Number(m.dx.toFixed(4)), 's');
+    metric('rate100.dt', Number(m.dt.toFixed(4)), 's');
+    metric('rate100.dtAudio', Number(m.dtAudio.toFixed(4)), 's');
+    const expect = m.dt; // 3 s of wall time at rate 1
+    check(Math.abs(m.dx - expect) <= 0.1 && Math.abs(m.dt - 3) < 0.25, `advanced ${m.dx.toFixed(3)} s in ${m.dt.toFixed(3)} s`);
+    check(m.states.length === 1 && m.states[0] === 'playing', `states while measuring: ${m.states}`);
+    const store = await page.evaluate(() => window.__session.store.get('transport'));
+    check(Math.abs(store.x - m.x1) < 0.35, `store.transport.x ${store.x} vs audible ${m.x1}`);
+    const secs = await events('section');
+    metric('sectionEvents', secs.map((e) => `${e.index}:${e.sectionName}`).join(' '));
+    const names = await page.evaluate(() => window.__session.services.session.grid.sections.map((x) => x.name));
+    check(secs.length >= 1 && secs.every((e) => names[e.index] === e.sectionName), `section events: ${JSON.stringify(secs)}`);
+    const cur = await page.evaluate(() => {
+      const i = window.__session.services.session.engine.audibleState().section;
+      return { i, current: [...document.querySelectorAll('#section-list button[aria-current="true"]')].map((b) => Number(b.dataset.section)) };
+    });
+    check(JSON.stringify(cur.current) === JSON.stringify([cur.i]), `aria-current on the sections strip: ${JSON.stringify(cur)}`);
+  });
+
+  await step('tempo 80 % → 0.8× ± 3 %', async () => {
+    await page.fill('#tempo', '80');
+    const ui = await page.evaluate(() => ({
+      readout: document.getElementById('tempo-readout').textContent,
+      valuetext: document.getElementById('tempo').getAttribute('aria-valuetext'),
+      engine: window.__session.services.session.engine.tempoPct,
+      warning: document.getElementById('tempo-warning').hidden,
+    }));
+    metric('tempo80.readout', ui.readout);
+    check(ui.engine === 80 && /^80% · 96 BPM$/.test(ui.readout) && ui.warning === true, `tempo UI: ${JSON.stringify(ui)}`);
+    await sleep(700); // the change lands at tC, then the output latency
+    const m = await measure(3000);
+    const ratio = m.dx / m.dt;
+    metric('rate80.ratio', Number(ratio.toFixed(4)));
+    metric('rate80.engineRate', m.rate);
+    check(Math.abs(ratio / 0.8 - 1) <= 0.03, `ratio ${ratio.toFixed(4)} (dx ${m.dx.toFixed(3)} in ${m.dt.toFixed(3)} s)`);
+    // The warning under 75 %.
+    await page.fill('#tempo', '70');
+    const warn = await page.evaluate(() => ({ hidden: document.getElementById('tempo-warning').hidden, text: document.getElementById('tempo-warning').textContent, desc: document.getElementById('tempo').getAttribute('aria-describedby') }));
+    check(!warn.hidden && warn.text.length > 0 && warn.desc === 'tempo-warning', `tempo warning: ${JSON.stringify(warn)}`);
+    await page.fill('#tempo', '100');
+  });
+
+  // ---- 4. mute drums --------------------------------------------------------------------------------
+  await step('muting drums drops its meter below −50 dBFS within 200 ms', async () => {
+    const r = await page.evaluate(async () => {
+      const e = window.__session.services.session.engine;
+      // Drums must be sounding first, in the engine and on the <meter> (which starts at its −60 floor).
+      const meter = document.getElementById('mix-level-drums');
+      let before = -Infinity;
+      let meterBefore = -Infinity;
+      const tEnd = performance.now() + 1500;
+      while (performance.now() < tEnd && (before < -30 || meterBefore < -40)) {
+        before = Math.max(before, e.mixer.levels().drums);
+        meterBefore = Math.max(meterBefore, meter.value);
+        await new Promise((res) => setTimeout(res, 10));
+      }
+      const box = document.getElementById('mix-mute-drums');
+      const t0 = performance.now();
+      box.click();
+      let tLevel = null;
+      let tMeter = null;
+      while (performance.now() - t0 < 1000 && (tLevel === null || tMeter === null)) {
+        const now = performance.now();
+        if (tLevel === null && e.mixer.levels().drums < -50) tLevel = now - t0;
+        if (tMeter === null && meter.value < -50) tMeter = now - t0;
+        await new Promise((res) => requestAnimationFrame(res));
+      }
+      // Stays down.
+      let maxAfter = -Infinity;
+      for (let i = 0; i < 20; i++) {
+        maxAfter = Math.max(maxAfter, e.mixer.levels().drums);
+        await new Promise((res) => setTimeout(res, 15));
+      }
+      return { before, meterBefore, tLevel, tMeter, maxAfter, mix: window.__session.store.get('mix').drums, checked: box.checked };
+    });
+    metric('muteDrums.levelBefore', Number(r.before.toFixed(1)), 'dBFS');
+    metric('muteDrums.levelMs', r.tLevel === null ? null : Number(r.tLevel.toFixed(1)), 'ms');
+    metric('muteDrums.meterMs', r.tMeter === null ? null : Number(r.tMeter.toFixed(1)), 'ms');
+    metric('muteDrums.meterBefore', Number(r.meterBefore.toFixed(1)), 'dBFS');
+    check(r.before > -30, `drums not audible before muting: ${r.before} dBFS`);
+    check(r.meterBefore > -40, `the drums meter did not show the drums before muting: ${r.meterBefore}`);
+    check(r.tLevel !== null && r.tLevel <= 200, `level below −50 after ${r.tLevel} ms`);
+    check(r.tMeter !== null && r.tMeter <= 200, `meter below −50 after ${r.tMeter} ms`);
+    check(r.maxAfter < -50, `drums level after muting: ${r.maxAfter}`);
+    check(r.checked && r.mix?.mute === true, `mute state: ${JSON.stringify(r)}`);
+    await page.click('#mix-mute-drums');
+    const back = await page.evaluate(() => window.__session.store.get('mix').drums.mute);
+    check(back === false, 'drums still muted after unmuting');
+  });
+
+  // ---- 5. loop on section 2 -------------------------------------------------------------------------
+  await step('loop on section 2 wraps', async () => {
+    const sec = await page.evaluate(() => {
+      const g = window.__session.services.session.grid;
+      const i = Math.min(2, g.nSections - 1);
+      const s = g.section(i);
+      return { i, name: s.name, x0: g.barStart(s.startBar), x1: g.barStart(Math.min(s.endBar, g.nBars)) };
+    });
+    metric('loop.section', `${sec.i} ${sec.name} [${sec.x0.toFixed(2)}, ${sec.x1.toFixed(2)})`);
+    await page.selectOption('#loop-from', String(sec.i));
+    await page.selectOption('#loop-to', String(sec.i));
+    await page.click('label:has(#loop)');
+    const loopState = await page.evaluate(() => ({ store: window.__session.store.get('loop'), planner: window.__session.services.session.engine.planner.loop }));
+    check(loopState.store.enabled && loopState.store.fromSection === sec.i && loopState.store.toSection === sec.i, `store.loop: ${JSON.stringify(loopState.store)}`);
+    check(loopState.planner && Math.abs(loopState.planner.fromX - sec.x0) < 1e-6 && Math.abs(loopState.planner.toX - sec.x1) < 1e-6, `planner loop: ${JSON.stringify(loopState.planner)}`);
+    const r = await page.evaluate(async ({ x0, x1 }) => {
+      const e = window.__session.services.session.engine;
+      const xs = [];
+      let entered = false;
+      let wraps = 0;
+      let outside = 0;
+      let prev = null;
+      const limit = performance.now() + (x1 - x0) * 1000 + 8000;
+      while (performance.now() < limit && wraps < 1) {
+        const { x } = e.audibleState();
+        if (!entered && x >= x0 - 0.05 && x < x1) entered = true;
+        if (entered) {
+          xs.push(Number(x.toFixed(3)));
+          if (x < x0 - 0.05 || x > x1 + 0.05) outside += 1;
+          if (prev !== null && prev - x > 1) wraps += 1;
+          prev = x;
+        }
+        await new Promise((res) => setTimeout(res, 30));
+      }
+      // One more short look after the wrap.
+      for (let i = 0; i < 20; i++) {
+        const { x } = e.audibleState();
+        if (x < x0 - 0.05 || x > x1 + 0.05) outside += 1;
+        await new Promise((res) => setTimeout(res, 30));
+      }
+      const afterWrap = e.audibleState().x;
+      return { entered, wraps, outside, afterWrap, maxX: Math.max(...xs), minX: Math.min(...xs), n: xs.length };
+    }, sec);
+    metric('loop.wraps', r.wraps);
+    metric('loop.range', `${r.minX}–${r.maxX} s (${r.n} samples)`);
+    check(r.entered && r.wraps >= 1, `loop did not wrap: ${JSON.stringify(r)}`);
+    check(r.outside === 0, `position left the loop ${r.outside} times: ${JSON.stringify(r)}`);
+    check(r.afterWrap >= sec.x0 - 0.05 && r.afterWrap < sec.x0 + 1.5, `after the wrap x = ${r.afterWrap}`);
+    await page.click('label:has(#loop)');
+    const off = await page.evaluate(() => ({ store: window.__session.store.get('loop').enabled, planner: window.__session.services.session.engine.planner.loop }));
+    check(off.store === false && off.planner === null, `loop off: ${JSON.stringify(off)}`);
+    await shot('02-playing-loop');
+  });
+
+  // ---- 6. mouse-clicked Play, then Space ------------------------------------------------------------
+  await step('mouse-clicked Play then Space pauses once', async () => {
+    await pauseNow();
+    await page.click('#play-pause');
+    await waitState('playing', 10000);
+    await page.evaluate(() => {
+      window.__btnClicks = 0;
+      document.getElementById('play-pause').addEventListener('click', () => { window.__btnClicks += 1; });
+    });
+    const focused = await page.evaluate(() => document.activeElement?.id);
+    const t0 = await now();
+    await page.keyboard.press('Space');
+    await sleep(1200);
+    const tr = (await events('transport', t0)).map((e) => e.state);
+    const cmds = await events('command', t0);
+    const clicks = await page.evaluate(() => window.__btnClicks);
+    const st = await state();
+    metric('clickSpace.transport', tr.join(' → '));
+    check(focused === 'play-pause', `focus after the click: ${focused}`);
+    check(JSON.stringify(tr) === '["paused"]', `transport after Space: ${JSON.stringify(tr)}`);
+    check(cmds.length === 0 && clicks === 1, `commands ${cmds.length}, button clicks ${clicks}`);
+    check(st.engine === 'paused' && st.store.state === 'paused', `state: ${JSON.stringify(st)}`);
+    const label = await page.textContent('#play-pause');
+    check(label === 'Play', `button text while paused: ${label}`);
+  });
+
+  // ---- 7. EV.CUE start-stop ---------------------------------------------------------------------------
+  await step('EV.CUE start-stop toggles exactly once', async () => {
+    const emitCue = () => page.evaluate(async () => {
+      const { emit, EV } = await import('/js/contracts/events.js');
+      emit(window.__session.bus, EV.CUE, { cue: 'start-stop', phase: 'tap', time: performance.now(), source: 'test' });
+    });
+    let t0 = await now();
+    await emitCue();
+    await waitState('playing', 10000);
+    await sleep(800);
+    let tr = (await events('transport', t0)).map((e) => e.state);
+    metric('cue.start', tr.join(' → '));
+    check(JSON.stringify(tr) === '["count-in","playing"]', `transport after start-stop (paused): ${JSON.stringify(tr)}`);
+    check(await page.textContent('#play-pause') === 'Pause', 'button text while playing');
+    t0 = await now();
+    await emitCue();
+    await sleep(800);
+    tr = (await events('transport', t0)).map((e) => e.state);
+    metric('cue.stop', tr.join(' → '));
+    check(JSON.stringify(tr) === '["paused"]', `transport after start-stop (playing): ${JSON.stringify(tr)}`);
+  });
+
+  // ---- 8. To start ------------------------------------------------------------------------------------
+  await step('"To start" resets to 0', async () => {
+    const before = await state();
+    check(before.engine === 'paused' && before.x > 1, `before: ${JSON.stringify(before)}`);
+    await page.click('#to-start');
+    await page.waitForFunction(() => window.__session.store.get('transport').x === 0, null, { timeout: 3000 });
+    const r = await page.evaluate(() => ({
+      x: window.__session.services.session.engine.audibleState().x,
+      resumeX: window.__session.services.session.engine.planner.resumeX,
+      pos: Number(document.getElementById('position').value),
+      readout: document.getElementById('position-readout').textContent,
+    }));
+    metric('toStart.paused', JSON.stringify(r));
+    check(r.x === 0 && r.resumeX === 0, `paused to start: ${JSON.stringify(r)}`);
+    await page.waitForFunction(() => Number(document.getElementById('position').value) === 0, null, { timeout: 2000 }).catch(() => {});
+    const pos = await page.evaluate(() => ({ v: Number(document.getElementById('position').value), text: document.getElementById('position-readout').textContent }));
+    // The readout ends with the chord at 0 when there is one (its spoken copy follows in the text).
+    check(pos.v === 0 && /^(Bar 1\.1|Pickup\.\d) · 0:00\.0 of 0:30( · .+)?$/.test(pos.text), `scrubber/readout after To start: ${JSON.stringify(pos)}`);
+    // While playing: a seek back to 0.
+    await playAndWait(2);
+    const t0 = await now();
+    await page.click('#to-start');
+    await page.waitForFunction(() => window.__session.services.session.engine.audibleState().x < 1, null, { timeout: 3000, polling: 20 });
+    const ms = (await now()) - t0;
+    metric('toStart.playingMs', Math.round(ms), 'ms');
+    const st = await state();
+    check(st.engine === 'playing' && st.x < 1.5, `playing to start: ${JSON.stringify(st)}`);
+    await pauseNow();
+  });
+
+  // ---- 9. count-in override -------------------------------------------------------------------------
+  await step('per-song count-in override wins over the Settings default', async () => {
+    await page.evaluate(() => window.__session.settings.set('countInBars', 2));
+    await sleep(50);
+    let r = await page.evaluate(() => ({ store: window.__session.store.get('countIn'), ui: document.getElementById('count-in-bars').value }));
+    check(r.store.enabled === true && r.store.bars === 2 && r.ui === '2', `default only: ${JSON.stringify(r)}`);
+    await page.selectOption('#count-in-bars', '1');
+    await sleep(50);
+    r = await page.evaluate(() => ({ store: window.__session.store.get('countIn'), settings: window.__session.settings.get('countInBars') }));
+    check(r.store.enabled === true && r.store.bars === 1 && r.settings === 2, `override: ${JSON.stringify(r)}`);
+    await page.evaluate(() => window.__session.services.session.flush());
+    const m = await manifest(ids.short);
+    check(m.user.countIn?.enabled === true && m.user.countIn?.bars === 1, `manifest.user.countIn: ${JSON.stringify(m.user.countIn)}`);
+    // The Settings default changing again does not touch the override.
+    await page.evaluate(() => window.__session.settings.set('countInBars', 1));
+    await page.evaluate(() => window.__session.settings.set('countInBars', 2));
+    await sleep(50);
+    r = await page.evaluate(() => ({ store: window.__session.store.get('countIn') }));
+    check(r.store.bars === 1, `override after a default change: ${JSON.stringify(r)}`);
+    metric('countIn.effective', JSON.stringify(r.store));
+    // One bar of 4/4 → 4 clicks.
+    const c0 = await page.evaluate(() => window.__session.services.session.engine.log.clicks.length);
+    await page.evaluate(() => window.__session.services.session.play());
+    await waitState('playing', 10000);
+    const c1 = await page.evaluate(() => window.__session.services.session.engine.log.clicks.length);
+    check(c1 - c0 === 4, `count-in clicks with the override: ${c1 - c0}`);
+    await pauseNow();
+    // `C` toggles the song's count-in: no count-in, no clicks.
+    await blurBody();
+    await page.keyboard.press('KeyC');
+    await sleep(50);
+    r = await page.evaluate(() => ({ store: window.__session.store.get('countIn'), ui: document.getElementById('count-in').checked }));
+    check(r.store.enabled === false && r.ui === false, `after C: ${JSON.stringify(r)}`);
+    const t0 = await now();
+    const c2 = await page.evaluate(() => window.__session.services.session.engine.log.clicks.length);
+    await page.evaluate(() => window.__session.services.session.play());
+    await waitState('playing', 5000);
+    const tr = (await events('transport', t0)).map((e) => e.state);
+    const c3 = await page.evaluate(() => window.__session.services.session.engine.log.clicks.length);
+    check(tr[0] === 'playing' && c3 === c2, `play without count-in: ${JSON.stringify(tr)}, clicks +${c3 - c2}`);
+    await pauseNow();
+    await page.click('label:has(#count-in)');
+    r = await page.evaluate(() => ({ store: window.__session.store.get('countIn') }));
+    check(r.store.enabled === true && r.store.bars === 1, `switch back on: ${JSON.stringify(r)}`);
+  });
+
+  // ---- 9b. keyboard commands, transport cues, scrubber and section seeks ----------------------------------
+  await step('keyboard commands, tap-tempo and count-in cues, scrubber and section buttons', async () => {
+    const tempo = () => page.evaluate(() => window.__session.services.session.engine.tempoPct);
+    await page.evaluate(() => window.__session.services.session.setTempo(100));
+    await blurBody();
+    await page.keyboard.press('BracketRight');
+    check(await tempo() === 101, `] → ${await tempo()}`);
+    await page.keyboard.press('Shift+BracketLeft');
+    check(await tempo() === 96, `Shift+[ → ${await tempo()}`);
+    // Tap tempo while paused: three taps 600 ms apart at 120 BPM → 83 %.
+    // `time` is the tap's performance.now() time (CueEvent.time); the taps are exactly 600 ms apart.
+    const base = await now();
+    const cue = (name, offset) => page.evaluate(async ([c, t]) => {
+      const { emit, EV } = await import('/js/contracts/events.js');
+      emit(window.__session.bus, EV.CUE, { cue: c, phase: 'tap', time: t, source: 'test' });
+    }, [name, base + offset]);
+    await cue('tap-tempo', 0);
+    await cue('tap-tempo', 600);
+    await cue('tap-tempo', 1200);
+    const tapped = await tempo();
+    metric('tapTempo.600ms', tapped, '%');
+    check(tapped === 83, `tap tempo 600 ms at 120 BPM → ${tapped}%`);
+    // Ignored in Follow mode.
+    await page.evaluate(() => { const f = window.__session.services.follow; if (f?.setTestEnabled) f.setTestEnabled(true); else window.__session.store.set('follow', { ...window.__session.store.get('follow'), enabled: true }); }); // R3 hook when present
+    await cue('tap-tempo', 5000);
+    await cue('tap-tempo', 5500);
+    await cue('tap-tempo', 6000);
+    check(await tempo() === 83, `tap tempo in Follow mode changed the tempo to ${await tempo()}`);
+    await page.evaluate(() => { const f = window.__session.services.follow; if (f?.setTestEnabled) f.setTestEnabled(false); else window.__session.store.set('follow', { ...window.__session.store.get('follow'), enabled: false }); });
+    await page.fill('#tempo', '100');
+    // The count-in cue toggles the song's count-in.
+    const before = await page.evaluate(() => window.__session.store.get('countIn').enabled);
+    await cue('count-in', 0);
+    const afterCue = await page.evaluate(() => window.__session.store.get('countIn').enabled);
+    await cue('count-in', 0);
+    const back = await page.evaluate(() => window.__session.store.get('countIn').enabled);
+    check(afterCue === !before && back === before, `count-in cue: ${before} → ${afterCue} → ${back}`);
+    // The scrubber and the section buttons move the position while paused.
+    await page.fill('#position', '10');
+    await sleep(50);
+    let x = (await state()).x;
+    check(Math.abs(x - 10) < 0.01, `scrubber to 10 s → x ${x}`);
+    const sec = await page.evaluate(() => window.__session.services.session.grid.sections.map((q) => q.start));
+    await page.click(`#section-list button[data-section="${sec.length - 1}"]`);
+    await sleep(50);
+    x = (await state()).x;
+    check(Math.abs(x - sec[sec.length - 1]) < 0.01, `last section button → x ${x} (section start ${sec[sec.length - 1]})`);
+    // L loops the section being heard, L again switches it off.
+    await blurBody();
+    await page.keyboard.press('KeyL');
+    await sleep(50);
+    const l1 = await page.evaluate(() => ({ loop: window.__session.store.get('loop'), planner: window.__session.services.session.engine.planner.loop }));
+    check(l1.loop.enabled && l1.loop.fromSection === sec.length - 1 && l1.loop.toSection === sec.length - 1 && l1.planner, `L: ${JSON.stringify(l1)}`);
+    await page.keyboard.press('KeyL');
+    await sleep(50);
+    const l2 = await page.evaluate(() => ({ loop: window.__session.store.get('loop').enabled, planner: window.__session.services.session.engine.planner.loop }));
+    check(!l2.loop && l2.planner === null, `L again: ${JSON.stringify(l2)}`);
+    await page.click('#to-start');
+    // Debug overlay.
+    await page.evaluate(() => window.__session.settings.set('debugOverlay', true));
+    await page.waitForFunction(() => /state \w+/.test(document.getElementById('debug-overlay').textContent), null, { timeout: 3000 });
+    const dbg = await page.evaluate(() => ({ hidden: document.getElementById('debug-overlay').hidden, text: document.getElementById('debug-overlay').textContent }));
+    metric('debugOverlay', dbg.text);
+    check(!dbg.hidden && /latency \d+ ms/.test(dbg.text) && /clips \d+\/64/.test(dbg.text), `debug overlay: ${JSON.stringify(dbg)}`);
+    await page.evaluate(() => window.__session.settings.set('debugOverlay', false));
+    check(await page.evaluate(() => document.getElementById('debug-overlay').hidden), 'debug overlay still shown');
+  });
+
+  await step('guide: M toggles it; force-muted while following without headphones', async () => {
+    const g = () => page.evaluate(() => {
+      const box = document.getElementById('mix-mute-guitar');
+      const hint = document.getElementById('mix-guide-hint');
+      return {
+        user: window.__session.store.get('mix').guitar.mute, engine: window.__session.services.session.engine.mixer.getStem('guitar').mute,
+        checked: box.checked, disabled: box.disabled, hint: hint.hidden ? null : hint.textContent, describedBy: box.getAttribute('aria-describedby'),
+      };
+    });
+    // store.follow has one writer (R3): with its service installed, use its test hook; otherwise write the path.
+    const setFollow = (on) => page.evaluate((v) => {
+      const f = window.__session.services.follow;
+      if (f?.setTestEnabled) f.setTestEnabled(v);
+      else window.__session.store.set('follow', { ...window.__session.store.get('follow'), enabled: v });
+    }, on);
+    await blurBody();
+    await page.keyboard.press('KeyM');
+    await sleep(50);
+    let r = await g();
+    check(r.user === false && r.engine === false && !r.checked && !r.disabled, `M unmutes the guide: ${JSON.stringify(r)}`);
+    await setFollow(true);
+    await sleep(50);
+    r = await g();
+    metric('guide.forced', JSON.stringify(r));
+    check(r.user === false && r.engine === true && r.checked && r.disabled && r.hint === 'Muted while following without headphones' && r.describedBy === 'mix-guide-hint mix-part-note',
+      `forced while following: ${JSON.stringify(r)}`);
+    await page.keyboard.press('KeyM');
+    await sleep(50);
+    r = await g();
+    check(r.engine === true && r.user === false, `M while forced: ${JSON.stringify(r)}`);
+    await page.evaluate(() => window.__session.settings.set('headphones', true));
+    await sleep(50);
+    r = await g();
+    check(r.engine === false && !r.checked && !r.disabled && r.hint === null, `with headphones: ${JSON.stringify(r)}`);
+    await page.evaluate(() => window.__session.settings.set('headphones', false));
+    await setFollow(false);
+    await sleep(50);
+    r = await g();
+    check(r.engine === false && !r.disabled, `follow off: ${JSON.stringify(r)}`);
+    // Reopened while forced, then Follow off with no other follow write in between: the guide comes back
+    // (integration round 2; before the fix the engine kept the guitar muted).
+    await setFollow(true);
+    await page.evaluate(async () => { const s = window.__session.services.session; await s.open(s.songId); });
+    await sleep(50);
+    r = await g();
+    check(r.engine === true && r.user === false && r.checked, `reopened while forced: ${JSON.stringify(r)}`);
+    await setFollow(false);
+    await sleep(50);
+    r = await g();
+    check(r.engine === false && r.user === false && !r.checked && !r.disabled, `follow off after a reopen while forced: ${JSON.stringify(r)}`);
+    await page.keyboard.press('KeyM');
+    await sleep(50);
+    r = await g();
+    check(r.user === true && r.engine === true && r.checked, `M mutes again: ${JSON.stringify(r)}`);
+  });
+
+  // ---- 10. grid tools ×2 / ÷2 -------------------------------------------------------------------------
+  await step('grid tools ×2 doubles the beats and re-renders sections; ÷2 restores', async () => {
+    await page.click('#grid-tools > summary');
+    const before = await page.evaluate(() => {
+      const s = window.__session.services.session;
+      document.querySelectorAll('#section-list li').forEach((li) => { li.__old = true; });
+      return {
+        beats: s.grid.nBeats, bars: s.grid.nBars, tips: [...document.querySelectorAll('#section-list button')].map((b) => b.dataset.tooltip),
+        double: document.querySelector('#grid-tools button[data-grid="double"]').disabled,
+      };
+    });
+    check(!before.double, '×2 disabled before regrid');
+    const t0 = await now();
+    await page.click('#grid-tools button[data-grid="double"]');
+    await page.waitForFunction((n) => {
+      const s = window.__session.services.session;
+      return !s.regridding && s.loaded && s.grid && s.grid.nBeats !== n;
+    }, before.beats, { timeout: 60000, polling: 50 });
+    const regridMs = (await now()) - t0;
+    const after = await page.evaluate(() => {
+      const s = window.__session.services.session;
+      return {
+        beats: s.grid.nBeats, bars: s.grid.nBars, old: [...document.querySelectorAll('#section-list li')].filter((li) => li.__old).length,
+        items: document.querySelectorAll('#section-list li').length, names: [...document.querySelectorAll('#section-list button')].map((b) => b.textContent),
+        tips: [...document.querySelectorAll('#section-list button')].map((b) => b.dataset.tooltip),
+        double: document.querySelector('#grid-tools button[data-grid="double"]').disabled,
+        user: s.manifest.user,
+      };
+    });
+    const statuses = await page.evaluate((t) => window.__status.filter((e) => e.t >= t).map((e) => e.text), t0);
+    metric('regrid.ms', Math.round(regridMs), 'ms');
+    metric('regrid.beats', `${before.beats} → ${after.beats}`);
+    metric('regrid.bars', `${before.bars} → ${after.bars}`);
+    check(after.beats === 2 * before.beats - 1, `beats ${before.beats} → ${after.beats} (expected ${2 * before.beats - 1})`);
+    check(after.user.tempoScale === 2, `manifest.user.tempoScale ${after.user.tempoScale}`);
+    check(after.old === 0 && after.items > 0, `sections not re-rendered: ${after.old} old of ${after.items}`);
+    check(JSON.stringify(after.tips) !== JSON.stringify(before.tips), `section bar ranges unchanged: ${JSON.stringify(after.tips)}`);
+    check(after.double === true, '×2 still enabled at tempoScale 2');
+    check(statuses.includes('Updating the beat grid…'), `status during the regrid: ${JSON.stringify(statuses)}`);
+    await page.click('#grid-tools button[data-grid="half"]');
+    await page.waitForFunction((n) => {
+      const s = window.__session.services.session;
+      return !s.regridding && s.loaded && s.grid && s.grid.nBeats === n;
+    }, before.beats, { timeout: 60000, polling: 50 });
+    const back = await page.evaluate(() => ({ beats: window.__session.services.session.grid.nBeats, scale: window.__session.services.session.manifest.user.tempoScale }));
+    check(back.beats === before.beats && back.scale === 1, `÷2: ${JSON.stringify(back)}`);
+    await page.click('#grid-tools > summary');
+  });
+
+  // ---- 11. repair on open ---------------------------------------------------------------------------
+  await step('repair on open: stageB skipped → "Finishing analysis…" → done', async () => {
+    const head = await page.evaluate(async () => (await fetch('/js/analysis/stage-b.js', { method: 'HEAD', cache: 'no-store' })).status);
+    metric('repair.stageBHead', head);
+    check(head === 200, `HEAD stage-b.js → ${head}`);
+    await page.evaluate(async (id) => {
+      const { readJson, writeJson } = await import('/js/storage/opfs.js');
+      await window.__session.services.session.flush();
+      await window.__session.services.songs.patch(id, { analysis: { stageB: 'skipped' } });
+      const p = ['songs', id, 'analysis', 'a1', 'analysis.json'];
+      const a = await readJson(p);
+      a.stageB = 'skipped';
+      // As before stage B ever ran: no chords and no key (the lane and the key must be absent, then appear).
+      a.chords = null;
+      a.key = null;
+      await writeJson(p, a);
+    }, ids.short);
+    const t0 = await now();
+    // A tempo change still inside the write debounce survives the reopen.
+    await page.evaluate((id) => {
+      const s = window.__session.services.session;
+      s.setTempo(97);
+      return s.open(id);
+    }, ids.short);
+    const reopenTempo = await page.evaluate(() => window.__session.services.session.engine.tempoPct);
+    check(reopenTempo === 97, `tempo after an immediate reopen: ${reopenTempo}`);
+    // No chords and no key until the repair has run stage B (checked while "Finishing analysis…" shows).
+    const noChords = await chordProbe(5);
+    const noChordsStatus = await page.evaluate(() => document.getElementById('play-status').textContent);
+    metric('chords.beforeStageB', { status: noChordsStatus, named: noChords.named, key: noChords.key, title: noChords.titleShown, readout: noChords.readoutShown, hover: noChords.hover });
+    check(noChordsStatus === 'Finishing analysis…', `chords probe after the repair: "${noChordsStatus}"`);
+    checkChords(noChords, 'before stage B', { present: false });
+    // Playback continues while the repair runs.
+    const during = await page.evaluate(async () => {
+      const s = window.__session.services.session;
+      const statusNow = document.getElementById('play-status').textContent;
+      await s.play({ countIn: false });
+      const e = s.engine;
+      await new Promise((r) => setTimeout(r, 600));
+      const a = e.audibleState().x;
+      await new Promise((r) => setTimeout(r, 500));
+      const b = e.audibleState().x;
+      return { statusNow, stillRepairing: s.busy, dx: b - a, state: e.state };
+    });
+    metric('repair.during', JSON.stringify(during));
+    check(during.statusNow === 'Finishing analysis…', `#play-status right after open: "${during.statusNow}"`);
+    check(during.state === 'playing' && during.dx > 0.3, `playback during the repair: ${JSON.stringify(during)}`);
+    await page.waitForFunction(() => window.__session.store.get('song')?.stageB === 'done' && !window.__session.services.session.busy, null, { timeout: 120000, polling: 100 });
+    const ms = (await now()) - t0;
+    const statuses = await page.evaluate((t) => window.__status.filter((e) => e.t >= t).map((e) => e.text), t0);
+    const a = await analysisFile(ids.short);
+    const m = await manifest(ids.short);
+    const st = await page.evaluate(() => ({ status: document.getElementById('play-status').textContent, engine: window.__session.services.session.engine.state }));
+    metric('repair.ms', Math.round(ms), 'ms');
+    metric('repair.statuses', statuses.join(' | '));
+    check(statuses.includes('Finishing analysis…'), `statuses: ${JSON.stringify(statuses)}`);
+    check(a.stageB === 'done' && m.analysis.stageB === 'done', `after repair: analysis ${a.stageB}, manifest ${m.analysis.stageB}`);
+    check(st.status === '', `status after the repair: "${st.status}"`);
+    check(st.engine === 'playing', `playback stopped by the repair: ${st.engine}`);
+    await pauseNow();
+    // The lane and the key appear when stage B has finished.
+    await sleep(150);
+    const after = await chordProbe();
+    metric('chords.afterStageB', { key: after.key, named: after.named, title: after.titleShown, readout: after.readoutShown, valuetext: after.valuetext, hover: after.hover });
+    checkChords(after, 'after stage B');
+  });
+
+  // ---- 11b. an outdated analysis is re-run on open (integration round 4, §4.7) ----------------------------
+  // `short`'s analysis without its `revision` stands for one written before fix round 4: opening the song runs
+  // an/regrid from the cached logits in the background (grid, sections, stage B, follower reference) and never
+  // touches the stems; the next open does nothing.
+  await step('an analysis from before this revision is re-run on open (an/regrid; stems untouched)', async () => {
+    const before = await page.evaluate(async (id) => {
+      const { readJson, writeJson } = await import('/js/storage/opfs.js');
+      const { ANALYSIS_REVISION } = await import('/js/contracts/constants.js');
+      const S = window.__session;
+      await S.services.session.flush();
+      const p = ['songs', id, 'analysis', 'a1', 'analysis.json'];
+      const a = await readJson(p);
+      const revision = a.revision;
+      delete a.revision;
+      await writeJson(p, a);
+      const m = await S.services.songs.get(id);
+      const stems = {};
+      let d = await navigator.storage.getDirectory();
+      for (const x of ['session', 'v1', 'songs', id, 'stems', m.separation.modelId]) d = await d.getDirectoryHandle(x);
+      for await (const [name, h] of d.entries()) if (name.endsWith('.s16')) { const f = await h.getFile(); stems[name] = [f.size, f.lastModified]; }
+      window.__reanalyse = { regrid: [], done: [] };
+      S.services.session.addEventListener('regrid', (e) => window.__reanalyse.regrid.push(e.detail));
+      S.bus.addEventListener('import-done', (e) => window.__reanalyse.done.push({ kind: e.detail.kind, songId: e.detail.songId }));
+      return { revision, want: ANALYSIS_REVISION, stems, separation: JSON.stringify(m.separation) };
+    }, ids.short);
+    check(before.revision === before.want, `the import wrote revision ${before.revision} (ANALYSIS_REVISION ${before.want})`);
+    const t0 = await now();
+    await page.evaluate((id) => window.__session.services.session.open(id), ids.short);
+    await page.waitForFunction(() => window.__reanalyse.regrid.some((d) => d.auto && d.running === false), null, { timeout: 120000, polling: 100 });
+    const ms = (await now()) - t0;
+    const after = await page.evaluate(async (id) => {
+      const { readJson } = await import('/js/storage/opfs.js');
+      const S = window.__session;
+      const a = await readJson(['songs', id, 'analysis', 'a1', 'analysis.json']);
+      const m = await S.services.songs.get(id);
+      const stems = {};
+      let d = await navigator.storage.getDirectory();
+      for (const x of ['session', 'v1', 'songs', id, 'stems', m.separation.modelId]) d = await d.getDirectoryHandle(x);
+      for await (const [name, h] of d.entries()) if (name.endsWith('.s16')) { const f = await h.getFile(); stems[name] = [f.size, f.lastModified]; }
+      return { revision: a.revision, stageB: a.stageB, sections: a.sections.length, separation: JSON.stringify(m.separation), stems, events: structuredClone(window.__reanalyse), busy: S.services.session.busy, loaded: S.services.session.loaded };
+    }, ids.short);
+    const statuses = await page.evaluate((t) => window.__status.filter((e) => e.t >= t).map((e) => e.text), t0);
+    metric('reanalyse.ms', Math.round(ms), 'ms');
+    metric('reanalyse.events', JSON.stringify(after.events));
+    check(after.revision === before.want && after.stageB === 'done', `after the re-analysis: revision ${after.revision}, stage B ${after.stageB}`);
+    check(after.events.done.length >= 1 && after.events.done.every((j) => j.kind === 'regrid' && j.songId === ids.short), `jobs: ${JSON.stringify(after.events.done)}`);
+    check(after.separation === before.separation && JSON.stringify(after.stems) === JSON.stringify(before.stems), 'the stems and the separation record are untouched');
+    check(statuses.includes('Updating the analysis for this version…'), `statuses: ${JSON.stringify(statuses)}`);
+    check(after.loaded, 'the song is still open');
+    // A current analysis is not re-run again.
+    await page.waitForFunction(() => !window.__session.services.session.busy, null, { timeout: 60000, polling: 100 });
+    await page.evaluate(async (id) => {
+      window.__reanalyse = { regrid: [], done: [] };
+      await window.__session.services.session.open(id);
+      await new Promise((r) => setTimeout(r, 1500));
+    }, ids.short);
+    const again = await page.evaluate(() => structuredClone(window.__reanalyse));
+    check(again.regrid.length === 0 && again.done.length === 0, `second open: ${JSON.stringify(again)}`);
+    // While the song plays, the re-analysis waits for a pause before it loads the new grid (loading stops the
+    // engine): the music never stops for it.
+    await page.evaluate(async (id) => {
+      const { readJson, writeJson } = await import('/js/storage/opfs.js');
+      const S = window.__session;
+      await S.services.session.flush();
+      const p = ['songs', id, 'analysis', 'a1', 'analysis.json'];
+      const a = await readJson(p);
+      delete a.revision;
+      await writeJson(p, a);
+      window.__reanalyse = { regrid: [], done: [] };
+      await S.services.session.open(id);
+      await S.services.session.play({ countIn: false });
+    }, ids.short);
+    await page.waitForFunction(() => window.__reanalyse.done.some((j) => j.kind === 'regrid'), null, { timeout: 120000, polling: 100 });
+    await sleep(1000);
+    const during = await page.evaluate(async () => {
+      const e = window.__session.services.session.engine;
+      const a = e.audibleState().x;
+      await new Promise((r) => setTimeout(r, 800));
+      return { state: e.state, dx: e.audibleState().x - a, status: document.getElementById('play-status').textContent, finished: window.__reanalyse.regrid.some((d) => d.auto && d.running === false) };
+    });
+    metric('reanalyse.whilePlaying', JSON.stringify(during));
+    check(during.state === 'playing' && during.dx > 0.5 && !during.finished && /applies when you pause/.test(during.status), `while playing: ${JSON.stringify(during)}`);
+    await pauseNow();
+    await page.waitForFunction(() => window.__reanalyse.regrid.some((d) => d.auto && d.running === false), null, { timeout: 30000, polling: 100 });
+    const applied = await analysisFile(ids.short);
+    const loaded = await page.evaluate(() => window.__session.services.session.loaded && !window.__session.services.session.busy);
+    check(applied.revision === before.want && loaded, `after the pause: revision ${applied.revision}, loaded ${loaded}`);
+  });
+
+  // ---- 12. tempoPct persists across a reload -----------------------------------------------------------
+  await step('manifest.user.tempoPct persists across reload', async () => {
+    await page.fill('#tempo', '80');
+    // The session writes the manifest debounced (400 ms): wait until the file says 80.
+    let saved = null;
+    const tEnd = Date.now() + 5000;
+    while (Date.now() < tEnd && saved !== 80) {
+      saved = (await manifest(ids.short))?.user?.tempoPct ?? null;
+      if (saved !== 80) await sleep(100);
+    }
+    check(saved === 80, `manifest.user.tempoPct before the reload: ${saved}`);
+    await page.reload();
+    await ready();
+    await hook();
+    const afterReload = await page.evaluate(() => ({ song: window.__session.store.get('song'), hash: location.hash }));
+    check(afterReload.song === null, `a song is open right after the reload: ${JSON.stringify(afterReload)}`);
+    await openFromLibrary('short');
+    const r = await page.evaluate(() => ({
+      tempo: document.getElementById('tempo').value, engine: window.__session.services.session.engine.tempoPct,
+      store: window.__session.store.get('transport').tempoPct, readout: document.getElementById('tempo-readout').textContent,
+    }));
+    metric('reload.tempo', JSON.stringify(r));
+    check(r.tempo === '80' && r.engine === 80 && r.store === 80, `after reload: ${JSON.stringify(r)}`);
+    const m = await manifest(ids.short);
+    check(m.user.tempoPct === 80 && m.user.countIn?.bars === 1, `manifest.user after reload: ${JSON.stringify(m.user)}`);
+  });
+
+  // ---- 13. a second song and back ---------------------------------------------------------------------
+  await step('second song (waltz) and back again: both play', async () => {
+    await page.click('body > header a[href="#library"]');
+    await page.waitForFunction(() => !document.getElementById('library').hidden);
+    const ms = await importSong('waltz');
+    metric('import.waltz', Math.round(ms), 'ms');
+    const tOpen = await now();
+    await openFromLibrary('waltz');
+    const opened = (await events('song-opened', tOpen)).map((e) => e.songId);
+    const closed = (await events('song-closed', tOpen)).map((e) => e.songId);
+    check(JSON.stringify(closed) === JSON.stringify([ids.short]) && JSON.stringify(opened) === JSON.stringify([ids.waltz]), `song events: closed ${JSON.stringify(closed)}, opened ${JSON.stringify(opened)}`);
+    const w = await page.evaluate(() => {
+      const s = window.__session.services.session;
+      return {
+        song: window.__session.store.get('song'), meter: s.grid.meter, sections: [...document.querySelectorAll('#section-list button')].map((b) => b.textContent),
+        tempo: s.engine.tempoPct, mixerRows: document.querySelectorAll('#mixer-rows tr').length, first: document.querySelector('#mixer-rows tr')?.dataset.stem,
+        title: document.getElementById('play-song-title').textContent,
+      };
+    });
+    metric('waltz', JSON.stringify({ meter: w.meter, sections: w.sections, tempo: w.tempo }));
+    await sleep(100);
+    const wc = await chordProbe();
+    metric('chords.waltz', { key: wc.key, named: wc.named, symbols: wc.symbols.join(' '), title: wc.titleShown });
+    checkChords(wc, 'waltz');
+    check(/ · 3\/4 · /.test(wc.titleShown ?? ''), `waltz header: "${wc.titleShown}"`);
+    check(w.song.songId === ids.waltz && w.meter === 3 && w.sections.length >= 2 && w.tempo === 100, `waltz: ${JSON.stringify(w)}`);
+    check(w.mixerRows === 6 && w.first === 'guitar', `waltz mixer: ${w.mixerRows} rows, first ${w.first}`);
+    // No override for this song: the Settings default (2 bars since step 9) applies.
+    const ci = await page.evaluate(() => window.__session.store.get('countIn'));
+    check(ci.enabled === true && ci.bars === 2, `waltz effective count-in: ${JSON.stringify(ci)}`);
+    const c0 = await page.evaluate(() => window.__session.services.session.engine.log.clicks.length);
+    await playAndWait(0.2);
+    const c1 = await page.evaluate(() => window.__session.services.session.engine.log.clicks.length);
+    metric('waltz.countInClicks', c1 - c0);
+    check(c1 - c0 === 3 * ci.bars, `waltz count-in clicks: ${c1 - c0} (${ci.bars} bars of 3/4)`);
+    const mw = await measure(2000);
+    metric('waltz.rate', Number((mw.dx / mw.dt).toFixed(4)));
+    check(Math.abs(mw.dx / mw.dt - 1) <= 0.03, `waltz advanced ${mw.dx.toFixed(3)} s in ${mw.dt.toFixed(3)} s`);
+    await shot('03-waltz');
+    await pauseNow();
+    await openFromLibrary('short');
+    await playAndWait(0.2);
+    const ms2 = await measure(2000);
+    metric('shortAgain.rate', Number((ms2.dx / ms2.dt).toFixed(4)));
+    check(Math.abs(ms2.dx / ms2.dt / 0.8 - 1) <= 0.03, `short again advanced ${ms2.dx.toFixed(3)} s in ${ms2.dt.toFixed(3)} s (tempo 80 %)`);
+    const eng = await page.evaluate(() => {
+      const e = window.__session.services.session.engine;
+      return { nodes: e.bank.size, errors: e.processorErrors, song: window.__session.store.get('song').songId };
+    });
+    metric('engine', JSON.stringify(eng));
+    check(eng.nodes === 6 && (eng.errors?.length ?? eng.errors ?? 0) === 0 && eng.song === ids.short, `engine: ${JSON.stringify(eng)}`);
+    await pauseNow();
+  });
+
+  // ---- 14. the "your part" note per separation model (fix round 4, T4) --------------------------------------
+  await step('mixer note per separation model: HTDemucs (imported short) and SCNet (seeded), light, dark, 390 px', async () => {
+    const shot4 = async (name, { full = false } = {}) => {
+      if (!SHOTS4) return;
+      fs.mkdirSync(SHOTS4, { recursive: true });
+      const file = path.join(SHOTS4, `${name}.png`);
+      if (full) await page.screenshot({ path: file, fullPage: true }).catch(() => {});
+      else await page.locator('#mixer-card').screenshot({ path: file }).catch(() => {});
+    };
+    const noteOf = () => page.evaluate(async () => {
+      const { partNote } = await import('/js/ui/mixer-view.js');
+      const song = window.__session.store.get('song');
+      const el = document.getElementById('mix-part-note');
+      const box = document.getElementById(`mix-mute-${song.instrumentStem}`);
+      const rows = [...document.querySelectorAll('#mixer-rows tr')].map((tr) => tr.dataset.stem);
+      const card = document.getElementById('mixer-card').getBoundingClientRect();
+      return {
+        modelId: song.modelId, instrumentStem: song.instrumentStem, rows, text: el?.textContent ?? null,
+        want: partNote(song.modelId, song.instrumentStem, window.__session.settings.get('instrument')),
+        inRow: Boolean(el?.closest(`tr[data-stem="${song.instrumentStem}"]`)), visible: Boolean(el?.checkVisibility()),
+        srOnly: Boolean(el?.classList.contains('visually-hidden')),
+        tooltip: el?.closest('tr')?.querySelector('mark')?.dataset.tooltip ?? null,
+        describedBy: box?.getAttribute('aria-describedby') ?? null, mark: el?.closest('tr')?.querySelector('mark')?.textContent ?? null,
+        scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, cardW: Math.round(card.width),
+      };
+    });
+    // HTDemucs: the imported short, open now after step 13.
+    await page.evaluate(() => { location.hash = '#play'; });
+    for (const scheme of ['light', 'dark']) {
+      await page.evaluate((v) => window.__session.settings.set('colorScheme', v), scheme);
+      await sleep(400); // femto's colour transition
+      await shot4(`mixer-htdemucs-${scheme}`);
+    }
+    const ht = await noteOf();
+    metric('partNote.htdemucsAgain', ht);
+    check(ht.text === ht.want && ht.tooltip === ht.want && ht.describedBy === 'mix-part-note' && ht.srOnly, `HTDemucs note: ${JSON.stringify(ht)}`);
+    // SCNet: short's stems summed into the 4-stem set (guitar + keys → other), seeded as its own song.
+    const id = await page.evaluate(async () => {
+      const S = window.__session;
+      const { decodeWav } = await import('/js/dsp/wav.js');
+      const { encodeS16 } = await import('/js/storage/pcm-file.js');
+      const { writeFile, writeJson } = await import('/js/storage/opfs.js');
+      const { MODELS } = await import('/js/contracts/models.js');
+      const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('session-t4-scnet-short')))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      const songs = S.services.songs;
+      const del = await songs.delete(hex);
+      if (del?.ok === false) throw new Error(`delete: ${JSON.stringify(del)}`);
+      const load = async (u) => decodeWav(await (await fetch(u)).arrayBuffer());
+      const mixBytes = await (await fetch('/_testsongs/short/mix.wav')).arrayBuffer();
+      const mix = decodeWav(mixBytes);
+      const frames = mix.channels[0].length;
+      const p = songs.paths(hex);
+      await writeFile(p.mix, encodeS16(mix.channels));
+      const st = {};
+      for (const n of ['drums', 'bass', 'keys', 'vocals', 'guitar']) st[n] = (await load(`/_testsongs/short/stems/${n}.wav`)).channels;
+      const other = st.keys.map((c, i) => { const o = new Float32Array(c.length); for (let k = 0; k < c.length; k++) o[k] = c[k] + st.guitar[i][k]; return o; });
+      const MODEL = 'scnet4';
+      const chans = { drums: st.drums, bass: st.bass, other, vocals: st.vocals };
+      const stems = [];
+      for (const name of ['drums', 'bass', 'other', 'vocals']) {
+        await writeFile(p.stem(MODEL, name), encodeS16(chans[name]));
+        stems.push({ name, file: `stems/${MODEL}/${name}.s16` });
+      }
+      const analysis = await (await fetch('/_testsongs/short/truth-analysis.json')).json();
+      analysis.songId = hex;
+      await writeJson(p.analysis, analysis);
+      await songs.create({
+        songId: hex, fileName: 'short-scnet.wav', fileSize: mixBytes.byteLength, fileType: 'audio/wav', frames, title: 'short (SCNet)',
+        source: { sampleRate: 44100, channels: 2 },
+        separation: { status: 'done', modelId: MODEL, modelSha256: MODELS[MODEL].sha256, backend: 'wasm', stems, segmentsDone: 1, segments: 1, seconds: 1, rtf: 0.01 },
+        analysis: { status: 'done', stageB: 'skipped' },
+      });
+      await S.services.importer.refreshLibrary?.();
+      await S.services.session.open(hex);
+      return hex;
+    });
+    await page.waitForFunction((songId) => {
+      const s = window.__session.services.session;
+      return s.loaded && window.__session.store.get('song')?.songId === songId && document.getElementById('mix-part-note');
+    }, id, { timeout: 60000 });
+    await page.evaluate(() => { location.hash = '#play'; });
+    const sc = await noteOf();
+    metric('partNote.scnet', sc);
+    check(sc.modelId === 'scnet4' && sc.instrumentStem === 'other' && sc.rows.length === 4 && sc.rows[0] === 'other' && sc.mark === 'your part', `SCNet mixer: ${JSON.stringify(sc)}`);
+    check(sc.text === sc.want && /^SCNet makes only 4 stems, so “Other” is your guitar together with the keys and every other instrument except drums, bass and vocals/.test(sc.text ?? ''),
+      `SCNet note: ${JSON.stringify(sc)}`);
+    check(sc.inRow && sc.srOnly && sc.tooltip === sc.want && sc.describedBy === 'mix-part-note', `SCNet note link: ${JSON.stringify(sc)}`);
+    const ax = await page.locator('#mixer').ariaSnapshot();
+    metric('aria.mixerScnet', ax);
+    check(ax.includes('checkbox "Mute Other"'), 'aria snapshot lacks checkbox "Mute Other"');
+    // The row header is named "Other your part", without the note (integration round 4).
+    check(ax.includes('rowheader "Other your part"') && !/rowheader "[^"]*SCNet makes/.test(ax), 'the instrument row header is named by the stem and the mark only');
+    for (const scheme of ['light', 'dark']) {
+      await page.evaluate((v) => window.__session.settings.set('colorScheme', v), scheme);
+      await sleep(400);
+      await shot4(`mixer-scnet-${scheme}`);
+    }
+    // 390 px wide (a phone): the note wraps inside the card and the page does not scroll sideways.
+    const vp = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sleep(300);
+    const narrowSc = await noteOf();
+    await shot4('mixer-scnet-390-dark');
+    await page.evaluate((v) => window.__session.settings.set('colorScheme', v), 'light');
+    await sleep(400);
+    await shot4('mixer-scnet-390-light');
+    await shot4('play-scnet-390-light', { full: true });
+    metric('partNote.scnet390', { scrollW: narrowSc.scrollW, clientW: narrowSc.clientW, cardW: narrowSc.cardW });
+    check(narrowSc.visible && narrowSc.scrollW <= narrowSc.clientW + 1, `390 px: ${JSON.stringify(narrowSc)}`);
+    // Back to short (HTDemucs) at 390 px for its narrow shot (the header links sit behind the Menu button at this
+    // width, so through the session), then the original size and scheme.
+    await page.evaluate((songId) => window.__session.services.session.open(songId), ids.short);
+    await page.waitForFunction((songId) => {
+      const s = window.__session.services.session;
+      return s.loaded && window.__session.store.get('song')?.songId === songId && document.getElementById('mix-part-note');
+    }, ids.short, { timeout: 60000 });
+    await page.evaluate(() => { location.hash = '#play'; });
+    await sleep(300);
+    const narrowHt = await noteOf();
+    await shot4('mixer-htdemucs-390-light');
+    metric('partNote.htdemucs390', { scrollW: narrowHt.scrollW, clientW: narrowHt.clientW, cardW: narrowHt.cardW });
+    check(narrowHt.visible && narrowHt.text === narrowHt.want && narrowHt.scrollW <= narrowHt.clientW + 1, `390 px HTDemucs: ${JSON.stringify(narrowHt)}`);
+    if (vp) await page.setViewportSize(vp);
+    await page.evaluate(() => window.__session.settings.set('colorScheme', ''));
+  });
+
+  // ---- no errors ----------------------------------------------------------------------------------------
+  await step('no alerts and no error events', async () => {
+    const r = await page.evaluate(() => ({
+      alerts: [...document.querySelectorAll('#alerts article')].map((a) => a.textContent.trim().slice(0, 200)),
+      errors: window.__ev.filter((e) => e.type === 'error').map((e) => e.message),
+    }));
+    check(r.alerts.length === 0, `alerts: ${JSON.stringify(r.alerts)}`);
+    check(r.errors.length === 0, `EV.ERROR: ${JSON.stringify(r.errors)}`);
+  });
+
+  return { ok: failures.length === 0, failures, metrics };
+};

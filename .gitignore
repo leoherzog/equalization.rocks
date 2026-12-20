@@ -13,3 +13,7 @@ npm-debug.log*
 .vscode/
 .idea/
 *.swp
+
+# Session Musician (from the Session repository)
+dist/
+__pycache__/

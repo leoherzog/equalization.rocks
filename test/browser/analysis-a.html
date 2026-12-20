@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="900">
+  <link rel="icon" href="data:,">
+  <title>Analysis stage A: Beat This!, DBN, grid, LinkSeg</title>
+</head>
+<body>
+  <h1>Analysis stage A</h1>
+  <p>ONNX parity of Beat This! and LinkSeg against the scout's onnxruntime-CPU fixtures
+    (<code>/_refdata/analysis/</code>), stage A in the analysis worker on the synthetic songs
+    <code>basic</code>, <code>drift</code> and <code>waltz</code> (<code>/_testsongs/</code>) against their
+    truth, <code>an/regrid</code> with a tempo scale, and <code>an/init</code> thread counts.
+    Run it with <code>node tools/run-browser-tests.mjs analysis-a</code>.</p>
+  <output id="status">running…</output>
+  <script type="module">
+    import { test, assert, metric, log, finish, loadF32, loadWav, fetchBytes, sha256Hex, testEnv } from './harness.js';
+    import { MODELS, modelUrl } from '../../js/contracts/models.js';
+    import { importOrt } from '../../js/util/ort.js';
+    import { OP, EVT } from '../../js/contracts/messages.js';
+    import { pcmFromChannels } from '../../js/contracts/sab-layouts.js';
+    import { validateAnalysis } from '../../js/contracts/schema.js';
+    import { freshWorker, terminateWorker } from '../../js/util/worker-pool.js';
+    import { songPaths } from '../../js/storage/song-store.js';
+    import { writeFile, remove, readJson } from '../../js/storage/opfs.js';
+    import { encodeS16 } from '../../js/storage/pcm-file.js';
+    import { beatThisWindow } from '../../js/analysis/beatthis.js';
+    import { runLinkSeg } from '../../js/analysis/linkseg.js';
+    import { beatFMeasure } from '../../js/analysis/grid-build.js';
+
+    const REF = '/_refdata/analysis/';
+    const SONGS = ['basic', 'drift', 'waltz'];
+    const PARITY_TOL = 1e-3;
+    const modules = Array.isArray(testEnv?.modules) ? testEnv.modules : undefined;
+    const USER = { meter: null, tempoScale: 1, downbeatShift: 0 };
+
+    const maxAbsDiff = (x, y) => {
+      assert(x.length === y.length, `length ${x.length} != ${y.length}`);
+      let m = 0;
+      for (let i = 0; i < x.length; i++) m = Math.max(m, Math.abs(x[i] - y[i]));
+      return m;
+    };
+    const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
+
+    let ort = null;
+    const sessions = {};
+    /** @type {Record<string, {analysis: any, ms: number, info: any, frames: number, truth: any, channels: Float32Array[]}>} */
+    const stageA = {};
+    const songIds = new Set();
+
+    async function pageSession(id) {
+      const spec = MODELS[id];
+      const buf = await fetchBytes(modelUrl(spec, 'local'));
+      assert(buf.byteLength === spec.bytes, `${id}: ${buf.byteLength} bytes != ${spec.bytes}`);
+      assert((await sha256Hex(buf)) === spec.sha256, `${id}: SHA-256 mismatch`);
+      return ort.InferenceSession.create(new Uint8Array(buf), {
+        executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3,
+      });
+    }
+
+    test('ORT and the models load on the WASM EP (page)', async () => {
+      assert(globalThis.crossOriginIsolated === true, 'not cross-origin isolated');
+      ort = await importOrt({ source: 'local' }); // the vendored entry, its binary from /_models
+      ort.env.logLevel = 'error';
+      sessions.beatthis = await pageSession('beatthis');
+      sessions.linkseg = await pageSession('linkseg');
+      assert(JSON.stringify(sessions.beatthis.inputNames) === '["spect"]', `beatthis inputs ${sessions.beatthis.inputNames}`);
+      assert(JSON.stringify(sessions.beatthis.outputNames) === '["beat","downbeat"]', `beatthis outputs ${sessions.beatthis.outputNames}`);
+      metric('page.wasmThreads', ort.env.wasm.numThreads ?? null);
+    });
+
+    test('Beat This! reproduces bt_beat / bt_down / bt_beat2 (WASM EP)', async () => {
+      const x1 = await loadF32(`${REF}bt_in.f32`);
+      const x2 = await loadF32(`${REF}bt_in2.f32`);
+      const [b1, d1, b2] = await Promise.all(['bt_beat', 'bt_down', 'bt_beat2'].map((n) => loadF32(`${REF}${n}.f32`)));
+      const t0 = performance.now();
+      const r1 = await beatThisWindow(sessions.beatthis, x1, x1.length / 128, ort);
+      metric('parity.bt.run1500Ms', round(performance.now() - t0, 1), 'ms');
+      const r2 = await beatThisWindow(sessions.beatthis, x2, x2.length / 128, ort);
+      const e = { beat: maxAbsDiff(r1.beat, b1), down: maxAbsDiff(r1.down, d1), beat2: maxAbsDiff(r2.beat, b2) };
+      for (const [k, v] of Object.entries(e)) {
+        metric(`parity.bt.${k}.maxAbsDiff`, v);
+        assert(v <= PARITY_TOL, `Beat This! ${k}: max |diff| ${v} > ${PARITY_TOL}`);
+      }
+    });
+
+    test('LinkSeg reproduces ls_bound / ls_label / ls_bound2 / ls_apred2 (WASM EP)', async () => {
+      const m1 = await loadF32(`${REF}ls_in.f32`);
+      const m2 = await loadF32(`${REF}ls_in2.f32`);
+      const [bo, la, bo2, ap2] = await Promise.all(['ls_bound', 'ls_label', 'ls_bound2', 'ls_apred2'].map((n) => loadF32(`${REF}${n}.f32`)));
+      const t0 = performance.now();
+      const o1 = await runLinkSeg(sessions.linkseg, { data: m1, N: m1.length / 4096 }, ort);
+      metric('parity.ls.run300Ms', round(performance.now() - t0, 1), 'ms');
+      const o2 = await runLinkSeg(sessions.linkseg, { data: m2, N: m2.length / 4096 }, ort);
+      const e = { bound: maxAbsDiff(o1.bound, bo), label: maxAbsDiff(o1.label, la), bound2: maxAbsDiff(o2.bound, bo2), apred2: maxAbsDiff(o2.apred, ap2) };
+      for (const [k, v] of Object.entries(e)) {
+        metric(`parity.ls.${k}.maxAbsDiff`, v);
+        assert(v <= PARITY_TOL, `LinkSeg ${k}: max |diff| ${v} > ${PARITY_TOL}`);
+      }
+      await sessions.beatthis.release();
+      await sessions.linkseg.release();
+    });
+
+    /** Fraction of truth section boundaries (except the first) with an estimate within ±1 truth bar. */
+    function sectionRecall(analysis, truth) {
+      const est = analysis.sections.slice(1).map((s) => s.start);
+      let hit = 0;
+      const ref = truth.sections.slice(1);
+      for (const s of ref) {
+        const bar = truth.bars[s.startBar];
+        const tol = bar.end - bar.start;
+        if (est.some((t) => Math.abs(t - s.start) <= tol + 1e-6)) hit++;
+      }
+      return ref.length ? hit / ref.length : 1;
+    }
+
+    /**
+     * Fix round 4: the analysis' tempo against truth.json's tempo curve. The song tempo is compared with
+     * the truth's 60 / median interval; every localBpm of a beat inside the music with the curve at the
+     * nearest truth beat. Relative errors.
+     */
+    function tempoVsTruth(analysis, truth) {
+      const tb = truth.beats;
+      const iv = tb.slice(1).map((t, i) => t - tb[i]).sort((a, b) => a - b);
+      const m = iv.length >> 1;
+      const truthSong = 60 / (iv.length % 2 ? iv[m] : 0.5 * (iv[m - 1] + iv[m]));
+      let worst = 0;
+      let k = 0;
+      analysis.beats.forEach((t, j) => {
+        if (t < tb[0] - 0.1 || t > tb[tb.length - 1] + 0.1) return;
+        while (k + 1 < tb.length && Math.abs(tb[k + 1] - t) < Math.abs(tb[k] - t)) k++;
+        worst = Math.max(worst, Math.abs(analysis.tempo.localBpm[j] / truth.tempoCurve.bpm[k] - 1));
+      });
+      return { truthSong, song: Math.abs(analysis.tempo.songBpm / truthSong - 1), worstLocal: worst };
+    }
+
+    for (const song of SONGS) {
+      test(`stage A on ${song}`, async () => {
+        const truth = await (await fetch(`/_testsongs/${song}/truth.json`)).json();
+        const wav = await loadWav(`/_testsongs/${song}/mix.wav`);
+        assert(wav.sampleRate === 44100, `sampleRate ${wav.sampleRate}`);
+        const frames = wav.channels[0].length;
+        const pcm = pcmFromChannels(wav.channels);
+        const songId = truth.songId;
+        songIds.add(songId);
+        const dir = songPaths(songId).analysisDir;
+        const client = freshWorker('analysis');
+        try {
+          const tInit = performance.now();
+          const init = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+          metric(`${song}.initMs`, round(performance.now() - tInit, 1), 'ms');
+          let info = null;
+          const stages = new Set();
+          const t0 = performance.now();
+          const analysis = await client.call(OP.AN_STAGE_A, { songId, pcm, frames, dir, user: USER }, {
+            onEvent: (d) => { stages.add(d.stage); if (d.info) info = d.info; },
+          });
+          const ms = performance.now() - t0;
+          stageA[song] = { analysis, ms, info, frames, truth, channels: wav.channels };
+          log(song, 'info', info);
+          log(song, 'sections', analysis.sections.map((s) => `${s.name}[${s.group}] ${s.startBar}-${s.endBar}`).join(', '));
+          const problems = validateAnalysis(analysis);
+          assert(problems.length === 0, `validateAnalysis: ${problems.slice(0, 5).join('; ')}`);
+          const onDisk = await readJson([...dir, 'analysis.json']);
+          assert(onDisk && JSON.stringify(onDisk) === JSON.stringify(analysis), 'analysis.json on OPFS differs from the result');
+          assert(onDisk.stageB === 'pending', `stageB ${onDisk.stageB}`);
+          for (const st of ['beats', 'dbn', 'sections']) assert(stages.has(st), `no an/progress stage ${st}`);
+
+          const beatF = beatFMeasure(analysis.beats, truth.beats);
+          const downs = analysis.beats.filter((_, j) => analysis.beatInBar[j] === 1);
+          const downF = beatFMeasure(downs, truth.downbeats);
+          const recall = sectionRecall(analysis, truth);
+          metric(`${song}.stageAMs`, round(ms, 0), 'ms');
+          metric(`${song}.beatF`, round(beatF));
+          metric(`${song}.downbeatF`, round(downF));
+          metric(`${song}.meter`, analysis.meter);
+          metric(`${song}.songBpm`, analysis.tempo.songBpm);
+          metric(`${song}.nBeats`, analysis.beats.length);
+          metric(`${song}.nSections`, analysis.sections.length);
+          metric(`${song}.sectionsSource`, analysis.sectionsSource);
+          metric(`${song}.sectionRecall`, round(recall));
+          metric(`${song}.gridFlags`, JSON.stringify({ uncertain: analysis.gridFlags.uncertain, fMeasure: analysis.gridFlags.fMeasure, nearBound: analysis.gridFlags.nearBound }));
+          if (info?.ms) for (const [k, v] of Object.entries(info.ms)) metric(`${song}.ms.${k}`, round(v, 1), 'ms');
+          metric(`${song}.workerThreads`, info?.threads ?? null);
+          assert(init.numThreads === 4, `an/init numThreads ${init.numThreads}`);
+          assert(beatF >= 0.9, `${song}: beat F ${beatF} < 0.90`);
+          assert(downF >= 0.8, `${song}: downbeat F ${downF} < 0.80`);
+          assert(analysis.meter === truth.meter, `${song}: meter ${analysis.meter} != ${truth.meter}`);
+          assert(analysis.sectionsSource === 'linkseg', `${song}: sections from ${analysis.sectionsSource} (${info?.linksegError})`);
+          if (recall < 0.6) log(`${song}: section recall ${recall} is below the expected 0.6`);
+          if (song === 'basic') assert(ms <= 20000, `stage A of basic took ${ms} ms > 20 s`);
+          // Fix round 4: songBpm and every localBpm within 0.5 % of the truth tempo curve.
+          const te = tempoVsTruth(analysis, truth);
+          metric(`${song}.truthSongBpm`, round(te.truthSong, 4));
+          metric(`${song}.songBpmErrPct`, round(100 * te.song, 3), '%');
+          metric(`${song}.localBpmWorstErrPct`, round(100 * te.worstLocal, 3), '%');
+          assert(te.song <= 0.005, `${song}: songBpm ${analysis.tempo.songBpm} is ${round(100 * te.song, 3)} % off the truth ${round(te.truthSong, 4)}`);
+          assert(te.worstLocal <= 0.005, `${song}: a localBpm is ${round(100 * te.worstLocal, 3)} % off the truth tempo curve`);
+        } finally {
+          terminateWorker('analysis');
+        }
+      });
+    }
+
+    test('an/regrid: tempoScale 2 doubles the beats, tempoScale 1 restores the grid', async () => {
+      const a = stageA.basic;
+      assert(a, 'stage A of basic did not run');
+      const songId = a.truth.songId;
+      const p = songPaths(songId);
+      await writeFile(p.mix, encodeS16(a.channels));
+      const client = freshWorker('analysis');
+      try {
+        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+        const args = { songId, dir: p.analysisDir, modelId: null, stemPaths: null, frames: a.frames, mixPath: p.mix };
+        const t0 = performance.now();
+        const x2 = await client.call(OP.AN_REGRID, { ...args, user: { meter: null, tempoScale: 2, downbeatShift: 0 } });
+        metric('regrid.x2Ms', round(performance.now() - t0, 0), 'ms');
+        const n1 = a.analysis.beats.length;
+        const n2 = x2.beats.length;
+        metric('regrid.beatsBefore', n1);
+        metric('regrid.beatsX2', n2);
+        assert(Math.abs(n2 - 2 * n1) <= 1, `tempoScale 2: ${n2} beats, expected 2 × ${n1} ± 1`);
+        assert(validateAnalysis(x2).length === 0, `regrid ×2: ${validateAnalysis(x2).slice(0, 3).join('; ')}`);
+        assert(x2.gridFlags.user.tempoScale === 2, 'gridFlags.user.tempoScale');
+        assert(x2.followerRef === null, 'followerRef without stage B');
+        const onDisk = await readJson([...p.analysisDir, 'analysis.json']);
+        assert(onDisk.beats.length === n2, 'analysis.json was not rewritten');
+        const x1 = await client.call(OP.AN_REGRID, { ...args, user: { meter: null, tempoScale: 1, downbeatShift: 0 } });
+        assert(JSON.stringify(x1.beats) === JSON.stringify(a.analysis.beats), 'tempoScale 1 does not restore the stage-A beats');
+        assert(JSON.stringify(x1.beatInBar) === JSON.stringify(a.analysis.beatInBar), 'tempoScale 1 does not restore beatInBar');
+        const m3 = await client.call(OP.AN_REGRID, { ...args, user: { meter: 3, tempoScale: 1, downbeatShift: 1 } });
+        metric('regrid.meter3.meter', m3.meter);
+        assert(m3.meter === 3 && validateAnalysis(m3).length === 0, 'meter override 3 with a downbeat shift');
+        if (!modules || !modules.includes('js/analysis/stage-b.js')) {
+          const sb = await client.call(OP.AN_STAGE_B, { songId, modelId: 'htdemucs6s', stemPaths: {}, frames: a.frames, dir: p.analysisDir });
+          assert(sb.skipped === true, `an/stage-b without stage B: ${JSON.stringify(sb)}`);
+        }
+      } finally {
+        terminateWorker('analysis');
+      }
+    });
+
+    test('an/init honours numThreads', async () => {
+      const rows = {};
+      for (const n of [2, 4]) {
+        const client = freshWorker('analysis');
+        try {
+          const r = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: n, modules, warmup: true });
+          const again = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: n + 1, modules });
+          rows[n] = r;
+          metric(`threads.${n}.reported`, r.numThreads);
+          metric(`threads.${n}.pthreadWorkers`, r.pthreads);
+          assert(r.honoured === true && r.numThreads === n, `an/init ${n}: ${JSON.stringify(r)}`);
+          assert(again.honoured === false && again.numThreads === n, `second an/init changed the thread count: ${JSON.stringify(again)}`);
+          assert(r.crossOriginIsolated === true, 'worker not isolated');
+        } finally {
+          terminateWorker('analysis');
+        }
+      }
+      assert(rows[4].pthreads - rows[2].pthreads === 2, `pthread workers ${rows[2].pthreads} (2 threads) vs ${rows[4].pthreads} (4 threads)`);
+    });
+
+    test('clean up OPFS', async () => {
+      for (const id of songIds) await remove(songPaths(id).dir, { recursive: true });
+    });
+
+    const result = await finish();
+    document.getElementById('status').textContent = result.ok ? 'passed' : `failed: ${result.failures.join('; ')}`;
+  </script>
+</body>
+</html>

@@ -2,14 +2,13 @@
   "name": "equalization.rocks",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test \"test/unit/*.test.mjs\""
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "dependencies": {
     "@web.awesome.me/webawesome-pro": "^3.16.0"
   }

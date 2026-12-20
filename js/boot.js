@@ -1,0 +1,157 @@
+// Browser gate (ARCHITECTURE.md §11.3, [UI §3a]). The only static module script of index.html.
+// Checks run in this order and the first failure decides what #gate shows:
+//   (file:// is handled by a classic inline script in index.html: module scripts do not run there)
+//   1. insecure context  2. brand  3. cross-origin isolation  4. blocking features  5. one-tab Web Lock
+// Only when everything passes are the header, #app and footer shown and ./app.js imported, so nothing
+// else loads in a rejected browser. Optional APIs (WebGPU, MIDI, HID, USB, Bluetooth) degrade in the app.
+
+const DEV_URL = 'http://localhost:8642/';
+const LOCK_NAME = 'session-app';
+/** How long a page waits for the lock to be released (a reload of the same tab) before giving up. */
+const LOCK_GRACE_MS = 1500;
+
+const TEXT = Object.freeze({
+  insecureTitle: 'Open Session from its dev server',
+  insecureReason: `Session needs a secure origin. Open ${DEV_URL} on this computer.`,
+  brandTitle: 'Session runs in Google Chrome or Microsoft Edge',
+  brandReason: 'This prototype uses WebGPU, Web MIDI, WebUSB, Web Bluetooth and WebHID together, which only '
+    + 'Chrome and Edge ship. Open this page in one of them to continue.',
+  isolationTitle: 'The server is misconfigured',
+  isolationReason: 'Session needs cross-origin isolation. Start it with the project’s dev server (tools/serve.py).',
+  // The same two gates on the published site, where the dev server means nothing to a visitor.
+  insecureTitlePublic: 'Session needs a secure connection',
+  insecureReasonPublic: 'Open this page over https:// to continue.',
+  isolationReasonPublic: 'Session needs cross-origin isolation, but this server does not send the COOP and COEP headers '
+    + 'that turn it on.',
+  oldTitle: 'Please update your browser',
+  oldReason: 'This version of Chrome or Edge is too old for Session.',
+  lockTitle: 'Session is already open',
+  lockReason: 'Session is already open in another tab. Close it there, then reload.',
+  failedTitle: 'Session failed to start',
+  failedReason: 'Session could not load. Reload the page; if this keeps happening, check the console.',
+});
+
+/**
+ * Show the gate instead of the app.
+ * @param {{ title: string, reason: string, missing?: string[], getBrowser?: boolean }} opts
+ */
+function showGate({ title, reason, missing = [], getBrowser = false }) {
+  const $ = (/** @type {string} */ id) => document.getElementById(id);
+  for (const el of document.querySelectorAll('body > header, #app, body > footer')) /** @type {HTMLElement} */ (el).hidden = true;
+  $('gate-title').textContent = title;
+  $('gate-reason').textContent = reason;
+  $('gate-missing').replaceChildren(...missing.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
+  const details = $('gate-missing').closest('details');
+  if (details) details.hidden = missing.length === 0;
+  $('gate-get-browser').hidden = !getBrowser;
+  document.title = `${title} · Session`;
+  $('gate').hidden = false;
+}
+
+/** @returns {string[]} browser brands (Chromium-only API; empty elsewhere) */
+function brands() {
+  return navigator.userAgentData?.brands?.map((b) => b.brand) ?? [];
+}
+
+/** Whether the page comes from this computer. */
+function isLocal() {
+  return ['localhost', '127.0.0.1'].includes(location.hostname);
+}
+
+/**
+ * Whether the page looks like the dev server (this computer, or a LAN address with the server's explicit port)
+ * rather than the published site on the default port, so the gate can name tools/serve.py.
+ */
+function isDevServer() {
+  return isLocal() || location.port !== '';
+}
+
+/** Brand check (§11.3): Chrome or Edge, or Chromium under automation on localhost (Playwright's CfT). */
+function brandOk() {
+  const b = brands();
+  if (b.includes('Google Chrome') || b.includes('Microsoft Edge')) return true;
+  return b.includes('Chromium') && navigator.webdriver === true && isLocal();
+}
+
+/** Informational list for the brand gate: what this browser lacks of what Session uses. */
+function optionalMissing() {
+  const features = [
+    ['Cross-origin isolation (server COOP/COEP headers)', globalThis.crossOriginIsolated === true],
+    ['WebGPU (fast stem separation)', 'gpu' in navigator],
+    ['Web MIDI', 'requestMIDIAccess' in navigator],
+    ['Web Bluetooth', 'bluetooth' in navigator],
+    ['WebHID', 'hid' in navigator],
+    ['WebUSB', 'usb' in navigator],
+    ['Origin private file system (stem cache)', typeof navigator.storage?.getDirectory === 'function'],
+  ];
+  return features.filter(([, ok]) => !ok).map(([name]) => /** @type {string} */ (name));
+}
+
+/** The blocking feature list (§11.3); returns the names of the missing ones. */
+function blockingMissing() {
+  const features = [
+    ['SharedArrayBuffer', typeof SharedArrayBuffer === 'function'],
+    ['AudioWorklet', typeof AudioWorkletNode === 'function'],
+    ['Origin private file system', typeof navigator.storage?.getDirectory === 'function'],
+    ['Invoker commands (Chrome or Edge 135 or later)', 'commandForElement' in HTMLButtonElement.prototype],
+    ['Web Locks', typeof navigator.locks?.request === 'function'],
+  ];
+  return features.filter(([, ok]) => !ok).map(([name]) => /** @type {string} */ (name));
+}
+
+/**
+ * Take the one-tab lock and hold it for the page's lifetime. A tab being reloaded may still hold it for
+ * a moment, so an unavailable lock is waited for briefly before the page gives up.
+ * @returns {Promise<boolean>} true when this page holds the lock
+ */
+function acquireLock() {
+  const hold = (/** @type {(v: boolean) => void} */ resolve) => (/** @type {Lock|null} */ lock) => {
+    if (!lock) {
+      resolve(false);
+      return null;
+    }
+    resolve(true);
+    return new Promise(() => {}); // never settles: the lock is released when the page goes away
+  };
+  return new Promise((resolve) => {
+    navigator.locks.request(LOCK_NAME, { ifAvailable: true }, hold(resolve)).catch(() => resolve(false));
+  }).then((got) => got || new Promise((resolve) => {
+    navigator.locks.request(LOCK_NAME, { signal: AbortSignal.timeout(LOCK_GRACE_MS) }, hold(resolve))
+      .catch(() => resolve(false));
+  }));
+}
+
+async function boot() {
+  if (!globalThis.isSecureContext) {
+    showGate(isDevServer()
+      ? { title: TEXT.insecureTitle, reason: TEXT.insecureReason }
+      : { title: TEXT.insecureTitlePublic, reason: TEXT.insecureReasonPublic });
+    return;
+  }
+  if (!brandOk()) {
+    showGate({ title: TEXT.brandTitle, reason: TEXT.brandReason, missing: optionalMissing(), getBrowser: true });
+    return;
+  }
+  if (!globalThis.crossOriginIsolated) {
+    showGate({ title: TEXT.isolationTitle, reason: isDevServer() ? TEXT.isolationReason : TEXT.isolationReasonPublic });
+    return;
+  }
+  const missing = blockingMissing();
+  if (missing.length) {
+    showGate({ title: TEXT.oldTitle, reason: TEXT.oldReason, missing, getBrowser: true });
+    return;
+  }
+  if (!(await acquireLock())) {
+    showGate({ title: TEXT.lockTitle, reason: TEXT.lockReason });
+    return;
+  }
+  for (const el of document.querySelectorAll('body > header, #app, body > footer')) /** @type {HTMLElement} */ (el).hidden = false;
+  try {
+    await import('./app.js');
+  } catch (err) {
+    console.error('Session: js/app.js failed to load', err);
+    showGate({ title: TEXT.failedTitle, reason: TEXT.failedReason });
+  }
+}
+
+boot();

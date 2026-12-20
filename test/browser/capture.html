@@ -1,0 +1,836 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="90">
+  <link rel="icon" href="data:,">
+  <title>Capture test: SlotRing worklet, input chain, input service</title>
+</head>
+<body>
+  <h1>Capture</h1>
+  <p>Checks the <code>session-capture</code> worklet (frame stamps, frame totals, sample values, ended
+    inputs, a full ring, 64-frame render quanta, a real-time context drained by a worker), the
+    instrument input chain, the input service's test source and the audio telemetry poller.
+    Run it with <code>node tools/run-browser-tests.mjs capture</code>; the result is in
+    <code>window.__testResult</code>. No test calls <code>getUserMedia</code>.</p>
+  <output id="status">running…</output>
+  <script type="module">
+    import { test, assert, approx, metric, log, finish } from './harness.js';
+    import { createCapture } from '../../js/follow/capture.js';
+    import { makeInputChain, pickLouderChannel } from '../../js/audio/input.js';
+    import { install, createInputService, testHooksEnabled, INPUT_STORAGE_KEY, TEST_DEVICE_ID } from '../../js/audio/input-service.js';
+    import { monitorAudio } from '../../js/audio/telemetry.js';
+    import { SlotRingReader } from '../../js/contracts/sab-layouts.js';
+    import { SAMPLE_RATE } from '../../js/contracts/constants.js';
+
+    const SR = SAMPLE_RATE;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    // ---- helpers ---------------------------------------------------------------------------
+
+    /**
+     * Drain every published slot of a ring into planar arrays (slot order) plus stamps/counts.
+     * @param {import('../../js/contracts/types.js').SlotRingSabs} ring
+     * @param {{stamps: number[], counts: number[], c0: number[], c1: number[]}} [into]
+     */
+    function drainAll(ring, into = { stamps: [], counts: [], c0: [], c1: [] }) {
+      new SlotRingReader(ring).drain((frame0, x, n) => {
+        into.stamps.push(frame0);
+        into.counts.push(n);
+        for (let k = 0; k < n; k++) {
+          into.c0.push(x[2 * k]);
+          into.c1.push(x[2 * k + 1]);
+        }
+      });
+      return into;
+    }
+
+    /** SNR in dB of `x` against `ref` over [from, to). Infinity when identical. */
+    function snrDb(ref, x, from, to) {
+      let s = 0;
+      let e = 0;
+      for (let i = from; i < to; i++) {
+        s += ref[i] * ref[i];
+        const d = x[i] - ref[i];
+        e += d * d;
+      }
+      return e === 0 ? Infinity : 10 * Math.log10(s / e);
+    }
+
+    /** Amplitude of a sine at `f` Hz over N samples starting at `from` (N·f/SR whole cycles: no leakage). */
+    function toneAmp(x, f, from, N) {
+      let re = 0;
+      let im = 0;
+      for (let i = 0; i < N; i++) {
+        const w = (2 * Math.PI * f * i) / SR;
+        re += x[from + i] * Math.cos(w);
+        im -= x[from + i] * Math.sin(w);
+      }
+      return (2 * Math.hypot(re, im)) / N;
+    }
+
+    const fmtDb = (v) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : 'Infinity');
+
+    /** Two sines into a 2-channel merger: returns {g0, g1, merger, start()}. */
+    function twoTones(ac, [f0, a0], [f1, a1]) {
+      const o0 = new OscillatorNode(ac, { frequency: f0 });
+      const o1 = new OscillatorNode(ac, { frequency: f1 });
+      const g0 = new GainNode(ac, { gain: a0 });
+      const g1 = new GainNode(ac, { gain: a1 });
+      o0.connect(g0);
+      o1.connect(g1);
+      const merger = new ChannelMergerNode(ac, { numberOfInputs: 2 });
+      g0.connect(merger, 0, 0);
+      g1.connect(merger, 0, 1);
+      return { g0, g1, merger, oscs: [o0, o1], start(t = 0) { o0.start(t); o1.start(t); }, stop() { o0.stop(); o1.stop(); } };
+    }
+
+    /** Check that slots are contiguous: stamps[i] = stamps[0] + Σ counts[<i]. Returns the number of breaks. */
+    function stampBreaks(stamps, counts) {
+      return breakList(stamps, counts).length;
+    }
+
+    /** Every break as [slot index, expected stamp, actual stamp]. */
+    function breakList(stamps, counts) {
+      const out = [];
+      for (let i = 1; i < stamps.length; i++) if (stamps[i] !== stamps[i - 1] + counts[i - 1]) out.push([i, stamps[i - 1] + counts[i - 1], stamps[i]]);
+      return out;
+    }
+
+    // ---- 1. offline render: stamps, totals, both channels --------------------------------------
+
+    test('offline 5 s: stamps contiguous from 0, frame total, channels match the oscillators', async () => {
+      const length = 5 * SR;
+      const oc = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: SR });
+      const rq = oc.renderQuantumSize ?? 128;
+      const tones = twoTones(oc, [440, 0.5], [1000, 0.25]);
+      tones.merger.connect(oc.destination); // the render is the reference for both channels
+      let errors = 0;
+      const cap = await createCapture(oc, { instrument: tones.g0, backingTap: tones.g1, autoStart: true, onError: () => errors++ });
+      tones.start(0);
+      const rendered = await oc.startRendering();
+      const st = cap.status();
+      const got = drainAll(cap.ring);
+      const quanta = Math.ceil(length / rq);
+      const total = got.counts.reduce((a, b) => a + b, 0);
+      metric('renderQuantumSize', rq, 'frames');
+      metric('slots', got.stamps.length);
+      metric('capturedFrames', total, 'frames');
+      metric('renderedFrames', quanta * rq, 'frames');
+      assert(got.stamps[0] === 0, `first stamp ${got.stamps[0]} ≠ 0`);
+      assert(stampBreaks(got.stamps, got.counts) === 0, 'stamps are not contiguous');
+      assert(got.counts.every((n) => n === rq), `slot sizes other than ${rq}`);
+      assert(got.stamps.length === quanta && total === quanta * rq, `captured ${total} frames in ${got.stamps.length} slots, rendered ${quanta} quanta × ${rq}`);
+      assert(st.dropped === 0 && st.written === quanta && st.running === true, `status ${JSON.stringify(st)}`);
+      assert(errors === 0 && cap.processorErrors === 0, 'processor error');
+      const ref0 = rendered.getChannelData(0);
+      const ref1 = rendered.getChannelData(1);
+      const snr0 = snrDb(ref0, got.c0, 0, length);
+      const snr1 = snrDb(ref1, got.c1, 0, length);
+      metric('snrCh0Db', fmtDb(snr0), 'dB');
+      metric('snrCh1Db', fmtDb(snr1), 'dB');
+      assert(snr0 > 100 && snr1 > 100, `SNR ch0 ${snr0} dB, ch1 ${snr1} dB`);
+      // Against the ideal sines too (the oscillator's own wavetable error, for information).
+      const ideal0 = new Float32Array(length);
+      const ideal1 = new Float32Array(length);
+      for (let i = 0; i < length; i++) {
+        ideal0[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / SR);
+        ideal1[i] = 0.25 * Math.sin((2 * Math.PI * 1000 * i) / SR);
+      }
+      metric('snrCh0VsIdealSineDb', fmtDb(snrDb(ideal0, got.c0, 0, length)), 'dB');
+      metric('snrCh1VsIdealSineDb', fmtDb(snrDb(ideal1, got.c1, 0, length)), 'dB');
+      approx(toneAmp(got.c0, 440, SR, SR), 0.5, 1e-4, 'ch0 440 Hz amplitude');
+      approx(toneAmp(got.c1, 1000, SR, SR), 0.25, 1e-4, 'ch1 1000 Hz amplitude');
+      assert(toneAmp(got.c0, 1000, SR, SR) < 1e-5 && toneAmp(got.c1, 440, SR, SR) < 1e-5, 'channels cross-talk');
+    });
+
+    // ---- 2. an input whose source has ended --------------------------------------------------
+
+    test('ended AudioBufferSourceNode: channel 0 exact zeros afterwards, no processor error', async () => {
+      const length = 3 * SR;
+      const oc = new OfflineAudioContext({ numberOfChannels: 1, length, sampleRate: SR });
+      const buf = new AudioBuffer({ length: SR, numberOfChannels: 1, sampleRate: SR });
+      const d = buf.getChannelData(0);
+      let seed = 12345;
+      for (let i = 0; i < SR; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        d[i] = (0.1 + 0.8 * (seed / 4294967296)) * (i % 2 ? 1 : -1); // never zero
+      }
+      const src = new AudioBufferSourceNode(oc, { buffer: buf });
+      let errors = 0;
+      const cap = await createCapture(oc, { instrument: src, autoStart: true, onError: () => errors++ }); // input 1 unconnected
+      src.start(0);
+      let ended = false;
+      src.onended = () => { ended = true; };
+      await oc.startRendering();
+      await sleep(0); // let `ended` dispatch
+      const got = drainAll(cap.ring);
+      const total = got.c0.length;
+      let mismatches = 0;
+      for (let i = 0; i < SR; i++) if (got.c0[i] !== d[i]) mismatches++;
+      let nonZeroAfter = 0;
+      for (let i = SR; i < total; i++) if (got.c0[i] !== 0) nonZeroAfter++;
+      let nonZeroCh1 = 0;
+      for (let i = 0; i < total; i++) if (got.c1[i] !== 0) nonZeroCh1++;
+      metric('endedZeroFrames', total - SR, 'frames');
+      metric('endedNonZeroAfter', nonZeroAfter);
+      metric('endedSourceMismatches', mismatches);
+      assert(ended, 'the source did not end');
+      assert(stampBreaks(got.stamps, got.counts) === 0 && got.stamps[0] === 0, 'stamps not contiguous from 0');
+      assert(mismatches === 0, `${mismatches} frames of the first second differ from the buffer`);
+      assert(nonZeroAfter === 0, `${nonZeroAfter} non-zero frames after the source ended`);
+      assert(nonZeroCh1 === 0, `${nonZeroCh1} non-zero frames on the unconnected input 1`);
+      assert(errors === 0 && cap.processorErrors === 0, 'processor error');
+    });
+
+    // ---- 3. a tiny ring that fills up ----------------------------------------------------------
+
+    test('nSlots 8: DROPPED > 0, written slots keep exact stamps and samples', async () => {
+      const length = Math.round(0.5 * SR);
+      const oc = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: SR });
+      const rq = oc.renderQuantumSize ?? 128;
+      const tones = twoTones(oc, [440, 0.5], [1000, 0.25]);
+      tones.merger.connect(oc.destination);
+      const cap = await createCapture(oc, { instrument: tones.g0, backingTap: tones.g1, nSlots: 8, autoStart: true });
+      const got = { stamps: [], counts: [], c0: [], c1: [] };
+      const drainsAt = [0.1, 0.2, 0.3, 0.4];
+      for (const t of drainsAt) {
+        oc.suspend(t).then(() => { drainAll(cap.ring, got); oc.resume(); });
+      }
+      tones.start(0);
+      const rendered = await oc.startRendering();
+      drainAll(cap.ring, got);
+      const st = cap.status();
+      const quanta = Math.ceil(length / rq);
+      metric('tinyRingSlotsWritten', got.stamps.length);
+      metric('tinyRingDropped', st.dropped);
+      metric('tinyRingQuanta', quanta);
+      assert(st.dropped > 0, 'DROPPED stayed 0');
+      assert(got.stamps.length + st.dropped === quanta, `written ${got.stamps.length} + dropped ${st.dropped} ≠ ${quanta} quanta`);
+      assert(got.stamps.length === 8 * (drainsAt.length + 1), `expected ${8 * (drainsAt.length + 1)} written slots, got ${got.stamps.length}`);
+      assert(got.stamps.slice(0, 8).every((s, i) => s === i * rq), `first stamps ${got.stamps.slice(0, 8)}`);
+      // Every written slot holds exactly the audio of the frames its stamp names.
+      const ref0 = rendered.getChannelData(0);
+      const ref1 = rendered.getChannelData(1);
+      let bad = 0;
+      let off = 0;
+      for (let i = 0; i < got.stamps.length; i++) {
+        const s = got.stamps[i];
+        const n = got.counts[i];
+        if (s % rq !== 0 || n !== rq || (i > 0 && s <= got.stamps[i - 1])) bad++;
+        for (let k = 0; k < n && s + k < length; k++) {
+          if (got.c0[off + k] !== ref0[s + k] || got.c1[off + k] !== ref1[s + k]) { bad++; break; }
+        }
+        off += n;
+      }
+      metric('tinyRingBadSlots', bad);
+      assert(bad === 0, `${bad} slots with a wrong stamp or wrong samples`);
+      const gaps = stampBreaks(got.stamps, got.counts);
+      metric('tinyRingStampGaps', gaps);
+      assert(gaps === drainsAt.length, `expected ${drainsAt.length} visible gaps, got ${gaps}`);
+    });
+
+    // ---- 4. renderSizeHint 64 -------------------------------------------------------------------
+
+    test('renderSizeHint 64 writes 64-frame slots', async () => {
+      const length = SR;
+      const oc = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: SR, renderSizeHint: 64 });
+      metric('rq64RenderQuantumSize', oc.renderQuantumSize ?? null, 'frames');
+      assert(oc.renderQuantumSize === 64, `renderQuantumSize ${oc.renderQuantumSize} (renderSizeHint unsupported?)`);
+      const tones = twoTones(oc, [440, 0.5], [1000, 0.25]);
+      tones.merger.connect(oc.destination);
+      const cap = await createCapture(oc, { instrument: tones.g0, backingTap: tones.g1, autoStart: true });
+      tones.start(0);
+      const rendered = await oc.startRendering();
+      const got = drainAll(cap.ring);
+      const quanta = Math.ceil(length / 64);
+      metric('rq64Slots', got.stamps.length);
+      assert(got.counts.every((n) => n === 64), `slot sizes ${[...new Set(got.counts)]}`);
+      assert(got.stamps.length === quanta && got.stamps[0] === 0 && stampBreaks(got.stamps, got.counts) === 0, 'stamps not contiguous from 0');
+      assert(got.stamps.every((s, i) => s === 64 * i), 'stamps are not multiples of 64');
+      const snr = Math.min(snrDb(rendered.getChannelData(0), got.c0, 0, length), snrDb(rendered.getChannelData(1), got.c1, 0, length));
+      metric('rq64SnrDb', fmtDb(snr), 'dB');
+      assert(snr > 100, `SNR ${snr} dB`);
+    });
+
+    // ---- 5. real time, drained by a worker every 10 ms -----------------------------------------
+
+    let rt = null; // one real-time context for tests 5–8
+    async function realtime() {
+      if (!rt) {
+        rt = new AudioContext({ sampleRate: SR, latencyHint: 'interactive' });
+        await rt.resume();
+      }
+      return rt;
+    }
+
+    const DRAIN_WORKER = `
+      let reader = null, timer = 0, expected = null, first = null;
+      let gaps = 0, gapFrames = 0, slots = 0, frames = 0, drains = 0, maxPending = 0, maxIntervalMs = 0, lastT = 0;
+      let c0, c1;
+      function drainOnce() {
+        const now = performance.now();
+        if (drains > 0) maxIntervalMs = Math.max(maxIntervalMs, now - lastT);
+        lastT = now;
+        drains++;
+        maxPending = Math.max(maxPending, reader.pending);
+        reader.drain((f0, x, n) => {
+          if (first === null) first = f0;
+          else if (f0 !== expected) { gaps++; gapFrames += f0 - expected; }
+          expected = f0 + n;
+          for (let k = 0; k < n && frames + k < c0.length; k++) { c0[frames + k] = x[2 * k]; c1[frames + k] = x[2 * k + 1]; }
+          frames += n;
+          slots++;
+        });
+      }
+      onmessage = async (e) => {
+        const m = e.data;
+        if (m.type === 'init') {
+          const { SlotRingReader } = await import(m.sabUrl);
+          reader = new SlotRingReader(m.ring);
+          c0 = new Float32Array(m.maxFrames);
+          c1 = new Float32Array(m.maxFrames);
+          lastT = performance.now();
+          timer = setInterval(drainOnce, 10);
+          postMessage({ type: 'ready' });
+        } else if (m.type === 'finish') {
+          clearInterval(timer);
+          drainOnce();
+          postMessage({ type: 'result', first, gaps, gapFrames, slots, frames, drains, maxPending, maxIntervalMs,
+            dropped: reader.dropped, c0, c1 }, [c0.buffer, c1.buffer]);
+        }
+      };`;
+
+    /**
+     * Keep the main thread changing the audio graph until `stopAt` (performance.now() ms): every
+     * create/connect/disconnect takes Chrome's graph lock, which makes the worklet scope's
+     * `currentFrame` stale in the quanta where the rendering thread loses the try-lock.
+     */
+    async function graphChurn(ac, stopAt) {
+      let ops = 0;
+      while (performance.now() < stopAt) {
+        for (let i = 0; i < 100; i++) {
+          const g = new GainNode(ac);
+          g.connect(ac.destination);
+          g.disconnect();
+          ops++;
+        }
+        await sleep(1);
+      }
+      return ops;
+    }
+
+    test('real time 2 s, drained by a worker every 10 ms: no gaps, exact stamps under graph churn', async () => {
+      const ac = await realtime();
+      metric('rtState', ac.state);
+      metric('rtRenderQuantumSize', ac.renderQuantumSize ?? null, 'frames');
+      // Input 0 plays a ramp whose value names its own source frame (i · 2^-20 is exact in float32),
+      // so every captured sample can be checked against its stamp. Input 1 is a 1000 Hz tone.
+      const RAMP = 4 * SR;
+      const SCALE = 2 ** 20;
+      const ramp = new AudioBuffer({ length: RAMP, numberOfChannels: 1, sampleRate: SR });
+      const rd = ramp.getChannelData(0);
+      for (let i = 0; i < RAMP; i++) rd[i] = (i + 1) / SCALE; // never 0, so the start is visible
+      const src = new AudioBufferSourceNode(ac, { buffer: ramp });
+      const tones = twoTones(ac, [440, 0], [1000, 0.3]);
+      const cap = await createCapture(ac, { instrument: src, backingTap: tones.g1 });
+      const url = URL.createObjectURL(new Blob([DRAIN_WORKER], { type: 'text/javascript' }));
+      const worker = new Worker(url, { type: 'module', name: 'capture-drain-test' });
+      URL.revokeObjectURL(url);
+      const next = () => new Promise((resolve, reject) => {
+        worker.onmessage = (e) => resolve(e.data);
+        worker.onerror = (e) => reject(new Error(`drain worker: ${e.message}`));
+      });
+      let msg = next();
+      worker.postMessage({ type: 'init', ring: cap.ring, sabUrl: new URL('../../js/contracts/sab-layouts.js', import.meta.url).href, maxFrames: 4 * SR });
+      assert((await msg).type === 'ready', 'worker not ready');
+      tones.start();
+      const t0 = ac.currentTime;
+      cap.start();
+      const tRamp = (Math.ceil(t0 * SR) + 2205) / SR; // on a frame, 50 ms ahead (no sub-sample start)
+      src.start(tRamp);
+      const ops = await graphChurn(ac, performance.now() + 2000);
+      while (ac.currentTime - t0 < 2.05) await sleep(10); // at least 2 s of context time
+      cap.stop();
+      await sleep(100);
+      const t1 = ac.currentTime;
+      msg = next();
+      worker.postMessage({ type: 'finish' });
+      const r = await msg;
+      worker.terminate();
+      tones.stop();
+      cap.dispose();
+      const elapsedFrames = Math.round((t1 - t0) * SR);
+      metric('rtGraphChurnOps', ops);
+      metric('rtSlots', r.slots);
+      metric('rtFrames', r.frames, 'frames');
+      metric('rtSeconds', Math.round((r.frames / SR) * 1000) / 1000, 's');
+      metric('rtGaps', r.gaps);
+      metric('rtDropped', r.dropped);
+      metric('rtDrains', r.drains);
+      metric('rtMaxPendingSlots', r.maxPending);
+      metric('rtMaxDrainIntervalMs', Math.round(r.maxIntervalMs * 10) / 10, 'ms');
+      assert(r.gaps === 0 && r.gapFrames === 0, `${r.gaps} gaps (${r.gapFrames} frames)`);
+      assert(r.dropped === 0, `DROPPED ${r.dropped}`);
+      assert(r.frames >= 2 * SR && r.frames <= elapsedFrames + 2048, `captured ${r.frames} frames for ≈ ${elapsedFrames} frames of context time`);
+      // Drained all along (not in one go at the end): ≥ 100 drains in ≈ 2 s and never much backlog.
+      assert(r.drains >= 100, `only ${r.drains} drains in ≈ 2 s`);
+      assert(r.maxPending < 64, `backlog reached ${r.maxPending} slots`);
+      const rq = ac.renderQuantumSize ?? 128;
+      assert(r.first % rq === 0, `first stamp ${r.first} is not on a quantum boundary`);
+      // Stamps: frame (first + j) must hold ramp sample (frame − rampStart), the same rampStart throughout.
+      const n = Math.min(r.frames, r.c0.length);
+      let rampStart = null;
+      let checked = 0;
+      let wrong = 0;
+      let firstWrong = null;
+      for (let j = 0; j < n; j++) {
+        const v = r.c0[j];
+        if (v === 0) continue; // before the ramp started
+        const offset = r.first + j - (Math.round(v * SCALE) - 1);
+        if (rampStart === null) rampStart = offset;
+        checked++;
+        if (offset !== rampStart) {
+          wrong++;
+          firstWrong ??= { frame: r.first + j, offset, rampStart };
+        }
+      }
+      metric('rtStampCheckedFrames', checked, 'frames');
+      metric('rtStampWrongFrames', wrong, 'frames');
+      metric('rtRampStartFrame', rampStart, 'frames');
+      metric('rtRampStartRequested', Math.round(tRamp * SR * 1000) / 1000, 'frames');
+      assert(checked > 1.5 * SR, `only ${checked} ramp frames captured`);
+      assert(wrong === 0, `${wrong} frames carry a stamp that disagrees with their content; first ${JSON.stringify(firstWrong)}`);
+      assert(Math.abs(rampStart - tRamp * SR) <= 1, `ramp starts at frame ${rampStart}, requested ${tRamp * SR}`);
+      // Channel 1: the 1000 Hz tone.
+      const a1 = toneAmp(r.c1, 1000, SR, SR / 2);
+      metric('rtCh1Amp1000', Math.round(a1 * 1e5) / 1e5);
+      approx(a1, 0.3, 1e-3, 'ch1 amplitude');
+    });
+
+    // ---- 6. makeInputChain on a MediaStream (no getUserMedia) ---------------------------------
+
+    test('makeInputChain routes channel 0, channel 1 and the sum', async () => {
+      const ac = await realtime();
+      const tones = twoTones(ac, [440, 0.5], [1000, 0.3]);
+      const dest = new MediaStreamAudioDestinationNode(ac, { channelCount: 2 });
+      tones.merger.connect(dest);
+      const stream = dest.stream;
+      const picks = [0, 1, 'sum'];
+      const chains = picks.map((p) => makeInputChain(ac, stream, p));
+      for (const c of chains) {
+        assert(c.src instanceof MediaStreamAudioSourceNode && c.split instanceof ChannelSplitterNode, 'chain node types');
+        assert(c.mono.channelCount === 1 && c.mono.channelCountMode === 'explicit', 'mono is not a one-channel node');
+        assert(c.split.numberOfOutputs === 2, 'splitter outputs');
+      }
+      const caps = [];
+      for (const c of chains) caps.push(await createCapture(ac, { instrument: c.mono }));
+      tones.start();
+      for (const cap of caps) cap.start();
+      await sleep(1200);
+      for (const cap of caps) cap.stop();
+      await sleep(50);
+      const expect = { 0: [0.5, 0], 1: [0, 0.3], sum: [0.25, 0.15] };
+      picks.forEach((p, i) => {
+        const got = drainAll(caps[i].ring);
+        const br = breakList(got.stamps, got.counts);
+        assert(br.length === 0, `pick ${p}: ${br.length} stamp breaks in ${got.stamps.length} slots, first [slot, expected, got] ${JSON.stringify(br.slice(0, 3))}, status ${JSON.stringify(caps[i].status())}`);
+        const N = SR / 2;
+        const from = got.c0.length - N - 1024;
+        assert(from > SR / 4, `pick ${p}: only ${got.c0.length} frames captured`);
+        const a440 = toneAmp(got.c0, 440, from, N);
+        const a1000 = toneAmp(got.c0, 1000, from, N);
+        metric(`chain_${p}_amp440`, Math.round(a440 * 1e5) / 1e5);
+        metric(`chain_${p}_amp1000`, Math.round(a1000 * 1e5) / 1e5);
+        const [e440, e1000] = expect[p];
+        approx(a440, e440, 0.01, `pick ${p}: 440 Hz amplitude`);
+        approx(a1000, e1000, 0.01, `pick ${p}: 1000 Hz amplitude`);
+        if (e440 === 0) assert(a440 < 5e-4, `pick ${p}: channel 0 leaks in (${a440})`);
+        if (e1000 === 0) assert(a1000 < 5e-4, `pick ${p}: channel 1 leaks in (${a1000})`);
+        // Nothing reaches the capture's backing input (it is unconnected).
+        assert(got.c1.every((v) => v === 0), `pick ${p}: backing input not silent`);
+      });
+      // pickLouderChannel: channel 0 louder → 0; channel 1 much louder → 1.
+      const louder0 = await pickLouderChannel(ac, chains[0].split, 300);
+      const tones2 = twoTones(ac, [440, 0.05], [1000, 0.5]);
+      const dest2 = new MediaStreamAudioDestinationNode(ac, { channelCount: 2 });
+      tones2.merger.connect(dest2);
+      tones2.start();
+      const chain2 = makeInputChain(ac, dest2.stream, 0);
+      await sleep(200);
+      const louder1 = await pickLouderChannel(ac, chain2.split, 300);
+      metric('pickLouder_0.5_vs_0.3', louder0);
+      metric('pickLouder_0.05_vs_0.5', louder1);
+      assert(louder0 === 0 && louder1 === 1, `pickLouderChannel gave ${louder0}, ${louder1}`);
+      tones.stop();
+      tones2.stop();
+      for (const cap of caps) cap.dispose();
+      for (const c of [...chains, chain2]) { c.mono.disconnect(); c.split.disconnect(); c.src.disconnect(); }
+    });
+
+    // ---- 7. input service with a test source ---------------------------------------------------
+
+    function miniStore() {
+      const data = {};
+      const subs = new Map();
+      return {
+        get: (path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), data),
+        set(path, value) {
+          const keys = path.split('.');
+          let o = data;
+          for (const k of keys.slice(0, -1)) o = o[k] ??= {};
+          o[keys.at(-1)] = value;
+          for (const fn of subs.get(path) ?? []) fn(value, path);
+        },
+        update(path, fn) { this.set(path, fn(this.get(path))); },
+        subscribe(path, fn) {
+          if (!subs.has(path)) subs.set(path, new Set());
+          subs.get(path).add(fn);
+          return () => subs.get(path).delete(fn);
+        },
+      };
+    }
+
+    test('input-service: setTestSource feeds the chain, select updates store.input', async () => {
+      const ac = await realtime();
+      localStorage.removeItem(INPUT_STORAGE_KEY);
+      const store = miniStore();
+      const bus = new EventTarget();
+      const ctx = { store, bus, services: {}, settings: null, announce() {}, getAudioContext: async () => ac };
+      await install(ctx);
+      const svc = ctx.services.input;
+      metric('testHooksEnabled', testHooksEnabled());
+      assert(testHooksEnabled() && typeof svc.setTestSource === 'function', 'setTestSource missing under webdriver on localhost');
+      assert(createInputService(ctx, { testHooks: false }).setTestSource === undefined, 'setTestSource present without test hooks');
+      let s = store.get('input');
+      log('store.input after install', JSON.stringify(s));
+      assert(s && s.deviceId === '' && s.channel === 0 && s.test === false, `initial store.input ${JSON.stringify(s)}`);
+      assert(Array.isArray(await svc.list()), 'list() is not an array');
+
+      const toneA = twoTones(ac, [440, 0.4], [1000, 0]);
+      const toneB = twoTones(ac, [1000, 0.2], [440, 0]);
+      toneA.start();
+      toneB.start();
+      svc.setTestSource(toneA.g0);
+      s = store.get('input');
+      assert(s.test === true && s.granted === true && s.deviceId === TEST_DEVICE_ID, `store.input with a test source ${JSON.stringify(s)}`);
+      let wrongCtx = false;
+      try { await svc.openChain(new OfflineAudioContext({ numberOfChannels: 1, length: 128, sampleRate: SR })); } catch (e) { wrongCtx = /another AudioContext/.test(e.message); }
+      assert(wrongCtx, 'openChain on another context must refuse instead of calling getUserMedia');
+      const chain = await svc.openChain(ac); // no getUserMedia: the test source feeds it
+      assert(chain.stream === null && chain.src === toneA.g0 && chain.split === null, 'chain feed is not the test source');
+      assert(chain.mono.channelCount === 1, 'chain mono is not one channel');
+      const cap = await createCapture(ac, { instrument: chain.mono });
+      cap.start();
+      await sleep(700);
+      let got = drainAll(cap.ring);
+      const N = SR / 4;
+      let from = got.c0.length - N - 512;
+      const aA = toneAmp(got.c0, 440, from, N);
+      metric('serviceTestAmp440', Math.round(aA * 1e5) / 1e5);
+      approx(aA, 0.4, 0.004, 'test source A amplitude in mono');
+
+      // Swapping the test source re-feeds the open chain in place.
+      svc.setTestSource(toneB.g0);
+      assert(chain.src === toneB.g0, 'chain did not switch to the new test source');
+      await sleep(600);
+      got = drainAll(cap.ring);
+      from = got.c0.length - N - 512;
+      const bNew = toneAmp(got.c0, 1000, from, N);
+      const bOld = toneAmp(got.c0, 440, from, N);
+      metric('serviceSwapAmp1000', Math.round(bNew * 1e5) / 1e5);
+      metric('serviceSwapAmp440', Math.round(bOld * 1e5) / 1e5);
+      approx(bNew, 0.2, 0.002, 'test source B amplitude after the swap');
+      assert(bOld < 1e-4, `old test source still audible (${bOld})`);
+
+      // Removing it leaves the chain silent (no stream is open in this test).
+      svc.setTestSource(null);
+      assert(chain.src === null && store.get('input').test === false, 'test source not removed');
+      await sleep(400);
+      got = drainAll(cap.ring);
+      const tail = got.c0.slice(-SR / 8);
+      const peak = tail.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      metric('serviceSilentPeak', peak);
+      assert(peak === 0, `chain not silent without a source (peak ${peak})`);
+
+      // Channel selection is published, persisted and followed by the chain.
+      const seen = [];
+      store.subscribe('input', (v) => seen.push(v.channel));
+      const r = await svc.select({ channel: 1 });
+      assert(r.channel === 1 && store.get('input').channel === 1 && svc.current.channel === 1 && chain.channel === 1, 'channel 1 not selected');
+      assert(JSON.parse(localStorage.getItem(INPUT_STORAGE_KEY)).channel === 1, 'channel not persisted');
+      const fixed = await (async () => { svc.setTestSource(toneA.g0); return svc.openChain(ac, { channel: 0 }); })();
+      await svc.select({ channel: 'sum' });
+      assert(fixed.channel === 0 && chain.channel === 'sum', 'a chain opened with its own channel must keep it');
+      let threw = false;
+      try { await svc.select({ channel: 2 }); } catch (e) { threw = e instanceof TypeError; }
+      assert(threw, 'select({channel: 2}) must reject with a TypeError');
+      assert(seen.includes(1) && seen.includes('sum'), `store subscribers saw ${seen}`);
+      // A new service picks the persisted selection up.
+      const again = createInputService({ store: miniStore(), services: {} }, { testHooks: false });
+      await again.ready;
+      assert(again.current.channel === 'sum', `persisted channel not restored (${again.current.channel})`);
+      fixed.close();
+      chain.close();
+      assert(chain.closed && fixed.closed, 'chains not closed');
+      svc.setTestSource(null);
+      cap.dispose();
+      toneA.stop();
+      toneB.stop();
+      localStorage.removeItem(INPUT_STORAGE_KEY);
+    });
+
+    // ---- 7b. input service, stream path (a getUserMedia stand-in; no test may call getUserMedia) ----
+
+    /**
+     * Two fake 2-channel "interfaces" built from oscillators. `openInput(deviceId)` stands in for
+     * openInstrumentInput: each call returns a new MediaStreamAudioDestinationNode stream of that
+     * device (undefined = the default, devA) and a track stand-in that carries the device label and
+     * can fire `ended` (an unplug).
+     */
+    function fakeDevices(ac) {
+      const devs = {
+        devA: { label: 'Interface A', tones: twoTones(ac, [440, 0.5], [1000, 0.3]) },
+        devB: { label: 'Interface B', tones: twoTones(ac, [660, 0.4], [1500, 0.2]) },
+      };
+      for (const d of Object.values(devs)) d.tones.start();
+      const opened = [];
+      return {
+        opened,
+        hidden: false, // list() returns nothing while true (no labels visible yet)
+        async openInput(deviceId) {
+          const id = deviceId ?? 'devA';
+          const d = devs[id];
+          if (!d) throw new DOMException(`no input ${id}`, 'OverconstrainedError');
+          const dest = new MediaStreamAudioDestinationNode(ac, { channelCount: 2 });
+          d.tones.merger.connect(dest);
+          const realTrack = dest.stream.getAudioTracks()[0];
+          const track = Object.assign(new EventTarget(), { label: d.label });
+          opened.push({ deviceId: id, realTrack, track });
+          return { stream: dest.stream, track, settings: { deviceId: id, channelCount: 2 } };
+        },
+        async list() {
+          if (this.hidden) return [];
+          return Object.entries(devs).map(([deviceId, d]) => ({ deviceId, label: d.label, kind: 'audioinput', groupId: '' }));
+        },
+        stop() { for (const d of Object.values(devs)) d.tones.stop(); },
+      };
+    }
+
+    test('input-service stream path: allow, label fallback, channel and device changes re-feed chains, release, unplug', async () => {
+      const ac = await realtime();
+      // The saved device id is gone; its label now belongs to devB.
+      localStorage.setItem(INPUT_STORAGE_KEY, JSON.stringify({ deviceId: 'devGone', label: 'Interface B', channel: 0 }));
+      const store = miniStore();
+      const bus = new EventTarget();
+      const errors = [];
+      bus.addEventListener('error', (e) => errors.push(e.detail));
+      const dev = fakeDevices(ac);
+      metric('microphonePermission', (await navigator.permissions.query({ name: 'microphone' })).state);
+      // Hide the device list during install, so the label fallback happens when the device opens.
+      dev.hidden = true;
+      const svc = createInputService({ store, bus, services: {} }, { testHooks: false, openInput: dev.openInput, listInputs: () => dev.list() });
+      await svc.ready;
+      dev.hidden = false;
+      assert(svc.current.deviceId === 'devGone' && svc.current.label === 'Interface B', `restored selection ${JSON.stringify(svc.current)}`);
+
+      let st = await svc.allow();
+      metric('streamAllowState', JSON.stringify(st));
+      assert(st.granted && st.deviceId === 'devB' && st.label === 'Interface B' && st.channels === 2, `allow() → ${JSON.stringify(st)}`);
+      assert(dev.opened.length === 1 && dev.opened[0].deviceId === 'devB', 'allow() should open devB through the label fallback');
+      assert(dev.opened[0].realTrack.readyState === 'ended', 'allow() must stop the stream again when no chain uses it');
+
+      await svc.select({ deviceId: 'devA' });
+      assert(dev.opened.length === 1, 'select() without open chains must not open the device');
+      assert(store.get('input').deviceId === 'devA' && store.get('input').label === 'Interface A', 'devA not selected');
+
+      const follow = await svc.openChain(ac);
+      const bench = await svc.openChain(ac, { channel: 1 });
+      assert(dev.opened.length === 2 && follow.stream !== null && follow.stream === bench.stream, 'chains must share one stream');
+      const capF = await createCapture(ac, { instrument: follow.mono });
+      const capB = await createCapture(ac, { instrument: bench.mono });
+      capF.start();
+      capB.start();
+      const N = SR / 4;
+      const tail = (cap) => drainAll(cap.ring).c0;
+      const amp = (x, f) => toneAmp(x, f, x.length - N - 256, N);
+      const settle = async () => { tail(capF); tail(capB); await sleep(550); return [tail(capF), tail(capB)]; };
+
+      let [f, b] = await settle();
+      const a1 = { f440: amp(f, 440), f1000: amp(f, 1000), b1000: amp(b, 1000), b440: amp(b, 440) };
+      metric('streamDevA', JSON.stringify(Object.fromEntries(Object.entries(a1).map(([k, v]) => [k, Math.round(v * 1e4) / 1e4]))));
+      approx(a1.f440, 0.5, 0.01, 'follow chain: devA input 1');
+      approx(a1.b1000, 0.3, 0.01, 'bench chain: devA input 2');
+      assert(a1.f1000 < 1e-3 && a1.b440 < 1e-3, 'channel leak');
+
+      await svc.select({ channel: 'sum' });
+      [f, b] = await settle();
+      const a2 = { f440: amp(f, 440), f1000: amp(f, 1000), b1000: amp(b, 1000) };
+      metric('streamSum', JSON.stringify(Object.fromEntries(Object.entries(a2).map(([k, v]) => [k, Math.round(v * 1e4) / 1e4]))));
+      approx(a2.f440, 0.25, 0.01, 'follow chain sum: 440');
+      approx(a2.f1000, 0.15, 0.01, 'follow chain sum: 1000');
+      approx(a2.b1000, 0.3, 0.01, 'bench chain keeps its own channel');
+
+      const oldTrack = dev.opened[1].realTrack;
+      st = await svc.select({ deviceId: 'devB' });
+      assert(dev.opened.length === 3 && dev.opened[2].deviceId === 'devB', 'device switch should open devB');
+      assert(oldTrack.readyState === 'ended', 'the old device stream must be stopped');
+      assert(st.deviceId === 'devB' && st.label === 'Interface B' && st.channel === 'sum', `state after the switch ${JSON.stringify(st)}`);
+      assert(follow.stream === bench.stream && follow.stream !== null, 'chains must move to the new stream together');
+      [f, b] = await settle();
+      const a3 = { f660: amp(f, 660), f1500: amp(f, 1500), b1500: amp(b, 1500), f440: amp(f, 440) };
+      metric('streamDevB', JSON.stringify(Object.fromEntries(Object.entries(a3).map(([k, v]) => [k, Math.round(v * 1e4) / 1e4]))));
+      approx(a3.f660, 0.2, 0.01, 'follow chain after the switch: devB sum, 660');
+      approx(a3.f1500, 0.1, 0.01, 'follow chain after the switch: devB sum, 1500');
+      approx(a3.b1500, 0.2, 0.01, 'bench chain after the switch: devB input 2');
+      assert(a3.f440 < 1e-3, 'old device still audible');
+      const saved = JSON.parse(localStorage.getItem(INPUT_STORAGE_KEY));
+      assert(saved.deviceId === 'devB' && saved.label === 'Interface B' && saved.channel === 'sum', `persisted ${JSON.stringify(saved)}`);
+
+      // Unplug: the track ends → non-fatal bus error, chains silent; allow() recovers.
+      dev.opened[2].track.dispatchEvent(new Event('ended'));
+      assert(errors.length === 1 && errors[0].fatal === false, `bus errors ${JSON.stringify(errors)}`);
+      assert(follow.stream === null && bench.stream === null, 'chains still fed after the track ended');
+      [f, b] = await settle();
+      const peak = f.slice(-N).reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      metric('streamUnpluggedPeak', peak);
+      assert(peak === 0, `chain not silent after unplug (peak ${peak})`);
+      await svc.allow();
+      assert(dev.opened.length === 4 && follow.stream !== null, 'allow() should reopen the device and re-feed the chains');
+      [f, b] = await settle();
+      approx(amp(f, 660), 0.2, 0.01, 'follow chain after recovery');
+
+      bench.close();
+      assert(dev.opened[3].realTrack.readyState === 'live', 'stream stopped while a chain still uses it');
+      follow.close();
+      assert(dev.opened[3].realTrack.readyState === 'ended', 'stream not stopped after the last chain closed');
+      capF.dispose();
+      capB.dispose();
+      dev.stop();
+
+      // With the permission already granted (a persisted grant), install re-finds a moved device by
+      // its label without opening it.
+      const perm = (await navigator.permissions.query({ name: 'microphone' })).state;
+      localStorage.setItem(INPUT_STORAGE_KEY, JSON.stringify({ deviceId: 'devGone', label: 'Interface A', channel: 1 }));
+      const svc3 = createInputService({ store: miniStore(), services: {} }, { testHooks: false, openInput: dev.openInput, listInputs: () => dev.list() });
+      await svc3.ready;
+      const opensBefore = dev.opened.length;
+      if (perm === 'granted') {
+        assert(svc3.current.granted && svc3.current.deviceId === 'devA' && svc3.current.channel === 1, `granted install: ${JSON.stringify(svc3.current)}`);
+      } else {
+        assert(!svc3.current.granted && svc3.current.deviceId === 'devGone', `install without permission: ${JSON.stringify(svc3.current)}`);
+      }
+      assert(dev.opened.length === opensBefore, 'install must not open the device');
+
+      // Refused permission: allow() rejects with NotAllowedError and store.input.granted is false.
+      const store2 = miniStore();
+      const denied = createInputService({ store: store2, services: {} }, {
+        testHooks: false,
+        openInput: async () => { throw new DOMException('denied', 'NotAllowedError'); },
+        listInputs: async () => [],
+      });
+      await denied.ready;
+      let name = '';
+      try { await denied.allow(); } catch (e) { name = e.name; }
+      assert(name === 'NotAllowedError' && store2.get('input').granted === false, `denied: ${name}, ${JSON.stringify(store2.get('input'))}`);
+      localStorage.removeItem(INPUT_STORAGE_KEY);
+    });
+
+    test('input-service: a select() made while an open is in flight is kept (allow() and openChain())', async () => {
+      const ac = await realtime();
+      const dev = fakeDevices(ac);
+      for (const via of ['allow', 'openChain']) {
+        localStorage.setItem(INPUT_STORAGE_KEY, JSON.stringify({ deviceId: 'devA', label: 'Interface A', channel: 0 }));
+        const store = miniStore();
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        const slowOpen = async (id) => { await gate; return dev.openInput(id); };
+        const svc = createInputService({ store, bus: new EventTarget(), services: {} }, { testHooks: false, openInput: slowOpen, listInputs: () => dev.list() });
+        await svc.ready;
+        const before = dev.opened.length;
+        const opened = via === 'allow' ? svc.allow() : svc.openChain(ac);
+        await sleep(10);
+        const picked = svc.select({ deviceId: 'devB' });
+        await sleep(10);
+        release();
+        const chain = await opened;
+        const st = await picked;
+        const saved = JSON.parse(localStorage.getItem(INPUT_STORAGE_KEY));
+        metric(`selectDuringOpen.${via}`, JSON.stringify({ deviceId: st.deviceId, saved: saved.deviceId, opens: dev.opened.slice(before).map((o) => o.deviceId) }));
+        assert(st.deviceId === 'devB' && st.label === 'Interface B', `${via}: select() during the open was lost: ${JSON.stringify(st)}`);
+        assert(store.get('input').deviceId === 'devB', `${via}: store.input ${JSON.stringify(store.get('input'))}`);
+        assert(saved.deviceId === 'devB' && saved.label === 'Interface B', `${via}: persisted ${JSON.stringify(saved)}`);
+        if (via === 'openChain') {
+          const last = dev.opened.at(-1);
+          assert(chain.stream !== null && chain.stream.getAudioTracks()[0] === last.realTrack, `${via}: the chain is not fed by the last opened stream`);
+          assert(last.deviceId === 'devB' && last.realTrack.readyState === 'live', `${via}: the chain's stream is not devB (${last.deviceId})`);
+          assert(dev.opened.at(-2).realTrack.readyState === 'ended', `${via}: the devA stream was not stopped`);
+          chain.close();
+          assert(last.realTrack.readyState === 'ended', `${via}: stream not stopped after the chain closed`);
+        } else {
+          assert(dev.opened.slice(before).every((o) => o.realTrack.readyState === 'ended'), `${via}: a stream stayed open without a chain`);
+        }
+      }
+      dev.stop();
+      localStorage.removeItem(INPUT_STORAGE_KEY);
+    });
+
+    // ---- 8. telemetry and capture lifecycle ----------------------------------------------------
+
+    test('telemetry polls playbackStats; capture stop/dispose clear RUNNING', async () => {
+      const ac = await realtime();
+      const dest = new MediaStreamAudioDestinationNode(ac, { channelCount: 1 });
+      const track = dest.stream.getAudioTracks()[0];
+      const updates = [];
+      const stop = monitorAudio(ac, track, (u) => updates.push(u), { intervalMs: 200 });
+      await sleep(700);
+      stop();
+      const n = updates.length;
+      await sleep(300);
+      metric('telemetryUpdates', n);
+      assert(n >= 2 && updates.length === n, `updates ${n}, after stop ${updates.length}`);
+      const u = updates.at(-1);
+      metric('telemetryHasPlaybackStats', u.out !== null);
+      metric('telemetryHasTrackStats', u.inp !== null);
+      metric('telemetryRenderQuantumSize', u.renderQuantumSize, 'frames');
+      assert(u.renderQuantumSize === (ac.renderQuantumSize ?? 128), 'renderQuantumSize');
+      assert(Number.isFinite(u.newUnderruns) && u.newUnderruns >= 0 && Number.isFinite(u.newDroppedInputFrames), 'counters');
+      assert(Number.isFinite(u.baseLatency) && Number.isFinite(u.outputLatency), 'latencies');
+      if (u.out) log('playbackStats', JSON.stringify(u.out));
+      if (u.inp) log('track.stats', JSON.stringify(u.inp));
+
+      const osc = new OscillatorNode(ac, { frequency: 440 });
+      osc.start();
+      const cap = await createCapture(ac, { instrument: osc });
+      assert(cap.status().running === false, 'running before start()');
+      cap.start();
+      await sleep(150);
+      const s1 = cap.status();
+      cap.stop();
+      await sleep(150);
+      const s2 = cap.status();
+      await sleep(100);
+      const s3 = cap.status();
+      assert(s1.running && s1.written > 0, `not running after start ${JSON.stringify(s1)}`);
+      assert(!s2.running && s3.written === s2.written, `still writing after stop ${JSON.stringify([s2, s3])}`);
+      cap.start();
+      await sleep(100);
+      assert(cap.status().written > s3.written, 'restart did not resume writing');
+      cap.dispose();
+      cap.dispose(); // idempotent
+      await sleep(100);
+      const s4 = cap.status();
+      await sleep(100);
+      assert(!s4.running && cap.status().written === s4.written, 'still writing after dispose');
+      let threw = false;
+      try { cap.start(); } catch { threw = true; }
+      assert(threw, 'start() after dispose() must throw');
+      osc.stop();
+    });
+
+    const result = await finish();
+    if (rt) await rt.close();
+    document.getElementById('status').textContent = result.ok ? 'passed' : `failed: ${result.failures.join('; ')}`;
+  </script>
+</body>
+</html>

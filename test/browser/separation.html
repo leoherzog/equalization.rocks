@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="1800">
+  <link rel="icon" href="data:,">
+  <title>Separation: benchmark, parity, full separation, resume, throttle</title>
+</head>
+<body>
+  <h1>Separation</h1>
+  <p>Runs the separation worker on the synthetic song <code>short</code> (from <code>/_testsongs</code>) with
+    the models from <code>/_models</code>: ORT thread rules, GPU parity, a full separation on the auto backend,
+    cancel and resume, the throttle, and the benchmark at 4 and 6 threads (ARCHITECTURE.md §12 S3).
+    Run it with <code>node tools/run-browser-tests.mjs separation</code>; the result is in
+    <code>window.__testResult</code>. It also pauses the first-use parity check with the throttle and
+    injects faults (in a test-only worker wrapper) to drive the worker's error paths: a parity failure inside
+    <code>sep/separate</code>, a spot-check mismatch, the init fallbacks and, with <code>--with-full</code>, the
+    mirror. For development, <code>?only=ids</code> runs a subset (ids: env, ort, parity, full, resume,
+    throttle, pthrottle, fparity, fmismatch, finit, bench, fullgraph, fmirror).</p>
+  <output id="status">running…</output>
+
+  <!-- Module source of a test worker, started from a blob URL (@BASE@ = the site root URL). -->
+  <script type="text/plain" id="ort-worker-src">
+    import { loadOrt, ortThreadCount } from '@BASE@js/separation/backend.js';
+    self.onmessage = async () => {
+      const out = {};
+      try {
+        const a = await loadOrt({ numThreads: 2, source: 'local' });
+        out.first = a.env.wasm.numThreads;
+        try {
+          await loadOrt({ numThreads: 3, source: 'local' });
+          out.second = 'no error';
+        } catch (e) {
+          out.second = `${e.name}: ${e.message}`;
+        }
+        const b = await loadOrt({ numThreads: 2, source: 'local' });
+        out.same = a === b;
+        out.after = b.env.wasm.numThreads;
+        out.count = ortThreadCount();
+      } catch (e) {
+        out.error = `${e.name}: ${e.message}`;
+      }
+      self.postMessage(out);
+    };
+  </script>
+
+  <!-- Fault-injection separation worker (tests only; shipped code has no hooks), started from a blob URL.
+       It imports the ORT module instance that workers/separation-worker.js later loads (same URL, same
+       module), patches it, and the worker module installs its RPC server as usual. @FAULT@ = a JSON
+       object: gpuScale {factor, fromCall} scales every output of the fromCall-th and later WebGPU runs;
+       failCreate {ep, minBytes} fails session creation on that EP for models of at least minBytes;
+       deviceLimits {…} replaces the device ORT reports after its first WebGPU session; fetch404 makes
+       every fetch whose URL contains that string answer 404. -->
+  <script type="text/plain" id="fault-worker-src">
+    import * as ort from '@BASE@vendor/onnxruntime-web/1.31.1/ort.webgpu.min.mjs';
+    import '@BASE@workers/separation-worker.js';
+    const FAULT = @FAULT@;
+    const epOf = (o) => { const e = o?.executionProviders?.[0]; return typeof e === 'string' ? e : e?.name; };
+    const create = ort.InferenceSession.create.bind(ort.InferenceSession);
+    let gpuCalls = 0;
+    ort.InferenceSession.create = async (bytes, opts) => {
+      const ep = epOf(opts);
+      const size = bytes?.byteLength ?? 0;
+      if (FAULT.failCreate && FAULT.failCreate.ep === ep && size >= (FAULT.failCreate.minBytes ?? 0)) {
+        throw new Error(`injected: ${ep} session creation failed (${size} bytes)`);
+      }
+      const s = await create(bytes, opts);
+      if (ep === 'webgpu' && FAULT.gpuScale) {
+        const run = s.run.bind(s);
+        s.run = async (...a) => {
+          const out = await run(...a);
+          gpuCalls++;
+          if (gpuCalls >= FAULT.gpuScale.fromCall) {
+            for (const t of Object.values(out)) { const d = t.data; for (let i = 0; i < d.length; i++) d[i] *= FAULT.gpuScale.factor; }
+          }
+          return out;
+        };
+      }
+      if (ep === 'webgpu' && FAULT.deviceLimits) {
+        const fake = { limits: FAULT.deviceLimits };
+        Object.defineProperty(ort.env.webgpu, 'device', { get: () => fake, set: () => {}, configurable: true });
+      }
+      return s;
+    };
+    if (FAULT.fetch404) {
+      const f = self.fetch.bind(self);
+      self.fetch = (u, o) => (String(u?.url ?? u).includes(FAULT.fetch404)
+        ? Promise.resolve(new Response(null, { status: 404, statusText: 'Not Found (injected)' }))
+        : f(u, o));
+    }
+  </script>
+
+  <script type="module">
+    import { test, assert, metric, log, finish, loadWav, params, withFull } from './harness.js';
+    import { freshWorker, terminateWorker } from '../../js/util/worker-pool.js';
+    import { createRpcClient } from '../../js/util/rpc.js';
+    import { modelOpfsPath, getModel } from '../../js/contracts/models.js';
+    import { OP, EVT } from '../../js/contracts/messages.js';
+    import { createPcm, pcmViews } from '../../js/contracts/sab-layouts.js';
+    import { PCM_SCALE, SAMPLE_RATE } from '../../js/contracts/constants.js';
+    import { stemsForModel } from '../../js/contracts/stems.js';
+    import { quantizeS16, decodeS16, s16Bytes } from '../../js/storage/pcm-file.js';
+    import * as opfs from '../../js/storage/opfs.js';
+    import { songPaths } from '../../js/storage/song-store.js';
+    import { planFor, stemSnrDb } from '../../js/separation/separator.js';
+    import {
+      ORT_THREADS, AUTO, PARITY_MIN_SNR_DB, PARITY_REPEAT_MIN_SNR_DB, SPOT_CHECK_MIN_SNR_DB, MIN_GPU_BUFFER, STEM_SNR_FLOOR_DB,
+    } from '../../js/separation/policy.js';
+
+    const only = params.get('only') ? params.get('only').split(',') : null;
+    const T = (id, name, fn) => (!only || only.includes(id) ? test(name, fn) : null);
+
+    const SONG = '/_testsongs/short/';
+    const PARITY_PATH = ['selftest', 'gpu-parity.json'];
+    // Song ids for this page's own songs (lowercase hex, as SongStore requires); cleaned up at both ends.
+    const ID = {
+      full: 'f3' + '0'.repeat(61) + '1', resume: 'f3' + '0'.repeat(61) + '2', throttle: 'f3' + '0'.repeat(61) + '3',
+      pthrottle: 'f3' + '0'.repeat(61) + '4', fparity: 'f3' + '0'.repeat(61) + '5', fmismatch: 'f3' + '0'.repeat(61) + '6',
+      fmirror: 'f3' + '0'.repeat(61) + '7',
+    };
+
+    /** @type {{frames: number, pcm: any, mix: Float32Array[], guitar: Float32Array[]}|null} */
+    let song = null;
+    /** Stems of the uninterrupted auto run (test "full"), the reference for resume and throttle. */
+    let reference = null;
+    let referenceModel = null;
+    const dbStr = (v) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : String(v));
+    /** JSON.parse reviver for the worker's detail strings, which keep ±Infinity and NaN as strings. */
+    const parseDetail = (t) => JSON.parse(t, (_k, v) => (typeof v === 'string' && /^(-?Infinity|NaN)$/.test(v) ? Number(v) : v));
+
+    async function cleanSongs() {
+      for (const id of Object.values(ID)) await opfs.remove(['songs', id], { recursive: true });
+    }
+
+    async function initWorker(numThreads = ORT_THREADS, extra = {}) {
+      const w = freshWorker('separation');
+      const init = await w.call(OP.SEP_INIT, { policy: 'auto', modelSource: 'local', numThreads, ...extra });
+      return { w, init };
+    }
+
+    function sepArgs(id, modelId, resume = false) {
+      const p = songPaths(id);
+      return { songId: id, modelId, frames: song.frames, pcm: song.pcm, paths: { stems: p.stems(modelId), progress: p.progress(modelId) }, resume };
+    }
+
+    async function readStems(id, modelId) {
+      const p = songPaths(id);
+      const out = {};
+      for (const [stem, path] of Object.entries(p.stems(modelId))) {
+        const buf = await opfs.readFile(path);
+        out[stem] = { bytes: buf.byteLength, ch: decodeS16(buf, song.frames, 2) };
+      }
+      return out;
+    }
+
+    function compareToReference(stems, label) {
+      let min = Infinity;
+      for (const [stem, { ch }] of Object.entries(stems)) {
+        const snr = stemSnrDb(reference[stem].ch, ch);
+        metric(`${label}.snrDb.${stem}`, dbStr(snr), 'dB');
+        min = Math.min(min, snr);
+      }
+      metric(`${label}.minSnrDb`, dbStr(min), 'dB');
+      return min;
+    }
+
+    /**
+     * Per-stem SNR against the reference with the STEM_SNR_FLOOR_DB floor over the whole song (each stem's
+     * error judged against max(stem energy, mix energy − 10 dB)), as the parity uses; min over stems.
+     */
+    function compareToReferenceFloored(stems, label) {
+      let mixE = 0;
+      for (let c = 0; c < 2; c++) for (const v of song.mix[c]) mixE += v * v;
+      const floor = mixE * 10 ** (-STEM_SNR_FLOOR_DB / 10);
+      let min = Infinity;
+      for (const [stem, { ch }] of Object.entries(stems)) {
+        const snr = stemSnrDb(reference[stem].ch, ch, song.frames, floor);
+        metric(`${label}.flooredSnrDb.${stem}`, dbStr(snr), 'dB');
+        min = Math.min(min, snr);
+      }
+      metric(`${label}.minFlooredSnrDb`, dbStr(min), 'dB');
+      return min;
+    }
+
+    /** A separation worker with injected faults (see #fault-worker-src); returns its RPC client. */
+    function faultWorker(fault) {
+      const base = new URL('../../', location.href).href;
+      const src = document.getElementById('fault-worker-src').textContent.replaceAll('@BASE@', base).replace('@FAULT@', JSON.stringify(fault));
+      const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      const client = createRpcClient(new Worker(url, { type: 'module', name: 'separation-fault' }));
+      const terminate = client.terminate.bind(client);
+      client.terminate = () => { terminate(); URL.revokeObjectURL(url); };
+      return client;
+    }
+
+    /** The parity cache file as it is now (null when absent), to restore after a test that changes it. */
+    async function saveParityCache() {
+      return (await opfs.exists(PARITY_PATH)) ? opfs.readJson(PARITY_PATH) : null;
+    }
+    async function restoreParityCache(saved) {
+      if (saved) await opfs.writeJson(PARITY_PATH, saved);
+      else await opfs.remove(PARITY_PATH);
+    }
+    const parseNum = (v) => (typeof v === 'string' && /^(-?Infinity|NaN)$/.test(v) ? Number(v) : v);
+
+    T('env', 'environment and the test song', async () => {
+      assert(globalThis.crossOriginIsolated === true, 'crossOriginIsolated');
+      const mix = await loadWav(`${SONG}mix.wav`);
+      assert(mix.sampleRate === SAMPLE_RATE && mix.channels.length === 2, 'short/mix.wav is 44.1 kHz stereo');
+      const frames = mix.channels[0].length;
+      // The separator always reads the int16-quantised mix (§5.1), on the .s16 grid.
+      const pcm = createPcm(frames);
+      const v = pcmViews(pcm);
+      for (let c = 0; c < 2; c++) for (let i = 0; i < frames; i++) v[c][i] = quantizeS16(mix.channels[c][i]) * PCM_SCALE;
+      const guitar = await loadWav(`${SONG}stems/guitar.wav`);
+      song = { frames, pcm, mix: v, guitar: guitar.channels };
+      metric('frames', frames);
+      metric('segments.htdemucs6s', planFor('htdemucs6s', frames).starts.length);
+      metric('segments.scnet4', planFor('scnet4', frames).starts.length);
+      await cleanSongs();
+    });
+
+    T('ort', 'loadOrt: a second call with another thread count throws; sep/init honours numThreads once', async () => {
+      const base = new URL('../../', location.href).href;
+      const src = document.getElementById('ort-worker-src').textContent.replaceAll('@BASE@', base);
+      const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      const worker = new Worker(url, { type: 'module', name: 'ort-thread-test' });
+      const out = await new Promise((resolve, reject) => {
+        worker.onmessage = (e) => resolve(e.data);
+        worker.onerror = (e) => reject(new Error(e.message || 'worker error'));
+        worker.postMessage('go');
+      });
+      worker.terminate();
+      URL.revokeObjectURL(url);
+      log('loadOrt worker', out);
+      assert(!out.error, `loadOrt failed: ${out.error}`);
+      assert(out.first === 2, `first loadOrt sets 2 threads (${out.first})`);
+      assert(out.second === 'Error: ORT already initialised with 2 threads', `second loadOrt with 3 threads: ${out.second}`);
+      assert(out.same === true && out.after === 2 && out.count === 2, 'same count returns the same module, still 2 threads');
+      metric('loadOrt.second', out.second);
+
+      const { w, init } = await initWorker(4, { policy: 'scnet4' });
+      try {
+        assert(init.threads === 4 && init.ortThreads === 4, `first sep/init: threads ${init.threads}/${init.ortThreads}`);
+        const again = await w.call(OP.SEP_INIT, { policy: 'scnet4', modelSource: 'local', numThreads: 6 });
+        assert(again.threads === 4 && again.ortThreads === 4, `second sep/init keeps 4 threads (${again.threads}/${again.ortThreads})`);
+        metric('sepInit.secondThreads', again.ortThreads);
+      } finally {
+        terminateWorker('separation');
+      }
+    });
+
+    T('parity', 'GPU parity on short: 3 + 1 + 1 GPU runs vs WASM, adapter and device limits', async () => {
+      const { w, init } = await initWorker();
+      try {
+        log('init', init);
+        metric('adapter.vendor', init.adapter?.vendor ?? null);
+        metric('adapter.architecture', init.adapter?.architecture ?? null);
+        metric('adapterLimits.maxStorageBufferBindingSize', init.adapterLimits?.maxStorageBufferBindingSize ?? null, 'bytes');
+        metric('adapterLimits.maxBufferSize', init.adapterLimits?.maxBufferSize ?? null, 'bytes');
+        metric('deviceLimits.maxStorageBufferBindingSize', init.deviceLimits?.maxStorageBufferBindingSize ?? null, 'bytes');
+        metric('deviceLimits.maxBufferSize', init.deviceLimits?.maxBufferSize ?? null, 'bytes');
+        metric('init.backend', init.backend);
+        metric('init.modelId', init.modelId);
+        metric('init.reason', init.reason);
+        assert(init.backend === 'webgpu', `auto picks WebGPU on this machine (got ${init.backend}, ${init.reason})`);
+        assert(init.modelId === AUTO.webgpu, `model ${init.modelId}`);
+        assert(init.adapterLimits.maxStorageBufferBindingSize >= MIN_GPU_BUFFER && init.adapterLimits.maxBufferSize >= MIN_GPU_BUFFER, 'adapter limits ≥ 256 MiB');
+        if (init.deviceLimits) assert(init.deviceLimits.maxStorageBufferBindingSize >= MIN_GPU_BUFFER && init.deviceLimits.maxBufferSize >= MIN_GPU_BUFFER, 'device limits ≥ 256 MiB');
+        const { results } = await w.call(OP.SEP_SELFTEST, { tests: ['istft', 'gpu-vs-cpu'], pcm: song.pcm });
+        const ist = results.find((r) => r.name === 'istft');
+        log('istft', ist);
+        metric('selftest.istft.maxAbsDiff', ist.metric);
+        metric('selftest.istft.nyquistDropped', parseDetail(ist.detail).nyquistDropped);
+        assert(ist.ok, `istft self-test: ${ist.metric}`);
+        const par = results.find((r) => r.name === 'gpu-vs-cpu');
+        const d = parseDetail(par.detail);
+        log('gpu-vs-cpu', par.metric, d);
+        assert(!d.nan && !d.error, `parity error: ${d.error}`);
+        assert(d.perRun.length === 4, `4 GPU runs of segment 0 compared (${d.perRun.length})`);
+        // Per-stem SNR with the STEM_SNR_FLOOR_DB floor (what the product uses), and the plain per-stem SNR.
+        const names = stemsForModel('htdemucs6s');
+        d.perRun.forEach((row, r) => {
+          const m = Math.min(...row);
+          metric(`parity.run${r}.minSnrDbVsWasm`, dbStr(m), 'dB');
+          metric(`parity.run${r}.minRawSnrDbVsWasm`, dbStr(Math.min(...d.perRunRaw[r])), 'dB');
+          assert(m >= PARITY_MIN_SNR_DB, `GPU run ${r} vs WASM: ${m} dB < ${PARITY_MIN_SNR_DB}`);
+        });
+        d.perRun[0].forEach((v, s) => metric(`parity.run0.snrDb.${names[s]}`, dbStr(v), 'dB'));
+        d.perRunRaw[0].forEach((v, s) => metric(`parity.run0.rawSnrDb.${names[s]}`, dbStr(v), 'dB'));
+        // The literal §12 S3 (2) wording, without the floor: reported, not asserted (S3 handback deviation 1).
+        const rawMin = Math.min(...d.perRunRaw.flat());
+        metric('parity.minRawSnrDbVsWasm', dbStr(rawMin), 'dB');
+        metric('parity.literal40dbPerStemMet', rawMin >= PARITY_MIN_SNR_DB);
+        d.stemDb.forEach((v, s) => metric(`parity.stemLevelDbReMix.${names[s]}`, dbStr(v), 'dB'));
+        metric('parity.repeatDb', dbStr(d.repeatDb), 'dB');
+        assert(d.repeatDb >= PARITY_REPEAT_MIN_SNR_DB, `GPU runs vs each other: ${d.repeatDb} dB`);
+        metric('parity.msGpuRuns', JSON.stringify(d.msGpu.map((v) => Math.round(v))));
+        metric('parity.msWasmRun', Math.round(d.msWasm), 'ms');
+        metric('parity.deviceLimits', JSON.stringify(d.deviceLimits));
+        assert(par.ok, 'parity verdict ok');
+      } finally {
+        terminateWorker('separation');
+      }
+    });
+
+    T('full', 'full separation of short on the auto backend (parity inside sep/separate, spot check)', async () => {
+      await opfs.remove(PARITY_PATH); // so that sep/separate runs the parity procedure itself
+      const { w, init } = await initWorker();
+      try {
+        assert(init.parity === null, 'no cached parity verdict after clearing it');
+        const modelId = init.modelId;
+        const phases = new Set();
+        let lastSeg = 0;
+        const t0 = performance.now();
+        const res = await w.call(OP.SEP_SEPARATE, sepArgs(ID.full, modelId), {
+          onEvent: (p) => { phases.add(p.phase); if (p.phase === 'separate') lastSeg = p.segment; },
+        });
+        const wall = (performance.now() - t0) / 1000;
+        log('separate', res);
+        metric('full.backend', res.backend);
+        metric('full.modelId', res.modelId);
+        metric('full.segments', res.segments);
+        metric('full.seconds', Math.round(res.seconds * 100) / 100, 's');
+        metric('full.wallSeconds', Math.round(wall * 100) / 100, 's');
+        metric('full.rtf', Math.round(res.rtf * 1000) / 1000);
+        metric('full.phases', [...phases].join(','));
+        assert(res.parity && res.parity.cached === false, 'sep/separate ran the parity check');
+        metric('full.parity.ok', res.parity.ok);
+        metric('full.parity.snrDb', dbStr(res.parity.snrDb), 'dB');
+        metric('full.parity.repeatDb', dbStr(res.parity.repeatDb), 'dB');
+        assert(res.parity.ok, `parity in sep/separate: ${res.parity.snrDb} / ${res.parity.repeatDb}`);
+        assert(phases.has('parity') && phases.has('separate') && phases.has('finalize'), `phases ${[...phases]}`);
+        assert(lastSeg === res.segments, 'progress reached the last segment');
+        if (res.backend === 'webgpu') {
+          metric('full.spotCheckDb', dbStr(res.spotCheckDb), 'dB');
+          assert(res.spotCheckDb >= SPOT_CHECK_MIN_SNR_DB, `spot check ${res.spotCheckDb} dB`);
+        }
+        const stems = await readStems(ID.full, res.modelId);
+        const names = stemsForModel(res.modelId);
+        assert(Object.keys(stems).length === names.length && names.length === 6, `six stem files (${Object.keys(stems)})`);
+        for (const [stem, s] of Object.entries(stems)) assert(s.bytes === song.frames * 4 && s.bytes === s16Bytes(song.frames, 2), `${stem}: ${s.bytes} bytes`);
+        metric('full.stemBytes', stems[names[0]].bytes, 'bytes');
+        // Σ stems vs the mix
+        const sum = [new Float32Array(song.frames), new Float32Array(song.frames)];
+        for (const { ch } of Object.values(stems)) for (let c = 0; c < 2; c++) for (let i = 0; i < song.frames; i++) sum[c][i] += ch[c][i];
+        const sumDb = stemSnrDb(song.mix, sum);
+        metric('full.sumVsMixSnrDb', dbStr(sumDb), 'dB');
+        assert(sumDb >= 15, `Σ stems vs mix ${sumDb} dB < 15`);
+        // guitar SDR against the truth guitar (reported, not asserted)
+        const g = stems.guitar.ch;
+        metric('full.guitarSdrDb', dbStr(stemSnrDb(song.guitar, g)), 'dB');
+        // where the truth guitar went: normalised correlation of the truth guitar with each separated stem
+        for (const [stem, { ch }] of Object.entries(stems)) {
+          let xy = 0;
+          let xx = 0;
+          let yy = 0;
+          for (let c = 0; c < 2; c++) for (let i = 0; i < song.frames; i++) { const a = song.guitar[c][i]; const b = ch[c][i]; xy += a * b; xx += a * a; yy += b * b; }
+          metric(`full.guitarCorr.${stem}`, Math.round(1000 * (yy > 0 ? xy / Math.sqrt(xx * yy) : 0)) / 1000);
+        }
+        for (const [stem, { ch }] of Object.entries(stems)) {
+          let e = 0;
+          for (let c = 0; c < 2; c++) for (const v of ch[c]) e += v * v;
+          metric(`full.rmsDb.${stem}`, dbStr(10 * Math.log10(e / (2 * song.frames) + 1e-20)), 'dB');
+        }
+        const prog = await opfs.readJson(songPaths(ID.full).progress(res.modelId));
+        assert(prog.segmentsDone === res.segments && prog.finalizedUntil === planFor(res.modelId, song.frames).total, 'progress.json complete');
+        const pl = planFor(res.modelId, song.frames);
+        assert(prog.padded === (pl.padded ? 1 : 0) && prog.border === pl.border, `progress.json border/padded (0/1 number): ${prog.border}/${prog.padded}`);
+        reference = stems;
+        referenceModel = res.modelId;
+      } finally {
+        terminateWorker('separation');
+      }
+    });
+
+    T('resume', 'cancel after 2 segments, then resume in a fresh worker → within 80 dB of the uninterrupted run', async () => {
+      assert(reference, 'needs the uninterrupted run of the "full" test');
+      let { w, init } = await initWorker();
+      const modelId = init.modelId;
+      assert(modelId === referenceModel, `same model as the reference (${modelId})`);
+      const ac = new AbortController();
+      let err = null;
+      try {
+        await w.call(OP.SEP_SEPARATE, sepArgs(ID.resume, modelId), {
+          signal: ac.signal,
+          onEvent: (p) => { if (p.phase === 'separate' && p.segment >= 2) ac.abort(); },
+        });
+      } catch (e) {
+        err = e;
+      } finally {
+        terminateWorker('separation');
+      }
+      assert(err?.name === 'AbortError', `the cancelled call rejects with AbortError (${err?.name}: ${err?.message})`);
+      const prog = await opfs.readJson(songPaths(ID.resume).progress(modelId));
+      log('progress after cancel', { segmentsDone: prog.segmentsDone, segments: prog.segments, finalizedUntil: prog.finalizedUntil });
+      metric('resume.segmentsDoneAtCancel', prog.segmentsDone);
+      assert(prog.segmentsDone >= 2 && prog.segmentsDone < prog.segments, `cancelled after ${prog.segmentsDone} of ${prog.segments}`);
+      ({ w, init } = await initWorker());
+      try {
+        const res = await w.call(OP.SEP_SEPARATE, sepArgs(ID.resume, modelId, true));
+        log('resumed', res);
+        assert(res.resumed === true, 'resumed from progress.json');
+        assert(res.firstSegment === prog.segmentsDone - 1, `restarted at segment ${res.firstSegment} (segmentsDone ${prog.segmentsDone})`);
+        metric('resume.firstSegment', res.firstSegment);
+        metric('resume.segmentsRun', res.segmentsRun);
+      } finally {
+        terminateWorker('separation');
+      }
+      const min = compareToReference(await readStems(ID.resume, modelId), 'resume');
+      assert(min >= 80, `resumed vs uninterrupted: ${min} dB < 80`);
+    });
+
+    T('throttle', 'sep/throttle pauses between segments (no progress for 3 s), then the job finishes', async () => {
+      assert(reference, 'needs the uninterrupted run of the "full" test');
+      const { w, init } = await initWorker();
+      try {
+        const events = [];
+        let pausedAt = null;
+        let resolvePaused;
+        const pausedSeen = new Promise((r) => { resolvePaused = r; });
+        let throttled = false;
+        const job = w.call(OP.SEP_SEPARATE, sepArgs(ID.throttle, init.modelId), {
+          onEvent: (p) => {
+            events.push({ t: performance.now(), ...p });
+            if (p.phase === 'separate' && p.segment === 1 && !throttled) {
+              throttled = true;
+              w.call(OP.SEP_THROTTLE, { paused: true }).catch((e) => log('throttle call failed', e));
+            }
+            if (p.phase === 'paused' && pausedAt === null) {
+              pausedAt = performance.now();
+              resolvePaused();
+            }
+          },
+        });
+        const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('no paused event within 120 s')), 120_000));
+        await Promise.race([pausedSeen, timeout, job.then(() => { throw new Error('finished without pausing'); })]);
+        await new Promise((r) => setTimeout(r, 3000));
+        const during = events.filter((e) => e.t > pausedAt && e.phase === 'separate');
+        const heldMs = performance.now() - pausedAt;
+        metric('throttle.heldMs', Math.round(heldMs), 'ms');
+        metric('throttle.segmentEventsWhilePaused', during.length);
+        metric('throttle.segmentsDoneAtPause', events.filter((e) => e.t <= pausedAt && e.phase === 'separate').at(-1)?.segment ?? 0);
+        assert(during.length === 0, `${during.length} segment progress events while paused`);
+        await w.call(OP.SEP_THROTTLE, { paused: false });
+        const res = await job;
+        metric('throttle.segments', res.segments);
+        assert(events.filter((e) => e.phase === 'separate').at(-1).segment === res.segments, 'finished all segments after the resume');
+        const min = compareToReference(await readStems(ID.throttle, init.modelId), 'throttle');
+        assert(min >= 80, `paused run vs uninterrupted: ${min} dB`);
+      } finally {
+        terminateWorker('separation');
+      }
+    });
+
+    T('pthrottle', 'sep/throttle also holds the first-use parity check between runs (§5.1), then the job finishes', async () => {
+      assert(reference, 'needs the uninterrupted run of the "full" test');
+      const saved = await saveParityCache();
+      await opfs.remove(PARITY_PATH); // so that sep/separate runs the parity procedure
+      const { w, init } = await initWorker();
+      try {
+        assert(init.backend === 'webgpu' && init.parity === null, `WebGPU with no cached verdict (${init.backend}, ${JSON.stringify(init.parity)})`);
+        const events = [];
+        let pausedAt = null;
+        let resolvePaused;
+        const pausedSeen = new Promise((r) => { resolvePaused = r; });
+        let throttled = false;
+        const job = w.call(OP.SEP_SEPARATE, sepArgs(ID.pthrottle, init.modelId), {
+          onEvent: (p) => {
+            events.push({ t: performance.now(), ...p });
+            if (p.phase === 'parity' && p.segment === 1 && !throttled) {
+              throttled = true;
+              w.call(OP.SEP_THROTTLE, { paused: true }).catch((e) => log('throttle call failed', e));
+            }
+            if (p.phase === 'paused' && pausedAt === null) {
+              pausedAt = performance.now();
+              resolvePaused();
+            }
+          },
+        });
+        const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('no paused event within 120 s')), 120_000));
+        await Promise.race([pausedSeen, timeout, job.then(() => { throw new Error('finished without pausing'); })]);
+        const before = events.filter((e) => e.t <= pausedAt && e.phase !== 'paused');
+        metric('pthrottle.lastEventBeforePause', `${before.at(-1)?.phase}:${before.at(-1)?.segment}`);
+        assert(before.at(-1)?.phase === 'parity' && !before.some((e) => e.phase === 'prepare'), 'paused inside the parity check');
+        await new Promise((r) => setTimeout(r, 3000));
+        const during = events.filter((e) => e.t > pausedAt && e.phase !== 'paused');
+        metric('pthrottle.heldMs', Math.round(performance.now() - pausedAt), 'ms');
+        metric('pthrottle.eventsWhilePaused', during.length);
+        assert(during.length === 0, `${during.length} progress events while paused (${during.map((e) => e.phase)})`);
+        await w.call(OP.SEP_THROTTLE, { paused: false });
+        const res = await job;
+        log('pthrottle result', res);
+        metric('pthrottle.parityRunsAfterResume', events.filter((e) => e.t > pausedAt && e.phase === 'parity').length);
+        assert(res.parity?.cached === false && res.parity.ok, `parity ran in this call and passed (${JSON.stringify(res.parity && { ok: res.parity.ok, snrDb: res.parity.snrDb })})`);
+        assert(res.backend === 'webgpu', `backend ${res.backend}`);
+        const min = compareToReference(await readStems(ID.pthrottle, init.modelId), 'pthrottle');
+        assert(min >= 80, `run paused during parity vs uninterrupted: ${min} dB`);
+      } finally {
+        terminateWorker('separation');
+        if (saved) await restoreParityCache(saved);
+      }
+    });
+
+    T('fparity', 'fault: GPU parity fails inside sep/separate → this song continues on WASM, ok:false cached, later inits use WASM', async () => {
+      assert(reference, 'needs the uninterrupted run of the "full" test');
+      const saved = await saveParityCache();
+      await opfs.remove(PARITY_PATH);
+      // Every WebGPU run 5 % off (≈ 26 dB per stem against WASM, deterministic, so the repeat check passes).
+      const w = faultWorker({ gpuScale: { factor: 1.05, fromCall: 1 } });
+      try {
+        const init = await w.call(OP.SEP_INIT, { policy: 'auto', modelSource: 'local' });
+        assert(init.backend === 'webgpu' && init.parity === null && init.parityKey, `starts on WebGPU, verdict pending (${init.backend}, ${init.reason})`);
+        const phases = [];
+        const res = await w.call(OP.SEP_SEPARATE, sepArgs(ID.fparity, init.modelId), { onEvent: (p) => { if (phases.at(-1) !== p.phase) phases.push(p.phase); } });
+        w.terminate();
+        log('fparity result', res);
+        metric('fparity.phases', phases.join(','));
+        metric('fparity.backend', res.backend);
+        metric('fparity.parity.snrDb', dbStr(res.parity?.snrDb), 'dB');
+        metric('fparity.parity.repeatDb', dbStr(res.parity?.repeatDb), 'dB');
+        assert(res.parity && res.parity.cached === false && res.parity.ok === false, `parity ran and failed (${JSON.stringify(res.parity && { ok: res.parity.ok, snrDb: res.parity.snrDb })})`);
+        assert(res.parity.snrDb < PARITY_MIN_SNR_DB && res.parity.repeatDb >= PARITY_REPEAT_MIN_SNR_DB, 'failed on the WASM comparison, not the repeat');
+        assert(res.backend === 'wasm' && res.modelId === init.modelId, `continued on WASM with the same model (${res.backend}, ${res.modelId})`);
+        assert(res.spotCheckDb === null, 'no spot check on WASM');
+        const cache = await opfs.readJson(PARITY_PATH);
+        const entry = cache[init.parityKey];
+        log('fparity cache entry', entry);
+        assert(entry && entry.ok === false && parseNum(entry.snrDb) < PARITY_MIN_SNR_DB, `gpu-parity.json caches ok:false (${JSON.stringify(entry)})`);
+        const stems = await readStems(ID.fparity, res.modelId);
+        for (const [stem, s] of Object.entries(stems)) assert(s.bytes === song.frames * 4, `${stem}: ${s.bytes} bytes`);
+        const sum = [new Float32Array(song.frames), new Float32Array(song.frames)];
+        for (const { ch } of Object.values(stems)) for (let c = 0; c < 2; c++) for (let i = 0; i < song.frames; i++) sum[c][i] += ch[c][i];
+        const sumDb = stemSnrDb(song.mix, sum);
+        metric('fparity.sumVsMixSnrDb', dbStr(sumDb), 'dB');
+        assert(sumDb >= 15, `Σ stems vs mix ${sumDb} dB`);
+        // The WASM stems are the unperturbed model: against the WebGPU reference with the parity's floor.
+        const min = compareToReferenceFloored(stems, 'fparity.vsWebgpuReference');
+        assert(min >= PARITY_MIN_SNR_DB, `WASM stems vs the WebGPU reference: ${min} dB (floored)`);
+        // A later import in a normal worker reads the cached verdict and uses the WASM path (§5.2 step 2).
+        const next = (await initWorker()).init;
+        log('init after a failed parity', next);
+        metric('fparity.nextInit', `${next.backend}/${next.modelId}/${next.reason}`);
+        assert(next.backend === 'wasm' && next.reason === 'parity-failed' && next.modelId === AUTO.wasm, `next init: ${next.backend}, ${next.reason}, ${next.modelId}`);
+        assert(next.parity && next.parity.cached === true && next.parity.ok === false, `next init reports the cached verdict (${JSON.stringify(next.parity)})`);
+      } finally {
+        w.terminate();
+        terminateWorker('separation');
+        await restoreParityCache(saved);
+      }
+    });
+
+    T('fmismatch', 'fault: the spot-check re-run drifts → GpuMismatchError, parity entry cleared, progress.json reset', async () => {
+      const saved = await saveParityCache();
+      const nSeg = planFor('htdemucs6s', song.frames).starts.length;
+      // With a cached verdict sep/separate runs segments 0…n−1 (WebGPU calls 1…n), then the spot check (call n + 1).
+      const w = faultWorker({ gpuScale: { factor: 1.05, fromCall: nSeg + 1 } });
+      try {
+        const init = await w.call(OP.SEP_INIT, { policy: 'auto', modelSource: 'local' });
+        assert(init.backend === 'webgpu' && init.parity?.ok === true && init.parity.cached, `needs a cached ok verdict from the "full" test (${JSON.stringify(init.parity)})`);
+        const phases = [];
+        let err = null;
+        try {
+          await w.call(OP.SEP_SEPARATE, sepArgs(ID.fmismatch, init.modelId), { onEvent: (p) => { if (phases.at(-1) !== p.phase) phases.push(p.phase); } });
+        } catch (e) {
+          err = e;
+        }
+        log('fmismatch error', err && { name: err.name, reason: err.reason, snrDb: err.snrDb, message: err.message });
+        metric('fmismatch.phases', phases.join(','));
+        metric('fmismatch.error', err ? `${err.name}/${err.reason}` : 'none');
+        metric('fmismatch.spotCheckDb', dbStr(err?.snrDb), 'dB');
+        assert(err?.name === 'GpuMismatchError' && err.reason === 'gpu-mismatch', `rejects with GpuMismatchError, reason gpu-mismatch (${err?.name}/${err?.reason}: ${err?.message})`);
+        assert(err.snrDb < SPOT_CHECK_MIN_SNR_DB, `spot check ${err.snrDb} dB`);
+        assert(phases.includes('spot-check') && !phases.includes('finalize'), `phases ${phases}`);
+        const cache = (await opfs.exists(PARITY_PATH)) ? await opfs.readJson(PARITY_PATH) : {};
+        assert(!(init.parityKey in cache), 'the device\'s parity entry was deleted');
+        const prog = await opfs.readJson(songPaths(ID.fmismatch).progress(init.modelId));
+        log('progress after the mismatch', { segmentsDone: prog.segmentsDone, finalizedUntil: prog.finalizedUntil });
+        assert(prog.segmentsDone === 0 && prog.finalizedUntil === 0 && prog.segments === nSeg, `progress.json reset (${prog.segmentsDone}/${prog.finalizedUntil})`);
+      } finally {
+        w.terminate();
+        await restoreParityCache(saved);
+      }
+    });
+
+    T('finit', 'fault: sep/init fallbacks: WebGPU session fails → WASM; 6-stem WASM session fails → SCNet; small device limits → WASM', async () => {
+      const cases = [
+        { name: 'webgpuSession', fault: { failCreate: { ep: 'webgpu' } }, args: {}, expect: { backend: 'wasm', modelId: AUTO.wasm, reason: 'webgpu-session-failed' } },
+        { name: 'wasm6stem', fault: { failCreate: { ep: 'wasm', minBytes: 100e6 } }, args: { backend: 'wasm' }, expect: { backend: 'wasm', modelId: 'scnet4', reason: 'wasm-6stem-failed' } },
+        { name: 'deviceLimits', fault: { deviceLimits: { maxStorageBufferBindingSize: 128 * 2 ** 20, maxBufferSize: 128 * 2 ** 20 } }, args: {}, expect: { backend: 'wasm', modelId: AUTO.wasm, reason: 'device-limits' } },
+      ];
+      for (const c of cases) {
+        const w = faultWorker(c.fault);
+        try {
+          const init = await w.call(OP.SEP_INIT, { policy: 'auto', modelSource: 'local', ...c.args });
+          log(`finit.${c.name}`, init);
+          metric(`finit.${c.name}`, `${init.backend}/${init.modelId}/${init.reason}`);
+          for (const [k, v] of Object.entries(c.expect)) assert(init[k] === v, `${c.name}: ${k} ${init[k]} ≠ ${v}`);
+          if (c.name === 'deviceLimits') {
+            assert(init.deviceLimits?.maxStorageBufferBindingSize === 128 * 2 ** 20 && init.deviceLimits.maxBufferSize === 128 * 2 ** 20, `device limits reported (${JSON.stringify(init.deviceLimits)})`);
+          }
+          // The session the fallback chose is usable: one benchmark segment on it.
+          const { rows } = await w.call(OP.SEP_BENCHMARK, { models: [init.modelId], backends: [init.backend], segments: 1, pcm: song.pcm });
+          assert(!rows[0].error && rows[0].msPerSegment > 0, `${c.name}: a segment on ${init.modelId}/${init.backend} (${rows[0].error ?? rows[0].msPerSegment})`);
+        } finally {
+          w.terminate();
+        }
+      }
+    });
+
+    T('bench', 'benchmark rows: htdemucs6s × {webgpu, wasm} and scnet4 × wasm at 4 and 6 threads, each in a fresh worker', async () => {
+      const rows = [];
+      for (const threads of [4, 6]) {
+        const { w, init } = await initWorker(threads);
+        try {
+          assert(init.threads === threads && init.ortThreads === threads, `fresh worker runs ${threads} threads (${init.ortThreads})`);
+          const a = await w.call(OP.SEP_BENCHMARK, { models: ['htdemucs6s'], backends: ['webgpu', 'wasm'], segments: 3, pcm: song.pcm });
+          const b = await w.call(OP.SEP_BENCHMARK, { models: ['scnet4'], backends: ['wasm'], segments: 3, pcm: song.pcm });
+          for (const r of [...a.rows, ...b.rows]) {
+            assert(!r.error, `${r.modelId}/${r.backend}: ${r.error}`);
+            assert(r.threads === threads, `${r.modelId}/${r.backend} row threads ${r.threads} ≠ ${threads}`);
+            assert(r.segments === 3 && Number.isFinite(r.msPerSegment) && r.msPerSegment > 0, `${r.modelId}/${r.backend}: ${r.segments} segments, ${r.msPerSegment} ms`);
+            rows.push(r);
+            const k = `bench.${r.modelId}.${r.backend}.t${threads}`;
+            metric(`${k}.msPerSegment`, Math.round(r.msPerSegment), 'ms');
+            metric(`${k}.rtf`, Math.round(r.rtf * 1000) / 1000);
+            metric(`${k}.msSessionCreate`, Math.round(r.msSessionCreate), 'ms');
+            metric(`${k}.msRun`, Math.round(r.msRun), 'ms');
+            metric(`${k}.msDsp`, Math.round(r.msDsp), 'ms');
+            metric(`${k}.msFirst`, Math.round(r.msFirst), 'ms');
+          }
+        } finally {
+          terminateWorker('separation');
+        }
+      }
+      log('benchmark rows', rows);
+      assert(rows.length === 6, `6 rows (${rows.length})`);
+    });
+
+    T('fullgraph', '--with-full: yanivbl core + JS iSTFT vs kramp full graph ≥ 60 dB', async () => {
+      if (!withFull) {
+        log('skipped: run with --with-full to include htdemucs6s_full');
+        metric('fullParity', 'skipped (no --with-full)');
+        return;
+      }
+      const { w } = await initWorker();
+      try {
+        const { results } = await w.call(OP.SEP_SELFTEST, { tests: ['full-parity'], pcm: song.pcm });
+        const r = results[0];
+        log('full-parity', r);
+        metric('fullParity.minSnrDb', dbStr(r.metric), 'dB');
+        metric('fullParity.detail', r.detail);
+        assert(r.ok, `core + JS iSTFT vs full graph: ${r.metric} dB`);
+      } finally {
+        terminateWorker('separation');
+      }
+    });
+
+    T('fmirror', 'fault (--with-full): the primary model cannot be fetched → the mirror htdemucs6s_full separates short', async () => {
+      if (!withFull) {
+        log('skipped: run with --with-full to include htdemucs6s_full');
+        metric('fmirror', 'skipped (no --with-full)');
+        return;
+      }
+      assert(reference, 'needs the uninterrupted run of the "full" test');
+      // Move the cached primary model (bytes and record) aside, so that ensureModel has to fetch it; the
+      // fault worker answers that fetch with a 404 (ModelFetchError). Moved back afterwards.
+      const file = modelOpfsPath('htdemucs6s');
+      const record = [...file.slice(0, -1), `${file.at(-1)}.json`];
+      const aside = (p) => `${p.at(-1)}.aside`;
+      const moved = [];
+      for (const p of [file, record]) {
+        if (await opfs.exists(p)) {
+          await (await opfs.fileHandle(p)).move(aside(p));
+          moved.push(p);
+        }
+      }
+      const w = faultWorker({ fetch404: getModel('htdemucs6s').file });
+      try {
+        const init = await w.call(OP.SEP_INIT, { policy: 'auto', modelSource: 'local' });
+        log('fmirror init', init);
+        metric('fmirror.init', `${init.backend}/${init.modelId}/${init.reason}`);
+        assert(init.modelId === 'htdemucs6s_full' && init.backend === 'webgpu', `mirror on WebGPU (${init.modelId}, ${init.backend})`);
+        const res = await w.call(OP.SEP_SEPARATE, sepArgs(ID.fmirror, init.modelId));
+        log('fmirror result', res);
+        metric('fmirror.rtf', Math.round(res.rtf * 1000) / 1000);
+        metric('fmirror.spotCheckDb', dbStr(res.spotCheckDb), 'dB');
+        assert(res.modelId === 'htdemucs6s_full' && res.segments === planFor('htdemucs6s', song.frames).starts.length, `${res.modelId}, ${res.segments} segments`);
+        const stems = await readStems(ID.fmirror, res.modelId);
+        assert(Object.keys(stems).length === 6, `six stems (${Object.keys(stems)})`);
+        for (const [stem, s] of Object.entries(stems)) assert(s.bytes === song.frames * 4, `${stem}: ${s.bytes} bytes`);
+        // kramp's in-graph iSTFT vs the core graph + JS iSTFT of the reference: the same stems.
+        const min = compareToReferenceFloored(stems, 'fmirror.vsCoreReference');
+        assert(min >= 60, `mirror stems vs the core-graph reference: ${min} dB (floored)`);
+      } finally {
+        w.terminate();
+        await opfs.remove(file); // the empty file of the refused download
+        await opfs.remove(record);
+        for (const p of moved) await (await opfs.fileHandle([...p.slice(0, -1), aside(p)])).move(p.at(-1));
+      }
+    });
+
+    test('cleanup', async () => {
+      terminateWorker('separation');
+      await cleanSongs();
+    });
+
+    const result = await finish();
+    document.getElementById('status').textContent = result.ok ? 'passed' : `failed: ${result.failures.join('; ')}`;
+  </script>
+</body>
+</html>

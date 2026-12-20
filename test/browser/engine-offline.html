@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="240">
+  <link rel="icon" href="data:,">
+  <title>Engine offline test: click timing, stem alignment, splices, guard chunk, render speed</title>
+</head>
+<body>
+  <h1>Engine offline test</h1>
+  <p>Renders the playback engine in an <code>OfflineAudioContext</code> at 44.1 kHz with six synthetic
+    stems (five click tracks and one sine), segments planned up front by simulated 25 ms ticks
+    (ARCHITECTURE.md §13.4). Run it with <code>node tools/run-browser-tests.mjs engine-offline</code>.
+    With <code>?host=1</code> the page only loads (the <code>engine-realtime</code> spec uses it as its
+    same-origin host page).</p>
+  <output id="status">running…</output>
+  <script type="module">
+    const HOST_ONLY = new URLSearchParams(location.search).get('host') === '1';
+    if (HOST_ONLY) {
+      document.getElementById('status').textContent = 'host page';
+    } else {
+      const { test, assert, metric, log, finish } = await import('./harness.js');
+      const { PlaybackEngine } = await import('../../js/engine/engine.js');
+      const { DRUMS_CONFIG, DEFAULT_CONFIG } = await import('../../js/engine/stretch-bank.js');
+      const { Grid } = await import('../../js/contracts/grid.js');
+      const { createPcm, pcmViews } = await import('../../js/contracts/sab-layouts.js');
+      const { STEMS_6 } = await import('../../js/contracts/stems.js');
+
+      const SR = 44100;
+      // Five click stems with distinct pitches, one sine stem (§12 S6 acceptance).
+      const CLICK_HZ = { drums: 1800, bass: 700, other: 1000, vocals: 1300, guitar: 1550 };
+      const CLICK_STEMS = Object.keys(CLICK_HZ);
+      const SINE_STEM = 'piano';
+      const SINE_HZ = 233; // not periodic over 0.5 s, so a beat-sized landing error flips its phase
+      const SINE_AMP = 0.4;
+      const BURST_S = 0.010;
+      const BURST_AMP = 0.5;
+
+      /** Click k sits at beat k (0.5 s) + δ_k, δ_k = 20…60 ms in a 9-beat pattern, so a wrong jump target shows. */
+      const clickX = (k) => k * 0.5 + 0.02 + ((k * 7) % 9) * 0.005;
+
+      /** Hann-windowed burst of `hz`, `n` frames, phase 0 at its start. */
+      function burst(hz, n, amp = 1, phase = 0) {
+        const out = new Float32Array(n);
+        for (let i = 0; i < n; i++) out[i] = amp * 0.5 * (1 - Math.cos((2 * Math.PI * i) / (n - 1))) * Math.sin(phase + (2 * Math.PI * hz * i) / SR);
+        return out;
+      }
+
+      /** Synthetic stems: click tracks (L = R) and the sine. */
+      function makeSong(durationS, stems = STEMS_6) {
+        const frames = Math.round(durationS * SR);
+        const n = Math.round(BURST_S * SR);
+        const pcm = {};
+        for (const stem of stems) {
+          const p = createPcm(frames, 2);
+          const [L, R] = pcmViews(p);
+          if (stem === SINE_STEM) {
+            for (let i = 0; i < frames; i++) L[i] = SINE_AMP * Math.sin((2 * Math.PI * SINE_HZ * i) / SR);
+          } else {
+            const b = burst(CLICK_HZ[stem] ?? 1200, n, BURST_AMP);
+            for (let k = 0; clickX(k) * SR + n < frames; k++) L.set(b, Math.round(clickX(k) * SR));
+          }
+          R.set(L);
+          pcm[stem] = p;
+        }
+        return pcm;
+      }
+
+      /** A steady 4/4 grid of `durationS` at `bpm` (sections every 4 bars). */
+      function syntheticAnalysis(durationS, bpm = 120) {
+        const beat = 60 / bpm;
+        const nBeats = Math.floor(durationS / beat + 1e-9);
+        const beats = Array.from({ length: nBeats }, (_, j) => j * beat);
+        const beatInBar = beats.map((_, j) => (j % 4) + 1);
+        const nBars = Math.ceil(nBeats / 4);
+        const bars = Array.from({ length: nBars }, (_, i) => ({
+          start: i * 4 * beat, end: Math.min(durationS, (i + 1) * 4 * beat), firstBeat: i * 4, beatCount: Math.min(4, nBeats - i * 4),
+        }));
+        const sections = [];
+        for (let b = 0; b < nBars; b += 4) {
+          const e = Math.min(nBars, b + 4);
+          sections.push({ i: sections.length, startBar: b, endBar: e, start: bars[b].start, end: bars[e - 1].end, label: 'verse', group: 'A', name: `Part ${sections.length + 1}` });
+        }
+        return { beats, beatInBar, bars, meter: 4, durationS, sections };
+      }
+
+      /** Offline context whose channels are the stems' post-mix signals (mono), one per stem. */
+      async function offlineEngine(renderS, { stems = STEMS_6 } = {}) {
+        const ctx = new OfflineAudioContext({ numberOfChannels: stems.length, length: Math.round(renderS * SR), sampleRate: SR });
+        const clock = { now: 0 };
+        const engine = await PlaybackEngine.create(ctx, { stems, instrumentStem: 'guitar', autoTick: false, now: () => clock.now });
+        engine.setStem('guitar', { mute: false, volDb: 0 });
+        engine.mixer.master.disconnect(ctx.destination);
+        const merger = new ChannelMergerNode(ctx, { numberOfInputs: stems.length });
+        stems.forEach((stem, i) => {
+          const mono = new GainNode(ctx, { channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+          engine.mixer.stemOutput(stem).connect(mono).connect(merger, 0, i);
+        });
+        merger.connect(ctx.destination);
+        const errors = [];
+        for (const stem of stems) engine.bank.node(stem).addEventListener('processorerror', (e) => errors.push(stem));
+        return { ctx, engine, clock, errors };
+      }
+
+      /** Tick the engine every 25 ms of virtual time over [from, to), calling `at(now)` first. */
+      function simulate(engine, clock, from, to, at = () => {}) {
+        for (let k = Math.round(from / 0.025); k * 0.025 < to - 1e-9; k++) {
+          clock.now = Math.round(k * 0.025 * 1e6) / 1e6;
+          at(clock.now);
+          engine.tick(clock.now);
+        }
+      }
+
+      /** Predicted output times of every click: where the planned x(t) passes a click position. */
+      function predictClicks(engine, runId, t0, t1, songS) {
+        const out = [];
+        for (const s of engine.timeMap.toXSegments(t0, t1, { runId })) {
+          if (!s.active) continue;
+          const xHi = s.x0 + (s.t1 - s.t0) * s.rate;
+          for (let k = Math.max(0, Math.floor(s.x0 / 0.5) - 1); clickX(k) < Math.min(xHi, songS); k++) {
+            const x = clickX(k);
+            if (x < s.x0) continue;
+            out.push({ k, x, t: s.t0 + (x - s.x0) / s.rate });
+          }
+        }
+        return out;
+      }
+
+      /**
+       * Phase-independent burst position near tPred: the lag maximising the quadrature correlation
+       * envelope with the source burst, refined by a parabola. Returns {t, score}.
+       */
+      function detectBurst(y, hz, tPred, winS = 0.015) {
+        const n = Math.round(BURST_S * SR);
+        const ts = burst(hz, n, 1, 0);
+        const tc = burst(hz, n, 1, Math.PI / 2);
+        const c = Math.round(tPred * SR);
+        const lo = Math.max(0, c - Math.round(winS * SR));
+        const hi = Math.min(y.length - n, c + Math.round(winS * SR));
+        const env = new Float64Array(hi - lo + 1);
+        let best = -1;
+        let bi = 0;
+        for (let l = lo; l <= hi; l++) {
+          let s = 0;
+          let q = 0;
+          for (let i = 0; i < n; i++) {
+            s += y[l + i] * ts[i];
+            q += y[l + i] * tc[i];
+          }
+          const e = Math.sqrt(s * s + q * q);
+          env[l - lo] = e;
+          if (e > best) {
+            best = e;
+            bi = l - lo;
+          }
+        }
+        let frac = 0;
+        if (bi > 0 && bi < env.length - 1) {
+          const a = env[bi - 1], b = env[bi], d = env[bi + 1];
+          const den = a - 2 * b + d;
+          if (den < 0) frac = 0.5 * (a - d) / den;
+        }
+        return { t: (lo + bi + frac) / SR, score: best };
+      }
+
+      /** Envelope score of an ideal burst of amplitude BURST_AMP (mono, L = R). */
+      function idealScore(hz) {
+        const n = Math.round(BURST_S * SR);
+        const y = new Float32Array(3 * n);
+        y.set(burst(hz, n, BURST_AMP), n);
+        return detectBurst(y, hz, n / SR, 0.002).score;
+      }
+
+      const median = (a) => {
+        const s = [...a].sort((p, q) => p - q);
+        const m = s.length >> 1;
+        return s.length % 2 ? s[m] : 0.5 * (s[m - 1] + s[m]);
+      };
+
+      // ---------------------------------------------------------------- the 12 s scenario
+
+      const analysis = await (await fetch('../fixtures/analysis-basic.json')).json();
+      const grid = new Grid(analysis);
+      const SONG_S = analysis.durationS; // 32 s, 16 bars of 2 s
+      let main = null;
+
+      test('12 s render: rate 1 → 1.25 at 3 s, jump bar 4 → bar 2 (30 ms), 2-bar loop twice, stop', async () => {
+        const { ctx, engine, clock, errors } = await offlineEngine(12);
+        const report = await engine.load({ pcm: makeSong(SONG_S), grid, analysis, durationS: SONG_S });
+        assert(Math.abs(report.expectedEnd - (SONG_S + 0.5)) < 1e-9, 'buffered end D + 0.5');
+        for (const s of STEMS_6) assert(Math.abs(report.ends[s] - (SONG_S + 0.5)) < 1e-6, `${s} end ${report.ends[s]}`);
+        const P = engine.planner;
+        metric('latencyS', engine.latencyS, 's');
+        metric('latencyS.drums', engine.bank.latencyOf('drums'), 's');
+        metric('latencyS.default', engine.bank.latencyOf('bass'), 's');
+        metric('L_sched', P.lSched, 's');
+        metric('J', P.J, 's');
+        metric('P', P.P, 's');
+        log(`DEFAULT_CONFIG ${JSON.stringify(DEFAULT_CONFIG)} DRUMS_CONFIG ${JSON.stringify(DRUMS_CONFIG)}`);
+
+        const run = await engine.play({ x0: 4.6, countIn: false });
+        const events = { committed: [], cancelled: [], passed: [] };
+        engine.addEventListener('edge-committed', (e) => events.committed.push(e.detail.edge));
+        engine.addEventListener('edge-cancelled', (e) => events.cancelled.push(e.detail.edge));
+        engine.addEventListener('edge-passed', (e) => events.passed.push(e.detail.edge));
+        let tempoAt = null;
+        let jump = null;
+        simulate(engine, clock, 0, 12, (now) => {
+          if (tempoAt === null && now + P.lSched >= 3.0) {
+            engine.setTempo(125);
+            tempoAt = now + P.lSched;
+          }
+          if (now === 2.825) jump = engine.requestEdge({ kind: 'again', cutBar: 4, landBar: 2, xfadeS: 0.03 });
+          if (now === 3.6) engine.setLoop({ fromBar: 2, toBar: 4 });
+          if (now === 8.0) engine.setLoop(null);
+          if (now === 10.8) engine.stop();
+        });
+        const j = await jump;
+        assert(j.ok, `jump request: ${JSON.stringify(j)}`);
+        await engine.flush();
+        const t0 = performance.now();
+        const buf = await ctx.startRendering();
+        metric('render12.ms', Math.round(performance.now() - t0), 'ms');
+        assert(errors.length === 0 && engine.processorErrors === 0, `processorerror: ${errors.join(',')}`);
+        const jumps = events.committed.filter((e) => e.kind === 'again');
+        const loops = events.committed.filter((e) => e.kind === 'loop');
+        assert(jumps.length === 1, `jump commits ${jumps.length}`);
+        assert(loops.length === 1, `loop commits ${loops.length} (pass 2 ends with the loop off)`);
+        assert(events.cancelled.some((e) => e.kind === 'loop' && e.reason === 'loop-off'), 'the third pass was cancelled');
+        assert(engine.clipBudget.clips === 1, `clips ${engine.clipBudget.clips} (the loop reuses the jump's clip)`);
+        metric('tempoChangeAt', tempoAt, 's');
+        // setTempo(125) took effect at tC: rate 1 before, 1.25 after (the jump's tIn depends on it).
+        const rateBefore = engine.timeMap.at(tempoAt - 0.02).rate;
+        const rateAfter = engine.timeMap.at(tempoAt + 0.02).rate;
+        metric('rate.beforeAfterTempoChange', `${rateBefore} → ${rateAfter}`);
+        assert(Math.abs(rateBefore - 1) < 1e-9 && Math.abs(rateAfter - 1.25) < 1e-9, `rate ${rateBefore} → ${rateAfter} around ${tempoAt} s`);
+        metric('jump.tIn', jumps[0].tIn, 's');
+        metric('jump.tBar', jumps[0].tBar, 's');
+        metric('loop.tBar', loops[0].tBar, 's');
+        main = { buf, engine, runId: run.runId, edges: [...jumps, ...loops], tempoAt, tStop: 10.8 + P.lSched };
+      });
+
+      test('click times match the TimeMap prediction within 3 ms; stems aligned within 2 ms', async () => {
+        assert(main, 'render missing');
+        const { buf, engine, runId, edges, tStop } = main;
+        const preds = predictClicks(engine, runId, 0, tStop - 0.05, SONG_S);
+        const tBars = edges.map((e) => e.tBar);
+        assert(preds.length > 15, `predicted clicks ${preds.length}`);
+        const medians = {};
+        const perEvent = preds.map(() => []);
+        let worst = 0;
+        for (const [i, stem] of STEMS_6.entries()) {
+          if (!CLICK_HZ[stem]) continue;
+          const y = buf.getChannelData(i);
+          const ideal = idealScore(CLICK_HZ[stem]);
+          const res = [];
+          let weak = 0;
+          for (const p of preds) {
+            const d = detectBurst(y, CLICK_HZ[stem], p.t);
+            if (d.score < 0.4 * ideal) weak++;
+            res.push((d.t - p.t) * 1000);
+          }
+          res.forEach((r, n) => perEvent[n].push(r));
+          const maxAbs = Math.max(...res.map(Math.abs));
+          worst = Math.max(worst, maxAbs);
+          medians[stem] = median(res);
+          log(`${stem} residuals (ms) at t = ${preds.map((p, n) => `${p.t.toFixed(3)}:${res[n].toFixed(2)}`).join(' ')}`);
+          metric(`click.${stem}.maxAbsMs`, +maxAbs.toFixed(3), 'ms');
+          metric(`click.${stem}.medianMs`, +medians[stem].toFixed(3), 'ms');
+          assert(weak === 0, `${stem}: ${weak} predicted clicks are missing or weak`);
+          assert(maxAbs <= 3, `${stem}: click time error ${maxAbs.toFixed(3)} ms > 3 ms (${res.map((r) => r.toFixed(2)).join(' ')})`);
+        }
+        const meds = Object.values(medians);
+        const spread = Math.max(...meds) - Math.min(...meds);
+        const others = CLICK_STEMS.filter((s) => s !== 'drums').map((s) => medians[s]);
+        const drumsOff = Math.max(...others.map((m) => Math.abs(medians.drums - m)));
+        metric('clicks.predicted', preds.length);
+        metric('clicks.afterJumps', preds.filter((p) => tBars.some((tb) => p.t > tb && p.t < tb + 0.6)).length);
+        metric('click.worstMs', +worst.toFixed(3), 'ms');
+        const eventSpread = Math.max(...perEvent.map((r) => Math.max(...r) - Math.min(...r)));
+        metric('align.spreadMs', +spread.toFixed(3), 'ms');
+        metric('align.maxEventSpreadMs', +eventSpread.toFixed(3), 'ms');
+        metric('align.drumsVsOthersMs', +drumsOff.toFixed(3), 'ms');
+        assert(spread <= 2, `stems misaligned: median spread ${spread.toFixed(3)} ms`);
+        assert(drumsOff <= 2, `drums node misaligned by ${drumsOff.toFixed(3)} ms`);
+        assert(eventSpread <= 2, `stems disagree by ${eventSpread.toFixed(3)} ms on one click`);
+      });
+
+      test('every jump follows the §7.3 geometry: time map and audio around each edge', async () => {
+        assert(main, 'render missing');
+        const { buf, engine, edges, tempoAt } = main;
+        const tm = engine.timeMap;
+        const J = engine.planner.J;
+        let worst = 0;
+        let n = 0;
+        for (const e of edges) {
+          const X = e.xfadeS;
+          const rate = tm.at(e.tIn).rate;
+          // x is continuous where the nodes enter and leave the clip, steps once at the crossfade midpoint.
+          assert(Math.abs(tm.at(e.tIn).x - tm.at(e.tIn - 1e-6).x) < 1e-4, `${e.id}: x jumps at tIn`);
+          assert(Math.abs(tm.at(e.tIn).x - (e.cutX - X - J)) < 1e-6, `${e.id}: x(tIn) = ${tm.at(e.tIn).x}`);
+          assert(Math.abs(tm.at(e.tOut).x - tm.at(e.tOut - 1e-6).x) < 1e-4, `${e.id}: x jumps at tOut`);
+          assert(Math.abs(tm.at(e.tOut).x - (e.landX + J)) < 1e-6, `${e.id}: x(tOut) = ${tm.at(e.tOut).x}`);
+          assert(Math.abs(tm.at(e.tBar).x - e.landX) < 1e-6, `${e.id}: x(tBar) = ${tm.at(e.tBar).x}`);
+          assert(Math.abs(tm.at(e.tBar).a - e.aCut) < 1e-6, `${e.id}: a(tBar) ≠ aCut`);
+          // The audio, against positions computed from the edge alone (not from the time map):
+          // outgoing material before the crossfade midpoint, incoming material after it.
+          const tMid = e.tIn + (J + X / 2) / rate;
+          for (let k = 0; clickX(k) < SONG_S; k++) {
+            const x = clickX(k);
+            const tOutgoing = e.tIn + (x - (e.cutX - X - J)) / rate;
+            const tIncoming = e.tBar + (x - e.landX) / rate;
+            for (const t of [tOutgoing, tIncoming]) {
+              // (the outgoing window starts after the 1 → 1.25 rate change, so one rate covers it)
+              const inWindow = t === tOutgoing ? t > Math.max(e.tIn - 1.0, tempoAt + 0.05) && t < tMid - BURST_S / rate : t >= tMid && t < e.tBar + 1.2;
+              if (!inWindow) continue;
+              const d = detectBurst(buf.getChannelData(STEMS_6.indexOf('other')), CLICK_HZ.other, t);
+              worst = Math.max(worst, Math.abs(d.t - t) * 1000);
+              n++;
+            }
+          }
+        }
+        metric('edges.independentClicks', n);
+        metric('edges.independentWorstMs', +worst.toFixed(3), 'ms');
+        assert(n >= 6, `only ${n} clicks around the edges`);
+        assert(worst <= 3, `audio around an edge is ${worst.toFixed(3)} ms off the §7.3 geometry`);
+      });
+
+      test('the sine stem shows no sample-to-sample step > 0.05 around splices', async () => {
+        assert(main, 'render missing');
+        const { buf, edges, tempoAt, tStop } = main;
+        const y = buf.getChannelData(STEMS_6.indexOf(SINE_STEM));
+        const step = (a, b) => {
+          let m = 0;
+          for (let n = Math.max(1, Math.round(a * SR)); n < Math.min(y.length, Math.round(b * SR)); n++) m = Math.max(m, Math.abs(y[n] - y[n - 1]));
+          return m;
+        };
+        let splice = 0;
+        for (const e of edges) splice = Math.max(splice, step(e.tIn - 0.05, e.tOut + 0.05));
+        const rateStep = step(tempoAt - 0.1, tempoAt + 0.1);
+        const overall = step(0.5, tStop - 0.05);
+        let peak = 0;
+        for (let n = Math.round(1 * SR); n < Math.round(2 * SR); n++) peak = Math.max(peak, Math.abs(y[n]));
+        metric('sine.maxStepSplices', +splice.toFixed(5));
+        metric('sine.maxStepRateChange', +rateStep.toFixed(5));
+        metric('sine.maxStepWhilePlaying', +overall.toFixed(5));
+        metric('sine.peak', +peak.toFixed(4));
+        assert(peak > 0.3, `the sine is too quiet (${peak})`);
+        assert(splice <= 0.05, `step ${splice} around splices`);
+        assert(rateStep <= 0.05, `step ${rateStep} around the rate change`);
+        let tail = 0;
+        for (let n = Math.round((tStop + 0.25) * SR); n < y.length; n++) tail = Math.max(tail, Math.abs(y[n]));
+        metric('afterStop.peak', tail);
+        assert(tail < 1e-3, `not silent after stop (${tail})`);
+      });
+
+      test('a segment whose read window straddles the song end and the guard chunk renders silence there', async () => {
+        const { ctx, engine, errors } = await offlineEngine(1.5);
+        await engine.load({ pcm: makeSong(SONG_S), grid, analysis, durationS: SONG_S });
+        // A loud clip right after the guard chunk: any read past D + 0.5 would hear it.
+        const bank = engine.bank;
+        const len = Math.round(1.0 * SR);
+        const noise = new Float32Array(new SharedArrayBuffer(len * 4));
+        let seed = 1;
+        for (let i = 0; i < len; i++) {
+          seed = (seed * 1103515245 + 12345) >>> 0;
+          noise[i] = ((seed >>> 8) / 16777216 - 0.5);
+        }
+        const buffers = Object.fromEntries(STEMS_6.map((s) => [s, [noise, noise]]));
+        const end = await bank.appendClip({ id: 'loud', vStartFrames: bank.endFrames, lengthFrames: len, buffers });
+        assert(Math.abs(end - (SONG_S + 0.5 + 1.0)) < 1e-6, `clip end ${end}`);
+        // Play x from D − 0.6 to D + 0.3 (window end ≤ D + 0.3 + input latency < D + 0.5).
+        await bank.schedule([
+          { active: true, output: 0.2, input: SONG_S - 0.6, rate: 1 },
+          { active: false, output: 1.1, input: SONG_S + 0.3, rate: 1 },
+        ]);
+        await engine.flush();
+        const buf = await ctx.startRendering();
+        assert(errors.length === 0 && engine.processorErrors === 0, `processorerror: ${errors.join(',')}`);
+        let before = 0;
+        let after = 0;
+        const tD = 0.2 + 0.6; // output time where x = D
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+          const y = buf.getChannelData(c);
+          for (let n = Math.round((tD - 0.5) * SR); n < Math.round((tD - 0.15) * SR); n++) before = Math.max(before, Math.abs(y[n]));
+          for (let n = Math.round((tD + 0.15) * SR); n < Math.round(1.1 * SR); n++) after = Math.max(after, Math.abs(y[n]));
+        }
+        metric('straddle.peakBeforeEnd', +before.toFixed(4));
+        metric('straddle.peakPastEnd', after);
+        assert(before > 0.2, `song audio before the end is missing (${before})`);
+        assert(after < 1e-4, `not silent past the song end (${after})`);
+      });
+
+      test('count-in clicks land on the planned times; a seek ducks the drums until the next downbeat', async () => {
+        const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: 7 * SR, sampleRate: SR });
+        const clock = { now: 0 };
+        const engine = await PlaybackEngine.create(ctx, { stems: STEMS_6, instrumentStem: 'guitar', autoTick: false, now: () => clock.now });
+        engine.mixer.master.disconnect(ctx.destination);
+        const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+        const mono = () => new GainNode(ctx, { channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+        engine.mixer.master.connect(mono()).connect(merger, 0, 0);
+        engine.mixer.stemOutput('drums').connect(mono()).connect(merger, 0, 1);
+        merger.connect(ctx.destination);
+        // The drums stem carries the continuous sine here: a click track has no burst between the seek's
+        // cut and the next downbeat, so it would be silent there with or without the duck.
+        const song = makeSong(SONG_S);
+        song.drums = song[SINE_STEM];
+        await engine.load({ pcm: song, grid, analysis, durationS: SONG_S });
+        for (const s of STEMS_6) if (s !== 'drums') engine.setStem(s, { mute: true });
+        engine.setClickVolume(1);
+        const run = await engine.play({ x0: 0, countIn: { enabled: true, bars: 1 } });
+        const L = engine.planner.lSched;
+        assert(Math.abs(run.tStart - (L + 2)) < 1e-9, `tStart ${run.tStart}`);
+        let seek = null;
+        simulate(engine, clock, 0, 6.5, (now) => { if (now === 3.0) seek = engine.requestSeek({ deltaS: 0.25, quantize: 'beat' }); });
+        const sk = await seek;
+        assert(sk.ok, `seek: ${JSON.stringify(sk)}`);
+        await engine.flush();
+        const buf = await ctx.startRendering();
+        const master = buf.getChannelData(0);
+        const drums = buf.getChannelData(1);
+        // Count-in: one accented blip (1,568 Hz) then three normal ones (1,046 Hz), 0.5 s apart, the last one beat before tStart.
+        const clicks = engine.log.clicks;
+        assert(clicks.length === 4 && clicks[0].accent && !clicks[1].accent, `clicks ${JSON.stringify(clicks)}`);
+        let worst = 0;
+        clicks.forEach((c, i) => {
+          assert(Math.abs(c.t - (run.tStart - 0.5 * (4 - i))) < 1e-9, `click ${i} planned at ${c.t}`);
+          const n = Math.round(0.025 * SR);
+          let e = 0;
+          const k0 = Math.round(c.t * SR);
+          for (let j = 0; j < n; j++) e = Math.max(e, Math.abs(master[k0 + j]));
+          let before = 0;
+          for (let j = Math.round((c.t - 0.05) * SR); j < k0; j++) before = Math.max(before, Math.abs(master[j]));
+          const first = k0 + master.subarray(k0, k0 + n).findIndex((v) => Math.abs(v) > 0.01);
+          worst = Math.max(worst, Math.abs(first / SR - c.t) * 1000);
+          assert(e > 0.2 && before < 1e-4, `click ${i}: peak ${e}, before ${before}`);
+          // pitch: zero crossings over the blip
+          let zc = 0;
+          for (let j = k0 + 1; j < k0 + n; j++) if ((master[j - 1] < 0) !== (master[j] < 0)) zc++;
+          const hz = zc / 2 / 0.025;
+          assert(Math.abs(hz - (c.accent ? 1568 : 1046)) < 80, `click ${i} pitch ≈ ${hz} Hz`);
+        });
+        metric('countIn.onsetErrMs', +worst.toFixed(3), 'ms');
+        assert(worst < 1, `count-in onset error ${worst} ms`);
+        // The duck: ramp down ending at the crossfade start, silent until the next downbeat at or after landX.
+        const e = engine.log.edges.find((x) => x.event === 'edge-committed' && x.kind === 'seek');
+        assert(e && Math.abs(e.landX - e.cutX - 0.25) < 1e-9, 'seek landing not snapped');
+        const J = engine.planner.J;
+        const tCut = e.tIn + J;
+        const nextBar = grid.barStart(grid.nextBarLine(e.landX - 1e-6));
+        const tRestore = e.tBar + (nextBar - e.landX);
+        const peak = (a, b) => {
+          let m = 0;
+          for (let j = Math.round(a * SR); j < Math.round(b * SR); j++) m = Math.max(m, Math.abs(drums[j]));
+          return m;
+        };
+        const during = peak(tCut + 0.002, tRestore - 0.002);
+        const after = peak(tRestore + 0.01, tRestore + 1.0);
+        const beforeDuck = peak(e.tIn - 1.2, e.tIn - 0.6);
+        metric('duck.silentS', +(tRestore - tCut).toFixed(3), 's');
+        metric('duck.peakDuring', during);
+        assert(during < 1e-4, `drums audible while ducked (${during})`);
+        assert(after > 0.2 && beforeDuck > 0.2, `drums missing around the duck (${beforeDuck}, ${after})`);
+      });
+
+      test('the 25th seek clip is refused (budget) and the bank resets at the next pause', async () => {
+        const ctx = new OfflineAudioContext({ numberOfChannels: 1, length: SR, sampleRate: SR });
+        const clock = { now: 0 };
+        const engine = await PlaybackEngine.create(ctx, { stems: STEMS_6, instrumentStem: 'guitar', autoTick: false, now: () => clock.now });
+        await engine.load({ pcm: makeSong(SONG_S), grid, analysis, durationS: SONG_S });
+        await engine.play({ x0: 0, countIn: false });
+        simulate(engine, clock, 0, 1);
+        clock.now = 1;
+        const results = [];
+        for (let i = 0; i < 25; i++) results.push(await engine.requestSeek({ deltaS: 0.1 + i * 0.01, quantize: 'beat' }));
+        assert(results.slice(0, 24).every((r) => r.ok), 'the first 24 seek clips are accepted');
+        assert(results[24].ok === false && results[24].reason === 'budget', `25th: ${JSON.stringify(results[24])}`);
+        assert(engine.clipBudget.seekClips === 24 && engine.clipBudget.resetPending, JSON.stringify(engine.clipBudget));
+        const endBefore = (await engine.bank.bufferedRange('drums')).end;
+        simulate(engine, clock, 1, 3);
+        engine.pause();
+        simulate(engine, clock, 3, 4);
+        await engine.flush();
+        const range = await engine.bank.bufferedRange('drums');
+        metric('budget.bufferedEndBeforeReset', +endBefore.toFixed(3), 's');
+        metric('budget.bufferedEndAfterReset', range.end, 's');
+        assert(engine.clipBudget.seekClips === 0 && engine.clipBudget.clips === 0 && !engine.clipBudget.resetPending, JSON.stringify(engine.clipBudget));
+        assert(Math.abs(range.end - (SONG_S + 0.5)) < 1e-6 && range.start === 0, `after reset ${JSON.stringify(range)}`);
+        assert(engine.log.resets.length === 1, 'one bank reset');
+        await engine.play({ countIn: false });
+        simulate(engine, clock, 4, 5);
+        const again = await engine.requestSeek({ deltaS: 0.1, quantize: 'beat' });
+        assert(again.ok, `seek after reset: ${JSON.stringify(again)}`);
+        assert(Math.abs((await engine.bank.bufferedRange('drums')).end - engine.bank.endFrames / SR) < 1e-6, 'clip appended at D + 0.5 again');
+      });
+
+      test('30 s × 6 stems render in < 6 s', async () => {
+        const { ctx, engine, clock, errors } = await offlineEngine(30);
+        const an = syntheticAnalysis(40);
+        await engine.load({ pcm: makeSong(40), grid: new Grid(an), analysis: an, durationS: 40 });
+        engine.setTempo(110);
+        await engine.play({ x0: 0, countIn: false });
+        simulate(engine, clock, 0, 30);
+        await engine.flush();
+        const t0 = performance.now();
+        const buf = await ctx.startRendering();
+        const ms = performance.now() - t0;
+        metric('render30.ms', Math.round(ms), 'ms');
+        metric('render30.ratio', +(ms / 30000).toFixed(4));
+        metric('render30.coreLoadPct', +(100 * ms / 30000).toFixed(2), '%');
+        assert(errors.length === 0, 'processorerror');
+        let peak = 0;
+        const y = buf.getChannelData(STEMS_6.indexOf(SINE_STEM));
+        for (let n = Math.round(10 * SR); n < Math.round(11 * SR); n++) peak = Math.max(peak, Math.abs(y[n]));
+        assert(peak > 0.3, `nothing rendered (${peak})`);
+        assert(ms < 6000, `render took ${Math.round(ms)} ms`);
+      });
+
+      await finish();
+      document.getElementById('status').textContent = JSON.stringify(window.__testResult?.ok);
+    }
+  </script>
+</body>
+</html>

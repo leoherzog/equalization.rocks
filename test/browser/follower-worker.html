@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="300">
+  <link rel="icon" href="data:,">
+  <title>Follower worker test: live SlotRing drain, replay, reference format</title>
+</head>
+<body>
+  <h1>Follower worker</h1>
+  <p>Streams the Karplus-Strong <code>steady</code> fixture into a SlotRing at twice real time and checks
+    the follower worker's live updates against the same follower run offline in the page (the code Node
+    runs), records the take, replays it twice, checks the <code>.bin</code> round trip and times
+    <code>computeReference</code>. Run it with <code>node tools/run-browser-tests.mjs follower-worker</code>;
+    the result is in <code>window.__testResult</code>.</p>
+  <output id="status">running…</output>
+  <script type="module">
+    import { test, assert, metric, log, finish } from './harness.js';
+    import { makeFixture, fixtureGrid, SR } from '../fixtures/ks-guitar.mjs';
+    import { computeReference, encodeRef, decodeRef, REF_MAGIC } from '../../js/follow/reference.js';
+    import { Follower } from '../../js/follow/follower.js';
+    import { createSlotRing, SlotRingWriter, RING } from '../../js/contracts/sab-layouts.js';
+    import { getWorker, terminateWorker } from '../../js/util/worker-pool.js';
+    import { OP, EVT } from '../../js/contracts/messages.js';
+    import { writeFile, remove, exists } from '../../js/storage/opfs.js';
+    import { FEATURE_VERSION } from '../../js/contracts/constants.js';
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const DIR = ['r2-follower-worker-test'];
+    const REF_PATH = [...DIR, 'follower-44100-f1-fixture.bin'];
+    const TAKE = { dir: [...DIR, 'take-1'] };
+    const PRE_S = 2; // IDLE pre-roll before the take and the run start (exercises the record snapshot)
+    const CHUNK = 128; // one render quantum per slot, as the capture worklet writes
+    const CONFIG = { rtFrames: 0, bleedG: new Array(77).fill(1.5), noiseFloorDb: null, coarse: 'lost-only', tempoAdapt: false, adaptBleed: false };
+
+    /** FNV-1a over the fields that define an update stream (for comparing runs across engines). */
+    function hashUpdates(ups) {
+      let h = 0x811c9dc5;
+      const s = ups.map((u) => `${u.frame},${u.refFrame},${u.state},${u.epoch},${u.gateOpen ? 1 : 0}`).join(';');
+      for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+      return h.toString(16).padStart(8, '0');
+    }
+
+    const ctx = {};
+
+    test('fixture, reference, .bin round trip with the §4.4 header', async () => {
+      const t0 = performance.now();
+      ctx.fx = makeFixture('steady');
+      metric('fixtureMs', Math.round(performance.now() - t0), 'ms');
+      ctx.grid = fixtureGrid(ctx.fx.ref.length / SR);
+      const createdAt = '2026-12-06T00:00:00.000Z';
+      ctx.refFull = computeReference(ctx.fx.ref, { sr: SR, grid: ctx.grid, modelId: 'htdemucs6s', stem: 'guitar', songId: 'fixture-steady', createdAt });
+      ctx.bin = encodeRef(ctx.refFull);
+      const dv = new DataView(ctx.bin);
+      assert(dv.getUint32(0, true) === REF_MAGIC, 'magic');
+      assert(String.fromCharCode(...new Uint8Array(ctx.bin, 0, 4)) === 'SFR1', 'magic bytes "SFR1"');
+      const hb = dv.getUint32(4, true);
+      assert(hb % 4 === 0, 'header padded to 4');
+      const hdr = JSON.parse(new TextDecoder().decode(new Uint8Array(ctx.bin, 8, hb)).replace(/\0+$/, ''));
+      const want = { version: FEATURE_VERSION, sr: 44100, hop: 882, nfft: 2048, NB: 77, D: 89, fps: 50, nRef: ctx.refFull.nRef, nLR: ctx.refFull.nLR,
+        lowresHop: 15, lowresWin: 30, lowresPhase: 14, causal: true, fZeroedWhenInactive: true, modelId: 'htdemucs6s', stem: 'guitar', songId: 'fixture-steady', createdAt };
+      for (const [k, v] of Object.entries(want)) assert(hdr[k] === v, `header ${k}: ${hdr[k]} ≠ ${v}`);
+      for (const k of ['lp0Db', 'lpFloorDb', 'openDb', 'closeDb', 'relFloorDb', 'p95Db']) assert(typeof hdr.gate[k] === 'number', `gate.${k}`);
+      const ref = decodeRef(ctx.bin);
+      const same = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+      assert(same(ref.F, ctx.refFull.F) && same(ref.active, ctx.refFull.active) && same(ref.lowres, ctx.refFull.lowres) && same(ref.onsetRaw, ctx.refFull.onsetRaw), 'arrays round trip bit-exactly');
+      assert(JSON.stringify(ref.meta) === JSON.stringify(ctx.refFull.meta), 'meta round trip');
+      assert(same(ref.instrumentOnsetRate, ctx.refFull.instrumentOnsetRate) && same(ref.instrumentActiveFrac, ctx.refFull.instrumentActiveFrac), 'per-bar values round trip');
+      ctx.ref = ref;
+      metric('refBinBytes', ctx.bin.byteLength, 'B');
+      metric('nRef', ref.nRef);
+      await remove(DIR, { recursive: true }).catch(() => {});
+      await writeFile(REF_PATH, ctx.bin);
+    });
+
+    test('computeReference of 30 s < 2 s', () => {
+      const x = ctx.fx.ref.subarray(0, 30 * SR);
+      const grid = fixtureGrid(30);
+      grid.bars = grid.bars.slice(0, 15);
+      grid.bars[14].end = 30;
+      const t0 = performance.now();
+      const r = computeReference(x, { sr: SR, grid, createdAt: 'x' });
+      const ms = performance.now() - t0;
+      metric('computeReference30sMs', Math.round(ms), 'ms');
+      assert(r.nRef === 1500, `nRef ${r.nRef}`);
+      assert(ms < 2000, `computeReference of 30 s took ${ms} ms`);
+    });
+
+    test('offline run in the page (the Node code path)', () => {
+      const { fx } = ctx;
+      const pre = PRE_S * SR;
+      const live = new Float32Array(pre + fx.live.length);
+      const back = new Float32Array(pre + fx.back.length);
+      let s = 12345;
+      for (let k = 0; k < pre; k++) { s = (Math.imul(s, 1103515245) + 12345) >>> 0; live[k] = ((s / 4294967296) - 0.5) * 2 * 0.003; }
+      live.set(fx.live, pre);
+      back.set(fx.back, pre);
+      ctx.live = live;
+      ctx.back = back;
+      const f = new Follower({ ref: ctx.ref, grid: ctx.grid, sr: SR });
+      f.configure(CONFIG);
+      const ups = [];
+      // Same slots as the ring writer: the pre-roll, then the run start, then the fixture.
+      const feed = (from, to) => {
+        for (let at = from; at < to; at += CHUNK) {
+          const n = Math.min(CHUNK, to - at);
+          ups.push(...f.push(at, live.subarray(at, at + n), back.subarray(at, at + n)));
+        }
+      };
+      feed(0, pre);
+      f.start({ runId: 1, x0: 0, a0: 0, tStart: pre / SR });
+      feed(pre, live.length);
+      ctx.expected = ups;
+      metric('offlineUpdates', ups.length);
+      metric('offlineHash', hashUpdates(ups));
+      assert(ups.length > 3500, `${ups.length} offline updates`);
+    });
+
+    test('live: SlotRing at 2× real time → 50 updates per fixture second matching the offline run', async () => {
+      const { live, back } = ctx;
+      const pre = PRE_S * SR;
+      const ring = createSlotRing({ nSlots: 2048, maxQuantum: 128, nCh: 2 });
+      const writer = new SlotRingWriter(ring);
+      writer.setRunning(true);
+      const ctrl = new Int32Array(ring.ctrl);
+      const rpc = getWorker('follower');
+      ctx.rpc = rpc;
+      const updates = [];
+      const levels = [];
+      const diags = [];
+      rpc.on(EVT.FOL_UPDATE, (u) => updates.push(u));
+      rpc.on(EVT.FOL_LEVEL, (l) => levels.push(l));
+      rpc.on(EVT.FOL_DIAG, (d) => diags.push(d));
+      await rpc.call(OP.FOL_INIT, { ring, sampleRate: SR });
+      const loaded = await rpc.call(OP.FOL_LOAD, { refPath: REF_PATH, grid: ctx.grid });
+      assert(loaded.nRef === ctx.ref.nRef && loaded.D === 89, `fol/load ${JSON.stringify(loaded)}`);
+      await rpc.call(OP.FOL_CONFIGURE, CONFIG);
+
+      // Write [from, to) at 2× real time in 128-frame slots.
+      const writeAt2x = async (from, to) => {
+        const t0 = performance.now();
+        let at = from;
+        while (at < to) {
+          const due = Math.min(to, from + Math.floor(((performance.now() - t0) / 1000) * 2 * SR));
+          while (at + CHUNK <= due || (at < to && due === to)) {
+            const n = Math.min(CHUNK, to - at);
+            if (!writer.write(at, [live.subarray(at, at + n), back.subarray(at, at + n)], n)) throw new Error(`ring full at ${at}`);
+            at += n;
+          }
+          await sleep(10);
+        }
+      };
+      const drained = async () => {
+        for (let k = 0; k < 500; k++) {
+          if (Atomics.load(ctrl, RING.READ_SEQ) === Atomics.load(ctrl, RING.WRITE_SEQ)) return;
+          await sleep(10);
+        }
+        throw new Error('the worker did not drain the ring');
+      };
+      const t0 = performance.now();
+      await writeAt2x(0, pre);
+      await drained();
+      assert(updates.length === 0, 'no updates while IDLE');
+      assert(levels.length > 0, 'fol/level is posted while IDLE');
+      // Recording and the run start between two slots, after the pre-roll was drained.
+      await rpc.call(OP.FOL_RECORD, { takeId: 'take-1', paths: TAKE });
+      await rpc.call(OP.FOL_START, { runId: 1, x0: 0, a0: 0, tStart: pre / SR });
+      await writeAt2x(pre, live.length);
+      await drained();
+      for (let k = 0; k < 100 && updates.length < ctx.expected.length; k++) await sleep(10);
+      const wallS = (performance.now() - t0) / 1000;
+      ctx.liveUpdates = updates;
+      const fixtureS = (live.length - pre) / SR;
+      metric('liveUpdates', updates.length);
+      metric('updatesPerFixtureSecond', Math.round((updates.length / fixtureS) * 100) / 100, '/s');
+      metric('wallSeconds', Math.round(wallS * 10) / 10, 's');
+      metric('levelEvents', levels.length);
+      metric('liveHash', hashUpdates(updates));
+      assert(diags.filter((d) => d.kind === 'gap' || d.kind === 'overflow').length === 0, `capture diagnostics ${JSON.stringify(diags.slice(0, 3))}`);
+      assert(Math.abs(updates.length / fixtureS - 50) < 0.1, `${updates.length} updates over ${fixtureS} s`);
+      assert(updates.length === ctx.expected.length, `${updates.length} live vs ${ctx.expected.length} offline updates`);
+      let maxDiff = 0;
+      for (let k = 0; k < updates.length; k++) {
+        assert(updates[k].frame === ctx.expected[k].frame, `frame index at ${k}`);
+        maxDiff = Math.max(maxDiff, Math.abs(updates[k].refFrame - ctx.expected[k].refFrame));
+      }
+      metric('maxRefFrameDiffVsOffline', maxDiff, 'frames');
+      assert(maxDiff <= 1, `live vs offline refFrame differs by ${maxDiff} frames`);
+      const exact = JSON.stringify(updates) === JSON.stringify(ctx.expected);
+      metric('liveEqualsOfflineExactly', exact);
+      // SHA-256 of the full update JSON: Node computes the same scenario to the same digest.
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(updates)));
+      metric('liveUpdatesSha256', Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(''));
+      for (const k of Object.keys(updates[0])) {
+        const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(updates.map((u) => u[k]))));
+        metric(`sha_${k}`, Array.from(new Uint8Array(d).subarray(0, 4), (b) => b.toString(16).padStart(2, '0')).join(''));
+      }
+      // 10 Hz levels with the FollowLevel fields.
+      const lv = levels[levels.length - 1];
+      for (const k of ['tCap', 'levelDb', 'gateDb', 'lp', 'onsetRate', 'gateOpen']) assert(k in lv, `fol/level ${k}`);
+      assert(Math.abs(levels.length - (live.length / SR) * 10) < 15, `${levels.length} level events`);
+    });
+
+    test('record stop, two fol/replay runs identical and equal to the live updates', async () => {
+      const rpc = ctx.rpc;
+      const rec = await rpc.call(OP.FOL_RECORD, { takeId: null });
+      metric('takeFirstFrame', rec.firstFrame);
+      metric('takeFrames', rec.frames);
+      metric('takeControlEntries', rec.control.length);
+      assert(rec.firstFrame === PRE_S * SR, `firstFrame ${rec.firstFrame}`);
+      assert(rec.frames === ctx.live.length - PRE_S * SR, `frames ${rec.frames}`);
+      assert(rec.gaps.length === 0, 'no gaps');
+      assert(rec.control.length === 1 && rec.control[0].op === 'start', `control ${JSON.stringify(rec.control)}`);
+      assert(await exists([...TAKE.dir, 'follower-state.bin']), 'state snapshot written');
+      const t0 = performance.now();
+      const r1 = await rpc.call(OP.FOL_REPLAY, { takeId: 'take-1', paths: TAKE, control: rec.control, options: {} });
+      const replayMs = performance.now() - t0;
+      const r2 = await rpc.call(OP.FOL_REPLAY, { takeId: 'take-1', paths: TAKE, control: rec.control, options: { chunk: 1000 } });
+      metric('replayMs', Math.round(replayMs), 'ms');
+      metric('replayUpdates', r1.updates.length);
+      const j1 = JSON.stringify(r1.updates);
+      assert(j1 === JSON.stringify(r2.updates), 'two replays are identical');
+      assert(r1.updates.length === ctx.liveUpdates.length, `${r1.updates.length} replayed vs ${ctx.liveUpdates.length} live`);
+      assert(j1 === JSON.stringify(ctx.liveUpdates), 'the replay equals the live updates');
+      metric('replayHash', hashUpdates(r1.updates));
+    });
+
+    test('capture gaps are zero-filled, reported and listed in the take; fol/estimate-bleed', async () => {
+      const rpc = ctx.rpc;
+      const ring = createSlotRing({ nSlots: 512, maxQuantum: 128, nCh: 2 });
+      const writer = new SlotRingWriter(ring);
+      const ctrl = new Int32Array(ring.ctrl);
+      const diags = [];
+      const off = rpc.on(EVT.FOL_DIAG, (d) => diags.push(d));
+      await rpc.call(OP.FOL_INIT, { ring, sampleRate: SR }); // re-init: a new front end, the follower rebuilt IDLE
+      const fx = makeFixture('steady', { backLevel: 1.0, seed: 3 });
+      const cal = fx.calib;
+      const base = 10_000_000; // the context has been running for a while
+      const drained = async () => {
+        for (let k = 0; k < 500 && Atomics.load(ctrl, RING.READ_SEQ) !== Atomics.load(ctrl, RING.WRITE_SEQ); k++) await sleep(10);
+      };
+      const put = async (from, to, stampOffset = 0) => {
+        for (let at = from; at < to; at += CHUNK) {
+          const n = Math.min(CHUNK, to - at);
+          while (!writer.write(base + stampOffset + at, [cal.live.subarray(at, at + n), cal.back.subarray(at, at + n)], n)) await sleep(5);
+          if (((at / CHUNK) | 0) % 64 === 0) await sleep(1);
+        }
+        await drained();
+      };
+      await put(0, SR); // 1 s
+      const bleedP = rpc.call(OP.FOL_ESTIMATE_BLEED, { seconds: 2, rtFrames: 0 });
+      await rpc.call(OP.FOL_RECORD, { takeId: 'take-gap', paths: { dir: [...DIR, 'take-gap'] } });
+      // A take's control log and snapshot belong to one follower: fol/load is refused while recording.
+      const loadErr = await rpc.call(OP.FOL_LOAD, { refPath: REF_PATH, grid: ctx.grid }).then(() => null, (e) => e);
+      assert(loadErr instanceof Error && /recording/.test(loadErr.message), `fol/load while recording: ${loadErr}`);
+      await put(SR, 2 * SR);
+      // 1000 frames are missing between the slots (dropped by an overloaded thread).
+      await put(2 * SR, 3 * SR + 22050, 1000);
+      const bleed = await bleedP;
+      const rec = await rpc.call(OP.FOL_RECORD, { takeId: null });
+      off();
+      const gapDiag = diags.find((d) => d.kind === 'gap');
+      assert(gapDiag && gapDiag.frame === base + 2 * SR && gapDiag.n === 1000, `gap diag ${JSON.stringify(gapDiag)}`);
+      assert(rec.firstFrame === base + SR, `firstFrame ${rec.firstFrame}`);
+      assert(JSON.stringify(rec.gaps) === JSON.stringify([[base + 2 * SR, 1000]]), `gaps ${JSON.stringify(rec.gaps)}`);
+      assert(rec.frames === 2 * SR + 22050 + 1000, `take frames ${rec.frames}`);
+      metric('gapTakeFrames', rec.frames);
+      // The bleed estimate: 77 bands, the drums' coupling (0.05² = 0.0025, × 1.5) where they dominate.
+      assert(bleed.bleedG.length === 77 && Number.isFinite(bleed.noiseFloorDb), 'bleed result shape');
+      const mid = bleed.bleedG.slice(20, 60).sort((a, b) => a - b)[20];
+      metric('estimatedBleedMedianG', mid);
+      metric('estimatedNoiseFloorDb', Math.round(bleed.noiseFloorDb * 10) / 10, 'dB');
+      assert(mid > 0.0025 && mid < 0.02, `median G ${mid}`);
+    });
+
+    test('cleanup', async () => {
+      terminateWorker('follower');
+      await remove(DIR, { recursive: true });
+    });
+
+    await finish();
+    document.getElementById('status').textContent = globalThis.__testResult.ok ? 'pass' : 'fail';
+    log('done');
+  </script>
+</body>
+</html>

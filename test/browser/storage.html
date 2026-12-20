@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="120">
+  <link rel="icon" href="data:,">
+  <title>Storage test: OPFS, .s16 files, locks, io-worker, SongStore, model cache</title>
+</head>
+<body>
+  <h1>Storage test</h1>
+  <p>Checks the OPFS helpers (JSON and binary round trip), <code>S16Writer</code> and
+    <code>readS16Into</code> in a worker, the sync-access-handle lock rules, <code>io/load-stems</code>
+    in the real io worker, the <code>SongStore</code> (create, patch, list, busy-aware delete,
+    analysis validation) and <code>ensureModel(linkseg, local)</code>. Run it with
+    <code>node tools/run-browser-tests.mjs storage</code>; the result is in
+    <code>window.__testResult</code>.</p>
+  <output id="status">running…</output>
+
+  <!-- Module source of a test worker, started from a blob URL (@BASE@ = the site root URL).
+       Sync access handles exist only in dedicated workers. -->
+  <script type="text/plain" id="test-worker-src">
+    import { serveRpc } from '@BASE@js/util/rpc.js';
+    import * as opfs from '@BASE@js/storage/opfs.js';
+    import { S16Writer, readS16Into, s16Bytes, F32Appender, readF32 } from '@BASE@js/storage/pcm-file.js';
+    import { ensureModel, modelStatus, deleteModel } from '@BASE@js/storage/model-cache.js';
+    import { modelOpfsPath } from '@BASE@js/contracts/models.js';
+    import { PCM_SCALE, SAMPLE_RATE } from '@BASE@js/contracts/constants.js';
+
+    const sine = (frames, hz, amp, phase = 0) => {
+      const out = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) out[i] = amp * Math.sin(2 * Math.PI * hz * i / SAMPLE_RATE + phase);
+      return out;
+    };
+    const errName = async (fn) => {
+      try { await fn(); return 'none'; } catch (e) { return e?.name ?? String(e); }
+    };
+    const modelRequests = () => performance.getEntriesByType('resource').filter((e) => e.name.includes('/_models/')).map((e) => e.name);
+
+    serveRpc(self, {
+      // S16Writer: a 10 s stereo sine (left beyond 0 dBFS, inside the 6 dB headroom) written in three
+      // out-of-order ranges; readS16Into restores it.
+      async s16({ path, seconds }) {
+        const frames = Math.round(seconds * SAMPLE_RATE);
+        const src = [sine(frames, 440, 1.5), sine(frames, 330, 0.5, 1)];
+        const ranges = [[Math.round(frames * 0.7), frames], [0, Math.round(frames * 0.28)], [Math.round(frames * 0.28), Math.round(frames * 0.7)]];
+        const tWrite = performance.now();
+        await opfs.withSync(path, { create: true }, (h) => {
+          h.truncate(0);
+          const w = new S16Writer(h, frames, 2);
+          for (const [a, b] of ranges) w.writeRange(a, src.map((ch) => ch.subarray(a, b)), b - a);
+          w.flush();
+        });
+        const writeMs = performance.now() - tWrite;
+        const out = [new Float32Array(frames), new Float32Array(frames)];
+        const tRead = performance.now();
+        const size = await opfs.withSync(path, { mode: 'read-only' }, (h) => { readS16Into(h, frames, out); return h.getSize(); });
+        const readMs = performance.now() - tRead;
+        let maxErr = 0;
+        for (let c = 0; c < 2; c++) for (let i = 0; i < frames; i++) maxErr = Math.max(maxErr, Math.abs(out[c][i] - src[c][i]));
+        // A partial range read leaves everything else untouched.
+        const part = [new Float32Array(frames), new Float32Array(frames)];
+        await opfs.withSync(path, { mode: 'read-only' }, (h) => readS16Into(h, frames, part, { from: 1000, to: 2000 }));
+        let partErr = 0;
+        let partOutside = 0;
+        for (let c = 0; c < 2; c++) {
+          for (let i = 0; i < frames; i++) {
+            if (i >= 1000 && i < 2000) partErr = Math.max(partErr, Math.abs(part[c][i] - src[c][i]));
+            else partOutside = Math.max(partOutside, Math.abs(part[c][i]));
+          }
+        }
+        return { frames, size, expectedSize: s16Bytes(frames, 2), maxErr, partErr, partOutside, writeMs, readMs, ranges };
+      },
+
+      // The platform lock rules (§0.2) and withSync's close-in-finally.
+      async locks({ path }) {
+        await opfs.withSync(path, { create: true }, (h) => { h.truncate(0); h.write(new Uint8Array([1, 2, 3, 4]), { at: 0 }); });
+        const out = {};
+        const r1 = await opfs.openSync(path, { mode: 'read-only' });
+        try {
+          const r2 = await opfs.openSync(path, { mode: 'read-only' });
+          try {
+            const a = new Uint8Array(4); const b = new Uint8Array(4);
+            r1.read(a, { at: 0 }); r2.read(b, { at: 0 });
+            out.twoReadOnly = `ok ${Array.from(a)} ${Array.from(b)}`;
+          } finally { r2.close(); }
+          out.readOnlyThenDefault = await errName(async () => (await opfs.openSync(path)).close());
+        } finally { r1.close(); }
+        const d1 = await opfs.openSync(path);
+        try {
+          out.twoDefault = await errName(async () => (await opfs.openSync(path)).close());
+          out.defaultThenReadOnly = await errName(async () => (await opfs.openSync(path, { mode: 'read-only' })).close());
+          out.writeFileWhileLocked = await errName(() => opfs.writeFile(path, 'x'));
+          out.removeWhileLocked = await errName(() => opfs.remove(path));
+          out.sizeWhileLocked = await opfs.fileSize(path);
+        } finally { d1.close(); }
+        out.withSyncThrows = await errName(() => opfs.withSync(path, {}, () => { throw new RangeError('inside'); }));
+        out.reopenAfterThrow = await errName(async () => (await opfs.openSync(path)).close());
+        out.missing = await errName(() => opfs.openSync([...path.slice(0, -1), 'missing.bin'], { mode: 'read-only' }));
+        // F32Appender round trip (takes).
+        const f32 = [...path.slice(0, -1), 'take.f32'];
+        out.f32 = await opfs.withSync(f32, { create: true }, (h) => {
+          const a = new F32Appender(h);
+          a.append(Float32Array.of(0.5, -0.25));
+          a.appendZeros(3);
+          a.append(new Float32Array(new SharedArrayBuffer(8)).fill(0.125));
+          return Array.from(readF32(h));
+        });
+        return out;
+      },
+
+      // ensureModel against /_models (tools/serve.py ignores Range, so a resume gets a 200).
+      async model({ id, partialBytes }) {
+        const requests = [];
+        const recordingFetch = async (url, init = {}) => {
+          const res = await fetch(url, init);
+          requests.push({ url: String(url), range: init.headers?.Range ?? null, status: res.status, mode: init.mode, credentials: init.credentials });
+          return res;
+        };
+        const progress = [];
+        const onProgress = (loaded, total) => progress.push([loaded, total]);
+        const out = { phases: {} };
+        await deleteModel(id);
+        out.statusAfterDelete = await modelStatus(id);
+
+        // 1. Fresh download.
+        let t0 = performance.now();
+        const bytes1 = await ensureModel(id, { source: 'local', fetchImpl: recordingFetch, onProgress });
+        out.phases.fresh = { ms: performance.now() - t0, bytes: bytes1.length, requests: requests.splice(0), progress: progress.splice(0), resourceEntries: modelRequests().length };
+        out.statusAfterFresh = await modelStatus(id);
+        const [dir, file] = modelOpfsPath(id).slice(1);
+        out.record = await opfs.readJson(['models', dir, `${file}.json`]);
+
+        // 2. A partial file of garbage: the resume asks for a Range, serve.py answers 200, the file restarts at 0.
+        await deleteModel(id);
+        await opfs.withSync(modelOpfsPath(id), { create: true }, (h) => { h.truncate(0); h.write(new Uint8Array(partialBytes).fill(0xab), { at: 0 }); });
+        out.statusPartial = await modelStatus(id);
+        t0 = performance.now();
+        const bytes2 = await ensureModel(id, { source: 'local', fetchImpl: recordingFetch, onProgress });
+        out.phases.resume200 = { ms: performance.now() - t0, bytes: bytes2.length, requests: requests.splice(0), progress: progress.splice(0), resourceEntries: modelRequests().length };
+
+        // 3. Cache hit: served from OPFS, no request (resource timing unchanged).
+        t0 = performance.now();
+        const bytes3 = await ensureModel(id, { source: 'local', onProgress });
+        out.phases.cached = { ms: performance.now() - t0, bytes: bytes3.length, progress: progress.splice(0), resourceEntries: modelRequests().length };
+        out.statusFinal = await modelStatus(id);
+        out.sameBytes = bytes1.length === bytes3.length && bytes1.every((v, i) => v === bytes3[i]) && bytes2.every((v, i) => v === bytes3[i]);
+        out.hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes3)), (b) => b.toString(16).padStart(2, '0')).join('');
+        return out;
+      },
+    });
+  </script>
+
+  <script type="module">
+    import { test, assert, approx, metric, log, finish } from './harness.js';
+    import * as opfs from '../../js/storage/opfs.js';
+    import { encodeS16, decodeS16, s16Bytes } from '../../js/storage/pcm-file.js';
+    import { sha256Hex } from '../../js/storage/hash.js';
+    import { modelStatus } from '../../js/storage/model-cache.js';
+    import { SongStore, install as installSongs, SONG_STORE_EV } from '../../js/storage/song-store.js';
+    import { getWorker, terminateWorker } from '../../js/util/worker-pool.js';
+    import { createRpcClient } from '../../js/util/rpc.js';
+    import { OP } from '../../js/contracts/messages.js';
+    import { createPcm, pcmViews } from '../../js/contracts/sab-layouts.js';
+    import { PCM_SCALE, SAMPLE_RATE, ANALYSIS_VERSION } from '../../js/contracts/constants.js';
+    import { MODELS } from '../../js/contracts/models.js';
+    import { validateManifest } from '../../js/contracts/schema.js';
+
+    const RUN = `run-${Date.now().toString(36)}`;
+    const TMP = ['tmp-storage-test', RUN];
+    const HALF = PCM_SCALE / 2 + 1e-9; // rounding to the int16 grid is within half a step
+
+    const randomBytes = (n) => {
+      const out = new Uint8Array(n);
+      for (let o = 0; o < n; o += 65536) crypto.getRandomValues(out.subarray(o, Math.min(n, o + 65536)));
+      return out;
+    };
+    const randomSongId = async () => sha256Hex(randomBytes(64));
+    const errName = async (fn) => {
+      try { await fn(); return 'none'; } catch (e) { return e?.name ?? String(e); }
+    };
+
+    let testWorker = null;
+    const tw = () => {
+      if (!testWorker) {
+        const base = new URL('../../', location.href).href;
+        const src = document.getElementById('test-worker-src').textContent.replaceAll('@BASE@', base);
+        const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+        testWorker = createRpcClient(new Worker(url, { type: 'module', name: 'storage-test' }));
+      }
+      return testWorker;
+    };
+
+    test('environment', () => {
+      assert(globalThis.crossOriginIsolated === true, 'crossOriginIsolated');
+      assert(typeof navigator.storage?.getDirectory === 'function', 'OPFS available');
+    });
+
+    test('OPFS JSON and binary round trip (main thread, async writables)', async () => {
+      const obj = { a: 1, b: [1, 2, 3], c: { d: 'é ✓', e: null }, f: 1.5e-7 };
+      await opfs.writeJson([...TMP, 'obj.json'], obj);
+      assert(JSON.stringify(await opfs.readJson([...TMP, 'obj.json'])) === JSON.stringify(obj), 'JSON round trip');
+      const bin = randomBytes(1 << 20);
+      await opfs.writeFile([...TMP, 'data', 'blob.bin'], bin);
+      const back = new Uint8Array(await opfs.readFile([...TMP, 'data', 'blob.bin']));
+      assert(back.length === bin.length, `binary length ${back.length}`);
+      assert((await sha256Hex(back)) === (await sha256Hex(bin)), 'binary content');
+      // Overwrite (tmp + move): readers see the new content, no .tmp left behind.
+      await opfs.writeFile([...TMP, 'data', 'blob.bin'], 'short');
+      assert(new TextDecoder().decode(await opfs.readFile([...TMP, 'data', 'blob.bin'])) === 'short', 'overwrite');
+      // Writes to one path keep call order.
+      await Promise.all([1, 2, 3, 4, 5].map((i) => opfs.writeJson([...TMP, 'order.json'], { i })));
+      assert((await opfs.readJson([...TMP, 'order.json'])).i === 5, 'last write wins');
+      const names = (await opfs.list(TMP)).map((e) => `${e.name}:${e.kind}${e.size !== undefined ? `:${e.size}` : ''}`);
+      log('list', names);
+      const objBytes = new TextEncoder().encode(JSON.stringify(obj)).length;
+      assert(names.join(',') === `data:directory,obj.json:file:${objBytes},order.json:file:7`, `list ${names}`);
+      assert((await opfs.list([...TMP, 'data'])).every((e) => !e.name.endsWith('.tmp')), 'no .tmp files');
+      assert(await opfs.exists([...TMP, 'data']), 'exists dir');
+      assert(await opfs.exists([...TMP, 'obj.json']), 'exists file');
+      assert(!(await opfs.exists([...TMP, 'nope.json'])), 'missing');
+      assert((await opfs.readJson([...TMP, 'nope', 'x.json'])) === null, 'readJson of a missing file is null');
+      assert((await errName(() => opfs.readFile([...TMP, 'nope.bin']))) === 'NotFoundError', 'readFile of a missing file');
+      assert((await opfs.dirSize(TMP)) === 5 + objBytes + 7, 'dirSize');
+      assert((await errName(() => opfs.writeFile(['..', 'x'], 'x'))) === 'TypeError', 'path escape refused');
+      assert((await errName(() => opfs.remove(TMP))) === 'InvalidModificationError', 'non-recursive remove of a non-empty dir');
+      assert(await opfs.remove(TMP, { recursive: true }), 'remove');
+      assert(!(await opfs.exists(TMP)), 'removed');
+      assert((await opfs.remove(TMP, { recursive: true })) === false, 'second remove reports nothing removed');
+      const u = await opfs.usage();
+      metric('opfsUsage', u.usage, 'bytes');
+      assert(u.quota > 0, 'quota');
+    });
+
+    test('S16Writer: 10 s stereo sine in three out-of-order ranges, readS16Into restores it (worker)', async () => {
+      const r = await tw().call('s16', { path: [...TMP, 'sine.s16'], seconds: 10 });
+      log('s16', r);
+      metric('s16MaxErr', r.maxErr);
+      metric('s16MaxErrSteps', r.maxErr / PCM_SCALE, 'PCM_SCALE');
+      metric('s16WriteMs', Math.round(r.writeMs * 10) / 10, 'ms');
+      metric('s16ReadMs', Math.round(r.readMs * 10) / 10, 'ms');
+      assert(r.frames === 441000, `frames ${r.frames}`);
+      assert(r.size === r.expectedSize && r.size === 441000 * 4, `file size ${r.size}`);
+      assert(r.maxErr <= PCM_SCALE, `max error ${r.maxErr} > PCM_SCALE ${PCM_SCALE}`);
+      assert(r.maxErr <= HALF, `max error ${r.maxErr} > PCM_SCALE / 2`);
+      assert(r.partErr <= HALF && r.partOutside === 0, `partial range read ${r.partErr} / ${r.partOutside}`);
+      // The planar layout, read back from the main thread with decodeS16.
+      const raw = await opfs.readFile([...TMP, 'sine.s16']);
+      const [L, R] = decodeS16(raw, 441000, 2);
+      approx(L[100], 1.5 * Math.sin(2 * Math.PI * 440 * 100 / SAMPLE_RATE), HALF, 'left sample 100');
+      approx(R[100], 0.5 * Math.sin(2 * Math.PI * 330 * 100 / SAMPLE_RATE + 1), HALF, 'right sample 100');
+    });
+
+    test('sync handles: two read-only coexist; default + default throws NoModificationAllowedError (worker)', async () => {
+      const r = await tw().call('locks', { path: [...TMP, 'lock.bin'] });
+      log('locks', r);
+      for (const k of ['twoReadOnly', 'twoDefault', 'readOnlyThenDefault', 'defaultThenReadOnly', 'writeFileWhileLocked', 'removeWhileLocked']) metric(`lock_${k}`, r[k]);
+      assert(r.twoReadOnly === 'ok 1,2,3,4 1,2,3,4', `two read-only handles: ${r.twoReadOnly}`);
+      assert(r.twoDefault === 'NoModificationAllowedError', `default + default: ${r.twoDefault}`);
+      assert(r.readOnlyThenDefault === 'NoModificationAllowedError', `read-only + default: ${r.readOnlyThenDefault}`);
+      assert(r.defaultThenReadOnly === 'NoModificationAllowedError', `default + read-only: ${r.defaultThenReadOnly}`);
+      assert(r.writeFileWhileLocked === 'NoModificationAllowedError', `writeFile while locked: ${r.writeFileWhileLocked}`);
+      assert(r.removeWhileLocked === 'NoModificationAllowedError', `remove while locked: ${r.removeWhileLocked}`);
+      assert(r.sizeWhileLocked === 4, `fileSize while locked: ${r.sizeWhileLocked}`);
+      assert(r.withSyncThrows === 'RangeError', `withSync passes the error through: ${r.withSyncThrows}`);
+      assert(r.reopenAfterThrow === 'none', `withSync closed the handle after the throw: ${r.reopenAfterThrow}`);
+      assert(r.missing === 'NotFoundError', `missing file: ${r.missing}`);
+      assert(JSON.stringify(r.f32) === JSON.stringify([0.5, -0.25, 0, 0, 0, 0.125, 0.125]), `F32Appender ${r.f32}`);
+    });
+
+    test('io/load-stems fills two Pcms from .s16 files (real io worker)', async () => {
+      const frames = 5 * SAMPLE_RATE + 17;
+      const mk = (f0, f1, amp) => [0, 1].map((c) => {
+        const x = new Float32Array(frames);
+        for (let i = 0; i < frames; i++) x[i] = amp * Math.sin(2 * Math.PI * (c ? f1 : f0) * i / SAMPLE_RATE) + (c ? -0.01 : 0.01);
+        return x;
+      });
+      const src = { drums: mk(100, 150, 1.2), bass: mk(55, 82.5, 0.7) };
+      const paths = { drums: [...TMP, 'stems', 'drums.s16'], bass: [...TMP, 'stems', 'bass.s16'] };
+      for (const s of Object.keys(src)) await opfs.writeFile(paths[s], encodeS16(src[s]));
+      assert((await opfs.fileSize(paths.drums)) === s16Bytes(frames, 2), 'stem file size');
+      const targets = { drums: createPcm(frames), bass: createPcm(frames) };
+      const io = getWorker('io');
+      const res = await io.call(OP.IO_LOAD_STEMS, { paths, frames, targets });
+      metric('ioLoadStemsMs', Math.round(res.ms * 10) / 10, 'ms');
+      let maxErr = 0;
+      for (const s of Object.keys(src)) {
+        const views = pcmViews(targets[s]);
+        for (let c = 0; c < 2; c++) for (let i = 0; i < frames; i++) maxErr = Math.max(maxErr, Math.abs(views[c][i] - src[s][c][i]));
+      }
+      metric('ioMaxErr', maxErr);
+      assert(maxErr <= HALF, `io/load-stems max error ${maxErr}`);
+      // A missing stem file rejects with the platform's error name.
+      const bad = await errName(() => io.call(OP.IO_LOAD_STEMS, { paths: { vocals: [...TMP, 'stems', 'vocals.s16'] }, frames, targets: { vocals: createPcm(frames) } }));
+      assert(bad === 'NotFoundError', `missing stem → ${bad}`);
+      // A target that is too short is refused.
+      const short = await errName(() => io.call(OP.IO_LOAD_STEMS, { paths: { drums: paths.drums }, frames, targets: { drums: createPcm(frames - 1) } }));
+      assert(short === 'RangeError', `short target → ${short}`);
+      // The io worker opens read-only, so another reader may hold the file meanwhile.
+      const again = await io.call(OP.IO_LOAD_STEMS, { paths: { bass: paths.bass }, frames, targets: { bass: createPcm(frames) } });
+      assert(again.ms >= 0, 'second load');
+    });
+
+    test('ensureModel(linkseg, local) downloads and verifies; a resume answered with 200 restarts; the second call makes no request (worker)', async () => {
+      const r = await tw().call('model', { id: 'linkseg', partialBytes: 100000 });
+      const brief = (ph) => ({ ms: Math.round(ph.ms), bytes: ph.bytes, requests: ph.requests, progressEvents: ph.progress.length, first: ph.progress[0], last: ph.progress.at(-1), resourceEntries: ph.resourceEntries });
+      log('model fresh', brief(r.phases.fresh));
+      log('model resume200', brief(r.phases.resume200));
+      log('model cached', { ms: Math.round(r.phases.cached.ms), resourceEntries: r.phases.cached.resourceEntries, progressEvents: r.phases.cached.progress.length });
+      log('record', r.record);
+      const spec = MODELS.linkseg;
+      metric('modelFreshMs', Math.round(r.phases.fresh.ms), 'ms');
+      metric('modelResume200Ms', Math.round(r.phases.resume200.ms), 'ms');
+      metric('modelCachedMs', Math.round(r.phases.cached.ms * 10) / 10, 'ms');
+      metric('modelResourceEntries', `${r.phases.fresh.resourceEntries}/${r.phases.resume200.resourceEntries}/${r.phases.cached.resourceEntries}`);
+      assert(r.statusAfterDelete === 'missing', `status after delete ${r.statusAfterDelete}`);
+      assert(r.hash === spec.sha256, `sha256 ${r.hash}`);
+      assert(r.sameBytes, 'all three calls returned the same bytes');
+      const fr = r.phases.fresh;
+      assert(fr.bytes === spec.bytes && fr.requests.length === 1 && fr.requests[0].range === null && fr.requests[0].status === 200, `fresh ${JSON.stringify(fr.requests)}`);
+      assert(fr.requests[0].mode === 'cors' && fr.requests[0].credentials === 'omit', 'cors / omit');
+      assert(fr.requests[0].url.endsWith(`/_models/${spec.repo}@${spec.rev}/${spec.file}`), `url ${fr.requests[0].url}`);
+      const mono = (ev) => ev.every((e, i) => e[1] === spec.bytes && (i === 0 || e[0] > ev[i - 1][0]));
+      assert(mono(fr.progress) && fr.progress.at(-1)[0] === spec.bytes, 'fresh progress monotonic and complete');
+      assert(r.statusAfterFresh === 'ready', `status ${r.statusAfterFresh}`);
+      assert(r.record?.sha256 === spec.sha256 && r.record.bytes === spec.bytes && r.record.url === fr.requests[0].url && !Number.isNaN(Date.parse(r.record.fetchedAt)), `record ${JSON.stringify(r.record)}`);
+      assert(r.statusPartial === 'partial', `partial status ${r.statusPartial}`);
+      const rs = r.phases.resume200;
+      assert(rs.requests.length === 1 && rs.requests[0].range === 'bytes=100000-' && rs.requests[0].status === 200, `resume ${JSON.stringify(rs.requests)}`);
+      assert(mono(rs.progress), 'resume progress monotonic');
+      assert(rs.resourceEntries === fr.resourceEntries + 1, `resource entries ${fr.resourceEntries} → ${rs.resourceEntries}`);
+      const ca = r.phases.cached;
+      assert(ca.resourceEntries === rs.resourceEntries, `the cached call made a request (${rs.resourceEntries} → ${ca.resourceEntries})`);
+      assert(ca.progress.length === 0 && ca.bytes === spec.bytes, 'cached call: no download');
+      assert(r.statusFinal === 'ready', `final status ${r.statusFinal}`);
+    });
+
+    test('SongStore: create/patch/list/delete round trip, same-tick patches, busy refusal', async () => {
+      const songs = new SongStore();
+      const changes = [];
+      songs.addEventListener(SONG_STORE_EV.CHANGE, (e) => changes.push(e.detail.kind));
+      const id = await randomSongId();
+      const created = await songs.create({
+        songId: id, fileName: 'Test Song.wav', fileSize: 1234, fileType: 'audio/wav', frames: 441000,
+        source: { sampleRate: 48000, channels: 2 }, separation: { status: 'running', modelId: 'htdemucs6s' },
+      });
+      assert(created.title === 'Test Song' && created.durationS === 10, `defaults: ${created.title}, ${created.durationS}`);
+      assert(validateManifest(created).length === 0, `valid manifest: ${validateManifest(created)}`);
+      assert((await errName(() => songs.create({ songId: id, fileName: 'x', fileSize: 1, frames: 1 }))) === 'SongExistsError', 'create twice');
+      // Two patches in the same tick, plus a function patch: all applied.
+      const p1 = songs.patch(id, { user: { tempoPct: 90 } });
+      const p2 = songs.patch(id, { separation: { segmentsDone: 3, segments: 10 } });
+      const p3 = songs.patch(id, (m) => ({ followerRefs: [...m.followerRefs, { sr: 44100, featureVersion: 1, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f1-htdemucs6s.bin' }] }));
+      const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+      assert(r1.user.tempoPct === 90 && r1.separation.segmentsDone === 0, 'first patch sees only itself');
+      assert(r2.user.tempoPct === 90 && r2.separation.segmentsDone === 3, 'second patch sees the first');
+      assert(r3.followerRefs.length === 1 && r3.user.tempoPct === 90 && r3.separation.segments === 10, 'third sees both');
+      const got = await songs.get(id);
+      assert(got.user.tempoPct === 90 && got.separation.segmentsDone === 3 && got.followerRefs.length === 1, 'both same-tick patches applied');
+      assert(got.user.tempoScale === 1 && got.user.mix === null && got.source.sampleRate === 48000, 'deep merge kept siblings');
+      assert(got.updatedAt >= got.createdAt, 'updatedAt bumped');
+      const onDisk = await opfs.readJson(songs.paths(id).manifest);
+      assert(JSON.stringify(onDisk) === JSON.stringify(got), 'manifest on disk equals get()');
+      const fresh = await new SongStore().get(id);
+      assert(JSON.stringify(fresh) === JSON.stringify(got), 'a new SongStore reads the same manifest');
+      // An invalid patch is refused and changes nothing.
+      assert((await errName(() => songs.patch(id, { user: { tempoPct: 500 } }))) === 'TypeError', 'invalid patch refused');
+      assert((await songs.get(id)).user.tempoPct === 90, 'invalid patch not applied');
+      // `undefined` deletes an optional field.
+      await songs.patch(id, { separation: { error: 'boom' } });
+      assert((await songs.get(id)).separation.error === 'boom', 'error set');
+      await songs.patch(id, { separation: { error: undefined } });
+      assert(!('error' in (await songs.get(id)).separation), 'error removed');
+
+      let row = (await songs.list()).find((r) => r.songId === id);
+      assert(row && row.title === 'Test Song' && row.durationS === 10 && row.status === 'incomplete', `list row ${JSON.stringify(row)}`);
+      assert(row.bytes > 0, 'row bytes');
+      songs.setBusy(id, true);
+      row = (await songs.list()).find((r) => r.songId === id);
+      assert(row.status === 'importing', `busy row status ${row.status}`);
+      const delBusy = await songs.delete(id);
+      metric('deleteBusy', JSON.stringify(delBusy));
+      assert(delBusy.ok === false && delBusy.reason === 'busy', `delete while busy: ${JSON.stringify(delBusy)}`);
+      const clearBusy = await songs.clearAll();
+      assert(clearBusy.ok === false && clearBusy.reason === 'busy' && clearBusy.busy.includes(id), `clearAll while busy: ${JSON.stringify(clearBusy)}`);
+      assert(await opfs.exists(songs.paths(id).manifest), 'nothing removed while busy');
+      songs.setBusy(id, false);
+      const del = await songs.delete(id);
+      assert(del.ok === true && del.existed === true, `delete: ${JSON.stringify(del)}`);
+      assert(!(await opfs.exists(songs.paths(id).dir)), 'song directory removed');
+      assert((await songs.get(id)) === null, 'get after delete');
+      assert(!(await songs.list()).some((r) => r.songId === id), 'gone from list');
+      assert((await errName(() => songs.patch(id, { user: { lastX: 1 } }))) === 'NotFoundError', 'patch after delete');
+      log('change events', changes);
+      assert(changes.join(',') === 'create,patch,patch,patch,patch,patch,delete', `change events ${changes}`);
+    });
+
+    test('SongStore: loadAnalysis validity, takes removed with their song, clearAll, install', async () => {
+      const songs = new SongStore();
+      const fixture = await (await fetch('../fixtures/analysis-basic.json')).json();
+      const id = fixture.songId;
+      const otherId = await randomSongId();
+      await songs.delete(id);
+      await songs.create({
+        songId: id, fileName: 'basic.wav', fileSize: 10, fileType: 'audio/wav', frames: 32 * SAMPLE_RATE,
+        source: { sampleRate: 44100, channels: 2 },
+        separation: { status: 'done', modelId: 'htdemucs6s', modelSha256: MODELS.htdemucs6s.sha256, backend: 'webgpu',
+          stems: ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'].map((name) => ({ name, file: `stems/htdemucs6s/${name}.s16` })),
+          segmentsDone: 2, segments: 2, seconds: 3, rtf: 0.1 },
+        analysis: { status: 'done', stageB: 'done' },
+      });
+      const p = songs.paths(id);
+      assert(p.analysis.join('/') === `songs/${id}/analysis/a${ANALYSIS_VERSION}/analysis.json`, 'analysis path');
+      assert((await songs.loadAnalysis(id)) === null, 'no analysis yet');
+      await opfs.writeJson(p.analysis, fixture); // as the analysis worker would
+      const a = await songs.loadAnalysis(id);
+      assert(a && a.beats.length === fixture.beats.length && a.sections.length === 5, 'fixture analysis loads');
+      const row = (await songs.list()).find((r) => r.songId === id);
+      assert(row.status === 'ready' && row.bpm === 120 && row.modelId === 'htdemucs6s', `ready row ${JSON.stringify(row)}`);
+      await opfs.writeJson(p.analysis, { ...fixture, inputs: { ...fixture.inputs, models: { ...fixture.inputs.models, beatthis: '0'.repeat(64) } } });
+      assert((await songs.loadAnalysis(id)) === null, 'foreign Beat This! SHA → null');
+      await opfs.writeJson(p.analysis, { ...fixture, inputs: { ...fixture.inputs, stemsModelId: 'scnet4' } });
+      assert((await songs.loadAnalysis(id)) === null, 'stems of another model → null');
+      await opfs.writeFile(p.analysis, '{not json');
+      assert((await songs.loadAnalysis(id)) === null, 'unparsable → null');
+
+      // Takes: deleting a song removes its takes only.
+      await opfs.writeJson(['takes', `t-${RUN}-a`, 'meta.json'], { takeId: `t-${RUN}-a`, songId: id });
+      await opfs.writeJson(['takes', `t-${RUN}-b`, 'meta.json'], { takeId: `t-${RUN}-b`, songId: otherId });
+      assert((await songs.delete(id)).ok, 'delete');
+      assert(!(await opfs.exists(['takes', `t-${RUN}-a`])), 'its take removed');
+      assert(await opfs.exists(['takes', `t-${RUN}-b`]), 'other take kept');
+
+      // clearAll removes every song (and their takes), keeps models.
+      await songs.create({ songId: otherId, fileName: 'other.mp3', fileSize: 5, frames: 4410 });
+      await opfs.writeFile(songs.paths(otherId).mix, encodeS16([new Float32Array(4410), new Float32Array(4410)]));
+      const cleared = await songs.clearAll();
+      log('clearAll', cleared);
+      assert(cleared.ok === true && cleared.removed >= 1, `clearAll ${JSON.stringify(cleared)}`);
+      assert((await opfs.list(['songs'])).length === 0, 'no songs left');
+      assert(!(await opfs.exists(['takes', `t-${RUN}-b`])), 'take of a cleared song removed');
+      assert((await modelStatus('linkseg')) === 'ready', 'models kept');
+
+      // install(ctx): registers the service and fills store.library.
+      const sets = [];
+      const ctx = { services: {}, store: { set: (path, value) => sets.push([path, value]) } };
+      await installSongs(ctx);
+      assert(ctx.services.songs instanceof SongStore, 'ctx.services.songs');
+      assert(sets.length === 1 && sets[0][0] === 'library' && Array.isArray(sets[0][1]), `store.library filled: ${JSON.stringify(sets)}`);
+    });
+
+    test('cleanup', async () => {
+      testWorker?.terminate();
+      terminateWorker('io');
+      await opfs.remove(['tmp-storage-test'], { recursive: true });
+      assert(!(await opfs.exists(['tmp-storage-test'])), 'scratch removed');
+    });
+
+    const result = await finish();
+    document.getElementById('status').textContent = result.ok ? 'passed' : `failed: ${result.failures.join('; ')}`;
+  </script>
+</body>
+</html>

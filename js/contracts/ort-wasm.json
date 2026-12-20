@@ -1,0 +1,11 @@
+{
+  "package": "onnxruntime-web",
+  "version": "1.31.1",
+  "file": "ort-wasm-simd-threaded.asyncify.wasm",
+  "bytes": 28747738,
+  "sha256": "ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec",
+  "urls": [
+    "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm",
+    "https://unpkg.com/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm"
+  ]
+}

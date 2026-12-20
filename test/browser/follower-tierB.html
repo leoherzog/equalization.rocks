@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="600">
+  <link rel="icon" href="data:,">
+  <title>Follower Tier B: warped stems through Signalsmith, offline</title>
+</head>
+<body>
+  <h1>Follower Tier B</h1>
+  <p>ARCHITECTURE.md §10.4 Tier B on the synthetic song <code>basic</code>: a live signal re-rendered from the truth
+    guitar stem, warped through the patched Signalsmith Stretch in an OfflineAudioContext (drift, step, and a jump
+    in a cued and an uncued variant), corrupted (tanh, tilt EQ, −4 dB, −50 dBFS noise), mixed with the other truth
+    stems warped identically, 60 ms late and at −20 dB, then streamed through the follower modules with the bleed
+    gain estimated on the first 5 s. Metrics are GF §9.3's against the exact, equivalence-aware truth. Report-only:
+    the page fails only when something cannot be computed. Run it with
+    <code>node tools/run-browser-tests.mjs follower-tierB</code>.</p>
+  <output id="status">running…</output>
+  <script type="module">
+    import { test, assert, metric, log, finish, loadWav } from './harness.js';
+    import { computeReference } from '../../js/follow/reference.js';
+    import { Grid } from '../../js/contracts/grid.js';
+    import { monoMean } from '../../js/dsp/resample.js';
+    import { tierB, TIER_B, TIER_B_VARIANTS } from '../../js/bench/warp-render.js';
+    import { formEquivalence } from '../../js/bench/ground-truth.js';
+    import { songPaths } from '../../js/storage/song-store.js';
+    import { readJson, readFile } from '../../js/storage/opfs.js';
+    import { decodeS16 } from '../../js/storage/pcm-file.js';
+
+    const SONG = '/_testsongs/basic/';
+    const status = document.getElementById('status');
+    const ctx = {};
+    const round = (v, d = 1) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v === Infinity ? 'Infinity' : v);
+    const ms = (s) => round(s * 1000, 1);
+
+    test('load basic: truth stems, truth analysis, the reference', async () => {
+      const t0 = performance.now();
+      ctx.truth = await (await fetch(`${SONG}truth.json`)).json();
+      ctx.analysis = await (await fetch(`${SONG}truth-analysis.json`)).json();
+      const names = ['guitar', 'drums', 'bass', 'keys', 'vocals'];
+      ctx.stems = {};
+      for (const n of names) ctx.stems[n] = (await loadWav(`${SONG}stems/${n}.wav`)).channels;
+      ctx.grid = new Grid(ctx.analysis);
+      ctx.followerGrid = ctx.grid.toFollowerGrid();
+      // The reference: the separated guitar stem when `basic` was imported in this profile, else the truth stem.
+      let refSource = 'truth stem';
+      let refMono = monoMean(ctx.stems.guitar);
+      try {
+        const p = songPaths(ctx.truth.songId);
+        const m = await readJson(p.manifest);
+        if (m?.separation?.status === 'done' && m.separation.modelId) {
+          const buf = await readFile(p.stem(m.separation.modelId, 'guitar'));
+          refMono = monoMean(decodeS16(buf, m.frames, 2));
+          refSource = `separated guitar stem (${m.separation.modelId})`;
+        }
+      } catch (e) {
+        log('no imported basic in this profile:', String(e?.message ?? e));
+      }
+      ctx.refSource = refSource;
+      metric('referenceSource', refSource);
+      ctx.ref = computeReference(refMono, { sr: 44100, grid: ctx.followerGrid, modelId: 'truth', stem: 'guitar', songId: ctx.truth.songId, createdAt: '2026-12-06T00:00:00.000Z' });
+      // Equivalence from the truth form: sections of one group are equivalent bar for bar; in the strummed groups
+      // (verse, chorus) whose chords repeat every p bars, bars p apart are too (the solo's riff shifts every bar,
+      // so it gets no period).
+      const periods = {};
+      const chordOf = new Map(ctx.truth.chords.map((c) => [c.bar, c.label]));
+      for (const s of ctx.truth.sections) {
+        if (!['verse', 'chorus'].includes(s.label)) continue;
+        const len = s.endBar - s.startBar;
+        for (let p = 1; p < len; p++) {
+          if (len % p) continue;
+          let ok = true;
+          for (let b = s.startBar; b + p < s.endBar; b++) if (chordOf.get(b) !== chordOf.get(b + p)) { ok = false; break; }
+          if (ok) { periods[s.group] = Math.min(periods[s.group] ?? p, p); break; }
+        }
+      }
+      ctx.periods = periods;
+      ctx.equivalence = formEquivalence(ctx.truth.sections, { bars: ctx.truth.bars, periods });
+      metric('equivalence.periods', JSON.stringify(periods));
+      metric('loadMs', Math.round(performance.now() - t0), 'ms');
+      assert(ctx.ref.nRef > 5000, `reference frames ${ctx.ref.nRef}`);
+      assert(ctx.stems.guitar[0].length === ctx.truth.frames, 'stem length = truth frames');
+    });
+
+    test('render, follow and score every Tier B variant (report-only)', async () => {
+      assert(ctx.ref, 'reference');
+      const t0 = performance.now();
+      const others = ['drums', 'bass', 'keys', 'vocals'].map((n) => ctx.stems[n]);
+      // The jump: after chorus 1 (bar 20, x = 40 s) back to its start (bar 12, x = 24 s), an `again` cue.
+      const cutBar = 20;
+      const landBar = 12;
+      const jump = { cutX: ctx.grid.barStart(cutBar), landX: ctx.grid.barStart(landBar), cutBar, landBar };
+      ctx.res = await tierB({
+        ref: ctx.ref, grid: ctx.followerGrid, stem: ctx.stems.guitar, others, durationS: ctx.truth.durationS,
+        beatOf: (x) => { const b = ctx.grid.beatAt(x); return b.beat + b.frac; }, beatLen: (x) => ctx.grid.beatLenAt(Math.max(0, Math.min(x, ctx.truth.durationS - 0.01))),
+        equivalence: ctx.equivalence, jump, onProgress: (m) => { status.textContent = m; log(m); },
+      });
+      metric('totalMs', Math.round(performance.now() - t0), 'ms');
+      metric('stretchOffsetMs', round(ctx.res.offset.offsetS * 1000, 3), 'ms');
+      metric('stretchOffsetPsr', round(ctx.res.offset.psr, 1));
+      assert(Math.abs(ctx.res.offset.offsetS) < 0.005, `stretcher offset ${ctx.res.offset.offsetS * 1000} ms (expected about 1 ms)`);
+      for (const name of Object.keys(TIER_B_VARIANTS)) {
+        const v = ctx.res.variants[name];
+        assert(v, `variant ${name} ran`);
+        const a = v.alignment;
+        const p = v.alignmentPlain;
+        const k = `${name}.`;
+        metric(`${k}frames`, v.frames);
+        metric(`${k}liveDurationS`, round(v.liveDurationS, 2), 's');
+        metric(`${k}median`, ms(a.median), 'ms');
+        metric(`${k}mean`, ms(a.mean), 'ms');
+        metric(`${k}p95`, ms(a.p95), 'ms');
+        metric(`${k}bias`, ms(a.bias), 'ms');
+        metric(`${k}pct50`, round(a.pct50), '%');
+        metric(`${k}pct100`, round(a.pct100), '%');
+        metric(`${k}pctBeat`, round(a.pctBeat), '%');
+        metric(`${k}ladder`, JSON.stringify(Object.fromEntries(Object.entries(a.ladder).map(([x, y]) => [x, round(y)]))));
+        metric(`${k}beatTol`, JSON.stringify(Object.fromEntries(Object.entries(a.beatTol).map(([x, y]) => [x, round(y)]))));
+        metric(`${k}aae`, ms(a.aae), 'ms');
+        metric(`${k}mae`, ms(a.mae), 'ms');
+        metric(`${k}lostRate`, round(a.lostRate * 100, 2), '%');
+        metric(`${k}plain.median`, ms(p.median), 'ms');
+        metric(`${k}plain.pct100`, round(p.pct100), '%');
+        metric(`${k}plain.pctBeat`, round(p.pctBeat), '%');
+        metric(`${k}relocations`, v.relocations);
+        metric(`${k}tempo.medianPct`, round(v.tempo.medianPct, 2), '%');
+        metric(`${k}tempo.rmsPct`, round(v.tempo.rmsPct, 2), '%');
+        metric(`${k}tempo.lagS`, v.tempo.lagS === null ? null : round(v.tempo.lagS, 2), 's');
+        metric(`${k}tempo.settling`, JSON.stringify(v.tempo.settling.map((s) => ({ t: round(s.t, 2), settleS: round(s.settleS, 2) }))));
+        if (v.recover) {
+          const e = v.recover.events[0];
+          metric(`${k}recoverS`, round(e.recoverS, 2), 's');
+          metric(`${k}recover100S`, round(e.recover100S, 2), 's');
+          metric(`${k}landingErr`, e.landingErr === null ? null : ms(e.landingErr), 'ms');
+          metric(`${k}firstRelocationAfterJumpS`, v.firstRelocationAfterJumpS === null ? null : round(v.firstRelocationAfterJumpS, 2), 's');
+        }
+        metric(`${k}bleed.medianG`, round(v.bleed.medianG, 5));
+        metric(`${k}bleed.noiseFloorDb`, round(v.bleed.noiseFloorDb, 1), 'dB');
+        metric(`${k}states`, JSON.stringify(v.states));
+        metric(`${k}diagKinds`, JSON.stringify(v.diagKinds));
+        metric(`${k}offBeatSpans`, JSON.stringify(v.offBeatSpans.map((q) => ({ from: round(q.from, 2), to: round(q.to, 2), frames: q.frames, worstMs: ms(q.worst), xTruth: round(q.xTruth, 2) }))));
+        metric(`${k}renderMs`, Math.round(v.renderMs), 'ms');
+        metric(`${k}followMs`, Math.round(v.followMs), 'ms');
+        metric(`${k}meetsTierAMinus10`, JSON.stringify(v.meetsReference));
+        log(name, JSON.stringify({ told: v.told, median: ms(a.median), pct100: round(a.pct100), pctBeat: round(a.pctBeat), recover: v.recover?.events, relocations: v.relocationsTimes.map((t) => round(t, 2)), edgeLog: v.edgeLog }));
+        // Report-only: no thresholds; the metrics must exist.
+        assert(v.frames > 1000, `${name}: ${v.frames} evaluated frames`);
+        for (const [key, val] of Object.entries({ median: a.median, mean: a.mean, p95: a.p95, aae: a.aae, mae: a.mae, pct100: a.pct100, pctBeat: a.pctBeat })) {
+          assert(Number.isFinite(val), `${name}: ${key} is ${val}`);
+        }
+        assert(Number.isFinite(v.tempo.medianPct), `${name}: tempo error is ${v.tempo.medianPct}`);
+        if (TIER_B_VARIANTS[name].curve === 'jump') assert(v.recover && v.recover.events.length === 1, `${name}: recovery measured`);
+      }
+      metric('note', `reference = ${ctx.refSource}; live = re-rendered from the truth guitar stem; rt ${TIER_B.rtFrames} frames; report-only (§10.4)`);
+    });
+
+    await finish();
+    status.textContent = 'done';
+  </script>
+</body>
+</html>

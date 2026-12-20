@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="120">
+  <link rel="icon" href="data:,">
+  <title>Smoke test: isolation, WebGPU, ONNX Runtime, LinkSeg</title>
+</head>
+<body>
+  <h1>Smoke test</h1>
+  <p>Checks cross-origin isolation, SharedArrayBuffer, the WebGPU adapter, the vendored ONNX Runtime
+    and a LinkSeg run on the <code>wasm</code> and <code>webgpu</code> execution providers.
+    Run it with <code>node tools/run-browser-tests.mjs smoke</code>; the result is in
+    <code>window.__testResult</code>.</p>
+  <output id="status">running…</output>
+  <script type="module">
+    import { test, assert, metric, log, finish, fetchBytes, sha256Hex } from './harness.js';
+    import { MODELS, modelUrl } from '../../js/contracts/models.js';
+    import { importOrt } from '../../js/util/ort.js';
+
+    const N = 8; // beats: mel [N, 1, 64, 64] -> bound [N - 1], label [N, 7], apred [N, N, 3]
+    const EXPECTED = { bound: [N - 1], label: [N, 7], apred: [N, N, 3] };
+
+    /** Deterministic input (mulberry32), roughly the dB range of the LinkSeg front end. */
+    function randomMel(seed) {
+      let a = seed >>> 0;
+      const data = new Float32Array(N * 64 * 64);
+      for (let i = 0; i < data.length; i++) {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        data[i] = (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 100 - 80;
+      }
+      return data;
+    }
+
+    const maxAbsDiff = (x, y) => {
+      let m = 0;
+      for (let i = 0; i < x.length; i++) m = Math.max(m, Math.abs(x[i] - y[i]));
+      return m;
+    };
+
+    let ort = null;
+    let modelBytes = null;
+    const outputs = {};
+
+    test('cross-origin isolation', () => {
+      metric('crossOriginIsolated', globalThis.crossOriginIsolated === true);
+      assert(globalThis.crossOriginIsolated === true, 'crossOriginIsolated is not true (COOP/COEP headers?)');
+      assert(globalThis.isSecureContext === true, 'not a secure context');
+    });
+
+    test('SharedArrayBuffer', () => {
+      assert(typeof SharedArrayBuffer === 'function', 'SharedArrayBuffer is not available');
+      const sab = new SharedArrayBuffer(16);
+      const i32 = new Int32Array(sab);
+      Atomics.store(i32, 1, 42);
+      assert(Atomics.load(i32, 1) === 42, 'Atomics on a SharedArrayBuffer');
+    });
+
+    test('WebGPU adapter', async () => {
+      assert(typeof navigator.gpu?.requestAdapter === 'function', 'navigator.gpu is missing');
+      const adapter = await navigator.gpu.requestAdapter();
+      assert(adapter, 'requestAdapter() returned null');
+      const info = adapter.info ?? {};
+      metric('gpuVendor', info.vendor ?? '');
+      metric('gpuArchitecture', info.architecture ?? '');
+      metric('maxStorageBufferBindingSize', adapter.limits.maxStorageBufferBindingSize, 'bytes');
+      metric('shaderF16', adapter.features.has('shader-f16'));
+    });
+
+    test('ORT import: the vendored entry with its binary from the local mirror', async () => {
+      ort = await importOrt({ source: 'local' }); // the vendored entry, its binary from /_models
+      // ORT's native runtime prints its warnings through console.error, which fails a runner test;
+      // keep only errors (the benign "some nodes were not assigned to the preferred EP" note is a warning).
+      ort.env.logLevel = 'error';
+      assert(typeof ort.InferenceSession?.create === 'function', 'ort.InferenceSession.create is missing');
+      assert(typeof ort.Tensor === 'function', 'ort.Tensor is missing');
+      metric('ortVersion', ort.env?.versions?.web ?? ort.env?.versions?.common ?? 'unknown');
+    });
+
+    test('LinkSeg bytes from /_models', async () => {
+      const spec = MODELS.linkseg;
+      const url = modelUrl(spec, 'local');
+      log('model', url);
+      const buf = await fetchBytes(url);
+      assert(buf.byteLength === spec.bytes, `size ${buf.byteLength} != ${spec.bytes}`);
+      const sha = await sha256Hex(buf);
+      assert(sha === spec.sha256, `sha256 ${sha} != ${spec.sha256}`);
+      modelBytes = new Uint8Array(buf);
+      metric('linksegBytes', buf.byteLength, 'bytes');
+    });
+
+    for (const ep of ['wasm', 'webgpu']) {
+      test(`LinkSeg on ${ep}`, async () => {
+        assert(ort && modelBytes, 'ORT or the model did not load');
+        const t0 = performance.now();
+        const session = await ort.InferenceSession.create(modelBytes, {
+          executionProviders: [ep === 'webgpu' ? { name: 'webgpu' } : 'wasm'],
+          graphOptimizationLevel: 'all',
+          logSeverityLevel: 3, // errors only, see above
+        });
+        const tCreate = performance.now() - t0;
+        try {
+          assert(JSON.stringify(session.inputNames) === '["mel"]', `inputNames ${JSON.stringify(session.inputNames)}`);
+          for (const name of Object.keys(EXPECTED)) {
+            assert(session.outputNames.includes(name), `output ${name} missing from ${JSON.stringify(session.outputNames)}`);
+          }
+          if (ep === 'webgpu') {
+            const device = await ort.env.webgpu.device;
+            assert(device && typeof device.createBuffer === 'function', 'ORT has no GPUDevice after creating a webgpu session');
+          } else {
+            metric('wasmThreads', ort.env.wasm.numThreads ?? null);
+          }
+          const mel = new ort.Tensor('float32', randomMel(20261206), [N, 1, 64, 64]);
+          const t1 = performance.now();
+          const out = await session.run({ mel });
+          const tRun = performance.now() - t1;
+          for (const [name, dims] of Object.entries(EXPECTED)) {
+            const t = out[name];
+            assert(t, `no output ${name}`);
+            assert(JSON.stringify(t.dims) === JSON.stringify(dims), `${name} dims ${JSON.stringify(t.dims)} != ${JSON.stringify(dims)}`);
+            assert(t.type === 'float32', `${name} type ${t.type}`);
+            assert(t.data.every(Number.isFinite), `${name} has non-finite values`);
+          }
+          const bound = out.bound.data;
+          assert(bound.every((v) => v > 0 && v < 1), 'bound is not in (0, 1) (it is a sigmoid output)');
+          outputs[ep] = Object.fromEntries(Object.keys(EXPECTED).map((k) => [k, Float32Array.from(out[k].data)]));
+          metric(`${ep}.bound`, JSON.stringify(out.bound.dims));
+          metric(`${ep}.label`, JSON.stringify(out.label.dims));
+          metric(`${ep}.apred`, JSON.stringify(out.apred.dims));
+          metric(`${ep}.createMs`, Math.round(tCreate), 'ms');
+          metric(`${ep}.runMs`, Math.round(tRun * 10) / 10, 'ms');
+        } finally {
+          await session.release();
+        }
+      });
+    }
+
+    test('wasm and webgpu agree', () => {
+      assert(outputs.wasm && outputs.webgpu, 'one of the runs failed');
+      for (const k of Object.keys(EXPECTED)) {
+        const d = maxAbsDiff(outputs.wasm[k], outputs.webgpu[k]);
+        metric(`maxAbsDiff.${k}`, d);
+        // fp32 on both providers; differences come only from reduction order.
+        assert(d <= 1e-3, `${k}: wasm vs webgpu max |diff| ${d} > 1e-3`);
+      }
+    });
+
+    const result = await finish();
+    document.getElementById('status').textContent = result.ok ? 'passed' : `failed: ${result.failures.join('; ')}`;
+  </script>
+</body>
+</html>
