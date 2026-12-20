@@ -57,6 +57,18 @@ describe('classifyConsole', () => {
     assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, `${ORIGIN}/js/nav/cue-router.js`), { featurePaths: ['/js/nav/cue-router.js'] }), 'ignored');
   });
 
+  test('a failed request to the kit icon host is ignored off localhost and fails on localhost', () => {
+    const REFUSED = 'Failed to load resource: the server responded with a status of 403 ()';
+    const url = 'https://ka-p.fontawesome.com/releases/v7.1.0/svgs/solid/guitar.svg';
+    assert.equal(classifyConsole(pwMsg('error', REFUSED, url), { ...opts, pageHost: 'lan.test' }), 'ignored');
+    assert.equal(classifyConsole(pwMsg('error', 'Failed to load resource: net::ERR_FAILED', url), { pageHost: '192.168.1.20' }), 'ignored');
+    assert.equal(classifyConsole(pwMsg('error', REFUSED, url), { ...opts, pageHost: 'localhost' }), 'fail');
+    assert.equal(classifyConsole(pwMsg('error', REFUSED, url), opts), 'fail', 'page host unknown');
+    // Only the icon host, and only a failed request.
+    assert.equal(classifyConsole(pwMsg('error', REFUSED, 'https://kit.webawesome.com/c091c003930a4b78.js'), { pageHost: 'lan.test' }), 'fail');
+    assert.equal(classifyConsole(pwMsg('error', 'TypeError: x is not a function', url), { pageHost: 'lan.test' }), 'fail');
+  });
+
   test('other 404s fail', () => {
     const urls = [
       `${ORIGIN}/js/dsp/wav.js`, // a module that is not a feature

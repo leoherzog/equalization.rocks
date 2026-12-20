@@ -43,10 +43,15 @@ const specsDirOf = (root) => path.join(root, 'test', 'browser', 'specs');
 const realsongsDirOf = (root) => path.join(root, 'test', 'realsongs');
 const featuresFileOf = (root) => path.join(root, 'js', 'features.js');
 const FAILED_404 = /^Failed to load resource: the server responded with a status of 404\b/;
+const FAILED_LOAD = /^Failed to load resource\b/;
+/** The icon host of the Web Awesome kit. It serves only the hosts on the kit's allowlist, which has `localhost`. */
+const KIT_ICON_HOST = 'ka-p.fontawesome.com';
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ERROR_TYPES = new Set(['error', 'assert']);
 
-const USAGE = `usage: node tools/run-browser-tests.mjs [filter] [--profile NAME] [--chrome-beta] [--headed] [--with-full] [--realsongs] [--root DIR]
+const USAGE = `Browser tests of equalization.rocks (the host tabs and Session Musician). They need network access to the
+Web Awesome kit hosts.
+usage: node tools/run-browser-tests.mjs [filter] [--profile NAME] [--chrome-beta] [--headed] [--with-full] [--realsongs] [--root DIR]
   filter         substring of a test name (test/browser/<name>.html, test/browser/specs/<name>.spec.mjs)
   --profile NAME persistent profile $S/pw-profiles/NAME (default: the filter, or "all")
   --chrome-beta  use /Applications/Google Chrome Beta.app (headed, profile beta-NAME)
@@ -123,19 +128,29 @@ function field(msg, key) {
  * Classify a console message (a Playwright ConsoleMessage or a plain object
  * `{type, text, url}` / `{type, text, location: {url}}`).
  * - 'ok': not error level (log, info, debug, warning, …)
- * - 'ignored': "Failed to load resource … 404" for /favicon.ico or for a FEATURES module
+ * - 'ignored': "Failed to load resource … 404" for /favicon.ico or for a FEATURES module; and a failed request
+ *   to the kit's icon host when the page is not on `localhost` (the kit refuses other hosts, so a page opened
+ *   on a LAN name to test the gate has no icons)
  * - 'fail': every other 'error' or failed 'assert' message
  * @param {any} msg
- * @param {{featurePaths?: Iterable<string>}} [opts] FEATURES entries or URL paths
+ * @param {{featurePaths?: Iterable<string>, pageHost?: string|null}} [opts] FEATURES entries or URL paths; the
+ *   host name of the page that logged the message, when known
  * @returns {'ok'|'ignored'|'fail'}
  */
-export function classifyConsole(msg, { featurePaths = [] } = {}) {
+export function classifyConsole(msg, { featurePaths = [], pageHost = null } = {}) {
   const type = String(field(msg, 'type') ?? '');
   if (!ERROR_TYPES.has(type)) return 'ok';
   const text = String(field(msg, 'text') ?? '');
+  const loc = field(msg, 'location');
+  const url = loc?.url ?? field(msg, 'url') ?? '';
+  if (type === 'error' && FAILED_LOAD.test(text) && pageHost && pageHost !== 'localhost') {
+    let host = null;
+    try {
+      host = new URL(url).hostname;
+    } catch { /* no usable URL: not whitelisted */ }
+    if (host === KIT_ICON_HOST) return 'ignored';
+  }
   if (type === 'error' && FAILED_404.test(text)) {
-    const loc = field(msg, 'location');
-    const url = loc?.url ?? field(msg, 'url') ?? '';
     let pathname = null;
     try {
       pathname = new URL(url).pathname;
@@ -256,7 +271,11 @@ class Sink {
 
   attach(context) {
     context.on('console', (msg) => {
-      const verdict = classifyConsole(msg, { featurePaths: this.featurePaths });
+      let pageHost = null;
+      try {
+        pageHost = new URL(msg.page?.()?.url() ?? '').hostname;
+      } catch { /* a worker's message, or a page with no URL yet: host unknown */ }
+      const verdict = classifyConsole(msg, { featurePaths: this.featurePaths, pageHost });
       if (verdict === 'ok' && !/^(warning|error|assert)$/.test(msg.type())) return;
       const loc = msg.location?.() ?? {};
       const entry = {
