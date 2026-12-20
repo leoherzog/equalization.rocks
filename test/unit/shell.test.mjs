@@ -40,7 +40,7 @@ describe('module purity', () => {
     const modules = [
       'js/features.js', 'js/state/store.js', 'js/state/settings.js', 'js/ui/format.js', 'js/ui/announcer.js',
       'js/ui/shortcuts.js', 'js/ui/router.js', 'js/ui/modal.js', 'js/ui/errors.js', 'js/ui/settings-view.js',
-      'js/ui/token-color.js', 'js/ui/host-tab.js', 'js/ui/key-target.js', 'js/ui/leave.js',
+      'js/ui/token-color.js', 'js/ui/host-tab.js', 'js/ui/key-target.js', 'js/ui/leave.js', 'js/ui/wa.js',
     ];
     const trapped = ['window', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'self',
       'AudioContext', 'OfflineAudioContext', 'AudioWorkletNode', 'matchMedia', 'innerWidth', 'addEventListener'];
