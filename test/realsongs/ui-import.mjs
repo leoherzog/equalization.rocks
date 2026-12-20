@@ -20,6 +20,7 @@ import path from 'node:path';
 import { classifyConsole, loadFeaturePaths } from '../../tools/run-browser-tests.mjs';
 import { instrumentStem } from '../../js/contracts/stems.js';
 import { legacyRefEntry } from './follow-eval.mjs';
+import { openSession } from '../browser/wa.mjs';
 
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -162,9 +163,7 @@ export async function importThroughUi({ launch, startServer, song, profileDir, o
     };
     ctx.on('console', onConsole);
     ctx.on('weberror', (/** @type {any} */ we) => ui.console.push(`uncaught: ${we.error()?.message ?? we.error()}`.slice(0, 500)));
-    await page.goto(`${server.url}?models=local#library`);
-    await page.waitForFunction(() => /** @type {any} */ (window).__session?.ready, null, { timeout: 60000 });
-    await page.evaluate(() => /** @type {any} */ (window).__session.ready);
+    await openSession(page, server.url, 'library', { query: '?models=local' });
     await page.evaluate(() => {
       const w = /** @type {any} */ (window);
       w.__realsong = { ann: [], ev: [], t0: performance.now() };
@@ -230,7 +229,7 @@ export async function importThroughUi({ launch, startServer, song, profileDir, o
     // ---- the Play view
     const inst = instrumentStem(manifest.separation.modelId);
     await page.click(`#library-rows tr[data-song-id="${songId}"] button[data-action="open"]`);
-    await page.waitForFunction(() => /** @type {any} */ (window).__session.store.get('song') && location.hash === '#play', null, { timeout: 60000 });
+    await page.waitForFunction(() => /** @type {any} */ (window).__session.store.get('song') && location.hash === '#session/play', null, { timeout: 60000 });
     await page.waitForFunction(() => /** @type {any} */ (window).__session.services.session.loaded, null, { timeout: 120000 });
     await page.waitForSelector('#mixer-rows tr', { timeout: 20000 });
     await sleep(500);

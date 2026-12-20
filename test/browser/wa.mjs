@@ -44,6 +44,8 @@ export async function openSession(page, baseURL, view = 'library', { query = '' 
  * @param {string} name session | signal-chain | mixer
  */
 export async function selectTab(page, name) {
+  // While the kit's wa-cloak is on <html> the page can still shift, and a click may land beside the tab.
+  await page.waitForFunction(() => !document.documentElement.classList.contains('wa-cloak'), null, { timeout: 10000 });
   await page.click(`#tabs > wa-tab[panel="${name}"]`);
   await page.waitForFunction((n) => {
     const hash = location.hash;

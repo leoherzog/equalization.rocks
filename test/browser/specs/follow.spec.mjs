@@ -29,6 +29,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { openSession, wantStep } from '../wa.mjs';
 
 export const timeout = 900;
 
@@ -36,7 +37,7 @@ const scratch = process.env.S || (process.env.SESSION_PW ? path.dirname(process.
 const SONGS = process.env.SESSION_TESTSONGS || path.join(scratch, 'testsongs');
 const SHOTS = scratch ? path.join(scratch, 'r3', 'shots') : null;
 
-export default async ({ page, log }) => {
+export default async ({ page, baseURL, log }) => {
   const failures = [];
   const metrics = {};
   const metric = (name, value) => { metrics[name] = value; };
@@ -45,6 +46,7 @@ export default async ({ page, log }) => {
     return Boolean(cond);
   };
   const step = async (name, fn) => {
+    if (!wantStep(name)) return;
     const t0 = Date.now();
     try {
       await fn();
@@ -102,8 +104,7 @@ export default async ({ page, log }) => {
     };
   });
 
-  await page.goto('/#play');
-  await ready();
+  await openSession(page, baseURL, 'play');
   await page.evaluate(() => {
     window.__ev = [];
     for (const type of ['follow-state', 'error', 'transport', 'edge-committed', 'calibration']) {

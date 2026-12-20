@@ -20,6 +20,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openSession, wantStep } from '../wa.mjs';
 
 export const timeout = 1200;
 
@@ -30,7 +31,7 @@ const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).dige
 
 const STAGES = ['hash', 'decode', 'model', 'separate', 'analyze-a', 'analyze-b', 'save'];
 
-export default async ({ page, log }) => {
+export default async ({ page, baseURL, log }) => {
   const failures = [];
   const metrics = {};
   const metric = (name, value, unit) => { metrics[name] = unit ? { value, unit } : { value }; };
@@ -39,6 +40,7 @@ export default async ({ page, log }) => {
     return Boolean(cond);
   };
   const step = async (name, fn) => {
+    if (!wantStep(name)) return;
     const t0 = Date.now();
     try {
       await fn();
@@ -202,8 +204,7 @@ export default async ({ page, log }) => {
   }));
 
   // ---- start from an empty library -----------------------------------------------------------------
-  await page.goto('/#library');
-  await ready();
+  await openSession(page, baseURL, 'library');
   await hook();
   await page.evaluate(async () => {
     const s = window.__session.services;

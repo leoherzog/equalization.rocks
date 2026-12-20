@@ -26,6 +26,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openSession, selectView, wantStep } from '../wa.mjs';
 
 export const timeout = 600;
 
@@ -35,7 +36,7 @@ const songFile = (name) => path.join(SONGS, name, 'mix.wav');
 const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const SHOTS = scratch ? path.join(scratch, 'n2', 'shots') : null;
 
-export default async ({ page, context, log }) => {
+export default async ({ page, context, baseURL, log }) => {
   const failures = [];
   const metrics = {};
   const metric = (name, value, unit) => { metrics[name] = unit ? { value, unit } : { value }; };
@@ -44,6 +45,7 @@ export default async ({ page, context, log }) => {
     return Boolean(cond);
   };
   const step = async (name, fn) => {
+    if (!wantStep(name)) return;
     const t0 = Date.now();
     try {
       await fn();
@@ -122,10 +124,7 @@ export default async ({ page, context, log }) => {
     return (await now()) - t0;
   };
   const openFromLibrary = async (id) => {
-    if (!(await page.evaluate(() => location.hash === '#library'))) {
-      await page.click('body > header a[href="#library"]');
-      await page.waitForFunction(() => !document.getElementById('library').hidden);
-    }
+    if (!(await page.evaluate(() => location.hash === '#session/library'))) await selectView(page, 'library');
     await page.click(`#library-rows tr[data-song-id="${id}"] button[data-action="open"]`);
     await page.waitForFunction((sid) => {
       const s = window.__session.services.session;
@@ -192,8 +191,7 @@ export default async ({ page, context, log }) => {
   }, [tBar, section, ms]);
 
   // ---- start from an empty library ------------------------------------------------------------------
-  await page.goto('/#library');
-  await ready();
+  await openSession(page, baseURL, 'library');
   await hook();
   await page.evaluate(async () => {
     const s = window.__session.services;
@@ -544,9 +542,7 @@ export default async ({ page, context, log }) => {
     await page.close();                                  // Session runs in one tab at a time (Web Lock)
     const p2 = await context.newPage();
     await p2.route('**/js/input/footswitch-service.js', (r) => r.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' }));
-    await p2.goto('/#library');
-    await p2.waitForFunction(() => window.__session?.ready, null, { timeout: 30000 });
-    await p2.evaluate(() => window.__session.ready);
+    await openSession(p2, baseURL, 'library');
     const v = await p2.evaluate(() => ({ fs: window.__session.features['./input/footswitch-service.js'], svc: Boolean(window.__session.services.footswitch) }));
     check(v.fs === 'missing' && !v.svc, `footswitch service: ${JSON.stringify(v)}`);
     await p2.evaluate(() => {

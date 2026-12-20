@@ -30,6 +30,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { openSession, wantStep } from '../wa.mjs';
 
 export const timeout = 900;
 
@@ -41,7 +42,7 @@ const COVER_S = 18; // at least 8 bars of guitar plus a margin
 const FOLLOW_TAKE_S = 180; // fix round 4: the follow-mode take
 const LOOP = { fromSection: 1, toSection: 4, x0: 8, x1: 72 }; // Verse 1 … Chorus 2 of basic
 
-export default async ({ page, log }) => {
+export default async ({ page, baseURL, log }) => {
   const failures = [];
   const metrics = {};
   const metric = (name, value) => { metrics[name] = value; };
@@ -50,6 +51,7 @@ export default async ({ page, log }) => {
     return Boolean(cond);
   };
   const step = async (name, fn) => {
+    if (!wantStep(name)) return;
     const t0 = Date.now();
     try {
       await fn();
@@ -74,9 +76,7 @@ export default async ({ page, log }) => {
     }
   };
 
-  await page.goto('/#bench');
-  await page.waitForFunction(() => window.__session?.ready, null, { timeout: 30000 });
-  await page.evaluate(() => window.__session.ready);
+  await openSession(page, baseURL, 'bench');
   await page.evaluate(() => {
     window.__ev = [];
     for (const type of ['error', 'transport']) {

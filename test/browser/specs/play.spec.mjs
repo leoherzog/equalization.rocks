@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openSession, selectView, wantStep } from '../wa.mjs';
 
 export const timeout = 900;
 
@@ -41,7 +42,7 @@ const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).dige
 const SHOTS = scratch ? path.join(scratch, 's8', 'shots') : null;
 const SHOTS4 = scratch ? path.join(scratch, 'shots', 'round4') : null;
 
-export default async ({ page, log }) => {
+export default async ({ page, baseURL, log }) => {
   const failures = [];
   const metrics = {};
   const metric = (name, value, unit) => { metrics[name] = unit ? { value, unit } : { value }; };
@@ -50,6 +51,7 @@ export default async ({ page, log }) => {
     return Boolean(cond);
   };
   const step = async (name, fn) => {
+    if (!wantStep(name)) return;
     const t0 = Date.now();
     try {
       await fn();
@@ -138,10 +140,7 @@ export default async ({ page, log }) => {
     return (await now()) - t0;
   };
   const openFromLibrary = async (name) => {
-    if (!(await page.evaluate(() => location.hash === '#library'))) {
-      await page.click('body > header a[href="#library"]');
-      await page.waitForFunction(() => !document.getElementById('library').hidden);
-    }
+    if (!(await page.evaluate(() => location.hash === '#session/library'))) await selectView(page, 'library');
     const t0 = await now();
     await page.click(`#library-rows tr[data-song-id="${ids[name]}"] button[data-action="open"]`);
     await page.waitForFunction((id) => {
@@ -239,8 +238,7 @@ export default async ({ page, log }) => {
   };
 
   // ---- start from an empty library -----------------------------------------------------------------
-  await page.goto('/#library');
-  await ready();
+  await openSession(page, baseURL, 'library');
   await hook();
   await page.evaluate(async () => {
     const s = window.__session.services;
@@ -256,7 +254,7 @@ export default async ({ page, log }) => {
     const v = await page.evaluate(() => ({
       features: Object.fromEntries(['./play/session.js', './ui/play-view.js', './ui/mixer-view.js', './ui/grid-tools.js'].map((f) => [f, window.__session.features[f]])),
       service: Boolean(window.__session.services.session),
-      placeholder: Boolean(document.querySelector('#play > [data-placeholder]')),
+      placeholder: Boolean(document.querySelector('#play [data-placeholder]')),
       empty: !document.getElementById('play-empty').hidden,
       transportHidden: document.getElementById('transport').hidden,
       mixerHidden: document.getElementById('mixer-card').hidden,
@@ -275,7 +273,7 @@ export default async ({ page, log }) => {
     const ms = await openFromLibrary('short');
     metric('open.short', Math.round(ms), 'ms');
     const sectionsSnap = await page.locator('#song-sections').ariaSnapshot();
-    const mixerSnap = await page.locator('#mixer').ariaSnapshot();
+    const mixerSnap = await page.locator('#stems').ariaSnapshot();
     metric('aria.sections', sectionsSnap);
     metric('aria.mixer', mixerSnap);
     const info = await page.evaluate(() => {
@@ -993,8 +991,7 @@ export default async ({ page, log }) => {
 
   // ---- 13. a second song and back ---------------------------------------------------------------------
   await step('second song (waltz) and back again: both play', async () => {
-    await page.click('body > header a[href="#library"]');
-    await page.waitForFunction(() => !document.getElementById('library').hidden);
+    await selectView(page, 'library');
     const ms = await importSong('waltz');
     metric('import.waltz', Math.round(ms), 'ms');
     const tOpen = await now();
@@ -1071,11 +1068,17 @@ export default async ({ page, log }) => {
         scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, cardW: Math.round(card.width),
       };
     });
+    // The host theme is the wa-dark class on <html>; Session's onThemeChange redraws one frame after it changes.
+    const darkBefore = await page.evaluate(() => document.documentElement.classList.contains('wa-dark'));
+    const setTheme = async (scheme) => {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('wa-dark', dark), scheme === 'dark');
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    };
     // HTDemucs: the imported short, open now after step 13.
-    await page.evaluate(() => { location.hash = '#play'; });
+    await page.evaluate(() => { location.hash = '#session/play'; });
     for (const scheme of ['light', 'dark']) {
-      await page.evaluate((v) => window.__session.settings.set('colorScheme', v), scheme);
-      await sleep(400); // femto's colour transition
+      await setTheme(scheme);
+      await sleep(400); // the kit's colour transition
       await shot4(`mixer-htdemucs-${scheme}`);
     }
     const ht = await noteOf();
@@ -1125,20 +1128,20 @@ export default async ({ page, log }) => {
       const s = window.__session.services.session;
       return s.loaded && window.__session.store.get('song')?.songId === songId && document.getElementById('mix-part-note');
     }, id, { timeout: 60000 });
-    await page.evaluate(() => { location.hash = '#play'; });
+    await page.evaluate(() => { location.hash = '#session/play'; });
     const sc = await noteOf();
     metric('partNote.scnet', sc);
     check(sc.modelId === 'scnet4' && sc.instrumentStem === 'other' && sc.rows.length === 4 && sc.rows[0] === 'other' && sc.mark === 'your part', `SCNet mixer: ${JSON.stringify(sc)}`);
     check(sc.text === sc.want && /^SCNet makes only 4 stems, so “Other” is your guitar together with the keys and every other instrument except drums, bass and vocals/.test(sc.text ?? ''),
       `SCNet note: ${JSON.stringify(sc)}`);
     check(sc.inRow && sc.srOnly && sc.tooltip === sc.want && sc.describedBy === 'mix-part-note', `SCNet note link: ${JSON.stringify(sc)}`);
-    const ax = await page.locator('#mixer').ariaSnapshot();
+    const ax = await page.locator('#stems').ariaSnapshot();
     metric('aria.mixerScnet', ax);
     check(ax.includes('checkbox "Mute Other"'), 'aria snapshot lacks checkbox "Mute Other"');
     // The row header is named "Other your part", without the note (integration round 4).
     check(ax.includes('rowheader "Other your part"') && !/rowheader "[^"]*SCNet makes/.test(ax), 'the instrument row header is named by the stem and the mark only');
     for (const scheme of ['light', 'dark']) {
-      await page.evaluate((v) => window.__session.settings.set('colorScheme', v), scheme);
+      await setTheme(scheme);
       await sleep(400);
       await shot4(`mixer-scnet-${scheme}`);
     }
@@ -1148,27 +1151,27 @@ export default async ({ page, log }) => {
     await sleep(300);
     const narrowSc = await noteOf();
     await shot4('mixer-scnet-390-dark');
-    await page.evaluate((v) => window.__session.settings.set('colorScheme', v), 'light');
+    await setTheme('light');
     await sleep(400);
     await shot4('mixer-scnet-390-light');
     await shot4('play-scnet-390-light', { full: true });
     metric('partNote.scnet390', { scrollW: narrowSc.scrollW, clientW: narrowSc.clientW, cardW: narrowSc.cardW });
     check(narrowSc.visible && narrowSc.scrollW <= narrowSc.clientW + 1, `390 px: ${JSON.stringify(narrowSc)}`);
-    // Back to short (HTDemucs) at 390 px for its narrow shot (the header links sit behind the Menu button at this
-    // width, so through the session), then the original size and scheme.
+    // Back to short (HTDemucs) at 390 px for its narrow shot (through the session, as before
+    // the relocation), then the original size and scheme.
     await page.evaluate((songId) => window.__session.services.session.open(songId), ids.short);
     await page.waitForFunction((songId) => {
       const s = window.__session.services.session;
       return s.loaded && window.__session.store.get('song')?.songId === songId && document.getElementById('mix-part-note');
     }, ids.short, { timeout: 60000 });
-    await page.evaluate(() => { location.hash = '#play'; });
+    await page.evaluate(() => { location.hash = '#session/play'; });
     await sleep(300);
     const narrowHt = await noteOf();
     await shot4('mixer-htdemucs-390-light');
     metric('partNote.htdemucs390', { scrollW: narrowHt.scrollW, clientW: narrowHt.clientW, cardW: narrowHt.cardW });
     check(narrowHt.visible && narrowHt.text === narrowHt.want && narrowHt.scrollW <= narrowHt.clientW + 1, `390 px HTDemucs: ${JSON.stringify(narrowHt)}`);
     if (vp) await page.setViewportSize(vp);
-    await page.evaluate(() => window.__session.settings.set('colorScheme', ''));
+    await page.evaluate((dark) => document.documentElement.classList.toggle('wa-dark', dark), darkBefore);
   });
 
   // ---- no errors ----------------------------------------------------------------------------------------

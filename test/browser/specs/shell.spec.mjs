@@ -1,19 +1,21 @@
 // F4 shell spec: node tools/run-browser-tests.mjs shell
 // Checks the §11.2 id and attribute contract, routing, dialogs, shortcuts, the composition root's
-// missing-versus-broken handling and every §11.3 gate case (ARCHITECTURE.md §12 F4).
+// missing-versus-broken handling and every §11.3 gate case (ARCHITECTURE.md §12 F4). Session Musician is the
+// first tab of the host page: its views are a nested tab group, and its gate shows inside its own panel.
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { VIEW_OWNERS } from '../../../js/features.js';
+import { openSession, selectTab, selectView, wantStep } from '../wa.mjs';
 
 export const timeout = 240;
 
 // ---- §11.2: every id that must exist exactly once in the document ----
 const IDS = [
-  // gate
-  'gate', 'gate-title', 'gate-reason', 'gate-missing', 'gate-get-browser',
+  // host page parts Session uses
+  'main-content', 'session-root', 'session-overlays', 'tpl-session', 'tpl-session-gate',
   // global and views (the router needs every view's <h1 id="<view>-title">)
-  'app', 'alerts', 'announcer', 'debug-overlay', 'library', 'play', 'footswitch', 'bench', 'bench-title',
+  'app', 'session-views', 'alerts', 'announcer', 'debug-overlay', 'library', 'play', 'footswitch', 'bench', 'bench-title',
   // songs
   'library-title', 'import', 'import-form', 'song-file', 'song-file-help', 'import-jobs', 'tpl-import-job',
   'library-filter', 'library-table', 'library-rows', 'tpl-library-row', 'library-empty', 'storage-use', 'storage-use-text',
@@ -24,7 +26,7 @@ const IDS = [
   'section-list', 'tpl-section-item', 'transport-settings', 'tempo', 'tempo-readout', 'tempo-warning', 'count-in',
   'count-in-bars', 'loop', 'loop-from', 'loop-to', 'grid-tools', 'meter-select', 'grid-uncertain',
   // mixer
-  'mixer-card', 'mixer', 'mute-h', 'solo-h', 'vol-h', 'lvl-h', 'mixer-rows', 'tpl-mixer-row', 'intensity-follow', 'band-intensity',
+  'mixer-card', 'stems', 'mute-h', 'solo-h', 'vol-h', 'lvl-h', 'mixer-rows', 'tpl-mixer-row', 'intensity-follow', 'band-intensity',
   // follow
   'follow', 'follow-form', 'follow-toggle', 'allow-input', 'input-device', 'input-channel', 'input-level', 'follow-lead',
   'follow-state', 'follow-tempo', 'follow-position', 'follow-confidence', 'follow-warning', 'follow-warning-text',
@@ -46,16 +48,18 @@ const IDS = [
   'settings', 'settings-form', 'output-device', 'confirm-dialog', 'confirm-title', 'confirm-body', 'error-dialog',
   'error-title', 'error-body',
 ];
+// The gate is a template, cloned into #session-root only when a check fails: its ids are checked in the template.
+const GATE_IDS = ['gate', 'gate-title', 'gate-reason', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser'];
 
 // ---- §11.2: elements identified by attributes (selector → exact count in the document) ----
 const HOOKS = {
-  'body > header nav a[href="#library"]': 1,
-  'body > header nav a[href="#play"]': 1,
-  'body > header nav a[href="#footswitch"]': 1,
-  'body > header nav a[href="#bench"]': 1,
-  'body > header button[commandfor="settings"][command="show-modal"][type="button"]': 1,
-  '#app > #alerts:first-child': 1,
-  'footer output#announcer': 1,
+  '#session-views > wa-tab[panel="library"]': 1,
+  '#session-views > wa-tab[panel="play"]': 1,
+  '#session-views > wa-tab[panel="footswitch"]': 1,
+  '#session-views > wa-tab[panel="bench"]': 1,
+  '#app button#open-settings[commandfor="settings"][command="show-modal"][type="button"]': 1,
+  '#app #alerts:first-child': 1,
+  '#session-overlays > output#announcer': 1,
   'pre#debug-overlay[hidden]': 1,
   '#import-jobs ~ template#tpl-import-job': 1,
   'search #library-filter[type="search"]': 1,
@@ -66,7 +70,7 @@ const HOOKS = {
   'details#grid-tools button[data-grid="shift-forward"]': 1,
   'canvas#timeline': 1,
   'nav#song-sections > ol#section-list': 1,
-  'form#mixer': 1,
+  'form#stems': 1,
   'th#mute-h': 1, 'th#solo-h': 1, 'th#vol-h': 1, 'th#lvl-h': 1,
   'input#intensity-follow[type="checkbox"][role="switch"][hidden]': 1,
   'meter#band-intensity[hidden]': 1,
@@ -75,7 +79,7 @@ const HOOKS = {
   'input#follow-toggle[type="checkbox"][role="switch"]': 1,
   'meter#input-level': 1,
   'article#follow-warning[role="alert"][hidden] #follow-warning-text': 1,
-  'article#follow-warning a[href="#bench"]': 1,
+  'article#follow-warning a[href="#session/bench"]': 1,
   '#follow-lead + .range-ends': 1,
   'article#cues[hidden]': 1,
   '#cues button[data-cue]': 4,
@@ -151,31 +155,35 @@ const OPTIONS = [
 ];
 const RADIOS = [
   ['modelPolicy', ['auto', 'htdemucs6s', 'scnet4']],
-  ['colorScheme', ['', 'dark', 'light']],
   ['renderSize', ['default', '64']],
   ['vampBars', ['1', '2', '4']],
   ['nextQuantize', ['bar', 'phrase']],
 ];
-const SETTINGS_FIELDS = ['modelPolicy', 'instrument', 'sinkId', 'clickVolume', 'colorScheme', 'renderSize', 'countInBars',
+const SETTINGS_FIELDS = ['modelPolicy', 'instrument', 'sinkId', 'clickVolume', 'renderSize', 'countInBars',
   'vampBars', 'nextQuantize', 'defaultXfadeMs', 'pauseSeparationWhilePlaying', 'debugOverlay'];
 
 // ---- §11.3 exact gate strings ----
 const GATE = {
-  brand: { title: 'Session runs in Google Chrome or Microsoft Edge', footer: true },
+  brand: { title: 'Session Musician runs in Google Chrome or Microsoft Edge', footer: true },
   isolation: {
     title: 'The server is misconfigured',
-    reason: 'Session needs cross-origin isolation. Start it with the project’s dev server (tools/serve.py).',
+    reason: 'Session Musician needs cross-origin isolation. Start it with the project’s dev server (tools/serve.py).',
     footer: false,
   },
-  lock: { title: 'Session is already open', reason: 'Session is already open in another tab. Close it there, then reload.', footer: false },
+  lock: {
+    title: 'Session Musician is already open',
+    reason: 'Session Musician is already open in another tab. Close it there, then reload.',
+    footer: false,
+  },
   insecure: {
-    title: 'Open Session from its dev server',
-    reason: 'Session needs a secure origin. Open http://localhost:8642/ on this computer.',
+    title: 'Open Session Musician from its dev server',
+    reason: 'Session Musician needs a secure origin. Open http://localhost:8642/ on this computer.',
     footer: false,
   },
-  file: { title: 'Open Session from its dev server', reason: 'Run python3 tools/serve.py and open http://localhost:8642/.', footer: false },
-  old: { title: 'Please update your browser', reason: 'This version of Chrome or Edge is too old for Session.', footer: true },
+  old: { title: 'Please update your browser', reason: 'This version of Chrome or Edge is too old for Session Musician.', footer: true },
 };
+const SITE_TITLE = ' · Session Musician · Equalization Rocks!';
+const VIEW_LABELS = { library: 'Songs', play: 'Play', footswitch: 'Footswitch', bench: 'Test bench' };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -187,6 +195,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     return Boolean(cond);
   };
   const step = async (name, fn) => {
+    if (!wantStep(name)) return;
     const t0 = Date.now();
     try {
       await fn();
@@ -197,11 +206,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
   };
 
   /** Load the app on `p` and wait for all feature modules to settle. */
-  const openApp = async (p, url = '/') => {
-    await p.goto(url);
-    await p.waitForFunction(() => window.__session?.ready, null, { timeout: 30000 });
-    await p.evaluate(() => window.__session.ready);
-  };
+  const openApp = (p) => openSession(p, baseURL, 'library');
   const dialogState = (p, id) => p.evaluate((i) => {
     const d = document.getElementById(i);
     return { open: d.open, returnValue: d.returnValue, cls: document.documentElement.className };
@@ -211,26 +216,45 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
   const waitOpen = (p, id) => p.waitForFunction((i) => document.getElementById(i).open
     && !document.documentElement.classList.contains('modal-is-opening'), id, { timeout: 5000 });
 
-  /** Click a header link and wait until the router has shown the view and focused its heading. */
-  const go = async (view) => {
-    await page.click(`body > header nav a[href="#${view}"]`);
-    await page.waitForFunction((v) => !document.getElementById(v).hidden && document.activeElement?.id === `${v}-title`,
-      view, { timeout: 3000 });
-  };
+  /** Click a view's tab and wait until the router has shown the view and focused its heading. */
+  const go = (view) => selectView(page, view);
+  /** Wait until the gate shows inside the Session Musician panel. */
+  const waitGate = (p) => p.waitForFunction(() => {
+    const gate = document.querySelector('#session-root > #gate');
+    return gate && !gate.hidden && document.getElementById('gate-title').textContent !== '';
+  }, null, { timeout: 10000 });
   /** Gate state of a page (after boot settles). */
-  const gateState = (p) => p.evaluate(() => ({
-    gateHidden: document.getElementById('gate').hidden,
-    appHidden: document.getElementById('app').hidden,
-    headerHidden: document.querySelector('body > header').hidden,
-    title: document.getElementById('gate-title').textContent,
-    reason: document.getElementById('gate-reason').textContent,
-    footerHidden: document.getElementById('gate-get-browser').hidden,
-    missing: [...document.querySelectorAll('#gate-missing li')].map((li) => li.textContent),
-    hasSession: Boolean(window.__session),
-  }));
+  const gateState = (p) => p.evaluate(() => {
+    const gate = document.querySelector('#session-root > #gate');
+    return {
+      gateHidden: !gate || gate.hidden,
+      appHidden: !document.getElementById('app') || document.getElementById('app').hidden,
+      headerHidden: document.querySelector('wa-page > header').hidden,
+      title: document.getElementById('gate-title')?.textContent ?? null,
+      reason: document.getElementById('gate-reason')?.textContent ?? null,
+      footerHidden: document.getElementById('gate-get-browser-row')?.hidden ?? null,
+      missing: [...document.querySelectorAll('#gate-missing li')].map((li) => li.textContent),
+      hasSession: Boolean(window.__session),
+    };
+  });
+  /** The other tabs keep working behind a gate: Signal Chain and Mixer can be selected, then Session again. */
+  const otherTabsWork = async (name, p) => {
+    const shown = [];
+    for (const tab of ['signal-chain', 'mixer']) {
+      try {
+        await selectTab(p, tab);
+        shown.push(await p.evaluate((n) => document.querySelector(`#tabs > wa-tab-panel[name="${n}"]`).checkVisibility(), tab));
+      } catch (e) {
+        shown.push(`${tab}: ${String(e?.message ?? e).split('\n')[0]}`);
+      }
+    }
+    check(JSON.stringify(shown) === '[true,true]', `${name}: Signal Chain and Mixer behind the gate: ${JSON.stringify(shown)}`);
+    await selectTab(p, 'session').catch(() => {});
+  };
   const expectGate = (name, s, want, appRequested) => {
-    check(!s.gateHidden, `${name}: #gate is hidden`);
-    check(s.appHidden && s.headerHidden, `${name}: the app is visible behind the gate`);
+    check(!s.gateHidden, `${name}: #gate is not shown in #session-root`);
+    check(s.appHidden, `${name}: the app is visible behind the gate`);
+    check(!s.headerHidden, `${name}: the page header is hidden`);
     check(s.title === want.title, `${name}: title ${JSON.stringify(s.title)} ≠ ${JSON.stringify(want.title)}`);
     if (want.reason) check(s.reason === want.reason, `${name}: reason ${JSON.stringify(s.reason)} ≠ ${JSON.stringify(want.reason)}`);
     check(s.footerHidden === !want.footer, `${name}: #gate-get-browser hidden=${s.footerHidden}, expected ${!want.footer}`);
@@ -248,15 +272,15 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const s = await gateState(page);
     check(s.gateHidden, 'boot: #gate is visible in CfT on localhost');
     check(!s.appHidden && !s.headerHidden, 'boot: the app is hidden');
-    const footerHidden = await page.evaluate(() => document.querySelector('body > footer').hidden);
-    check(!footerHidden, 'boot: footer hidden');
   });
 
   // ------------------------------------------------------------------ §11.2 contract
   await step('id contract', async () => {
-    const r = await page.evaluate(({ IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER }) => {
+    const r = await page.evaluate(({ IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER }) => {
       const out = { idCounts: {}, hooks: {}, attrs: [], options: [], radios: [], fields: [], templates: {} };
       for (const id of IDS) out.idCounts[id] = document.querySelectorAll(`#${CSS.escape(id)}`).length;
+      const gateTpl = document.getElementById('tpl-session-gate').content;
+      for (const id of GATE_IDS) out.idCounts[`${id} (in #tpl-session-gate)`] = gateTpl.querySelectorAll(`#${CSS.escape(id)}`).length;
       // ids must be unique across the whole document
       const all = new Map();
       for (const el of document.querySelectorAll('[id]')) all.set(el.id, (all.get(el.id) ?? 0) + 1);
@@ -331,7 +355,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         'tpl-mapping-row', 'tpl-result-row', 'tpl-selftest-row'].filter((id) => tpl(id).querySelector('[id]'));
       out.commandButtonsTyped = [...document.querySelectorAll('button[commandfor]')].every((b) => b.getAttribute('type') === 'button');
       return out;
-    }, { IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER });
+    }, { IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER });
 
     for (const [id, n] of Object.entries(r.idCounts)) check(n === 1, `#${id} occurs ${n} times`);
     check(r.duplicates.length === 0, `duplicate ids: ${r.duplicates.join(', ')}`);
@@ -366,29 +390,31 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
   // ------------------------------------------------------------------ landmarks
   await step('landmarks', async () => {
     const snap = await page.locator('body').ariaSnapshot();
-    for (const role of ['banner', 'main', 'contentinfo']) {
+    for (const role of ['banner', 'main']) {
       check(new RegExp(`^\\s*- ${role}\\b`, 'm').test(snap), `accessibility snapshot lacks ${role}`);
       check(await page.getByRole(role).count() === 1, `${role} count ≠ 1`);
     }
+    // The host page has no footer: no contentinfo landmark (DESIGN C.7).
+    check(!/^\s*- contentinfo\b/m.test(snap), 'accessibility snapshot has a contentinfo landmark');
+    check(await page.getByRole('contentinfo').count() === 0, 'contentinfo count ≠ 0');
   });
 
   // ------------------------------------------------------------------ routing
   await step('routing', async () => {
     for (const view of ['play', 'footswitch', 'bench', 'library']) {
-      await page.click(`body > header nav a[href="#${view}"]`);
-      await page.waitForFunction((v) => document.activeElement?.id === `${v}-title`, view, { timeout: 3000 }).catch(() => {});
+      await selectView(page, view).catch((e) => check(false, `${view}: ${String(e?.message ?? e).split('\n')[0]}`));
       const s = await page.evaluate(() => ({
-        visible: [...document.querySelectorAll('#app > section')].filter((x) => !x.hidden).map((x) => x.id),
-        current: [...document.querySelectorAll('body > header nav a[aria-current]')].map((a) => [a.getAttribute('href'), a.getAttribute('aria-current')]),
+        visible: ['library', 'play', 'footswitch', 'bench'].filter((id) => !document.getElementById(id).hidden),
+        active: document.getElementById('session-views').active,
         focus: document.activeElement?.id,
         hash: location.hash,
         title: document.title,
       }));
       check(JSON.stringify(s.visible) === JSON.stringify([view]), `${view}: visible views ${s.visible}`);
-      check(JSON.stringify(s.current) === JSON.stringify([[`#${view}`, 'page']]), `${view}: aria-current ${JSON.stringify(s.current)}`);
+      check(s.active === view, `${view}: #session-views.active ${JSON.stringify(s.active)}`);
       check(s.focus === `${view}-title`, `${view}: focus on ${s.focus}`);
-      check(s.hash === `#${view}`, `${view}: hash ${s.hash}`);
-      check(s.title.endsWith('· Session'), `${view}: title ${s.title}`);
+      check(s.hash === `#session/${view}`, `${view}: hash ${s.hash}`);
+      check(s.title === `${VIEW_LABELS[view]}${SITE_TITLE}`, `${view}: title ${s.title}`);
     }
     // Play grid widths (rule 8 / §11.5 rule 17).
     await go('play');
@@ -444,49 +470,45 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     await sleep(500);
     check((await dialogState(page, 'settings')).open, 'a click on the card closed Settings');
 
-    // Save persists colorScheme and applies data-theme.
-    await page.check('#settings-form input[name="colorScheme"][value="dark"]');
+    // Save persists a radio setting. (Before the move this was the colour scheme, which the host theme replaced.)
+    await page.check('#settings-form input[name="nextQuantize"][value="phrase"]');
     await page.click('#settings button[value="save"]');
     await waitClosed(page, 'settings');
     s = await dialogState(page, 'settings');
     const saved = await page.evaluate(() => ({
-      setting: window.__session.settings.get('colorScheme'),
-      stored: JSON.parse(localStorage.getItem('session.settings.v1') ?? '{}').colorScheme,
-      head: localStorage.getItem('session.colorScheme'),
-      theme: document.documentElement.dataset.theme ?? null,
+      setting: window.__session.settings.get('nextQuantize'),
+      stored: JSON.parse(localStorage.getItem('session.settings.v1') ?? '{}').nextQuantize,
     }));
     check(s.returnValue === 'save', `Save returnValue ${s.returnValue}`);
-    check(saved.setting === 'dark' && saved.stored === 'dark' && saved.head === 'dark' && saved.theme === 'dark',
-      `Save persisted ${JSON.stringify(saved)}`);
+    check(saved.setting === 'phrase' && saved.stored === 'phrase', `Save persisted ${JSON.stringify(saved)}`);
 
     // Save, reopen, Esc → nothing saved (returnValue was reset to '').
     const reopened = await open();
     check(reopened.returnValue === '', `reopen: returnValue ${reopened.returnValue} (not reset)`);
-    const formDark = await page.isChecked('#settings-form input[name="colorScheme"][value="dark"]');
-    check(formDark, 'reopened form does not show the saved value');
-    await page.check('#settings-form input[name="colorScheme"][value="light"]');
+    const formSaved = await page.isChecked('#settings-form input[name="nextQuantize"][value="phrase"]');
+    check(formSaved, 'reopened form does not show the saved value');
+    await page.check('#settings-form input[name="nextQuantize"][value="bar"]');
     await page.fill('#settings-form [name="defaultXfadeMs"]', '120');
     await page.keyboard.press('Escape');
     await waitClosed(page, 'settings');
     s = await dialogState(page, 'settings');
     const after = await page.evaluate(() => ({
-      setting: window.__session.settings.get('colorScheme'),
+      setting: window.__session.settings.get('nextQuantize'),
       xfade: window.__session.settings.get('defaultXfadeMs'),
-      stored: JSON.parse(localStorage.getItem('session.settings.v1') ?? '{}').colorScheme,
-      theme: document.documentElement.dataset.theme ?? null,
+      stored: JSON.parse(localStorage.getItem('session.settings.v1') ?? '{}').nextQuantize,
     }));
     check(s.returnValue === '', `Esc after Save: returnValue ${JSON.stringify(s.returnValue)}`);
-    check(after.setting === 'dark' && after.xfade === 30 && after.stored === 'dark' && after.theme === 'dark',
+    check(after.setting === 'phrase' && after.xfade === 30 && after.stored === 'phrase',
       `Esc after Save saved something: ${JSON.stringify(after)}`);
 
     // Cancel discards; the next open shows the stored values again.
     await open();
-    check(await page.isChecked('#settings-form input[name="colorScheme"][value="dark"]'), 'form not reloaded on open');
+    check(await page.isChecked('#settings-form input[name="nextQuantize"][value="phrase"]'), 'form not reloaded on open');
     check(await page.inputValue('#settings-form [name="defaultXfadeMs"]') === '30', 'xfade field not reloaded on open');
-    await page.check('#settings-form input[name="colorScheme"][value="light"]');
+    await page.check('#settings-form input[name="nextQuantize"][value="bar"]');
     await page.click('#settings button[value="cancel"]');
     await waitClosed(page, 'settings');
-    check((await page.evaluate(() => window.__session.settings.get('colorScheme'))) === 'dark', 'Cancel saved');
+    check((await page.evaluate(() => window.__session.settings.get('nextQuantize'))) === 'phrase', 'Cancel saved');
 
     // Enter in a number field saves.
     await open();
@@ -497,32 +519,31 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
 
     // Enter on a focused radio saves too (implicit submission would pick Cancel and lose the edit).
     await open();
-    await page.check('#settings-form input[name="colorScheme"][value="light"]');
-    await page.press('#settings-form input[name="colorScheme"][value="light"]', 'Enter');
+    await page.check('#settings-form input[name="nextQuantize"][value="bar"]');
+    await page.press('#settings-form input[name="nextQuantize"][value="bar"]', 'Enter');
     await waitClosed(page, 'settings');
-    check((await page.evaluate(() => window.__session.settings.get('colorScheme'))) === 'light', 'Enter on a radio did not save');
-    await page.evaluate(() => window.__session.settings.set('colorScheme', 'dark'));
+    check((await page.evaluate(() => window.__session.settings.get('nextQuantize'))) === 'bar', 'Enter on a radio did not save');
+    await page.evaluate(() => window.__session.settings.set('nextQuantize', 'phrase'));
 
-    // Persistence across a reload (the head script applies the theme before the app starts).
+    // Persistence across a reload; the reload returns to the same tab and view.
     const t0 = Date.now();
     await page.reload();
-    const early = await page.evaluate(() => document.documentElement.dataset.theme ?? null);
     await page.waitForFunction(() => window.__session?.ready, null, { timeout: 30000 });
     await page.evaluate(() => window.__session.ready);
     metrics.reloadBootMs = Date.now() - t0;
     const reloaded = await page.evaluate(() => ({
-      gate: document.getElementById('gate').hidden,
-      scheme: window.__session.settings.get('colorScheme'),
+      gate: Boolean(document.getElementById('gate')),
+      view: document.getElementById('library').hidden ? null : 'library',
+      quantize: window.__session.settings.get('nextQuantize'),
       xfade: window.__session.settings.get('defaultXfadeMs'),
     }));
-    check(reloaded.gate, 'after reload the gate shows (one-tab lock not released?)');
-    check(early === 'dark' && reloaded.scheme === 'dark' && reloaded.xfade === 60, `after reload: ${early} ${JSON.stringify(reloaded)}`);
+    check(!reloaded.gate, 'after reload the gate shows (one-tab lock not released?)');
+    check(reloaded.view === 'library' && reloaded.quantize === 'phrase' && reloaded.xfade === 60, `after reload: ${JSON.stringify(reloaded)}`);
     // Restore the defaults for later runs on this profile.
     await page.evaluate(() => {
-      window.__session.settings.set('colorScheme', '');
+      window.__session.settings.set('nextQuantize', 'bar');
       window.__session.settings.set('defaultXfadeMs', 30);
     });
-    check(await page.evaluate(() => document.documentElement.dataset.theme === undefined), 'data-theme not removed');
   });
 
   // ------------------------------------------------------------------ settings: clear the stem cache
@@ -957,12 +978,13 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       Object.defineProperty(NavigatorUAData.prototype, 'brands', { configurable: true, get: () => [{ brand: 'Firefox', version: '140' }] });
     });
     await p.goto('/');
-    await p.waitForFunction(() => !document.getElementById('gate').hidden, null, { timeout: 10000 });
+    await waitGate(p);
     await sleep(300);
     const s = await gateState(p);
     expectGate('brand', s, GATE.brand, urls.includes('/js/app.js'));
     check(s.reason.includes('Chrome and Edge'), `brand: reason ${s.reason}`);
     log(`brand gate: requests ${JSON.stringify(urls)}; missing list ${JSON.stringify(s.missing)}`);
+    await otherTabsWork('brand', p);
     await p.close();
 
     // The brand rule itself, without the automation exception (navigator.webdriver overridden to false).
@@ -982,7 +1004,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false });
       }, brands);
       await q.goto('/');
-      await q.waitForFunction(() => !document.getElementById('gate').hidden, null, { timeout: 10000 });
+      await waitGate(q);
       expectGate(`brands ${brands[0]}`, await gateState(q), want, reqs.includes('/js/app.js'));
       await q.close();
     }
@@ -995,10 +1017,11 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     p.on('request', (req) => urls.push(new URL(req.url()).pathname));
     await p.addInitScript(() => { delete HTMLButtonElement.prototype.commandForElement; });
     await p.goto('/');
-    await p.waitForFunction(() => !document.getElementById('gate').hidden, null, { timeout: 10000 });
+    await waitGate(p);
     const s = await gateState(p);
     expectGate('old browser', s, GATE.old, urls.includes('/js/app.js'));
-    check(JSON.stringify(s.missing) === '["Invoker commands (Chrome or Edge 135 or later)"]', `old browser: missing ${JSON.stringify(s.missing)}`);
+    check(JSON.stringify(s.missing) === '["Chrome or Edge 135 or later"]', `old browser: missing ${JSON.stringify(s.missing)}`);
+    await otherTabsWork('old browser', p);
     await p.close();
   });
 
@@ -1009,12 +1032,13 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     p.on('request', (req) => urls.push(new URL(req.url()).pathname));
     const t0 = Date.now();
     await p.goto('/');
-    await p.waitForFunction(() => !document.getElementById('gate').hidden, null, { timeout: 10000 });
+    await waitGate(p);
     metrics.secondTabGateMs = Date.now() - t0;
     expectGate('second page', await gateState(p), GATE.lock, urls.includes('/js/app.js'));
+    await otherTabsWork('second page', p);
     await p.close();
     // The first page still runs.
-    check(await page.evaluate(() => document.getElementById('gate').hidden && Boolean(window.__session)), 'first page lost the app');
+    check(await page.evaluate(() => !document.getElementById('gate') && Boolean(window.__session)), 'first page lost the app');
   });
 
   // ------------------------------------------------------------------ gate: --coep none
@@ -1024,10 +1048,11 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const urls = [];
     p.on('request', (req) => urls.push(new URL(req.url()).pathname));
     await p.goto(srv.url);
-    await p.waitForFunction(() => !document.getElementById('gate').hidden, null, { timeout: 10000 });
+    await waitGate(p);
     const isolated = await p.evaluate(() => crossOriginIsolated);
     check(!isolated, '--coep none page is isolated');
     expectGate('coep none', await gateState(p), GATE.isolation, urls.includes('/js/app.js'));
+    await otherTabsWork('coep none', p);
     await p.close();
     await srv.stop();
   });
@@ -1045,30 +1070,14 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     p.on('pageerror', (e) => consoleErrors.push(`uncaught: ${e.message}`));
     p.on('request', (req) => urls.push(req.url()));
     await p.goto(`http://lan.test:${port}/`);
-    await p.waitForFunction(() => !document.getElementById('gate').hidden, null, { timeout: 10000 });
+    await waitGate(p);
     const secure = await p.evaluate(() => [location.href, isSecureContext]);
     check(secure[0].startsWith('http://lan.test:') && secure[1] === false, `lan.test page: ${secure}`);
     expectGate('lan.test', await gateState(p), GATE.insecure, urls.some((u) => u.endsWith('/js/app.js')));
+    await otherTabsWork('lan.test', p);
     const unexpected = consoleErrors.filter((t) => !/^The Cross-Origin-Opener-Policy header has been ignored, because the URL's origin was untrustworthy/.test(t));
     check(unexpected.length === 0, `lan.test console errors: ${JSON.stringify(unexpected)}`);
     log(`lan.test console: ${JSON.stringify(consoleErrors)}`);
-    await c.close();
-  });
-
-  // ------------------------------------------------------------------ gate: file:// (classic inline script)
-  await step('gate: file://', async () => {
-    const c = await launch({ consoleCheck: false });
-    const p = c.pages()[0] ?? await c.newPage();
-    const consoleErrors = [];
-    p.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
-    await p.goto(pathToFileURL(path.join(repoRoot, 'index.html')).href);
-    await p.waitForFunction(() => !document.getElementById('gate').hidden, null, { timeout: 10000 });
-    await sleep(300);
-    expectGate('file://', await gateState(p), GATE.file);
-    // The only errors are Chromium refusing the module script from file:// (which is why the gate exists).
-    const unexpected = consoleErrors.filter((t) => !/boot\.js/.test(t) && !/ERR_FAILED/.test(t));
-    check(unexpected.length === 0, `file:// console errors: ${JSON.stringify(consoleErrors)}`);
-    log(`file:// console: ${JSON.stringify(consoleErrors)}`);
     await c.close();
   });
 

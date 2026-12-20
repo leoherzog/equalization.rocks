@@ -2,6 +2,12 @@
   --track-color: var(--wa-color-border-normal);
 }
 
+/* When the tabs do not fit (three host tabs on a phone, the four Session views), the kit shows scroll buttons whose
+   content is wider than their 1.5em slot, and the end button pushed the page 20px past the viewport. */
+:is(#tabs, #session-views)::part(nav) {
+  overflow-x: clip;
+}
+
 /* The brand is the page's h1. The kit gives a heading that has a following sibling a bottom margin, which would
    push the brand off the header's center line. */
 wa-page > header h1 {
@@ -272,8 +278,9 @@ wa-page > main {
   }
 }
 
+/* #play-main also has the class .grid, so this needs the #session-root prefix to beat the rule above. */
 @media (min-width: 1024px) {
-  #play-main {
+  #session-root #play-main {
     grid-template-columns: 3fr 2fr;
   }
 }

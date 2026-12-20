@@ -4,9 +4,11 @@
 // against a fake Web MIDI installed by an init script; the Connect buttons are checked with the
 // browser's real APIs and again with every opt-in API removed.
 
+import { openSession, wantStep } from '../wa.mjs';
+
 export const timeout = 240;
 
-export default async ({ page, context, log }) => {
+export default async ({ page, context, baseURL, log }) => {
   const failures = [];
   const metrics = {};
   const check = (cond, msg) => {
@@ -14,6 +16,7 @@ export default async ({ page, context, log }) => {
     return Boolean(cond);
   };
   const step = async (name, fn) => {
+    if (!wantStep(name)) return;
     const t0 = Date.now();
     try {
       await fn();
@@ -40,16 +43,15 @@ export default async ({ page, context, log }) => {
       document.addEventListener('keydown', (e) => window.__keys.push({ code: e.code, t: e.timeStamp, prevented: e.defaultPrevented, repeat: e.repeat }), true);
   });
   /** Load the app in a fresh page. */
-  const openApp = async (p, url = '/#footswitch') => {
-    await p.goto(url);
-    await ready(p);
+  const openApp = async (p) => {
+    await openSession(p, baseURL, 'footswitch');
     await hook(p);
   };
   const cues = (p = page) => p.evaluate(() => window.__cues.map(({ cue, phase, source, time, at }) => ({ cue, phase, source, time, at })));
   const resetCues = (p = page) => p.evaluate(() => { window.__cues.length = 0; window.__keys.length = 0; window.__cmds.length = 0; });
   const bindings = (p = page) => p.evaluate(() => JSON.parse(localStorage.getItem('session.footswitch.v1') ?? 'null'));
   const route = async (p, view) => {
-    await p.evaluate((v) => { location.hash = `#${v}`; }, view);
+    await p.evaluate((v) => { location.hash = `#session/${v}`; }, view);
     await p.waitForFunction((v) => !document.getElementById(v).hidden, view, { timeout: 5000 });
   };
   const blurAll = (p = page) => p.evaluate(() => { document.activeElement?.blur?.(); });
@@ -63,8 +65,7 @@ export default async ({ page, context, log }) => {
   }));
 
   // ---- start from a fresh footswitch record ----
-  await page.goto('/#footswitch');
-  await ready(page);
+  await openSession(page, baseURL, 'footswitch');
   await page.evaluate(() => { localStorage.removeItem('session.footswitch.v1'); localStorage.removeItem('session.footswitch.lastBle'); });
   await page.reload();
   await ready(page);

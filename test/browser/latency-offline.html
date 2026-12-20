@@ -305,7 +305,8 @@
       const ac = await realtime();
       const html = await (await fetch('../../index.html')).text();
       const dom = new DOMParser().parseFromString(html, 'text/html');
-      const card = document.importNode(dom.getElementById('latency-card'), true);
+      // Session's markup is a template in the host page; the card sits in its content fragment.
+      const card = document.importNode(dom.getElementById('tpl-session').content.getElementById('latency-card'), true);
       document.getElementById('card-host').append(card);
       const settingsStore = new Map();
       const bus = new EventTarget();

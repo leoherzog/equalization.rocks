@@ -50,6 +50,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openSession, wantStep } from '../wa.mjs';
 
 export const timeout = 900;
 /**
@@ -118,7 +119,7 @@ const NOTE = {
   takePartMissing: /^This song’s separated Keys stem holds almost none of your part, so the follower has nothing to follow\./,
 };
 
-export default async ({ page, context, log }) => {
+export default async ({ page, context, baseURL, log }) => {
   const specT0 = Date.now();
   const stepsEnd = specT0 + (timeout - CLEANUP_RESERVE_S) * 1000;
   const failures = [];
@@ -131,6 +132,7 @@ export default async ({ page, context, log }) => {
   /** Why the remaining steps are not run (out of time, or an essential step failed); null while they run. */
   let skipRest = null;
   const step = async (name, fn, { essential = false } = {}) => {
+    if (!wantStep(name)) return;
     const t0 = Date.now();
     if (!skipRest && t0 >= stepsEnd) skipRest = `the ${timeout - CLEANUP_RESERVE_S} s for steps are used up`;
     if (skipRest) {
@@ -330,8 +332,7 @@ export default async ({ page, context, log }) => {
     }, id, 60000, 'the song to load');
   };
 
-  await page.goto('/#play');
-  await ready();
+  await openSession(page, baseURL, 'play');
   // Read only: everything this spec changes is changed inside the try block, so its finally block covers it.
   const original = await page.evaluate(() => {
     const S = window.__session;
@@ -1132,9 +1133,7 @@ export default async ({ page, context, log }) => {
       const first = cleanup.errors;
       try {
         const fresh = await context.newPage();
-        await fresh.goto('/#play');
-        await fresh.waitForFunction(() => window.__session?.ready, null, { timeout: 30000 });
-        await fresh.evaluate(() => window.__session.ready);
+        await openSession(fresh, baseURL, 'play');
         cleanup = { ...(await cleanupBefore(fresh)), freshPage: true, firstAttempt: first };
         await fresh.close().catch(() => {});
       } catch (e) {
