@@ -26,7 +26,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openSession, selectView, wantStep } from '../wa.mjs';
+import { enabled, importSong as importFromFile, openSession, openSong, wantStep } from '../wa.mjs';
 
 export const timeout = 600;
 
@@ -111,26 +111,12 @@ export default async ({ page, context, baseURL, log }) => {
   const now = () => page.evaluate(() => performance.now());
   const events = (type, since = 0) => page.evaluate(([ty, s]) => window.__ev.filter((e) => e.type === ty && e.t >= s), [type, since]);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const importSong = async (name, id) => {
+  const importSong = async (name) => {
     const t0 = await now();
-    await page.setInputFiles('#song-file', songFile(name));
-    const done = await page.waitForFunction(([sid, t]) => window.__ev.find((e) => (e.type === 'import-done' || e.type === 'import-failed') && e.songId === sid && e.t >= t)
-      ?? window.__ev.find((e) => e.type === 'import-failed' && e.t >= t) ?? null, [id, t0], { timeout: 600000, polling: 200 }).then((h) => h.jsonValue());
-    if (done.type !== 'import-done') throw new Error(`import of ${name} failed: ${JSON.stringify(done)}`);
-    await page.waitForFunction((sid) => {
-      const b = document.querySelector(`#library-rows tr[data-song-id="${sid}"] button[data-action="open"]`);
-      return b && !b.disabled;
-    }, id, { timeout: 60000 });
+    await importFromFile(page, songFile(name));
     return (await now()) - t0;
   };
-  const openFromLibrary = async (id) => {
-    if (!(await page.evaluate(() => location.hash === '#session/library'))) await selectView(page, 'library');
-    await page.click(`#library-rows tr[data-song-id="${id}"] button[data-action="open"]`);
-    await page.waitForFunction((sid) => {
-      const s = window.__session.services.session;
-      return s.loaded && window.__session.store.get('song')?.songId === sid && !document.getElementById('play').hidden;
-    }, id, { timeout: 60000, polling: 50 });
-  };
+  const openFromLibrary = (id) => openSong(page, id);
   /** Pause through the session and wait until the pause is audible. */
   const pauseNow = async () => {
     await page.evaluate(() => window.__session.services.session.pause());
@@ -551,8 +537,10 @@ export default async ({ page, context, baseURL, log }) => {
       window.__session.bus.addEventListener('cue', (e) => window.__cues.push({ cue: e.detail.cue, phase: e.detail.phase, source: e.detail.source }));
       window.__session.bus.addEventListener('cue-queued', (e) => window.__q.push({ cue: e.detail.cue, atBar: e.detail.atBar }));
     });
-    await p2.waitForSelector(`#library-rows tr[data-song-id="${songId}"] button[data-action="open"]:not([disabled])`, { timeout: 30000 });
-    await p2.click(`#library-rows tr[data-song-id="${songId}"] button[data-action="open"]`);
+    // The second page has no Play view to wait for (its features are cut down), so it clicks the row itself.
+    await p2.waitForSelector(`#library-rows tr[data-song-id="${songId}"] wa-button[data-action="open"]`, { timeout: 30000 });
+    await enabled(p2, `#library-rows tr[data-song-id="${songId}"] wa-button[data-action="open"]`);
+    await p2.click(`#library-rows tr[data-song-id="${songId}"] wa-button[data-action="open"]`);
     await p2.waitForFunction(() => window.__session.services.session.loaded && !document.getElementById('cues').hidden, null, { timeout: 60000 });
     const x0 = await p2.evaluate(() => window.__session.services.session.grid.barStart(5) + 0.2);
     await p2.evaluate((x) => window.__session.services.session.seek(x, { quantize: 'none' }), x0);

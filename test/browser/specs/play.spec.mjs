@@ -31,7 +31,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openSession, selectView, wantStep } from '../wa.mjs';
+import { importSong as importFromFile, openSession, openSong, selectView, wantStep } from '../wa.mjs';
 
 export const timeout = 900;
 
@@ -128,25 +128,12 @@ export default async ({ page, baseURL, log }) => {
   }, ms);
   const importSong = async (name) => {
     const t0 = await now();
-    await page.setInputFiles('#song-file', songFile(name));
-    const done = await page.waitForFunction(([id, t]) => window.__ev.find((e) => (e.type === 'import-done' || e.type === 'import-failed') && e.songId === id && e.t >= t)
-      ?? window.__ev.find((e) => e.type === 'import-failed' && e.t >= t) ?? null, [ids[name], t0], { timeout: 600000, polling: 200 }).then((h) => h.jsonValue());
-    if (done.type !== 'import-done') throw new Error(`import of ${name} failed: ${JSON.stringify(done)}`);
-    // The library row becomes playable once the job has released the song.
-    await page.waitForFunction((id) => {
-      const b = document.querySelector(`#library-rows tr[data-song-id="${id}"] button[data-action="open"]`);
-      return b && !b.disabled;
-    }, ids[name], { timeout: 60000 });
+    await importFromFile(page, songFile(name));
     return (await now()) - t0;
   };
   const openFromLibrary = async (name) => {
-    if (!(await page.evaluate(() => location.hash === '#session/library'))) await selectView(page, 'library');
     const t0 = await now();
-    await page.click(`#library-rows tr[data-song-id="${ids[name]}"] button[data-action="open"]`);
-    await page.waitForFunction((id) => {
-      const s = window.__session.services.session;
-      return s.loaded && window.__session.store.get('song')?.songId === id && !document.getElementById('play').hidden;
-    }, ids[name], { timeout: 60000, polling: 50 });
+    await openSong(page, ids[name]);
     return (await now()) - t0;
   };
   const manifest = (id) => page.evaluate(async (songId) => {

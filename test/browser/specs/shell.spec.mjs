@@ -20,8 +20,9 @@ const IDS = [
   // global and views (the router needs every view's <h1 id="<view>-title">)
   'app', 'session-views', 'alerts', 'announcer', 'debug-overlay', 'library', 'play', 'footswitch', 'bench', 'bench-title',
   // songs
-  'library-title', 'import', 'import-form', 'song-file', 'song-file-help', 'import-jobs', 'tpl-import-job',
-  'library-filter', 'library-table', 'library-rows', 'tpl-library-row', 'library-empty', 'storage-use', 'storage-use-text',
+  'library-title', 'import', 'import-title', 'import-form', 'song-file', 'song-file-help', 'import-jobs', 'tpl-import-job',
+  'library-card', 'library-list-title', 'library-filter', 'library-table', 'library-rows', 'tpl-library-row', 'library-empty',
+  'storage-use', 'storage-use-label', 'storage-use-text',
   // play header
   'play-title', 'play-song-title', 'play-empty', 'play-status', 'play-main', 'play-left', 'play-right',
   // transport
@@ -67,7 +68,14 @@ const HOOKS = {
   '#session-overlays > output#announcer': 1,
   'pre#debug-overlay[hidden]': 1,
   '#import-jobs ~ template#tpl-import-job': 1,
-  'search #library-filter[type="search"]': 1,
+  'search > wa-input#library-filter[type="search"][label="Find a song"][with-clear]': 1,
+  'h2#library-title.wa-heading-l[tabindex="-1"]': 1,
+  'wa-card#import > h3[slot="header"]#import-title': 1,
+  // A native file input on purpose (DESIGN F.3); one file per pick.
+  'wa-card#import > form#import-form > input#song-file[type="file"]:not([multiple])': 1,
+  'wa-card#library-card > h3[slot="header"]#library-list-title': 1,
+  'wa-card#library-card wa-scroller > table#library-table': 1,
+  '#library-card [slot="footer"] meter#storage-use.level-row[aria-labelledby="storage-use-label"]': 1,
   '#grid-tools': 1,
   'details#grid-tools button[data-grid="double"]': 1,
   'details#grid-tools button[data-grid="half"]': 1,
@@ -365,13 +373,14 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       const tpl = (id) => document.getElementById(id).content;
       const job = tpl('tpl-import-job');
       out.templates.jobStages = [...job.querySelectorAll('li[data-stage]')].map((li) => li.dataset.stage);
-      out.templates.jobStageParts = [...job.querySelectorAll('li[data-stage]')].every((li) => li.querySelector('label') && li.querySelector('progress'));
-      out.templates.jobTitle = job.querySelectorAll('article cite[data-field="title"]').length;
-      out.templates.jobCancel = job.querySelectorAll('button[data-action="cancel-import"]').length;
+      out.templates.jobStageParts = [...job.querySelectorAll('li[data-stage]')].every((li) => li.querySelector('[data-field="label"]')
+        && li.querySelector('[data-field="state"]') && li.querySelector('wa-progress-bar')?.getAttribute('label') === li.querySelector('[data-field="label"]').textContent);
+      out.templates.jobTitle = job.querySelectorAll('wa-card > h3[slot="header"] cite[data-field="title"]').length;
+      out.templates.jobCancel = job.querySelectorAll('wa-card > wa-button[slot="footer"][data-action="cancel-import"]').length;
       const row = tpl('tpl-library-row');
       out.templates.libFields = ['title', 'length', 'tempo', 'stems', 'size'].map((f) => row.querySelectorAll(`[data-field="${f}"]`).length);
       out.templates.libTitleTh = row.querySelectorAll('th[data-field="title"]').length;
-      out.templates.libActions = ['open', 'delete', 'resume'].map((a) => row.querySelectorAll(`button[data-action="${a}"]`).length);
+      out.templates.libActions = ['open', 'delete', 'resume'].map((a) => row.querySelectorAll(`wa-button-group > wa-button[data-action="${a}"]`).length);
       out.templates.section = tpl('tpl-section-item').querySelectorAll('li > button.outline.secondary[data-section][type="button"]').length;
       const mix = tpl('tpl-mixer-row');
       out.templates.mixer = [
@@ -412,7 +421,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(JSON.stringify(r.rightCards) === '["mixer-card","follow"]', `#play-right cards: ${r.rightCards}`);
     const t = r.templates;
     check(JSON.stringify(t.jobStages) === '["hash","decode","model","separate","analyze-a","analyze-b","save"]', `job stages: ${t.jobStages}`);
-    check(t.jobStageParts, 'a job stage lacks its <label> or <progress>');
+    check(t.jobStageParts, 'a job stage lacks its label, state text or named wa-progress-bar');
     check(t.jobTitle === 1 && t.jobCancel === 1, 'job template: title or cancel button');
     check(t.libFields.every((n) => n === 1) && t.libTitleTh === 1, `library row fields: ${t.libFields}`);
     check(t.libActions.every((n) => n === 1), `library row actions: ${t.libActions}`);

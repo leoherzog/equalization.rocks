@@ -7,7 +7,7 @@
 //   Resume → `importer.resume(songId)`, or, when `mix.s16` is missing, `importer.askForFile(songId)`
 //   (the picked file's SHA-256 must be the song id).
 // - Renders `store.imports` (queued, running and failed jobs) into `#import-jobs` from `#tpl-import-job`:
-//   one card per job, one `<li data-stage>` per §5.1 stage with a labelled `<progress>`.
+//   one wa-card per job, one `<li data-stage>` per §5.1 stage with a labelled wa-progress-bar and its state text.
 // - Shows the storage meter `#storage-use`.
 // The importer (js/import/pipeline.js) wires the file input and the drop target. No DOM access at
 // import time.
@@ -18,6 +18,7 @@ import { fmtBpm, fmtBytes, fmtIsoDuration, fmtPct, fmtTime } from './format.js';
 import { EV, emit } from '../contracts/events.js';
 import { stemsForModel } from '../contracts/stems.js';
 import { MODEL_NAMES } from '../import/pipeline.js';
+import { setInnerAria, setProgress, setText } from './wa.js';
 
 /** "6 · HTDemucs" @param {string} modelId */
 function stemsText(modelId) {
@@ -99,7 +100,9 @@ class LibraryView {
 
   renderRows() {
     const all = /** @type {any[]} */ (this.ctx.store.get('library') ?? []);
-    const q = (this.filter?.value ?? '').trim().toLocaleLowerCase();
+    // A wa-input that was never typed in has the value null, not ''.
+    const typed = String(this.filter?.value ?? '').trim();
+    const q = typed.toLocaleLowerCase();
     const shown = q ? all.filter((r) => `${r.title} ${r.fileName ?? ''}`.toLocaleLowerCase().includes(q)) : all;
     const held = this.heldSongs();
     const keep = new Set(shown.map((r) => r.songId));
@@ -127,7 +130,7 @@ class LibraryView {
     }
     if (this.empty) {
       this.empty.hidden = shown.length > 0;
-      this.empty.textContent = all.length ? `No songs match “${this.filter?.value.trim()}”.` : this.emptyText;
+      this.empty.textContent = all.length ? `No songs match “${typed}”.` : this.emptyText;
     }
   }
 
@@ -140,7 +143,6 @@ class LibraryView {
     th.id = key;
     th.replaceChildren(document.createElement('span'), document.createElement('br'), document.createElement('small'));
     /** @type {HTMLElement} */ (th.lastElementChild).id = `${key}-note`;
-    for (const b of tr.querySelectorAll('button[data-action]')) b.setAttribute('aria-describedby', key);
     return tr;
   }
 
@@ -153,6 +155,11 @@ class LibraryView {
     const th = /** @type {HTMLElement} */ (tr.querySelector('[data-field="title"]'));
     const [titleEl, , note] = /** @type {HTMLElement[]} */ ([...th.children]);
     titleEl.textContent = r.title;
+    // The group names the song for every button in it: an id reference on a wa-button would not reach the
+    // button inside its shadow root.
+    const group = /** @type {any} */ (tr.querySelector('wa-button-group'));
+    const groupLabel = `Actions for ${r.title}`;
+    if (group && group.label !== groupLabel) group.label = groupLabel;
     let noteText = r.fileName ?? '';
     let playable = r.status === 'ready';
     let resumable = false;
@@ -200,17 +207,22 @@ class LibraryView {
     d.textContent = fmtBytes(r.bytes ?? 0);
     size.replaceChildren(d);
 
-    const open = /** @type {HTMLButtonElement} */ (tr.querySelector('button[data-action="open"]'));
+    const open = /** @type {any} */ (tr.querySelector('wa-button[data-action="open"]'));
     open.disabled = !playable;
-    open.setAttribute('aria-describedby', playable ? th.id : `${th.id} ${note.id}`);
-    const resume = /** @type {HTMLButtonElement} */ (tr.querySelector('button[data-action="resume"]'));
+    // Why Play is disabled is read with the button; the inner control keeps it across re-renders.
+    const reason = playable ? '' : noteText;
+    if (open.dataset.reason !== reason) {
+      open.dataset.reason = reason;
+      void setInnerAria(open, { 'aria-description': reason || null });
+    }
+    const resume = /** @type {any} */ (tr.querySelector('wa-button[data-action="resume"]'));
     resume.hidden = !resumable;
     if (resume.hidden && resume === document.activeElement) open.focus();
   }
 
   /** @param {MouseEvent} e */
   async onRowClick(e) {
-    const btn = /** @type {HTMLButtonElement|null} */ (/** @type {Element} */ (e.target).closest('button[data-action]'));
+    const btn = /** @type {any} */ (/** @type {Element} */ (e.target).closest('wa-button[data-action]'));
     const tr = /** @type {HTMLTableRowElement|null} */ (btn?.closest('tr[data-song-id]'));
     if (!btn || !tr || btn.disabled) return;
     const songId = /** @type {string} */ (tr.dataset.songId);
@@ -294,23 +306,16 @@ class LibraryView {
     const key = `import-${jobId}`;
     card.id = key;
     card.dataset.jobId = jobId;
-    const h2 = /** @type {HTMLElement} */ (card.querySelector('h2'));
-    h2.id = `${key}-title`;
-    card.setAttribute('aria-labelledby', h2.id);
+    const heading = /** @type {HTMLElement} */ (/** @type {HTMLElement} */ (card.querySelector('[data-field="title"]')).parentElement);
+    heading.id = `${key}-title`;
     for (const li of card.querySelectorAll('li[data-stage]')) {
-      const label = /** @type {HTMLLabelElement} */ (li.querySelector('label'));
-      const progress = /** @type {HTMLProgressElement} */ (li.querySelector('progress'));
-      progress.id = `${key}-${/** @type {HTMLElement} */ (li).dataset.stage}`;
-      label.htmlFor = progress.id;
-      const detail = document.createElement('small');
-      detail.dataset.detail = '';
-      label.append(' ', detail);
+      /** @type {HTMLElement} */ (li.querySelector('wa-progress-bar')).id = `${key}-${/** @type {HTMLElement} */ (li).dataset.stage}`;
     }
     const err = document.createElement('p');
     err.dataset.field = 'error';
     err.hidden = true;
     /** @type {HTMLElement} */ (card.querySelector('ol')).after(err);
-    /** @type {HTMLElement} */ (card.querySelector('button[data-action="cancel-import"]')).addEventListener('click', () => {
+    /** @type {HTMLElement} */ (card.querySelector('wa-button[data-action="cancel-import"]')).addEventListener('click', () => {
       this.importer?.cancel(jobId);
     });
     return card;
@@ -318,12 +323,13 @@ class LibraryView {
 
   /** @param {HTMLElement} card @param {any} job */
   updateCard(card, job) {
-    const h2 = /** @type {HTMLElement} */ (card.querySelector('h2'));
-    const cite = /** @type {HTMLElement} */ (h2.querySelector('cite[data-field="title"]'));
-    const lead = h2.firstChild;
-    if (lead && lead.nodeType === Node.TEXT_NODE) lead.textContent = jobHeading(job);
-    else h2.prepend(jobHeading(job));
-    cite.textContent = job.title || job.fileName;
+    const cite = /** @type {HTMLElement} */ (card.querySelector('cite[data-field="title"]'));
+    const heading = /** @type {HTMLElement} */ (cite.parentElement);
+    const lead = heading.firstChild;
+    if (lead && lead.nodeType === Node.TEXT_NODE) setText(lead, jobHeading(job));
+    else heading.prepend(jobHeading(job));
+    const title = job.title || job.fileName;
+    setText(cite, title);
     card.dataset.status = job.status;
     const background = job.kind === 'repair' || job.kind === 'regrid';
     for (const li of /** @type {NodeListOf<HTMLElement>} */ (card.querySelectorAll('li[data-stage]'))) {
@@ -331,35 +337,32 @@ class LibraryView {
       const st = job.stages?.[id] ?? { state: 'waiting', value: 0, max: 1, label: '' };
       li.dataset.state = st.state;
       li.hidden = background && st.state === 'skipped';
-      const label = /** @type {HTMLLabelElement} */ (li.querySelector('label'));
-      const progress = /** @type {HTMLProgressElement} */ (li.querySelector('progress'));
-      const detail = /** @type {HTMLElement} */ (label.querySelector('[data-detail]'));
+      const bar = /** @type {any} */ (li.querySelector('wa-progress-bar'));
+      const state = /** @type {HTMLElement} */ (li.querySelector('[data-field="state"]'));
       const running = st.state === 'running' && job.status !== 'queued';
-      if (running) label.setAttribute('aria-busy', 'true');
-      else label.removeAttribute('aria-busy');
+      if (running) li.setAttribute('aria-busy', 'true');
+      else li.removeAttribute('aria-busy');
       const max = st.max > 0 ? st.max : 1;
-      if (st.state === 'done' || st.state === 'skipped') {
-        progress.max = 1;
-        progress.value = 1;
-      } else if (running && (st.value === null || st.value === undefined)) {
-        progress.removeAttribute('value'); // indeterminate while the step reports no progress
-      } else {
-        progress.max = max;
-        progress.value = Math.max(0, Math.min(max, st.value ?? 0));
-      }
+      if (st.state === 'done' || st.state === 'skipped') setProgress(bar, 1);
+      else if (running && (st.value === null || st.value === undefined)) setProgress(bar, null); // the step reports no progress
+      else setProgress(bar, Math.max(0, Math.min(max, st.value ?? 0)) / max);
       let text = st.label || '';
       if (!text && st.state === 'done') text = 'Done';
       if (st.state === 'running' && !text && st.value != null) text = fmtPct(Math.min(1, (st.value ?? 0) / max));
-      if (st.state === 'waiting') text = '';
-      detail.textContent = text;
+      if (st.state === 'waiting') text = 'Waiting';
+      setText(state, text);
     }
     const err = /** @type {HTMLElement} */ (card.querySelector('[data-field="error"]'));
     err.hidden = job.status !== 'failed';
-    err.textContent = job.status === 'failed' ? job.error ?? 'The import failed.' : '';
-    const btn = /** @type {HTMLButtonElement} */ (card.querySelector('button[data-action="cancel-import"]'));
-    btn.textContent = job.status === 'failed' ? 'Dismiss' : job.status === 'cancelling' ? 'Cancelling…' : 'Cancel';
+    setText(err, job.status === 'failed' ? job.error ?? 'The import failed.' : '');
+    const btn = /** @type {any} */ (card.querySelector('wa-button[data-action="cancel-import"]'));
+    setText(btn, job.status === 'failed' ? 'Dismiss' : job.status === 'cancelling' ? 'Cancelling…' : 'Cancel');
     btn.disabled = job.status === 'cancelling';
-    btn.setAttribute('aria-describedby', h2.id);
+    // The button says which song it cancels; only written when the title changes (updates come several times a second).
+    if (btn.dataset.describes !== title) {
+      btn.dataset.describes = title;
+      void setInnerAria(btn, { 'aria-description': title });
+    }
   }
 
   // ---- storage meter ------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
 /** Files that still drive the transplanted native markup. Each conversion package removes its own; the list ends empty. */
 const PENDING = [
-  'js/ui/library-view.js', 'js/ui/play-view.js', 'js/ui/grid-tools.js', 'js/ui/timeline-canvas.js',
+  'js/ui/play-view.js', 'js/ui/grid-tools.js', 'js/ui/timeline-canvas.js',
   'js/ui/cues-view.js', 'js/ui/mixer-view.js', 'js/ui/follow-view.js', 'js/ui/footswitch-view.js',
   'js/ui/bench-view.js', 'js/nav/improviser.js', 'js/bench/calibration-flow.js', 'js/input/sources/screen.js',
 ];
@@ -163,6 +163,6 @@ describe('the script files obey the rules', () => {
     assert.equal(ok.status, 0, ok.stderr);
     const bad = spawnSync(process.execPath, [tool, PENDING[0]], { cwd: ROOT, encoding: 'utf8' });
     assert.equal(bad.status, 1);
-    assert.match(bad.stderr, /^js\/ui\/library-view\.js:\d+: /m);
+    assert.match(bad.stderr, new RegExp(`^${PENDING[0].replace(/[./]/g, '\\$&')}:\\d+: `, 'm'));
   });
 });

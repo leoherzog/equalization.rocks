@@ -2,6 +2,9 @@
 // uses. Session Musician is one tab of the page and its markup is cloned on first activation, so "the app is
 // ready" means: the kit loaded, Session's features mounted, and every component in its markup is defined.
 
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
 /**
  * Whether a step runs: true when SESSION_STEPS is unset, or when one of its comma-separated substrings occurs
  * in `name`. Every spec's step() starts with it, so parts of a spec can run while other views are unfinished.
@@ -204,4 +207,61 @@ export async function enabled(page, selector) {
     const el = document.querySelector(sel);
     return el && el.disabled !== true && el.loading !== true;
   }, selector, { timeout: 10000 });
+}
+
+// ---- Songs. Every spec that needs a song imports and opens it the way a user does, through these two.
+
+/** The library row's Play button of a song. @param {string} songId */
+const openButton = (songId) => `#library-rows tr[data-song-id="${songId}"] wa-button[data-action="open"]`;
+
+/**
+ * Import a test song through #song-file and wait until it is ready to play: the import job has ended with
+ * import-done and the library row's Play button is enabled. A song already in the library ends at once.
+ * @param {import('playwright').Page} page
+ * @param {string} filePath the audio file on disk
+ * @param {{ timeout?: number }} [opts] how long the import may take (default 10 min)
+ * @returns {Promise<string>} the song id (the SHA-256 of the file)
+ */
+export async function importSong(page, filePath, { timeout = 600000 } = {}) {
+  const songId = createHash('sha256').update(readFileSync(filePath)).digest('hex');
+  // Listen before the file is chosen: a re-import ends within milliseconds.
+  await page.evaluate((id) => {
+    window.__importSong ??= {};
+    window.__importSong[id] = null;
+    const bus = window.__session.bus;
+    const end = (e) => {
+      const d = e.detail ?? {};
+      // A failure before the file was hashed has no song id yet; it can only be this import.
+      if (d.songId !== id && !(e.type === 'import-failed' && !d.songId && !d.cancelled)) return;
+      window.__importSong[id] = { type: e.type, error: d.error ?? null, cancelled: Boolean(d.cancelled) };
+      bus.removeEventListener('import-done', end);
+      bus.removeEventListener('import-failed', end);
+    };
+    bus.addEventListener('import-done', end);
+    bus.addEventListener('import-failed', end);
+  }, songId);
+  await page.setInputFiles('#song-file', filePath);
+  const result = await page.waitForFunction((id) => window.__importSong[id], songId, { timeout, polling: 200 })
+    .then((h) => h.jsonValue());
+  if (result.type !== 'import-done') throw new Error(`import of ${filePath} failed: ${JSON.stringify(result)}`);
+  // The row becomes playable once the job has released the song.
+  await page.waitForSelector(openButton(songId), { state: 'attached', timeout: 60000 });
+  await page.waitForFunction((sel) => document.querySelector(sel)?.disabled === false, openButton(songId), { timeout: 60000 });
+  return songId;
+}
+
+/**
+ * Open a song from the library table (its row's Play button) and wait until it is loaded and the Play view shows.
+ * @param {import('playwright').Page} page
+ * @param {string} songId
+ * @param {{ timeout?: number }} [opts] how long loading may take (default 60 s; a full-length real song needs more)
+ */
+export async function openSong(page, songId, { timeout = 60000 } = {}) {
+  if (!(await page.evaluate(() => location.hash === '#session/library'))) await selectView(page, 'library');
+  await enabled(page, openButton(songId));
+  await page.click(openButton(songId));
+  await page.waitForFunction((id) => {
+    const s = window.__session.services.session;
+    return s.loaded && window.__session.store.get('song')?.songId === id && !document.getElementById('play').hidden;
+  }, songId, { timeout, polling: 50 });
 }

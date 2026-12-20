@@ -16,11 +16,14 @@
 //    the saved mix and progress.json.
 // 6. `waltz/mix.wav`: Delete during the import cancels the job first, then removes the song folder.
 // 7. A dropped (and a picked) `.txt` sets aria-invalid and the helper text; a valid file clears them.
+// 8. The filter (#library-filter, a wa-input) narrows the rows by title or file name; its clear button shows them all.
+// The view is Web Awesome (DESIGN F.3): job cards are wa-cards whose stages pair a wa-progress-bar with a state text,
+// row actions are wa-buttons in a wa-button-group named after the song, and #song-file stays a native file input.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openSession, wantStep } from '../wa.mjs';
+import { choose, dialogShown, innerAttr, openSession, toggleDetails, typeInto, wantStep } from '../wa.mjs';
 
 export const timeout = 1200;
 
@@ -114,7 +117,8 @@ export default async ({ page, baseURL, log }) => {
   const rowInfo = (songId) => page.evaluate((id) => {
     const tr = document.querySelector(`#library-rows tr[data-song-id="${id}"]`);
     if (!tr) return null;
-    const btn = (a) => tr.querySelector(`button[data-action="${a}"]`);
+    const btn = (a) => tr.querySelector(`wa-button[data-action="${a}"]`);
+    const inner = (b) => b.shadowRoot?.querySelector('button');
     const th = tr.querySelector('[data-field="title"]');
     return {
       title: th.firstElementChild?.textContent ?? '',
@@ -125,7 +129,8 @@ export default async ({ page, baseURL, log }) => {
       bpm: Number(tr.querySelector('[data-field="tempo"] data')?.value ?? NaN),
       stems: tr.querySelector('[data-field="stems"]').textContent.trim(),
       playDisabled: btn('open').disabled,
-      playDescribedBy: btn('open').getAttribute('aria-describedby'),
+      playDescription: inner(btn('open'))?.getAttribute('aria-description') ?? null,
+      group: tr.querySelector('wa-button-group')?.label ?? null,
       resumeHidden: btn('resume').hidden,
       status: tr.dataset.status,
     };
@@ -243,10 +248,14 @@ export default async ({ page, baseURL, log }) => {
     shortJob = await jobAfter(shortStart);
     // The row appears after decode (manifest created) and is not playable yet.
     await page.waitForFunction((id) => document.querySelector(`#library-rows tr[data-song-id="${id}"]`), ids.short, { timeout: 60000 });
+    // The reason reaches the button inside the host once it has rendered.
+    const playSel = `#library-rows tr[data-song-id="${ids.short}"] wa-button[data-action="open"]`;
+    for (let i = 0; i < 50 && !(await innerAttr(page, playSel, 'aria-description')); i++) await page.waitForTimeout(100);
     const row = await rowInfo(ids.short);
     check(row.playDisabled, 'Play is enabled during the import');
     check(/Still importing/.test(row.note), `row reason during the import: "${row.note}"`);
-    check(row.playDescribedBy?.split(' ').length === 2, `Play is not described by the reason: ${row.playDescribedBy}`);
+    check(row.playDescription === row.note, `Play is not described by the reason: ${row.playDescription}`);
+    check(row.group === 'Actions for mix', `row actions group label: ${row.group}`);
     metric('short.rowDuringImport', `${row.note} / play disabled ${row.playDisabled}`);
     // A second file, dropped with a synthetic DataTransfer, queues behind the running import.
     const d = await dropFiles([{ name: 'drop-test.wav', type: 'audio/wav', wav: true }]);
@@ -257,14 +266,21 @@ export default async ({ page, baseURL, log }) => {
     check(dropped?.s === 'queued', `dropped file not queued: ${JSON.stringify(q)}`);
     dropJob = dropped?.id ?? null;
     check(first && first.s === 'running', `first import not running: ${JSON.stringify(q)}`);
-    const cards = await page.evaluate(() => [...document.querySelectorAll('#import-jobs > article')].map((a) => ({
-      heading: a.querySelector('h2').textContent.replace(/\s+/g, ' ').trim(),
+    const cards = await page.evaluate(() => [...document.querySelectorAll('#import-jobs > wa-card')].map((a) => ({
+      heading: a.querySelector('[data-field="title"]').closest('h3').textContent.replace(/\s+/g, ' ').trim(),
+      headerSlot: a.querySelector('h3').slot,
       stages: [...a.querySelectorAll('li[data-stage]')].map((li) => li.dataset.stage),
-      labelled: [...a.querySelectorAll('li[data-stage]')].every((li) => li.querySelector('label').htmlFor === li.querySelector('progress').id),
+      // Each stage: a wa-progress-bar named like the visible stage label, and a state text beside it.
+      labelled: [...a.querySelectorAll('li[data-stage]')].every((li) => li.querySelector('wa-progress-bar')?.label === li.querySelector('[data-field="label"]').textContent
+        && li.querySelector('[data-field="state"]')),
+      busy: [...a.querySelectorAll('li[aria-busy="true"]')].map((li) => li.dataset.stage),
+      waiting: a.dataset.status === 'queued' ? [...a.querySelectorAll('[data-field="state"]')].every((x) => x.textContent === 'Waiting') : null,
     })));
     check(cards.length === 2, `job cards: ${JSON.stringify(cards)}`);
     check(cards.some((c) => /^Waiting to import drop-test/.test(c.heading)), `queued card heading: ${JSON.stringify(cards.map((c) => c.heading))}`);
-    check(cards.every((c) => JSON.stringify(c.stages) === JSON.stringify(STAGES) && c.labelled), 'job card stages or labels');
+    check(cards.every((c) => JSON.stringify(c.stages) === JSON.stringify(STAGES) && c.labelled && c.headerSlot === 'header'), `job card stages or labels: ${JSON.stringify(cards)}`);
+    check(cards.some((c) => c.busy.length > 0), `no running stage is aria-busy: ${JSON.stringify(cards.map((c) => c.busy))}`);
+    check(cards.filter((c) => c.waiting !== null).every((c) => c.waiting), `queued card stage texts: ${JSON.stringify(cards)}`);
     metric('queue.second', `${dropped?.f} ${dropped?.s}`);
   });
 
@@ -351,6 +367,41 @@ export default async ({ page, baseURL, log }) => {
     metric('short.aliveAfter', JSON.stringify(a));
     const jobs = await page.evaluate(() => Object.keys(window.__session.store.get('imports')).length);
     check(jobs === 0, `${jobs} job cards left`);
+  });
+
+  // ---- 8. filter, storage meter ------------------------------------------------------------------------
+  await step('filter by title and file name, clear button, storage meter', async () => {
+    const shown = () => page.evaluate(() => ({
+      rows: [...document.querySelectorAll('#library-rows tr')].map((tr) => tr.querySelector('[data-field="title"]').firstElementChild.textContent),
+      empty: document.getElementById('library-empty').hidden ? null : document.getElementById('library-empty').textContent,
+    }));
+    const all = await shown();
+    check(all.rows.length === 2 && all.empty === null, `rows before filtering: ${JSON.stringify(all)}`);
+    await typeInto(page, '#library-filter', 'DROP');
+    const byTitle = await shown();
+    check(JSON.stringify(byTitle.rows) === '["drop-test"]', `filter by title: ${JSON.stringify(byTitle)}`);
+    await typeInto(page, '#library-filter', 'mix.wav');
+    const byFile = await shown();
+    check(JSON.stringify(byFile.rows) === '["mix"]', `filter by file name: ${JSON.stringify(byFile)}`);
+    await typeInto(page, '#library-filter', 'zzz');
+    const none = await shown();
+    check(none.rows.length === 0 && none.empty === 'No songs match “zzz”.', `filter with no match: ${JSON.stringify(none)}`);
+    await page.click('#library-filter [part~="clear-button"]');
+    await page.waitForFunction(() => document.querySelectorAll('#library-rows tr').length === 2, null, { timeout: 5000 });
+    const cleared = await shown();
+    check(cleared.rows.length === 2 && cleared.empty === null, `after the clear button: ${JSON.stringify(cleared)}`);
+    await page.waitForFunction(() => document.getElementById('storage-use-text').textContent !== '', null, { timeout: 5000 });
+    const m = await page.evaluate(() => {
+      const meter = document.getElementById('storage-use');
+      return {
+        label: document.getElementById(meter.getAttribute('aria-labelledby'))?.textContent,
+        writing: getComputedStyle(meter).writingMode,
+        wide: meter.getBoundingClientRect().width > meter.getBoundingClientRect().height,
+        text: document.getElementById('storage-use-text').textContent,
+      };
+    });
+    check(m.label === 'Storage used by this site' && m.writing === 'horizontal-tb' && m.wide, `storage meter: ${JSON.stringify(m)}`);
+    metric('storage.text', m.text);
   });
 
   // ---- 3. re-import ----------------------------------------------------------------------------------
@@ -465,7 +516,7 @@ export default async ({ page, baseURL, log }) => {
     await setTransport('playing');
     const paused = await waitEvent((e, a) => e.jobId === a.job && e.phase === 'paused' && e.t >= a.t, { job: basicJob, t: tPlay }, 20000);
     metric('throttle.pauseLatencyMs', Math.round(paused.t - tPlay), 'ms');
-    const card = await page.evaluate((id) => document.querySelector(`#import-${id} li[data-stage="separate"] [data-detail]`)?.textContent, basicJob);
+    const card = await page.evaluate((id) => document.querySelector(`#import-${id} li[data-stage="separate"] [data-field="state"]`)?.textContent, basicJob);
     check(/Paused/.test(card ?? ''), `card while paused: ${card}`);
     await page.waitForTimeout(3000);
     const during = await page.evaluate(([job, t]) => window.__ev.filter((e) => e.jobId === job && e.stage === 'separate' && e.phase === 'separate' && e.t > t).map((e) => e.value), [basicJob, paused.t]);
@@ -482,7 +533,7 @@ export default async ({ page, baseURL, log }) => {
     const ev = await events({ jobId: basicJob, stage: 'separate', phase: 'separate' });
     const v0 = ev.at(-1)?.value ?? 0;
     await waitEvent((e, a) => e.jobId === a.job && e.phase === 'separate' && e.value > a.v, { job: basicJob, v: v0 }, 30000);
-    await page.click(`#import-${basicJob} button[data-action="cancel-import"]`);
+    await page.click(`#import-${basicJob} wa-button[data-action="cancel-import"]`);
     const end = await ended(basicJob, 60000);
     check(end.type === 'import-failed' && end.cancelled === true, `cancel ended with ${JSON.stringify(end)}`);
     const s = await song(ids.basic);
@@ -493,7 +544,7 @@ export default async ({ page, baseURL, log }) => {
     check(!a.separation && !a.analysis, `workers alive after cancel: ${JSON.stringify(a)}`);
     await page.waitForFunction((id) => !document.querySelector(`#import-${id}`), basicJob, { timeout: 5000 });
     await page.waitForFunction((id) => {
-      const b = document.querySelector(`#library-rows tr[data-song-id="${id}"] button[data-action="resume"]`);
+      const b = document.querySelector(`#library-rows tr[data-song-id="${id}"] wa-button[data-action="resume"]`);
       return b && !b.hidden;
     }, ids.basic, { timeout: 10000 });
     const row = await rowInfo(ids.basic);
@@ -501,7 +552,7 @@ export default async ({ page, baseURL, log }) => {
     const choosers = fileChoosers;
     const made0 = await page.evaluate(() => ({ ...window.__made }));
     const t0 = await now();
-    await page.click(`#library-rows tr[data-song-id="${ids.basic}"] button[data-action="resume"]`);
+    await page.click(`#library-rows tr[data-song-id="${ids.basic}"] wa-button[data-action="resume"]`);
     const job = await jobAfter(t0, 'resume');
     const done = await ended(job, 600000);
     check(done.type === 'import-done', `resume ended with ${JSON.stringify(done)}`);
@@ -547,11 +598,11 @@ export default async ({ page, baseURL, log }) => {
         tick();
       });
     }, ids.waltz);
-    await page.click(`#library-rows tr[data-song-id="${ids.waltz}"] button[data-action="delete"]`);
-    await page.waitForFunction(() => document.getElementById('confirm-dialog').open, null, { timeout: 5000 });
-    const dlg = await page.evaluate(() => document.getElementById('confirm-title').textContent);
+    await page.click(`#library-rows tr[data-song-id="${ids.waltz}"] wa-button[data-action="delete"]`);
+    await dialogShown(page, 'confirm-dialog');
+    const dlg = await page.evaluate(() => document.getElementById('confirm-dialog').label);
     check(/Delete “mix”/.test(dlg), `confirm title: ${dlg}`);
-    await page.click('#confirm-dialog button[value="ok"]');
+    await choose(page, 'confirm-dialog', 'ok');
     const end = await ended(job, 60000);
     check(end.type === 'import-failed' && end.cancelled === true, `delete: job ended with ${JSON.stringify(end)}`);
     await page.waitForFunction(() => window.__gone !== null, null, { timeout: 30000 });
@@ -570,12 +621,12 @@ export default async ({ page, baseURL, log }) => {
     await page.setInputFiles('#song-file', songFile('waltz'));
     const job = await jobAfter(tw);
     await waitEvent((e, a) => e.jobId === a && e.stage === 'separate' && e.phase === 'separate' && e.value >= 1, job, 300000);
-    await page.click(`#import-${job} button[data-action="cancel-import"]`);
+    await page.click(`#import-${job} wa-button[data-action="cancel-import"]`);
     const end = await ended(job, 60000);
     check(end.type === 'import-failed' && end.cancelled, `cancel: ${JSON.stringify(end)}`);
     const removed = await page.evaluate(async (id) => (await import('/js/storage/opfs.js')).remove(['songs', id, 'mix.s16']), ids.waltz);
     check(removed === true, 'mix.s16 was not there to remove');
-    const resumeBtn = `#library-rows tr[data-song-id="${ids.waltz}"] button[data-action="resume"]`;
+    const resumeBtn = `#library-rows tr[data-song-id="${ids.waltz}"] wa-button[data-action="resume"]`;
     await page.waitForFunction((sel) => document.querySelector(sel)?.hidden === false, resumeBtn, { timeout: 10000 });
     // Wrong file first: refused with aria-invalid, nothing queued.
     let [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click(resumeBtn)]);
@@ -637,9 +688,9 @@ export default async ({ page, baseURL, log }) => {
     const card = await page.evaluate((id) => {
       const a = document.getElementById(`import-${id}`);
       return a && {
-        heading: a.querySelector('h2').textContent.replace(/\s+/g, ' ').trim(),
+        heading: a.querySelector('[data-field="title"]').closest('h3').textContent.replace(/\s+/g, ' ').trim(),
         error: a.querySelector('[data-field="error"]')?.textContent,
-        button: a.querySelector('button[data-action="cancel-import"]').textContent,
+        button: a.querySelector('wa-button[data-action="cancel-import"]').textContent.trim(),
         decode: a.querySelector('li[data-stage="decode"]').dataset.state,
       };
     }, job);
@@ -647,9 +698,9 @@ export default async ({ page, baseURL, log }) => {
     const songId = end.songId ?? (await events({ jobId: job })).find((e) => e.songId)?.songId;
     const dir = songId ? await page.evaluate(async (id) => (await import('/js/storage/opfs.js')).exists(['songs', id]), songId) : false;
     check(!dir, 'a song folder was left for the broken file');
-    await page.click(`#import-${job} button[data-action="cancel-import"]`);
+    await page.click(`#import-${job} wa-button[data-action="cancel-import"]`);
     await page.waitForFunction((id) => !document.getElementById(`import-${id}`), job, { timeout: 5000 });
-    const alert = await page.evaluate(() => [...document.querySelectorAll('#alerts article[role="alert"]')].map((a) => a.textContent.replace(/\s+/g, ' ').trim()));
+    const alert = await page.evaluate(() => [...document.querySelectorAll('#alerts wa-callout[role="alert"]')].map((a) => a.textContent.replace(/\s+/g, ' ').trim()));
     check(alert.some((a) => /broken/.test(a)), `no alert for the failed import: ${JSON.stringify(alert)}`);
   });
 
@@ -659,11 +710,11 @@ export default async ({ page, baseURL, log }) => {
     const job = await jobAfter(t0);
     await waitEvent((e, a) => e.jobId === a && e.stage === 'separate' && e.phase === 'separate' && e.value >= 1, job, 300000);
     await page.click('#open-settings');
-    await page.waitForFunction(() => document.getElementById('settings').open, null, { timeout: 5000 });
-    await page.evaluate(() => { document.querySelector('#settings details:has([data-action="clear-cache"])').open = true; });
-    await page.click('#settings button[data-action="clear-cache"]');
-    await page.waitForFunction(() => document.getElementById('confirm-dialog').open, null, { timeout: 5000 });
-    await page.click('#confirm-dialog button[value="ok"]');
+    await dialogShown(page, 'settings');
+    await toggleDetails(page, '#settings-form wa-details:has(wa-button[data-action="clear-cache"])', true);
+    await page.click('#settings-form wa-button[data-action="clear-cache"]');
+    await dialogShown(page, 'confirm-dialog');
+    await choose(page, 'confirm-dialog', 'ok');
     const end = await ended(job, 60000);
     check(end.type === 'import-failed' && end.cancelled, `clear cache: job ended with ${JSON.stringify(end)}`);
     await page.waitForFunction(() => window.__session.store.get('library').length === 0, null, { timeout: 30000 });
@@ -678,7 +729,7 @@ export default async ({ page, baseURL, log }) => {
     const f = await page.evaluate(async () => {
       const { importer } = window.__session.services;
       await importer.whenIdle();
-      return { jobs: importer.jobs().length, cards: document.querySelectorAll('#import-jobs > article').length, rows: document.querySelectorAll('#library-rows tr').length, meter: document.getElementById('storage-use-text').textContent };
+      return { jobs: importer.jobs().length, cards: document.querySelectorAll('#import-jobs > wa-card').length, rows: document.querySelectorAll('#library-rows tr').length, meter: document.getElementById('storage-use-text').textContent };
     });
     check(f.jobs === 0 && f.cards === 0, `jobs left: ${JSON.stringify(f)}`);
     check(f.rows === 0, `rows left: ${f.rows}`);

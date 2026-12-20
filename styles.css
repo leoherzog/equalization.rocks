@@ -231,6 +231,19 @@ wa-page > main {
   --padding: var(--wa-space-l) 0 0;
 }
 
+/* No meter component exists: keep every colour rule of meter.level and only undo its vertical orientation. */
+meter.level-row {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  inline-size: 100%;
+}
+
+/* The whole Add a song card is the drop target of the native file input; a card has no drop highlight of its own. */
+#import[data-dropping] {
+  outline: var(--wa-border-width-m) dashed var(--wa-color-brand-border-loud);
+  outline-offset: calc(-1 * var(--wa-space-xs));
+}
+
 /* TEMPORARY until the markup is converted (DESIGN F.0) */
 
 /* Session's native markup sets `hidden` on buttons, labels and layout containers, which the kit keeps displayed. */

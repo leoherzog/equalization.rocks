@@ -20,7 +20,7 @@ import path from 'node:path';
 import { classifyConsole, loadFeaturePaths } from '../../tools/run-browser-tests.mjs';
 import { instrumentStem } from '../../js/contracts/stems.js';
 import { legacyRefEntry } from './follow-eval.mjs';
-import { openSession } from '../browser/wa.mjs';
+import { openSession, openSong, setValue } from '../browser/wa.mjs';
 
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -228,9 +228,8 @@ export async function importThroughUi({ launch, startServer, song, profileDir, o
 
     // ---- the Play view
     const inst = instrumentStem(manifest.separation.modelId);
-    await page.click(`#library-rows tr[data-song-id="${songId}"] button[data-action="open"]`);
-    await page.waitForFunction(() => /** @type {any} */ (window).__session.store.get('song') && location.hash === '#session/play', null, { timeout: 60000 });
-    await page.waitForFunction(() => /** @type {any} */ (window).__session.services.session.loaded, null, { timeout: 120000 });
+    await openSong(page, songId, { timeout: 120000 });
+    await page.waitForFunction(() => location.hash === '#session/play', null, { timeout: 10000 });
     await page.waitForSelector('#mixer-rows tr', { timeout: 20000 });
     await sleep(500);
     ui.yourPart = await page.evaluate((/** @type {string} */ stem) => {
@@ -250,7 +249,7 @@ export async function importThroughUi({ launch, startServer, song, profileDir, o
     ui.header = await page.evaluate(() => document.getElementById('play-song-title')?.textContent?.trim() ?? null);
     const readout = () => page.evaluate(() => document.getElementById('tempo-readout')?.textContent?.trim() ?? null);
     const setTempo = async (/** @type {number} */ pct) => {
-      await page.locator('#tempo').fill(String(pct));
+      await setValue(page, '#tempo', pct);
       await page.waitForFunction((/** @type {number} */ p) => /** @type {any} */ (window).__session.store.get('transport').tempoPct === p, pct, { timeout: 5000 });
       await sleep(300);
     };
