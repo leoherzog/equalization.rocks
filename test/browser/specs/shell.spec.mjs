@@ -17,7 +17,7 @@ export const timeout = 240;
 const IDS = [
   // host page parts Session uses
   'main-content', 'session-root', 'session-overlays', 'tpl-session', 'tpl-session-gate',
-  // global and views (the router needs every view's <h1 id="<view>-title">)
+  // global and views (the router needs every view's <h2 id="<view>-title">)
   'app', 'session-views', 'alerts', 'announcer', 'debug-overlay', 'library', 'play', 'footswitch', 'bench', 'bench-title',
   // songs
   'library-title', 'import', 'import-title', 'import-form', 'song-file', 'song-file-help', 'import-jobs', 'tpl-import-job',
@@ -26,28 +26,30 @@ const IDS = [
   // play header
   'play-title', 'play-song-title', 'play-empty', 'play-status', 'play-main', 'play-left', 'play-right',
   // transport
-  'transport', 'timeline', 'position', 'position-readout', 'play-pause', 'stop', 'to-start', 'song-sections',
+  'transport', 'transport-title', 'timeline', 'position', 'position-readout', 'play-pause', 'stop', 'to-start', 'song-sections',
   'section-list', 'tpl-section-item', 'transport-settings', 'tempo', 'tempo-readout', 'tempo-warning', 'count-in',
   'count-in-bars', 'loop', 'loop-from', 'loop-to', 'grid-tools', 'meter-select', 'grid-uncertain',
-  // mixer
-  'mixer-card', 'stems', 'mute-h', 'solo-h', 'vol-h', 'lvl-h', 'mixer-rows', 'tpl-mixer-row', 'intensity-follow', 'band-intensity',
+  // stems
+  'mixer-card', 'mixer-title', 'stems', 'mixer-rows', 'tpl-mixer-row', 'mixer-footer', 'intensity-follow', 'band-intensity-row',
+  'band-intensity-label', 'band-intensity',
   // follow
-  'follow', 'follow-form', 'follow-toggle', 'allow-input', 'input-device', 'input-channel', 'input-level', 'follow-lead',
+  'follow', 'follow-title', 'follow-form', 'input-level-label', 'follow-confidence-label', 'follow-toggle', 'allow-input', 'input-device', 'input-channel', 'input-level', 'follow-lead',
   'follow-state', 'follow-tempo', 'follow-position', 'follow-confidence', 'follow-warning', 'follow-warning-text',
   // cues
-  'cues', 'cue-status', 'improvise',
+  'cues', 'cues-title', 'cue-buttons', 'cue-status', 'improvise',
   // footswitch
-  'footswitch-title', 'connect', 'reconnect-ble', 'midi-why', 'ble-why', 'hid-why', 'usb-why', 'devices-rows', 'tpl-device-row',
-  'mapping', 'mapping-rows', 'tpl-mapping-row', 'hold-ms', 'raw-monitor',
+  'footswitch-title', 'connect', 'connect-title', 'reconnect-ble', 'midi-why', 'ble-why', 'hid-why', 'usb-why',
+  'devices-card', 'devices-title', 'devices-rows', 'tpl-device-row', 'mapping-card', 'mapping-title', 'mapping', 'mapping-rows',
+  'tpl-mapping-row', 'hold-ms', 'raw-monitor-card', 'raw-monitor-title', 'raw-monitor-scroller', 'raw-monitor',
   // bench: latency
-  'latency-card', 'latency-allow-input', 'latency-input', 'latency-channel', 'latency-method', 'measure-latency', 'rtt',
+  'bench-top', 'latency-card', 'latency-title', 'latency-allow-input', 'latency-input', 'latency-channel', 'latency-method', 'measure-latency', 'rtt',
   'rtt-reported', 'rtt-spread', 'engine-offset', 'headphones', 'measure-bleed', 'latency-offset', 'use-estimate',
   'calibration-status',
   // bench: takes
-  'take-card', 'take-form', 'take-song', 'take-rate', 'take-record', 'take-progress', 'take-readout', 'results-card',
-  'error-plot', 'results-rows', 'tpl-result-row', 'result-detail',
+  'take-card', 'take-title', 'take-form', 'take-song', 'take-mode', 'take-rate', 'take-record', 'take-progress', 'take-readout', 'results-card',
+  'results-title', 'error-plot', 'results-rows', 'tpl-result-row', 'result-detail',
   // bench: self-tests
-  'selftests', 'selftest-rows', 'tpl-selftest-row',
+  'selftests', 'selftests-title', 'selftest-rows', 'tpl-selftest-row',
   // settings, confirm, error
   'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume', 'click-volume-readout',
   'default-count-in-bars', 'default-xfade', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
@@ -76,46 +78,114 @@ const HOOKS = {
   'wa-card#library-card > h3[slot="header"]#library-list-title': 1,
   'wa-card#library-card wa-scroller > table#library-table': 1,
   '#library-card [slot="footer"] meter#storage-use.level-row[aria-labelledby="storage-use-label"]': 1,
-  '#grid-tools': 1,
-  'details#grid-tools button[data-grid="double"]': 1,
-  'details#grid-tools button[data-grid="half"]': 1,
-  'details#grid-tools button[data-grid="shift-back"]': 1,
-  'details#grid-tools button[data-grid="shift-forward"]': 1,
-  'canvas#timeline': 1,
-  'nav#song-sections > ol#section-list': 1,
-  'form#stems': 1,
-  'th#mute-h': 1, 'th#solo-h': 1, 'th#vol-h': 1, 'th#lvl-h': 1,
-  'input#intensity-follow[type="checkbox"][role="switch"][hidden]': 1,
-  'meter#band-intensity[hidden]': 1,
-  'article#follow[hidden]': 1,
+  // Headings (DESIGN C.7): h2 view titles that take focus, h3 card titles in the cards' header slot.
+  'h2#play-title.wa-heading-l[tabindex="-1"]': 1,
+  'h2#footswitch-title.wa-heading-l[tabindex="-1"]': 1,
+  'h2#bench-title.wa-heading-l[tabindex="-1"]': 1,
+  '#app h1': 0,
+  '#app wa-card[id] > h3.wa-heading-m[slot="header"][id$="-title"]': 14,
+  '#app wa-card[aria-labelledby]': 0,
+  // Nothing native is left where a component exists; the file input is native on purpose.
+  '#app :is(article, fieldset, hgroup, details, select, progress, button)': 0,
+  '#app input:not(#song-file)': 0,
+  '#app :is(.grid, .secondary, .outline, .contrast, .striped, .overflow-auto, .range-ends)': 0,
+  // Play: transport
+  '#play-main.wa-flank\\:end > #play-left.wa-stack + #play-right.wa-stack': 1,
+  '#play-left > wa-card#transport + wa-card#cues': 1,
+  '#play-right > wa-card#mixer-card + wa-card#follow': 1,
+  // Without a song these two cards stay hidden.
+  'wa-card#cues[hidden]': 1,
+  'wa-card#follow[hidden]': 1,
+  'figure > canvas#timeline[aria-hidden="true"] + wa-slider#position[label="Position"] + figcaption > output#position-readout[aria-live="off"]': 1,
+  'wa-button-group[label="Transport"] > wa-button': 3,
+  'wa-button-group[label="Transport"] > wa-button#play-pause[variant="brand"]': 1,
+  'wa-button#stop': 1,
+  'wa-button#to-start': 1,
+  'nav#song-sections[aria-label="Song sections"] > ol#section-list': 1,
+  'form#transport-settings wa-slider#tempo[label="Tempo"] > span#tempo-warning[slot="hint"][hidden]': 1,
+  'wa-slider#tempo + output#tempo-readout[for="tempo"][aria-live="off"]': 1,
+  'form#transport-settings wa-switch#count-in[name="countIn"]': 1,
+  'form#transport-settings wa-select#count-in-bars[name="countInBars"][label="Count-in length"][value="1"]': 1,
+  'form#transport-settings wa-switch#loop[name="loop"]': 1,
+  'form#transport-settings wa-select#loop-from[name="loopFrom"][label="From"]': 1,
+  'form#transport-settings wa-select#loop-to[name="loopTo"][label="To"]': 1,
+  'wa-details#grid-tools[summary="Beat grid"] p#grid-uncertain[hidden]': 1,
+  'wa-details#grid-tools wa-button-group[label="Tempo of the grid"] > wa-button[data-grid="double"]': 1,
+  'wa-details#grid-tools wa-button-group[label="Tempo of the grid"] > wa-button[data-grid="half"]': 1,
+  'wa-details#grid-tools wa-button-group[label="Where the one falls"] > wa-button[data-grid="shift-back"]': 1,
+  'wa-details#grid-tools wa-button-group[label="Where the one falls"] > wa-button[data-grid="shift-forward"]': 1,
+  'wa-details#grid-tools wa-select#meter-select[name="meter"][label="Meter"][value="auto"]': 1,
+  // Play: cues (two nested grids, DESIGN G.1 rule 5)
+  '#cues wa-button[data-cue]': 4,
+  '#cue-buttons.wa-grid > .wa-grid > wa-button[size="xl"][data-cue]': 4,
+  '#cue-buttons > .wa-grid:first-child > wa-button[data-cue="again"] + wa-button[data-cue="next"]': 1,
+  '#cue-buttons > .wa-grid:last-child > wa-button[data-cue="vamp"] + wa-button[data-cue="out"]': 1,
+  '#cues output#cue-status': 1,
+  'wa-switch#improvise[name="improvise"][hidden]': 1,
+  // Play: stems
+  'wa-card#mixer-card > form#stems > wa-scroller > table.wa-tabular-nums > tbody#mixer-rows': 1,
+  '#stems thead th[scope="col"]': 5,
+  '#stems thead th[id]': 0,
+  // The footer wrapper has no slot until improviser.js un-hides it: a card draws a bar for any slotted child.
+  'wa-card#mixer-card > div#mixer-footer[hidden]:not([class]):not([slot])': 1,
+  '#mixer-footer wa-switch#intensity-follow[name="intensityFollow"][hidden]': 1,
+  '#mixer-footer div#band-intensity-row[hidden]:not([class]) > meter#band-intensity.level.level-row[aria-labelledby="band-intensity-label"]': 1,
+  // Play: follow me
   'form#follow-form': 1,
-  'input#follow-toggle[type="checkbox"][role="switch"]': 1,
-  'meter#input-level': 1,
-  'article#follow-warning[role="alert"][hidden] #follow-warning-text': 1,
-  'article#follow-warning a[href="#session/bench"]': 1,
-  '#follow-lead + .range-ends': 1,
-  'article#cues[hidden]': 1,
-  '#cues button[data-cue]': 4,
-  'input#improvise[type="checkbox"][role="switch"][hidden]': 1,
-  'input#count-in[type="checkbox"][role="switch"]': 1,
-  'input#loop[type="checkbox"][role="switch"]': 1,
-  '#connect button[data-connect="midi"]': 1,
-  '#connect button[data-connect="ble-midi"]': 1,
-  '#connect button[data-connect="hid"]': 1,
-  '#connect button[data-connect="usb"]': 1,
-  'button#reconnect-ble[hidden]': 1,
-  'form#mapping': 1,
-  'ol#raw-monitor': 1,
-  'input#headphones[type="checkbox"]': 1,
-  'form#take-form input[name="mode"][value="fixed"]': 1,
-  'form#take-form input[name="mode"][value="follow"]': 1,
-  'dl#result-detail': 1,
-  'article#selftests[hidden]': 1,
-  'button[data-selftest="benchmark"]': 1,
-  'button[data-selftest="istft"]': 1,
-  'button[data-selftest="gpu-vs-cpu"]': 1,
-  'button[data-selftest="full-parity"]': 1,
-  'button[data-selftest="tier-b"]': 1,
+  'wa-switch#follow-toggle[name="follow"]': 1,
+  'wa-button#allow-input': 1,
+  'wa-select#input-device[name="inputDevice"][label="Input device"][placeholder="Allow audio input first"][disabled]': 1,
+  'wa-select#input-device > wa-option': 0,
+  'wa-select#input-channel[name="inputChannel"][label="Input channel"][value="0"]': 1,
+  'meter#input-level.level.level-row[aria-labelledby="input-level-label"]': 1,
+  'wa-callout#follow-warning[variant="warning"][role="alert"][hidden] > p#follow-warning-text': 1,
+  'wa-callout#follow-warning a[href="#session/bench"]': 1,
+  'wa-slider#follow-lead[name="followLead"][label="The band"] > span[slot="reference"]': 2,
+  '#follow dl > .wa-split > dd > output': 3,
+  'output#follow-state:not([aria-live])': 1,
+  'output:is(#follow-tempo, #follow-position)[aria-live="off"]': 2,
+  'meter#follow-confidence.level.level-row[aria-labelledby="follow-confidence-label"]': 1,
+  'wa-card#follow > p[slot="footer"].wa-caption-s': 1,
+  // Footswitch
+  '#connect wa-button[data-connect="midi"][variant="brand"] + span#midi-why': 1,
+  '#connect wa-button[data-connect="ble-midi"] + span#ble-why': 1,
+  '#connect wa-button[data-connect="hid"] + span#hid-why': 1,
+  '#connect wa-button[data-connect="usb"] + span#usb-why': 1,
+  '#connect wa-button[variant="brand"]': 1,
+  'wa-button#reconnect-ble[hidden]': 1,
+  'wa-card#devices-card > wa-scroller > table[aria-labelledby="devices-title"] > tbody#devices-rows': 1,
+  'wa-card#mapping-card > form#mapping wa-scroller > table[aria-labelledby="mapping-title"] > tbody#mapping-rows': 1,
+  'form#mapping > wa-number-input#hold-ms[name="holdMs"]': 1,
+  'wa-card#raw-monitor-card wa-scroller#raw-monitor-scroller[orientation="vertical"] > ol#raw-monitor': 1,
+  // Test bench
+  '#bench-top.wa-grid > wa-card#latency-card + wa-card#take-card': 1,
+  'wa-button#latency-allow-input': 1,
+  'wa-select#latency-input[name="latencyInput"][label="Input device"][placeholder="Allow audio input first"][disabled]': 1,
+  'wa-select#latency-channel[name="latencyChannel"][label="Loopback channel"][value="0"]': 1,
+  'wa-select#latency-method[name="latencyMethod"][label="Method"][value="cable"]': 1,
+  'wa-button#measure-latency[variant="brand"]': 1,
+  '#latency-card dl output[aria-live="off"]': 4,
+  'wa-switch#headphones[name="headphones"]': 1,
+  'wa-button#measure-bleed': 1,
+  'wa-number-input#latency-offset[name="latencyOffset"]': 1,
+  'wa-button#use-estimate': 1,
+  '#latency-card output#calibration-status:not([aria-live])': 1,
+  'form#take-form > wa-select#take-song[name="song"][label="Song"]': 1,
+  'form#take-form > wa-radio-group#take-mode[name="mode"][label="Mode"][value="fixed"] > wa-radio': 2,
+  'form#take-form > wa-select#take-rate[name="rate"][label="Rate"][value="1"]': 1,
+  'form#take-form > wa-button#take-record[variant="brand"]': 1,
+  '#take-card output#take-readout[aria-live="off"]': 1,
+  '#take-card wa-progress-bar#take-progress[label="Take"][value="0"]': 1,
+  'wa-card#results-card figure > canvas#error-plot[aria-hidden="true"]': 1,
+  'wa-card#results-card wa-scroller > table[aria-labelledby="results-title"] > tbody#results-rows': 1,
+  'dl#result-detail.wa-stack': 1,
+  'wa-card#selftests[hidden]': 1,
+  '#selftests wa-button[data-selftest="benchmark"]': 1,
+  '#selftests wa-button[data-selftest="istft"]': 1,
+  '#selftests wa-button[data-selftest="gpu-vs-cpu"]': 1,
+  '#selftests wa-button[data-selftest="full-parity"]': 1,
+  '#selftests wa-button[data-selftest="tier-b"]': 1,
+  '#selftests wa-scroller > table[aria-labelledby="selftests-title"] > tbody#selftest-rows': 1,
   '#session-overlays > #session-dialogs > wa-dialog': 3,
   'wa-dialog#settings[label="Settings"][light-dismiss] > form#settings-form': 1,
   '#settings > [slot="footer"] > wa-button[data-choice="cancel"]': 1,
@@ -145,20 +215,24 @@ const HOOKS = {
 // Hooks for cards that are `hidden` until their owner's mount() shows them (§11.2): expected 0 once that owner has
 // loaded (B2 shows the Self-tests card).
 const HIDDEN_UNTIL_OWNER = {
-  'article#selftests[hidden]': './ui/bench-view.js',
-  // N3's mount() un-hides its three controls (§2.13); their cards (#cues, #mixer-card) stay hidden without a song.
-  'input#improvise[type="checkbox"][role="switch"][hidden]': './nav/improviser.js',
-  'input#intensity-follow[type="checkbox"][role="switch"][hidden]': './nav/improviser.js',
-  'meter#band-intensity[hidden]': './nav/improviser.js',
+  'wa-card#selftests[hidden]': './ui/bench-view.js',
+  // N3's mount() un-hides its three controls and their two wrappers (§2.13, DESIGN F.5); their cards (#cues,
+  // #mixer-card) stay hidden without a song. It also gives #mixer-footer its slot, so that hook reads 0 as well.
+  'wa-switch#improvise[name="improvise"][hidden]': './nav/improviser.js',
+  'wa-card#mixer-card > div#mixer-footer[hidden]:not([class]):not([slot])': './nav/improviser.js',
+  '#mixer-footer wa-switch#intensity-follow[name="intensityFollow"][hidden]': './nav/improviser.js',
+  '#mixer-footer div#band-intensity-row[hidden]:not([class]) > meter#band-intensity.level.level-row[aria-labelledby="band-intensity-label"]': './nav/improviser.js',
 };
 
 // ---- §11.2 "Required attributes" (selector → attributes) ----
 const ATTRS = [
-  ['#tempo', { type: 'range', min: '50', max: '150', step: '1', value: '100' }],
-  ['#position', { type: 'range', min: '0', step: '0.01', value: '0' }],
-  ['#follow-lead', { type: 'range', min: '0', max: '1', step: '0.05', value: '0.6' }],
-  ['#latency-offset', { type: 'number', min: '-50', max: '50', step: '1', value: '0' }],
-  ['#hold-ms', { type: 'number', min: '200', max: '1000', step: '10', value: '450' }],
+  ['wa-slider#tempo', { min: '50', max: '150', step: '1', value: '100', 'data-aria-keyshortcuts': '[ ]' }],
+  ['wa-slider#position', { min: '0', step: '0.01', value: '0' }],
+  ['wa-slider#follow-lead', { min: '0', max: '1', step: '0.05', value: '0.6' }],
+  ['wa-number-input#latency-offset', { label: 'Feel offset (ms)', min: '-50', max: '50', step: '1', value: '0',
+    hint: 'Raise it if the band sounds early, lower it if the band sounds late.' }],
+  ['wa-number-input#hold-ms', { label: 'Hold time (ms)', min: '200', max: '1000', step: '10', value: '450',
+    hint: 'How long a pedal stays down before a press counts as a hold.' }],
   ['#settings-form [name="clickVolume"]', { label: 'Click volume', min: '0', max: '1', step: '0.05' }],
   ['#settings-form [name="defaultXfadeMs"]', { label: 'Jump crossfade (ms)', min: '10', max: '200', step: '10',
     hint: 'Used for jumps that have no better crossfade of their own.' }],
@@ -166,20 +240,26 @@ const ATTRS = [
   ['#settings-form [name="countInBars"]', { label: 'Default count-in length' }],
   ['#instrument', { label: 'Your instrument' }],
   ['#output-device', { label: 'Output device' }],
-  ['#cues button[data-cue="again"]', { type: 'button', 'aria-keyshortcuts': 'PageUp' }],
-  ['#cues button[data-cue="next"]', { type: 'button', 'aria-keyshortcuts': 'PageDown' }],
-  ['#cues button[data-cue="vamp"]', { type: 'button', 'aria-pressed': 'false', 'aria-keyshortcuts': 'V' }],
-  ['#cues button[data-cue="out"]', { type: 'button', 'aria-keyshortcuts': 'End' }],
-  ['#play-pause', { 'aria-keyshortcuts': 'Space' }],
-  ['#to-start', { 'aria-keyshortcuts': 'Home' }],
+  // Key hints are declared on the host and copied to the inner control by applyInnerAria (DESIGN F.0 rule 7).
+  ['#cues wa-button[data-cue="again"]', { appearance: 'outlined', 'data-aria-keyshortcuts': 'PageUp' }],
+  ['#cues wa-button[data-cue="next"]', { variant: 'brand', 'data-aria-keyshortcuts': 'PageDown' }],
+  ['#cues wa-button[data-cue="vamp"]', { variant: 'brand', appearance: 'outlined', 'data-aria-keyshortcuts': 'V' }],
+  ['#cues wa-button[data-cue="out"]', { variant: 'neutral', appearance: 'accent', 'data-aria-keyshortcuts': 'End' }],
+  ['wa-button#play-pause', { 'data-aria-keyshortcuts': 'Space' }],
+  ['wa-button#to-start', { 'data-aria-keyshortcuts': 'Home' }],
+  ['wa-switch#count-in', { 'data-aria-keyshortcuts': 'C' }],
+  ['wa-switch#loop', { 'data-aria-keyshortcuts': 'L' }],
+  ['wa-switch#follow-toggle', { 'data-aria-keyshortcuts': 'F' }],
 ];
 
 // ---- §11.2 select options and radio groups ----
 const OPTIONS = [
-  ['#count-in-bars', [['1'], ['2']]],
+  ['#count-in-bars', [['1', '1 bar'], ['2', '2 bars']]],
   ['#input-channel', [['0', 'Input 1'], ['1', 'Input 2'], ['sum', 'Both']]],
   ['#latency-channel', [['0', 'Input 1'], ['1', 'Input 2']]],
-  ['#meter-select', [['auto'], ['3'], ['4']]],
+  ['#latency-method', [['cable', 'Cable from an output to an input'], ['acoustic', 'Microphone near a speaker']]],
+  ['#meter-select', [['auto', 'As detected'], ['3', '3/4'], ['4', '4/4']]],
+  ['#take-rate', [['0.9', '90 %'], ['1', '100 %'], ['1.1', '110 %']]],
   // Instruments round (D26): the five instruments, none disabled (checked below).
   ['#instrument', [['guitar', 'Guitar'], ['bass', 'Bass'], ['keys', 'Keys'], ['vocals', 'Vocals'], ['drums', 'Drums']]],
   ['#default-count-in-bars', [['1', '1 bar'], ['2', '2 bars']]],
@@ -344,11 +424,9 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         }
       }
       for (const [sel, want] of OPTIONS) {
-        // A wa-select holds wa-option elements; the views' selects are still native.
-        const el = document.querySelector(sel);
-        const got = el?.localName === 'wa-select'
-          ? [...el.querySelectorAll('wa-option')].map((o) => [o.getAttribute('value'), o.textContent.trim()])
-          : [...(el?.options ?? [])].map((o) => [o.value, o.textContent.trim()]);
+        // Every select is a wa-select holding wa-option elements.
+        const el = document.querySelector(`wa-select${sel}`);
+        const got = [...(el?.querySelectorAll('wa-option') ?? [])].map((o) => [o.getAttribute('value'), o.textContent.trim()]);
         const ok = got.length === want.length && want.every(([v, t], i) => got[i][0] === v && (t === undefined || got[i][1] === t));
         if (!ok) out.options.push(`${sel} options ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
       }
@@ -359,16 +437,20 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         if (JSON.stringify(got) !== JSON.stringify(values)) out.radios.push(`${name} radios ${JSON.stringify(got)} ≠ ${JSON.stringify(values)}`);
       }
       for (const name of SETTINGS_FIELDS) if (form.querySelectorAll(`[name="${name}"]`).length !== 1) out.fields.push(name);
-      // Every `hidden` element of the shell really is hidden (the kit keeps some elements displayed).
-      out.hiddenShown = [...document.querySelectorAll('#session-overlays [hidden], #alerts [hidden], #open-settings[hidden], #about [hidden]')]
-        .filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.id || el.localName);
+      // Every `hidden` element of Session really is hidden: the kit keeps some elements displayed, and no stylesheet
+      // rule of ours forces it (DESIGN F.0 rule 1).
+      const hiddenEls = [...document.querySelectorAll('#app [hidden], #session-overlays [hidden]')];
+      out.hiddenCount = hiddenEls.length;
+      out.hiddenShown = hiddenEls.filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.id || el.localName);
+      out.takeMode = [...document.querySelectorAll('#take-mode > wa-radio')].map((o) => o.getAttribute('value'));
       out.aboutParagraphs = document.querySelectorAll('#about > .wa-stack > p.wa-caption-s').length;
-      out.feelLabel = document.querySelector('label[for="latency-offset"]')?.textContent.trim();
-      out.rangeEnds = [...document.querySelectorAll('#follow-lead + .range-ends small')].map((s) => s.textContent.trim());
+      out.rangeEnds = [...document.querySelectorAll('#follow-lead > [slot="reference"]')].map((s) => s.textContent.trim());
       out.mainChildren = [...document.getElementById('play-main').children].map((c) => c.id);
-      out.mainIsGrid = document.getElementById('play-main').classList.contains('grid');
-      out.leftCards = [...document.querySelectorAll('#play-left > article')].map((c) => c.id);
-      out.rightCards = [...document.querySelectorAll('#play-right > article')].map((c) => c.id);
+      out.leftCards = [...document.querySelectorAll('#play-left > wa-card')].map((c) => c.id);
+      out.rightCards = [...document.querySelectorAll('#play-right > wa-card')].map((c) => c.id);
+      out.followFooter = document.querySelector('#follow > [slot="footer"]')?.textContent.trim();
+      // Card titles, in document order (the job cards have none until an import runs).
+      out.cardTitles = [...document.querySelectorAll('#app wa-card[id] > h3[slot="header"]')].map((h) => h.textContent.trim());
       // templates
       const tpl = (id) => document.getElementById(id).content;
       const job = tpl('tpl-import-job');
@@ -381,27 +463,35 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       out.templates.libFields = ['title', 'length', 'tempo', 'stems', 'size'].map((f) => row.querySelectorAll(`[data-field="${f}"]`).length);
       out.templates.libTitleTh = row.querySelectorAll('th[data-field="title"]').length;
       out.templates.libActions = ['open', 'delete', 'resume'].map((a) => row.querySelectorAll(`wa-button-group > wa-button[data-action="${a}"]`).length);
-      out.templates.section = tpl('tpl-section-item').querySelectorAll('li > button.outline.secondary[data-section][type="button"]').length;
+      out.templates.section = tpl('tpl-section-item').querySelectorAll('li > wa-button[size="s"][appearance="outlined"][data-section]').length;
       const mix = tpl('tpl-mixer-row');
       out.templates.mixer = [
         mix.querySelectorAll('th[data-field="name"]').length,
-        mix.querySelectorAll('input[type="checkbox"][name="mute"]').length,
-        mix.querySelectorAll('input[type="checkbox"][name="solo"]').length,
-        mix.querySelectorAll('input[type="range"][name="vol"]').length,
-        mix.querySelectorAll('input[name="vol"] + output').length,
-        mix.querySelectorAll('meter').length,
+        mix.querySelectorAll('wa-checkbox[name="mute"] > span.wa-visually-hidden[data-field="mute-label"]').length,
+        mix.querySelectorAll('wa-checkbox[name="solo"] > span.wa-visually-hidden[data-field="solo-label"]').length,
+        mix.querySelectorAll('wa-slider[name="vol"][size="xs"].wa-visually-hidden-label').length,
+        mix.querySelectorAll('wa-slider[name="vol"] + output[aria-live="off"]').length,
+        mix.querySelectorAll('meter.level.level-row').length,
       ];
-      const vol = mix.querySelector('input[name="vol"]');
-      out.templates.vol = [vol?.getAttribute('min'), vol?.getAttribute('max'), vol?.getAttribute('step')];
+      const vol = mix.querySelector('wa-slider[name="vol"]');
+      out.templates.vol = [vol?.getAttribute('min'), vol?.getAttribute('max'), vol?.getAttribute('step'), vol?.getAttribute('value')];
       const map = tpl('tpl-mapping-row');
       out.templates.mapping = [
         map.querySelectorAll('th[data-field="cue"]').length, map.querySelectorAll('[data-field="binding"]').length,
-        map.querySelectorAll('select[name="action"]').length, map.querySelectorAll('button[data-learn]').length,
-        map.querySelectorAll('button[data-clear]').length,
+        map.querySelectorAll('wa-select[name="action"][size="s"][value="press"].wa-visually-hidden-label').length,
+        map.querySelectorAll('wa-button-group > wa-button[size="s"][data-learn]').length,
+        map.querySelectorAll('wa-button-group > wa-button[size="s"][data-clear]').length,
       ];
+      out.templates.mappingOptions = [...map.querySelectorAll('wa-select[name="action"] > wa-option')].map((o) => o.getAttribute('value'));
+      const dev = tpl('tpl-device-row');
+      out.templates.device = [...['name', 'source', 'status', 'last'].map((f) => dev.querySelectorAll(`[data-field="${f}"]`).length),
+        dev.querySelectorAll('wa-button[size="s"][data-action="disconnect"]').length];
+      const res = tpl('tpl-result-row');
+      out.templates.result = [...['take', 'song', 'recorded', 'median', 'p95', 'worst', 'lost', 'tempo'].map((f) => res.querySelectorAll(`[data-field="${f}"]`).length),
+        ...['show', 'replay', 'export'].map((a) => res.querySelectorAll(`wa-button-group > wa-button[size="xs"][data-action="${a}"]`).length)];
+      out.templates.selftest = ['name', 'status', 'result', 'detail'].map((f) => tpl('tpl-selftest-row').querySelectorAll(`[data-field="${f}"]`).length);
       out.templates.idsInside = ['tpl-import-job', 'tpl-library-row', 'tpl-section-item', 'tpl-mixer-row', 'tpl-device-row',
         'tpl-mapping-row', 'tpl-result-row', 'tpl-selftest-row'].filter((id) => tpl(id).querySelector('[id]'));
-      out.commandButtonsTyped = [...document.querySelectorAll('button[commandfor]')].every((b) => b.getAttribute('type') === 'button');
       return out;
     }, { IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER });
 
@@ -411,12 +501,16 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     for (const m of [...r.attrs, ...r.options, ...r.radios]) check(false, m);
     check(r.instrumentDisabled.length === 0, `#instrument options disabled: ${r.instrumentDisabled.join(', ')}`);
     check(r.fields.length === 0, `settings fields missing: ${r.fields.join(', ')}`);
-    check(r.hiddenShown.length === 0, `hidden shell elements that still show: ${r.hiddenShown}`);
+    check(r.hiddenShown.length === 0, `hidden elements that still show: ${r.hiddenShown}`);
+    check(r.hiddenCount >= 10, `only ${r.hiddenCount} hidden elements found under #app and #session-overlays`);
+    check(JSON.stringify(r.takeMode) === '["fixed","follow"]', `#take-mode radios: ${r.takeMode}`);
     check(r.aboutParagraphs === 3, `credits paragraphs: ${r.aboutParagraphs}`);
-    check(r.feelLabel === 'Feel offset (ms)', `#latency-offset label: ${r.feelLabel}`);
     check(JSON.stringify(r.rangeEnds) === '["Leads","Follows"]', `range ends: ${r.rangeEnds}`);
     check(JSON.stringify(r.mainChildren) === '["play-left","play-right"]', `#play-main children: ${r.mainChildren}`);
-    check(r.mainIsGrid, '#play-main is not a .grid');
+    check(r.followFooter?.endsWith('Session Musician never plays your input back.'), `Follow card footer: ${r.followFooter}`);
+    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Stems', 'Follow me',
+      'Connect a pedal', 'Devices', 'Pedal mapping', 'Raw input monitor', 'Latency calibration', 'Record a take', 'Results',
+      'Self-tests']), `card titles: ${r.cardTitles}`);
     check(JSON.stringify(r.leftCards) === '["transport","cues"]', `#play-left cards: ${r.leftCards}`);
     check(JSON.stringify(r.rightCards) === '["mixer-card","follow"]', `#play-right cards: ${r.rightCards}`);
     const t = r.templates;
@@ -427,10 +521,13 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(t.libActions.every((n) => n === 1), `library row actions: ${t.libActions}`);
     check(t.section === 1, 'section item template');
     check(t.mixer.every((n) => n === 1), `mixer row: ${t.mixer}`);
-    check(JSON.stringify(t.vol) === '["-60","6","0.5"]', `mixer vol attrs: ${t.vol}`);
+    check(JSON.stringify(t.vol) === '["-60","6","0.5","0"]', `mixer vol attrs: ${t.vol}`);
     check(t.mapping.every((n) => n === 1), `mapping row: ${t.mapping}`);
+    check(JSON.stringify(t.mappingOptions) === '["press","release"]', `mapping row options: ${t.mappingOptions}`);
+    check(t.device.every((n) => n === 1), `device row: ${t.device}`);
+    check(t.result.every((n) => n === 1), `result row: ${t.result}`);
+    check(t.selftest.every((n) => n === 1), `self-test row: ${t.selftest}`);
     check(t.idsInside.length === 0, `templates containing ids: ${t.idsInside}`);
-    check(r.commandButtonsTyped, 'a commandfor button lacks type=button');
     metrics.contractIds = IDS.length;
     metrics.contractHooks = Object.keys(HOOKS).length;
   });
@@ -464,14 +561,15 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       check(s.hash === `#session/${view}`, `${view}: hash ${s.hash}`);
       check(s.title === `${VIEW_LABELS[view]}${SITE_TITLE}`, `${view}: title ${s.title}`);
     }
-    // Play grid widths (rule 8 / §11.5 rule 17).
+    // Play layout (DESIGN G.1 rule 5): a wa-flank whose right column is fixed and drops below when Transport would
+    // get less than 55 % of the row.
     await go('play');
     const boxes = {};
-    for (const w of [1280, 900, 600]) {
+    for (const w of [1280, 600]) {
       await page.setViewportSize({ width: w, height: 900 });
       boxes[w] = await page.evaluate(() => ['play-left', 'play-right'].map((id) => {
         const r = document.getElementById(id).getBoundingClientRect();
-        return { x: Math.round(r.x), w: Math.round(r.width) };
+        return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width) };
       }));
     }
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -479,14 +577,11 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const ratio = l1280.w / r1280.w;
     metrics.playColumnRatio1280 = Math.round(ratio * 1000) / 1000;
     metrics.playColumns = boxes;
-    check(Math.abs(ratio - 1.5) < 0.02 && r1280.x > l1280.x, `#play-main at 1280 px: ${JSON.stringify(boxes[1280])} (want 3fr 2fr)`);
-    const [l900, r900] = boxes[900];
-    check(Math.abs(l900.w - r900.w) <= 1 && r900.x > l900.x, `#play-main at 900 px: ${JSON.stringify(boxes[900])} (want equal columns)`);
+    check(ratio > 1.1 && r1280.x > l1280.x && r1280.y === l1280.y && l1280.w > 0 && r1280.w > 0,
+      `#play-main at 1280 px: ${JSON.stringify(boxes[1280])} (want two columns, the left one wider)`);
     const [l600, r600] = boxes[600];
-    check(l600.x === r600.x && l600.w === r600.w, `#play-main at 600 px: ${JSON.stringify(boxes[600])} (want stacked)`);
-    const nested = await page.evaluate(() => getComputedStyle(document.querySelector('#transport-settings .grid'))
-      .getPropertyValue('--femto-grid-template-columns').trim());
-    check(nested !== '3fr 2fr', `nested Play grid inherits 3fr 2fr: ${nested}`);
+    check(l600.x === r600.x && l600.w === r600.w && r600.y > l600.y && l600.w > 0,
+      `#play-main at 600 px: ${JSON.stringify(boxes[600])} (want stacked)`);
     await go('library');
   });
 

@@ -278,422 +278,404 @@
 
           <!-- ============================== Play ============================== -->
           <wa-tab-panel name="play"><section id="play" hidden><div class="wa-stack wa-gap-l">
-            <hgroup>
-              <h1 id="play-title" tabindex="-1">Play</h1>
-              <p id="play-song-title"></p>
-            </hgroup>
+            <div class="wa-stack wa-gap-2xs">
+              <h2 id="play-title" class="wa-heading-l" tabindex="-1">Play</h2>
+              <p id="play-song-title" class="wa-caption-l"></p>
+            </div>
             <p data-placeholder class="wa-caption-m">Coming in a later phase.</p>
             <p id="play-empty" hidden>No song is open. Choose one under <a href="#session/library">Songs</a>.</p>
             <p><output id="play-status"></output></p>
 
-            <div id="play-main" class="grid">
-              <div id="play-left">
-                <article id="transport" aria-labelledby="transport-title" hidden>
-                  <header><h2 id="transport-title">Transport</h2></header>
-                  <figure>
-                    <label for="position">Position</label>
-                    <canvas id="timeline" aria-hidden="true"></canvas>
-                    <input type="range" id="position" name="position" min="0" step="0.01" value="0">
-                    <figcaption><output id="position-readout" for="position" aria-live="off"></output></figcaption>
-                  </figure>
+            <!-- Transport and Cues on the left; Stems and Follow me form a fixed right column that drops below. -->
+            <div id="play-main" class="wa-flank:end wa-align-items-start wa-gap-l">
+              <div id="play-left" class="wa-stack wa-gap-l">
+                <wa-card id="transport" hidden>
+                  <h3 slot="header" id="transport-title" class="wa-heading-m">Transport</h3>
+                  <div class="wa-stack wa-gap-m">
+                    <figure class="wa-stack wa-gap-xs">
+                      <canvas id="timeline" class="wa-font-size-2xs" aria-hidden="true"></canvas>
+                      <wa-slider id="position" name="position" label="Position" min="0" step="0.01" value="0"></wa-slider>
+                      <figcaption><output id="position-readout" for="position" aria-live="off"></output></figcaption>
+                    </figure>
 
-                  <div role="group" aria-label="Transport">
-                    <button type="button" id="play-pause" aria-keyshortcuts="Space">Play</button>
-                    <button type="button" class="secondary" id="stop">Stop</button>
-                    <button type="button" class="secondary" id="to-start" aria-keyshortcuts="Home">To start</button>
-                  </div>
+                    <wa-button-group label="Transport">
+                      <wa-button id="play-pause" variant="brand" data-aria-keyshortcuts="Space">Play</wa-button>
+                      <wa-button id="stop" appearance="outlined">Stop</wa-button>
+                      <wa-button id="to-start" appearance="outlined" data-aria-keyshortcuts="Home">To start</wa-button>
+                    </wa-button-group>
 
-                  <nav id="song-sections" aria-label="Song sections">
-                    <ol id="section-list"></ol>
-                  </nav>
-                  <template id="tpl-section-item">
-                    <li><button type="button" class="outline secondary" data-section></button></li>
-                  </template>
+                    <nav id="song-sections" aria-label="Song sections">
+                      <ol id="section-list" class="wa-cluster wa-gap-xs wa-list-plain"></ol>
+                    </nav>
+                    <template id="tpl-section-item">
+                      <li><wa-button size="s" appearance="outlined" data-section></wa-button></li>
+                    </template>
 
-                  <form id="transport-settings">
-                    <div class="grid">
-                      <div>
-                        <label for="tempo">Tempo</label>
-                        <input type="range" id="tempo" name="tempo" min="50" max="150" step="1" value="100" aria-keyshortcuts="[ ]">
-                        <small id="tempo-warning" hidden></small>
+                    <form id="transport-settings" class="wa-stack wa-gap-m">
+                      <div class="wa-stack wa-gap-2xs">
+                        <wa-slider id="tempo" name="tempo" label="Tempo" min="50" max="150" step="1" value="100" data-aria-keyshortcuts="[ ]">
+                          <span slot="hint" id="tempo-warning" hidden></span>
+                        </wa-slider>
                         <output id="tempo-readout" for="tempo" aria-live="off">100%</output>
                       </div>
-                      <fieldset>
-                        <legend>Count-in</legend>
-                        <label><input type="checkbox" role="switch" id="count-in" name="countIn" aria-keyshortcuts="C"> Count in before playing</label>
-                        <label for="count-in-bars">Length</label>
-                        <select id="count-in-bars" name="countInBars">
-                          <option value="1">1 bar</option>
-                          <option value="2">2 bars</option>
-                        </select>
-                      </fieldset>
-                    </div>
-                    <fieldset>
-                      <legend>Loop</legend>
-                      <label><input type="checkbox" role="switch" id="loop" name="loop" aria-keyshortcuts="L"> Loop these sections</label>
-                      <div class="grid">
-                        <div>
-                          <label for="loop-from">From</label>
-                          <select id="loop-from" name="loopFrom"></select>
+                      <div class="wa-grid wa-gap-m">
+                        <div class="wa-stack wa-gap-s">
+                          <wa-switch id="count-in" name="countIn" data-aria-keyshortcuts="C">Count in before playing</wa-switch>
+                          <wa-select id="count-in-bars" name="countInBars" label="Count-in length" value="1">
+                            <wa-option value="1">1 bar</wa-option>
+                            <wa-option value="2">2 bars</wa-option>
+                          </wa-select>
                         </div>
-                        <div>
-                          <label for="loop-to">To</label>
-                          <select id="loop-to" name="loopTo"></select>
+                        <div class="wa-stack wa-gap-s">
+                          <wa-switch id="loop" name="loop" data-aria-keyshortcuts="L">Loop these sections</wa-switch>
+                          <div class="wa-grid wa-gap-s">
+                            <wa-select id="loop-from" name="loopFrom" label="From"></wa-select>
+                            <wa-select id="loop-to" name="loopTo" label="To"></wa-select>
+                          </div>
                         </div>
                       </div>
-                    </fieldset>
-                  </form>
+                    </form>
 
-                  <details id="grid-tools">
-                    <summary>Beat grid</summary>
-                    <p id="grid-uncertain" hidden>The beat grid is uncertain for this song. Check that the count-in lands on the one.</p>
-                    <div role="group" aria-label="Tempo of the grid">
-                      <button type="button" class="secondary outline" data-grid="double">Tempo &times;2</button>
-                      <button type="button" class="secondary outline" data-grid="half">Tempo &divide;2</button>
-                    </div>
-                    <label for="meter-select">Meter</label>
-                    <select id="meter-select" name="meter">
-                      <option value="auto">As detected</option>
-                      <option value="3">3/4</option>
-                      <option value="4">4/4</option>
-                    </select>
-                    <div role="group" aria-label="Where the one falls">
-                      <button type="button" class="secondary outline" data-grid="shift-back">Shift the one a beat earlier</button>
-                      <button type="button" class="secondary outline" data-grid="shift-forward">Shift the one a beat later</button>
-                    </div>
-                  </details>
+                    <wa-details id="grid-tools" summary="Beat grid" appearance="plain">
+                      <div class="wa-stack wa-gap-s">
+                        <p id="grid-uncertain" hidden>The beat grid is uncertain for this song. Check that the count-in lands on the one.</p>
+                        <wa-button-group label="Tempo of the grid">
+                          <wa-button size="s" appearance="outlined" data-grid="double">Tempo &times;2</wa-button>
+                          <wa-button size="s" appearance="outlined" data-grid="half">Tempo &divide;2</wa-button>
+                        </wa-button-group>
+                        <wa-select id="meter-select" name="meter" label="Meter" value="auto">
+                          <wa-option value="auto">As detected</wa-option>
+                          <wa-option value="3">3/4</wa-option>
+                          <wa-option value="4">4/4</wa-option>
+                        </wa-select>
+                        <wa-button-group label="Where the one falls">
+                          <wa-button size="s" appearance="outlined" data-grid="shift-back">Shift the one a beat earlier</wa-button>
+                          <wa-button size="s" appearance="outlined" data-grid="shift-forward">Shift the one a beat later</wa-button>
+                        </wa-button-group>
+                      </div>
+                    </wa-details>
 
-                  <p><small>Keys: <kbd>Space</kbd> play or pause, <kbd>Home</kbd> to start, <kbd>L</kbd> loop the current section,
-                    <kbd>[</kbd> <kbd>]</kbd> tempo &minus;1&nbsp;% or +1&nbsp;% (with <kbd>Shift</kbd> &plusmn;5&nbsp;%), <kbd>C</kbd> count-in,
-                    <kbd>M</kbd> mute or unmute your part, <kbd>F</kbd> follow mode, <kbd>T</kbd> tap tempo.</small></p>
-                </article>
-
-                <article id="cues" aria-labelledby="cues-title" hidden>
-                  <header><h2 id="cues-title">Cues</h2></header>
-                  <div class="grid">
-                    <button type="button" data-cue="again" class="secondary" aria-keyshortcuts="PageUp">Again</button>
-                    <button type="button" data-cue="next" aria-keyshortcuts="PageDown">Next</button>
-                    <button type="button" data-cue="vamp" aria-pressed="false" aria-keyshortcuts="V">Vamp</button>
-                    <button type="button" data-cue="out" class="contrast" aria-keyshortcuts="End">Out</button>
+                    <p class="wa-caption-s">Keys: <kbd>Space</kbd> play or pause, <kbd>Home</kbd> to start, <kbd>L</kbd> loop the current section,
+                      <kbd>[</kbd> <kbd>]</kbd> tempo &minus;1&nbsp;% or +1&nbsp;% (with <kbd>Shift</kbd> &plusmn;5&nbsp;%), <kbd>C</kbd> count-in,
+                      <kbd>M</kbd> mute or unmute your part, <kbd>F</kbd> follow mode, <kbd>T</kbd> tap tempo.</p>
                   </div>
-                  <p><output id="cue-status"></output></p>
-                  <label><input type="checkbox" role="switch" id="improvise" name="improvise" hidden> Improvise (light arrangement changes)</label>
-                </article>
+                </wa-card>
+
+                <wa-card id="cues" hidden>
+                  <h3 slot="header" id="cues-title" class="wa-heading-m">Cues</h3>
+                  <div class="wa-stack wa-gap-m">
+                    <!-- Two nested grids: four across when wide, two by two when narrow, never three and one. -->
+                    <div id="cue-buttons" class="wa-grid wa-gap-s">
+                      <div class="wa-grid wa-gap-s">
+                        <wa-button size="xl" appearance="outlined" data-cue="again" data-aria-keyshortcuts="PageUp">Again</wa-button>
+                        <wa-button size="xl" variant="brand" data-cue="next" data-aria-keyshortcuts="PageDown">Next</wa-button>
+                      </div>
+                      <div class="wa-grid wa-gap-s">
+                        <wa-button size="xl" variant="brand" appearance="outlined" data-cue="vamp" data-aria-keyshortcuts="V">Vamp</wa-button>
+                        <wa-button size="xl" variant="neutral" appearance="accent" data-cue="out" data-aria-keyshortcuts="End">Out</wa-button>
+                      </div>
+                    </div>
+                    <p><output id="cue-status"></output></p>
+                    <wa-switch id="improvise" name="improvise" hidden>Improvise (light arrangement changes)</wa-switch>
+                  </div>
+                </wa-card>
               </div>
 
-              <div id="play-right">
-                <article id="mixer-card" aria-labelledby="mixer-title" hidden>
-                  <header><h2 id="mixer-title">Stems</h2></header>
+              <div id="play-right" class="wa-stack wa-gap-l">
+                <wa-card id="mixer-card" hidden>
+                  <h3 slot="header" id="mixer-title" class="wa-heading-m">Stems</h3>
                   <form id="stems">
-                    <div class="overflow-auto">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th scope="col">Stem</th>
-                            <th scope="col" id="mute-h">Mute</th>
-                            <th scope="col" id="solo-h">Solo</th>
-                            <th scope="col" id="vol-h">Volume</th>
-                            <th scope="col" id="lvl-h">Level</th>
-                          </tr>
-                        </thead>
+                    <wa-scroller>
+                      <table class="wa-tabular-nums wa-font-size-s">
+                        <thead><tr>
+                          <th scope="col">Stem</th><th scope="col">Mute</th><th scope="col">Solo</th>
+                          <th scope="col">Volume</th><th scope="col">Level</th>
+                        </tr></thead>
                         <tbody id="mixer-rows"></tbody>
                       </table>
-                    </div>
+                    </wa-scroller>
                     <template id="tpl-mixer-row">
                       <tr>
                         <th scope="row" data-field="name"></th>
-                        <td><input type="checkbox" name="mute"></td>
-                        <td><input type="checkbox" name="solo"></td>
+                        <td><wa-checkbox name="mute"><span class="wa-visually-hidden" data-field="mute-label"></span></wa-checkbox></td>
+                        <td><wa-checkbox name="solo"><span class="wa-visually-hidden" data-field="solo-label"></span></wa-checkbox></td>
                         <td>
-                          <input type="range" name="vol" min="-60" max="6" step="0.5" value="0">
+                          <wa-slider name="vol" size="xs" class="wa-visually-hidden-label" min="-60" max="6" step="0.5" value="0"></wa-slider>
                           <output aria-live="off">0.0 dB</output>
                         </td>
-                        <td><meter min="-60" max="0" low="-18" high="-6" optimum="-30" value="-60"></meter></td>
+                        <td><meter class="level level-row" min="-60" max="0" low="-18" high="-6" optimum="-30" value="-60"></meter></td>
                       </tr>
                     </template>
                   </form>
-                  <footer>
-                    <label><input type="checkbox" role="switch" id="intensity-follow" name="intensityFollow" hidden> Follow my intensity</label>
-                    <label>Band intensity <meter id="band-intensity" min="0" max="1" value="0" hidden></meter></label>
-                  </footer>
-                </article>
-
-                <article id="follow" aria-labelledby="follow-title" hidden>
-                  <header><h2 id="follow-title">Follow me</h2></header>
-                  <article id="follow-warning" role="alert" hidden>
-                    <p id="follow-warning-text"></p>
-                    <p><a href="#session/bench">Open the test bench</a></p>
-                  </article>
-                  <form id="follow-form">
-                    <label><input type="checkbox" role="switch" id="follow-toggle" name="follow" aria-keyshortcuts="F"> Follow my tempo and position</label>
-                    <button type="button" class="secondary" id="allow-input">Allow audio input</button>
-                    <div class="grid">
-                      <div>
-                        <label for="input-device">Input device</label>
-                        <select id="input-device" name="inputDevice">
-                          <option value="">Allow audio input first</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label for="input-channel">Input channel</label>
-                        <select id="input-channel" name="inputChannel">
-                          <option value="0">Input 1</option>
-                          <option value="1">Input 2</option>
-                          <option value="sum">Both</option>
-                        </select>
+                  <!-- No slot attribute here: improviser.js adds slot="footer" when it un-hides this (an empty footer bar would show otherwise). -->
+                  <div id="mixer-footer" hidden>
+                    <div class="wa-stack wa-gap-s">
+                      <wa-switch id="intensity-follow" name="intensityFollow" hidden>Follow my intensity</wa-switch>
+                      <div id="band-intensity-row" hidden>
+                        <span class="wa-form-control-label" id="band-intensity-label">Band intensity</span>
+                        <meter id="band-intensity" class="level level-row" min="0" max="1" value="0" aria-labelledby="band-intensity-label"></meter>
                       </div>
                     </div>
-                    <label for="input-level">Input level</label>
-                    <meter id="input-level" min="-60" max="0" low="-40" high="-6" optimum="-18" value="-60"></meter>
-                    <label for="follow-lead">The band</label>
-                    <input type="range" id="follow-lead" name="followLead" min="0" max="1" step="0.05" value="0.6">
-                    <p class="range-ends"><small>Leads</small><small>Follows</small></p>
-                  </form>
-                  <dl>
-                    <dt>State</dt><dd><output id="follow-state">Off</output></dd>
-                    <dt>Your tempo</dt><dd><output id="follow-tempo" aria-live="off">&mdash;</output></dd>
-                    <dt>Your position</dt><dd><output id="follow-position" aria-live="off">&mdash;</output></dd>
-                    <dt id="follow-confidence-label">Confidence</dt>
-                    <dd><meter id="follow-confidence" min="0" max="1" low="0.4" high="0.7" optimum="1" value="0" aria-labelledby="follow-confidence-label"></meter></dd>
-                  </dl>
-                  <footer><small>Hear yourself through your amp, the room or your interface&rsquo;s direct monitoring. Session never plays your input back.</small></footer>
-                </article>
+                  </div>
+                </wa-card>
+
+                <wa-card id="follow" hidden>
+                  <h3 slot="header" id="follow-title" class="wa-heading-m">Follow me</h3>
+                  <div class="wa-stack wa-gap-m">
+                    <wa-callout id="follow-warning" variant="warning" role="alert" hidden>
+                      <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                      <p id="follow-warning-text"></p>
+                      <p><a href="#session/bench">Open the test bench</a></p>
+                    </wa-callout>
+                    <form id="follow-form" class="wa-stack wa-gap-m">
+                      <wa-switch id="follow-toggle" name="follow" data-aria-keyshortcuts="F">Follow my tempo and position</wa-switch>
+                      <wa-button id="allow-input" appearance="outlined">Allow audio input</wa-button>
+                      <div class="wa-grid wa-gap-s">
+                        <wa-select id="input-device" name="inputDevice" label="Input device" placeholder="Allow audio input first" disabled></wa-select>
+                        <wa-select id="input-channel" name="inputChannel" label="Input channel" value="0">
+                          <wa-option value="0">Input 1</wa-option>
+                          <wa-option value="1">Input 2</wa-option>
+                          <wa-option value="sum">Both</wa-option>
+                        </wa-select>
+                      </div>
+                      <div class="wa-stack wa-gap-2xs">
+                        <span class="wa-form-control-label" id="input-level-label">Input level</span>
+                        <meter id="input-level" class="level level-row" min="-60" max="0" low="-40" high="-6" optimum="-18" value="-60" aria-labelledby="input-level-label"></meter>
+                      </div>
+                      <wa-slider id="follow-lead" name="followLead" label="The band" min="0" max="1" step="0.05" value="0.6">
+                        <span slot="reference">Leads</span><span slot="reference">Follows</span>
+                      </wa-slider>
+                    </form>
+                    <dl class="wa-stack wa-gap-2xs">
+                      <div class="wa-split"><dt class="wa-caption-m">State</dt><dd><output id="follow-state">Off</output></dd></div>
+                      <div class="wa-split"><dt class="wa-caption-m">Your tempo</dt><dd><output id="follow-tempo" aria-live="off">&mdash;</output></dd></div>
+                      <div class="wa-split"><dt class="wa-caption-m">Your position</dt><dd><output id="follow-position" aria-live="off">&mdash;</output></dd></div>
+                      <div class="wa-split"><dt class="wa-caption-m" id="follow-confidence-label">Confidence</dt>
+                        <dd><meter id="follow-confidence" class="level level-row" min="0" max="1" low="0.4" high="0.7" optimum="1" value="0" aria-labelledby="follow-confidence-label"></meter></dd></div>
+                    </dl>
+                  </div>
+                  <p slot="footer" class="wa-caption-s">Hear yourself through your amp, the room or your interface&rsquo;s direct monitoring. Session Musician never plays your input back.</p>
+                </wa-card>
               </div>
             </div>
           </div></section></wa-tab-panel>
 
           <!-- ============================== Footswitch ============================== -->
           <wa-tab-panel name="footswitch"><section id="footswitch" hidden><div class="wa-stack wa-gap-l">
-            <h1 id="footswitch-title" tabindex="-1">Footswitch</h1>
+            <h2 id="footswitch-title" class="wa-heading-l" tabindex="-1">Footswitch</h2>
             <p data-placeholder class="wa-caption-m">Coming in a later phase.</p>
 
-            <article id="connect" aria-labelledby="connect-title" hidden>
-              <header><h2 id="connect-title">Connect a pedal</h2></header>
-              <p>Pedals that type keys (most page turners) work without connecting. Press one to test it below.</p>
-              <div class="grid">
-                <button type="button" data-connect="midi" aria-describedby="midi-why">MIDI (USB or paired Bluetooth)</button>
-                <button type="button" data-connect="ble-midi" class="secondary" aria-describedby="ble-why">Bluetooth MIDI (direct)</button>
-                <button type="button" data-connect="hid" class="secondary" aria-describedby="hid-why">HID device</button>
-                <button type="button" data-connect="usb" class="secondary" aria-describedby="usb-why">USB device</button>
+            <wa-card id="connect" hidden>
+              <h3 slot="header" id="connect-title" class="wa-heading-m">Connect a pedal</h3>
+              <div class="wa-stack wa-gap-m">
+                <p>Pedals that type keys (most page turners) work without connecting. Press one to test it below.</p>
+                <div class="wa-grid wa-gap-s">
+                  <div class="wa-stack wa-gap-2xs"><wa-button variant="brand" data-connect="midi">MIDI (USB or paired Bluetooth)</wa-button><span id="midi-why" class="wa-caption-s"></span></div>
+                  <div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="ble-midi">Bluetooth MIDI (direct)</wa-button><span id="ble-why" class="wa-caption-s"></span></div>
+                  <div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="hid">HID device</wa-button><span id="hid-why" class="wa-caption-s"></span></div>
+                  <div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="usb">USB device</wa-button><span id="usb-why" class="wa-caption-s"></span></div>
+                </div>
+                <wa-button id="reconnect-ble" appearance="plain" hidden>Reconnect the last Bluetooth pedal</wa-button>
               </div>
-              <button type="button" id="reconnect-ble" class="secondary outline" hidden>Reconnect the last Bluetooth pedal</button>
-              <ul>
-                <li><small id="midi-why"></small></li>
-                <li><small id="ble-why"></small></li>
-                <li><small id="hid-why"></small></li>
-                <li><small id="usb-why"></small></li>
-              </ul>
-            </article>
+            </wa-card>
 
-            <article id="devices-card" aria-labelledby="devices-title" hidden>
-              <header><h2 id="devices-title">Devices</h2></header>
-              <div class="overflow-auto">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">Device</th><th scope="col">Connection</th><th scope="col">Status</th>
-                      <th scope="col">Last input</th><th scope="col">Actions</th>
-                    </tr>
-                  </thead>
+            <wa-card id="devices-card" hidden>
+              <h3 slot="header" id="devices-title" class="wa-heading-m">Devices</h3>
+              <wa-scroller>
+                <table class="wa-tabular-nums" aria-labelledby="devices-title">
+                  <thead><tr>
+                    <th scope="col">Device</th><th scope="col">Connection</th><th scope="col">Status</th>
+                    <th scope="col">Last input</th><th scope="col">Actions</th>
+                  </tr></thead>
                   <tbody id="devices-rows"></tbody>
                 </table>
-              </div>
+              </wa-scroller>
               <template id="tpl-device-row">
                 <tr>
                   <th scope="row" data-field="name"></th>
                   <td data-field="source"></td>
                   <td data-field="status"></td>
                   <td data-field="last"></td>
-                  <td><button type="button" class="secondary outline" data-action="disconnect">Disconnect</button></td>
+                  <td><wa-button size="s" appearance="outlined" data-action="disconnect">Disconnect</wa-button></td>
                 </tr>
               </template>
-            </article>
+            </wa-card>
 
-            <article id="mapping-card" aria-labelledby="mapping-title" hidden>
-              <header><h2 id="mapping-title">Pedal mapping</h2></header>
-              <form id="mapping">
-                <div class="overflow-auto">
-                  <table class="striped">
-                    <thead>
-                      <tr>
-                        <th scope="col">Cue</th><th scope="col">Bound to</th>
-                        <th scope="col" id="action-h">Pedal action</th><th scope="col">Change</th>
-                      </tr>
-                    </thead>
+            <wa-card id="mapping-card" hidden>
+              <h3 slot="header" id="mapping-title" class="wa-heading-m">Pedal mapping</h3>
+              <form id="mapping" class="wa-stack wa-gap-m">
+                <wa-scroller>
+                  <table class="wa-zebra-rows" aria-labelledby="mapping-title">
+                    <thead><tr>
+                      <th scope="col">Cue</th><th scope="col">Bound to</th><th scope="col">Pedal action</th><th scope="col">Change</th>
+                    </tr></thead>
                     <tbody id="mapping-rows"></tbody>
                   </table>
-                </div>
+                </wa-scroller>
                 <template id="tpl-mapping-row">
                   <tr>
                     <th scope="row" data-field="cue"></th>
                     <td data-field="binding"></td>
                     <td>
-                      <select name="action">
-                        <option value="press">Press</option>
-                        <option value="release">Release</option>
-                      </select>
+                      <wa-select name="action" size="s" class="wa-visually-hidden-label" value="press">
+                        <wa-option value="press">Press</wa-option>
+                        <wa-option value="release">Release</wa-option>
+                      </wa-select>
                     </td>
                     <td>
-                      <div role="group">
-                        <button type="button" data-learn>Learn</button>
-                        <button type="button" class="secondary outline" data-clear>Clear</button>
-                      </div>
+                      <wa-button-group>
+                        <wa-button size="s" data-learn>Learn</wa-button>
+                        <wa-button size="s" appearance="outlined" data-clear>Clear</wa-button>
+                      </wa-button-group>
                     </td>
                   </tr>
                 </template>
-                <label for="hold-ms">Hold time (ms)</label>
-                <input type="number" id="hold-ms" name="holdMs" min="200" max="1000" step="10" value="450" aria-describedby="hold-ms-help">
-                <small id="hold-ms-help">How long a pedal stays down before a press counts as a hold.</small>
+                <wa-number-input id="hold-ms" name="holdMs" label="Hold time (ms)" min="200" max="1000" step="10" value="450"
+                  hint="How long a pedal stays down before a press counts as a hold."></wa-number-input>
               </form>
-            </article>
+            </wa-card>
 
-            <article id="raw-monitor-card" aria-labelledby="raw-monitor-title" hidden>
-              <header><h2 id="raw-monitor-title">Raw input monitor</h2></header>
-              <p><small>The last 20 messages from pedals and keys.</small></p>
-              <ol id="raw-monitor"></ol>
-            </article>
+            <wa-card id="raw-monitor-card" hidden>
+              <h3 slot="header" id="raw-monitor-title" class="wa-heading-m">Raw input monitor</h3>
+              <div class="wa-stack wa-gap-s">
+                <p class="wa-caption-s">The last 20 messages from pedals and keys.</p>
+                <wa-scroller id="raw-monitor-scroller" orientation="vertical"><ol id="raw-monitor"></ol></wa-scroller>
+              </div>
+            </wa-card>
           </div></section></wa-tab-panel>
 
           <!-- ============================== Test bench ============================== -->
           <wa-tab-panel name="bench"><section id="bench" hidden><div class="wa-stack wa-gap-l">
-            <h1 id="bench-title" tabindex="-1">Test bench</h1>
+            <h2 id="bench-title" class="wa-heading-l" tabindex="-1">Test bench</h2>
             <p data-placeholder class="wa-caption-m">Coming in a later phase.</p>
 
-            <div class="grid">
-              <article id="latency-card" aria-labelledby="latency-title" hidden>
-                <header><h2 id="latency-title">Latency calibration</h2></header>
-                <ol>
-                  <li>Connect an output of your interface to its second input with a cable, or hold a microphone to a speaker.</li>
-                  <li>Choose that input and channel below.</li>
-                  <li>Press Measure. You will hear a few short sweeps.</li>
-                </ol>
-                <button type="button" class="secondary" id="latency-allow-input">Allow audio input</button>
-                <div class="grid">
-                  <div>
-                    <label for="latency-input">Input device</label>
-                    <select id="latency-input" name="latencyInput">
-                      <option value="">Allow audio input first</option>
-                    </select>
+            <div id="bench-top" class="wa-grid wa-gap-l">
+              <wa-card id="latency-card" hidden>
+                <h3 slot="header" id="latency-title" class="wa-heading-m">Latency calibration</h3>
+                <div class="wa-stack wa-gap-m">
+                  <ol>
+                    <li>Connect an output of your interface to its second input with a cable, or hold a microphone to a speaker.</li>
+                    <li>Choose that input and channel below.</li>
+                    <li>Press Measure. You will hear a few short sweeps.</li>
+                  </ol>
+                  <wa-button id="latency-allow-input" appearance="outlined">Allow audio input</wa-button>
+                  <div class="wa-grid wa-gap-s">
+                    <wa-select id="latency-input" name="latencyInput" label="Input device" placeholder="Allow audio input first" disabled></wa-select>
+                    <wa-select id="latency-channel" name="latencyChannel" label="Loopback channel" value="0">
+                      <wa-option value="0">Input 1</wa-option>
+                      <wa-option value="1">Input 2</wa-option>
+                    </wa-select>
                   </div>
-                  <div>
-                    <label for="latency-channel">Loopback channel</label>
-                    <select id="latency-channel" name="latencyChannel">
-                      <option value="0">Input 1</option>
-                      <option value="1">Input 2</option>
-                    </select>
+                  <wa-select id="latency-method" name="latencyMethod" label="Method" value="cable">
+                    <wa-option value="cable">Cable from an output to an input</wa-option>
+                    <wa-option value="acoustic">Microphone near a speaker</wa-option>
+                  </wa-select>
+                  <wa-button id="measure-latency" variant="brand">Measure round trip</wa-button>
+                  <dl class="wa-stack wa-gap-2xs">
+                    <div class="wa-split"><dt class="wa-caption-m">Round trip</dt><dd><output id="rtt" aria-live="off">&mdash;</output></dd></div>
+                    <div class="wa-split"><dt class="wa-caption-m">Browser reports</dt><dd><output id="rtt-reported" aria-live="off">&mdash;</output></dd></div>
+                    <div class="wa-split"><dt class="wa-caption-m">Spread</dt><dd><output id="rtt-spread" aria-live="off">&mdash;</output></dd></div>
+                    <div class="wa-split"><dt class="wa-caption-m">Engine offset</dt><dd><output id="engine-offset" aria-live="off">&mdash;</output></dd></div>
+                  </dl>
+                  <wa-switch id="headphones" name="headphones">I use headphones</wa-switch>
+                  <wa-button id="measure-bleed" appearance="outlined">Measure speaker bleed</wa-button>
+                  <wa-number-input id="latency-offset" name="latencyOffset" label="Feel offset (ms)" min="-50" max="50" step="1" value="0"
+                    hint="Raise it if the band sounds early, lower it if the band sounds late."></wa-number-input>
+                  <wa-button id="use-estimate" appearance="plain">Use the browser&rsquo;s estimate instead</wa-button>
+                  <p><output id="calibration-status" class="wa-caption-m"></output></p>
+                </div>
+              </wa-card>
+
+              <wa-card id="take-card" hidden>
+                <h3 slot="header" id="take-title" class="wa-heading-m">Record a take</h3>
+                <div class="wa-stack wa-gap-m">
+                  <form id="take-form" class="wa-stack wa-gap-m">
+                    <wa-select id="take-song" name="song" label="Song"></wa-select>
+                    <wa-radio-group id="take-mode" name="mode" label="Mode" value="fixed" orientation="vertical">
+                      <wa-radio value="fixed">Fixed rate (gives exact ground truth)</wa-radio>
+                      <wa-radio value="follow">Follow me (closed loop)</wa-radio>
+                    </wa-radio-group>
+                    <wa-select id="take-rate" name="rate" label="Rate" value="1">
+                      <wa-option value="0.9">90 %</wa-option>
+                      <wa-option value="1">100 %</wa-option>
+                      <wa-option value="1.1">110 %</wa-option>
+                    </wa-select>
+                    <wa-button id="take-record" variant="brand">Record take</wa-button>
+                  </form>
+                  <div class="wa-stack wa-gap-2xs">
+                    <div class="wa-split wa-caption-m"><span>Take</span><output id="take-readout" aria-live="off"></output></div>
+                    <wa-progress-bar id="take-progress" label="Take" value="0"></wa-progress-bar>
                   </div>
                 </div>
-                <label for="latency-method">Method</label>
-                <select id="latency-method" name="latencyMethod">
-                  <option value="cable">Cable from an output to an input</option>
-                  <option value="acoustic">Microphone near a speaker</option>
-                </select>
-                <button type="button" id="measure-latency">Measure round trip</button>
-                <dl>
-                  <dt>Round trip</dt><dd><output id="rtt">&mdash;</output></dd>
-                  <dt>Browser reports</dt><dd><output id="rtt-reported">&mdash;</output></dd>
-                  <dt>Spread</dt><dd><output id="rtt-spread">&mdash;</output></dd>
-                  <dt>Engine offset</dt><dd><output id="engine-offset">&mdash;</output></dd>
-                </dl>
-                <label><input type="checkbox" role="switch" id="headphones" name="headphones"> I use headphones</label>
-                <button type="button" class="secondary" id="measure-bleed">Measure speaker bleed</button>
-                <label for="latency-offset">Feel offset (ms)</label>
-                <input type="number" id="latency-offset" name="latencyOffset" min="-50" max="50" step="1" value="0" aria-describedby="latency-offset-help">
-                <small id="latency-offset-help">Raise it if the band sounds early, lower it if the band sounds late.</small>
-                <button type="button" class="secondary outline" id="use-estimate">Use the browser&rsquo;s estimate instead</button>
-                <p><output id="calibration-status"></output></p>
-              </article>
-
-              <article id="take-card" aria-labelledby="take-title" hidden>
-                <header><h2 id="take-title">Record a take</h2></header>
-                <form id="take-form">
-                  <label for="take-song">Song</label>
-                  <select id="take-song" name="song"></select>
-                  <fieldset>
-                    <legend>Mode</legend>
-                    <label><input type="radio" name="mode" value="fixed" checked> Fixed rate (gives exact ground truth)</label>
-                    <label><input type="radio" name="mode" value="follow"> Follow me (closed loop)</label>
-                  </fieldset>
-                  <label for="take-rate">Rate</label>
-                  <select id="take-rate" name="rate">
-                    <option value="0.9">90 %</option>
-                    <option value="1" selected>100 %</option>
-                    <option value="1.1">110 %</option>
-                  </select>
-                  <button type="button" id="take-record">Record take</button>
-                </form>
-                <label for="take-progress">Take</label>
-                <progress id="take-progress" max="1" value="0"></progress>
-                <p><output id="take-readout" for="take-progress" aria-live="off"></output></p>
-              </article>
+              </wa-card>
             </div>
 
-            <article id="results-card" aria-labelledby="results-title" hidden>
-              <header><h2 id="results-title">Results</h2></header>
-              <figure>
-                <canvas id="error-plot" aria-hidden="true"></canvas>
-                <figcaption>Alignment error over time for the selected take. The table has the numbers.</figcaption>
-              </figure>
-              <div class="overflow-auto">
-                <table class="striped">
-                  <thead>
-                    <tr>
+            <wa-card id="results-card" hidden>
+              <h3 slot="header" id="results-title" class="wa-heading-m">Results</h3>
+              <div class="wa-stack wa-gap-m">
+                <figure class="wa-stack wa-gap-2xs">
+                  <canvas id="error-plot" class="wa-font-size-2xs" aria-hidden="true"></canvas>
+                  <figcaption class="wa-caption-s">Alignment error over time for the selected take. The table has the numbers.</figcaption>
+                </figure>
+                <wa-scroller>
+                  <table class="wa-zebra-rows wa-tabular-nums wa-font-size-s" aria-labelledby="results-title">
+                    <thead><tr>
                       <th scope="col">Take</th><th scope="col">Song</th><th scope="col">Recorded</th>
                       <th scope="col">Median error</th><th scope="col">95th percentile</th><th scope="col">Worst</th>
                       <th scope="col">Lock lost</th><th scope="col">Tempo error</th><th scope="col">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="results-rows"></tbody>
-                </table>
+                    </tr></thead>
+                    <tbody id="results-rows"></tbody>
+                  </table>
+                </wa-scroller>
+                <template id="tpl-result-row">
+                  <tr>
+                    <th scope="row" data-field="take"></th>
+                    <td data-field="song"></td>
+                    <td data-field="recorded"></td>
+                    <td data-field="median"></td>
+                    <td data-field="p95"></td>
+                    <td data-field="worst"></td>
+                    <td data-field="lost"></td>
+                    <td data-field="tempo"></td>
+                    <td>
+                      <wa-button-group>
+                        <wa-button size="xs" appearance="outlined" data-action="show">Show</wa-button>
+                        <wa-button size="xs" appearance="outlined" data-action="replay">Replay</wa-button>
+                        <wa-button size="xs" appearance="outlined" data-action="export">Export</wa-button>
+                      </wa-button-group>
+                    </td>
+                  </tr>
+                </template>
+                <dl id="result-detail" class="wa-stack wa-gap-2xs"></dl>
               </div>
-              <template id="tpl-result-row">
-                <tr>
-                  <th scope="row" data-field="take"></th>
-                  <td data-field="song"></td>
-                  <td data-field="recorded"></td>
-                  <td data-field="median"></td>
-                  <td data-field="p95"></td>
-                  <td data-field="worst"></td>
-                  <td data-field="lost"></td>
-                  <td data-field="tempo"></td>
-                  <td>
-                    <div role="group">
-                      <button type="button" class="secondary outline" data-action="show">Show</button>
-                      <button type="button" class="secondary outline" data-action="replay">Replay</button>
-                      <button type="button" class="secondary outline" data-action="export">Export</button>
-                    </div>
-                  </td>
-                </tr>
-              </template>
-              <dl id="result-detail"></dl>
-            </article>
+            </wa-card>
 
-            <article id="selftests" aria-labelledby="selftests-title" hidden>
-              <header><h2 id="selftests-title">Self-tests</h2></header>
-              <div class="grid">
-                <button type="button" class="secondary" data-selftest="benchmark">Separation speed</button>
-                <button type="button" class="secondary" data-selftest="istft">iSTFT exactness</button>
-                <button type="button" class="secondary" data-selftest="gpu-vs-cpu">GPU against CPU</button>
-                <button type="button" class="secondary" data-selftest="full-parity">Full-graph parity</button>
-                <button type="button" class="secondary" data-selftest="tier-b">Follower tier B</button>
+            <wa-card id="selftests" hidden>
+              <h3 slot="header" id="selftests-title" class="wa-heading-m">Self-tests</h3>
+              <div class="wa-stack wa-gap-m">
+                <div class="wa-cluster wa-gap-s">
+                  <wa-button appearance="outlined" data-selftest="benchmark">Separation speed</wa-button>
+                  <wa-button appearance="outlined" data-selftest="istft">iSTFT exactness</wa-button>
+                  <wa-button appearance="outlined" data-selftest="gpu-vs-cpu">GPU against CPU</wa-button>
+                  <wa-button appearance="outlined" data-selftest="full-parity">Full-graph parity</wa-button>
+                  <wa-button appearance="outlined" data-selftest="tier-b">Follower tier B</wa-button>
+                </div>
+                <wa-scroller>
+                  <table class="wa-zebra-rows" aria-labelledby="selftests-title">
+                    <thead><tr><th scope="col">Test</th><th scope="col">Status</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead>
+                    <tbody id="selftest-rows"></tbody>
+                  </table>
+                </wa-scroller>
+                <template id="tpl-selftest-row">
+                  <tr>
+                    <th scope="row" data-field="name"></th>
+                    <td data-field="status"></td>
+                    <td data-field="result"></td>
+                    <td data-field="detail"></td>
+                  </tr>
+                </template>
               </div>
-              <div class="overflow-auto">
-                <table class="striped">
-                  <thead>
-                    <tr><th scope="col">Test</th><th scope="col">Status</th><th scope="col">Result</th><th scope="col">Details</th></tr>
-                  </thead>
-                  <tbody id="selftest-rows"></tbody>
-                </table>
-              </div>
-              <template id="tpl-selftest-row">
-                <tr>
-                  <th scope="row" data-field="name"></th>
-                  <td data-field="status"></td>
-                  <td data-field="result"></td>
-                  <td data-field="detail"></td>
-                </tr>
-              </template>
-            </article>
+            </wa-card>
           </div></section></wa-tab-panel>
         </wa-tab-group>
 

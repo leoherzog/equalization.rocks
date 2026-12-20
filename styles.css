@@ -231,6 +231,26 @@ wa-page > main {
   --padding: var(--wa-space-l) 0 0;
 }
 
+/* Play: Stems and Follow me form a fixed right column that drops below Transport when Transport would get less than 55%. */
+#play-main {
+  --flank-size: 26rem;
+  --content-percentage: 55%;
+}
+
+/* The cue buttons sit in two nested grids: four across or two by two, never three and one. */
+#cue-buttons {
+  --min-column-size: 18rem;
+}
+
+#cue-buttons > .wa-grid {
+  --min-column-size: 7rem;
+}
+
+/* Equal-width digits keep readouts that change while you watch from jittering; wa-tabular-nums is for tables only. */
+#app :is(output, time, data, samp) {
+  font-variant-numeric: tabular-nums;
+}
+
 /* No meter component exists: keep every colour rule of meter.level and only undo its vertical orientation. */
 meter.level-row {
   writing-mode: horizontal-tb;
@@ -238,106 +258,9 @@ meter.level-row {
   inline-size: 100%;
 }
 
-/* The whole Add a song card is the drop target of the native file input; a card has no drop highlight of its own. */
-#import[data-dropping] {
-  outline: var(--wa-border-width-m) dashed var(--wa-color-brand-border-loud);
-  outline-offset: calc(-1 * var(--wa-space-xs));
-}
-
-/* TEMPORARY until the markup is converted (DESIGN F.0) */
-
-/* Session's native markup sets `hidden` on buttons, labels and layout containers, which the kit keeps displayed. */
-#session-root [hidden],
-#session-overlays [hidden] {
-  display: none !important;
-}
-
-/* A control that starts hidden hides the label that wraps it. */
-#session-root label:has(> :is(input, select, meter, progress, textarea)[hidden]) {
-  display: none;
-}
-
-/* Play: Transport and Cues on the left, Stems and Follow me on the right; one column on narrow screens. */
-#play-main {
-  display: grid;
-  gap: var(--wa-space-l);
-  align-items: start;
-}
-
-#session-root :is(#play-left, #play-right, article, form, fieldset) {
-  display: flex;
-  flex-direction: column;
-  gap: var(--wa-space-m);
-  min-inline-size: 0;
-}
-
-#session-root .grid {
-  display: grid;
-  gap: var(--wa-space-m);
-}
-
-#cues .grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-@media (min-width: 768px) {
-  #play-main,
-  #session-root .grid {
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-  }
-
-  #cues .grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-/* #play-main also has the class .grid, so this needs the #session-root prefix to beat the rule above. */
-@media (min-width: 1024px) {
-  #session-root #play-main {
-    grid-template-columns: 3fr 2fr;
-  }
-}
-
-#session-root .overflow-auto {
-  overflow: auto;
-}
-
-/* Readouts that change while you watch should not jitter. */
-#session-root :is(output, time, data, samp, td) {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Horizontal level and storage meters; the host's meter.level rules are for its vertical strips. */
-:is(#session-root, #session-overlays) meter {
-  display: block;
-  inline-size: 100%;
-  block-size: 0.5rem;
-  border: 0;
-  border-radius: var(--wa-border-radius-pill);
-  background: var(--wa-color-neutral-fill-normal);
-}
-
-:is(#session-root, #session-overlays) meter::-webkit-meter-bar {
-  block-size: 0.5rem;
-  border: 0;
-  border-radius: inherit;
-  background: var(--wa-color-neutral-fill-normal);
-}
-
-:is(#session-root, #session-overlays) meter::-webkit-meter-optimum-value {
-  background: var(--wa-color-success-border-normal);
-}
-
-:is(#session-root, #session-overlays) meter::-webkit-meter-suboptimum-value {
-  background: var(--wa-color-warning-border-normal);
-}
-
-:is(#session-root, #session-overlays) meter::-webkit-meter-even-less-good-value {
-  background: var(--wa-color-danger-border-normal);
-}
-
-/* A canvas needs a CSS box of fixed height; JS sizes the bitmap from it. */
-#session-root figure > canvas {
+/* A canvas needs a CSS box of fixed height for its ResizeObserver; wa-frame is aspect-ratio based. */
+#timeline,
+#error-plot {
   display: block;
   inline-size: 100%;
   block-size: 6rem;
@@ -345,23 +268,11 @@ meter.level-row {
   background: var(--wa-color-surface-lowered);
 }
 
-/* Name and value lists (follow status, latency results). */
-#session-root dl {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--wa-space-2xs) var(--wa-space-m);
+#error-plot {
+  block-size: 11rem;
 }
 
-#session-root dd {
-  margin: 0;
-}
-
-#session-root .range-ends {
-  display: flex;
-  justify-content: space-between;
-}
-
-/* The timing overlay: fixed, small, never in the way of the pointer. It sits at the start edge, clear of the Add button. */
+/* The timing overlay is a fixed developer panel with no component; it sets no display, so `hidden` still hides it. */
 #debug-overlay {
   position: fixed;
   inset-block-end: var(--wa-space-m);
@@ -377,33 +288,13 @@ meter.level-row {
   pointer-events: none;
 }
 
-/* About ten lines, then the raw input monitor scrolls. */
-#raw-monitor {
-  max-block-size: 15em;
-  overflow: auto;
+/* wa-scroller exposes no height property: about fifteen lines, then the raw input monitor scrolls. */
+#raw-monitor-scroller {
+  max-block-size: 15lh;
 }
 
-/* The Stems card's footer holds two controls that start hidden; while both are, it would be an empty strip. */
-#mixer-card > footer:not(:has(:is(#intensity-follow, #band-intensity):not([hidden]))) {
-  display: none;
+/* The whole Add a song card is the drop target of the native file input; a card has no drop highlight of its own. */
+#import[data-dropping] {
+  outline: var(--wa-border-width-m) dashed var(--wa-color-brand-border-loud);
+  outline-offset: calc(-1 * var(--wa-space-xs));
 }
-
-/* The forced-guide hint sits on its own line under "your part". */
-#mix-guide-hint:not([hidden]) {
-  display: block;
-}
-
-/* Text for screen readers only (the stem rows' part note). */
-#session-root .visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
-/* END TEMPORARY */

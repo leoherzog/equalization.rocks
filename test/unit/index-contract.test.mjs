@@ -5,8 +5,39 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-/** False while Session's markup is still the transplanted native markup; the conversion's last package sets it. */
-const FINAL = false;
+/** True since Session's markup is the converted one (DESIGN F); false skipped the final-state group during the transplant. */
+const FINAL = true;
+
+// DESIGN F.0 rule 3. KEPT: every id of the old Session page that survives (the form `mixer` became `stems`).
+const KEPT_IDS = `
+  alerts allow-input announcer app band-intensity bench bench-title ble-why calibration-status click-volume
+  click-volume-readout confirm-body confirm-dialog connect connect-title count-in count-in-bars cue-status cues
+  cues-title debug-overlay default-count-in-bars default-xfade devices-card devices-rows devices-title engine-offset
+  error-body error-dialog error-plot follow follow-confidence follow-confidence-label follow-form follow-lead
+  follow-position follow-state follow-tempo follow-title follow-toggle follow-warning follow-warning-text footswitch
+  footswitch-title gate gate-get-browser gate-missing gate-reason gate-title grid-tools grid-uncertain headphones
+  hid-why hold-ms import import-form import-jobs import-title improvise input-channel input-device input-level
+  instrument intensity-follow latency-allow-input latency-card latency-channel latency-input latency-method
+  latency-offset latency-title library library-card library-empty library-filter library-list-title library-rows
+  library-table library-title loop loop-from loop-to mapping mapping-card mapping-rows mapping-title measure-bleed
+  measure-latency meter-select midi-why mixer-card mixer-rows mixer-title open-settings output-device play play-empty
+  play-left play-main play-pause play-right play-song-title play-status play-title position position-readout
+  raw-monitor raw-monitor-card raw-monitor-title reconnect-ble result-detail results-card results-rows results-title
+  rtt rtt-reported rtt-spread section-list selftest-rows selftests selftests-title settings settings-form
+  settings-storage settings-storage-text song-file song-file-help song-sections stems stop storage-use
+  storage-use-text take-card take-form take-progress take-rate take-readout take-record take-song take-title tempo
+  tempo-readout tempo-warning timeline to-start tpl-device-row tpl-import-job tpl-library-row tpl-mapping-row
+  tpl-mixer-row tpl-result-row tpl-section-item tpl-selftest-row transport transport-settings transport-title usb-why
+  use-estimate`.trim().split(/\s+/);
+// NEW: the ids rule 3 adds, then the ids that only the markup of F.3, F.6, F.7, F.9 and F.10 names: the labels of
+// the native meters, and the radio group that replaces the two `mode` radios.
+const NEW_IDS = `
+  main-content session-root session-loading session-overlays session-dialogs tpl-session tpl-session-gate
+  gate-get-browser-row session-views about cue-buttons mixer-footer band-intensity-row bench-top raw-monitor-scroller
+  storage-use-label band-intensity-label input-level-label settings-storage-label take-mode`.trim().split(/\s+/);
+const REMOVED_IDS = `
+  nav-menu nav-menu-toggle settings-title confirm-title error-title confirm-form error-form mute-h solo-h vol-h lvl-h
+  action-h render-size-help latency-offset-help hold-ms-help default-xfade-help`.trim().split(/\s+/);
 
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
@@ -211,7 +242,7 @@ describe('index.html: Session Musician templates', () => {
     assert.equal(one('mixer').tag, 'div', 'id "mixer" is the host Mixer panel only');
     assert.equal(one('stems').tag, 'form');
     assert.ok(inside(one('stems'), one('mixer-card')));
-    assert.match(html, /<h[23] id="mixer-title"[^>]*>Stems<\/h[23]>/);
+    assert.match(html, /<h3 slot="header" id="mixer-title" class="wa-heading-m">Stems<\/h3>/);
     for (const id of ['nav-menu', 'nav-menu-toggle']) assert.equal(byId(id).length, 0, id);
     assert.equal(els.filter((e) => e.tag === 'nav' && e.attrs['aria-label'] === 'Main').length, 0);
   });
@@ -258,9 +289,57 @@ describe('index.html: Session Musician templates', () => {
       for (const el of els.filter(inSession)) assert.ok(!['dialog', 'select', 'progress', 'details'].includes(el.tag), where(el));
     });
 
+    test('no native range, number, checkbox or radio input, and no femto class, in the Session templates', () => {
+      for (const el of els.filter(inSession)) {
+        if (el.tag === 'input') assert.equal(el.attrs.type, 'file', where(el));
+        assert.doesNotMatch(el.attrs.class ?? '', /(^|\s)(grid|secondary|outline|contrast|striped|overflow-auto|range-ends|visually-hidden)(\s|$)/, where(el));
+        assert.notEqual(el.attrs.role, 'switch', where(el));
+        assert.ok(!['article', 'fieldset', 'hgroup', 'button'].includes(el.tag), where(el));
+      }
+      assert.deepEqual(els.filter((e) => e.tag === 'input' && inSession(e)).map((e) => e.attrs.id), ['song-file']);
+    });
+
     test('headings: view titles are h2, card titles h3', () => {
       for (const el of els.filter(inSession)) assert.notEqual(el.tag, 'h1', where(el));
-      for (const name of ['library', 'play', 'footswitch', 'bench']) assert.equal(one(`${name}-title`).tag, 'h2');
+      for (const name of ['library', 'play', 'footswitch', 'bench']) {
+        assert.equal(one(`${name}-title`).tag, 'h2');
+        assert.equal(one(`${name}-title`).attrs.class, 'wa-heading-l');
+      }
+      assert.equal(one('gate-title').tag, 'h2');
+      const cards = els.filter((e) => e.tag === 'wa-card' && inSession(e));
+      assert.ok(cards.length >= 14, `${cards.length} cards`);
+      for (const card of cards) {
+        const head = card.children.filter((e) => e.attrs.slot === 'header');
+        assert.deepEqual(head.map((e) => [e.tag, e.attrs.class]), [['h3', 'wa-heading-m']], where(card));
+        assert.ok(!('aria-labelledby' in card.attrs), `${where(card)}: a card host has no role to name`);
+      }
+    });
+
+    test('ids (DESIGN F.0 rule 3): kept and new ids exactly once, removed ids gone, nothing else', () => {
+      for (const id of [...KEPT_IDS, ...NEW_IDS]) one(id);
+      for (const id of REMOVED_IDS) assert.equal(byId(id).length, 0, `removed id "${id}"`);
+      const known = new Set([...KEPT_IDS, ...NEW_IDS]);
+      const extra = els.filter((e) => inSession(e) && 'id' in e.attrs && !known.has(e.attrs.id)).map(where);
+      assert.deepEqual(extra, [], 'an id in the Session templates that the design does not list');
+      assert.equal(new Set([...KEPT_IDS, ...NEW_IDS]).size, KEPT_IDS.length + NEW_IDS.length);
+    });
+
+    test('the wrappers that take `hidden` are class-less, and the Stems footer has no slot', () => {
+      for (const id of ['mixer-footer', 'band-intensity-row', 'gate-get-browser-row']) {
+        assert.equal(one(id).tag, 'div', id);
+        assert.ok(!('class' in one(id).attrs), id);
+      }
+      // wa-card draws its footer bar for any child with slot="footer", hidden or not; improviser.js sets the slot.
+      assert.ok(!('slot' in one('mixer-footer').attrs));
+      assert.ok('hidden' in one('mixer-footer').attrs && 'hidden' in one('band-intensity-row').attrs);
+      assert.equal(one('mixer-footer').parent, one('mixer-card'));
+    });
+
+    test('every custom element is closed explicitly and cue buttons are wa-buttons', () => {
+      assert.doesNotMatch(html, /<wa-[\w-]+[^>]*\/>/);
+      const cues = els.filter((e) => 'data-cue' in e.attrs);
+      assert.deepEqual(cues.map((e) => [e.tag, e.attrs['data-cue']]), [['wa-button', 'again'], ['wa-button', 'next'], ['wa-button', 'vamp'], ['wa-button', 'out']]);
+      assert.ok(cues.every((e) => inside(e, one('cue-buttons'))));
     });
   });
 });

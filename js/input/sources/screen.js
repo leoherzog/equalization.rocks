@@ -1,6 +1,6 @@
 // On-screen cue buttons as a footswitch source (ARCHITECTURE.md §2.12, §9.1; [IN §6]).
 //
-// Every `button[data-cue]` under `root` (event delegation, so buttons rendered later work too) feeds the
+// Every `wa-button[data-cue]` under `root` (event delegation, so buttons rendered later work too) feeds the
 // manager as source 'screen', deviceKey 'screen', control `cue:<cue>`; they are pre-bound (taps).
 //  - Pointer activation: `pointerdown` (primary button only) is the press, `pointerup`/`pointercancel`
 //    of the same pointer the release (the pointer is captured, so a release outside the button counts).
@@ -18,7 +18,7 @@ import { CUES } from '../../contracts/events.js';
 /** @typedef {{ ingest(ev: object): void, releaseAll(pred: (ev: any) => boolean): void }} ManagerLike */
 
 /** Selector of on-screen cue buttons. */
-export const CUE_BUTTON = 'button[data-cue]';
+export const CUE_BUTTON = 'wa-button[data-cue]';
 
 /**
  * The cue button an event belongs to, or null (not a cue button, unknown cue, or disabled).

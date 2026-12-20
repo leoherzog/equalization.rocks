@@ -206,7 +206,7 @@ describe('the Settings select (index.html)', () => {
     // The help texts are the components' hints: attribute text, so the control inside is described by them.
     assert.match(html, /<wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"\s+hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem\.">/);
     assert.match(select[1], /\shint="Changing it while a song is open reopens the song \(playback stops\) and prepares Follow mode for that part\. On a 4-stem \(SCNet\) song, Guitar and Keys share the Other stem, so switching between them only renames the part\. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other\."$/);
-    assert.match(html, /<footer><small>Hear yourself through your amp, the room or your interface&rsquo;s direct monitoring\. Session never plays your input back\.<\/small><\/footer>/);
+    assert.match(html, /<p slot="footer" class="wa-caption-s">Hear yourself through your amp, the room or your interface&rsquo;s direct monitoring\. Session Musician never plays your input back\.<\/p>/);
     assert.doesNotMatch(html, /Hear your guitar/);
   });
 });

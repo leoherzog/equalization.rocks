@@ -15,7 +15,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PENDING = [
   'js/ui/play-view.js', 'js/ui/grid-tools.js', 'js/ui/timeline-canvas.js',
   'js/ui/cues-view.js', 'js/ui/mixer-view.js', 'js/ui/follow-view.js', 'js/ui/footswitch-view.js',
-  'js/ui/bench-view.js', 'js/nav/improviser.js', 'js/bench/calibration-flow.js', 'js/input/sources/screen.js',
+  'js/ui/bench-view.js', 'js/nav/improviser.js', 'js/bench/calibration-flow.js',
 ];
 
 /** Every script under the three published folders, '/'-separated and relative to the repository. */
