@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { openSession, selectTab, selectView, wantStep } from '../wa.mjs';
+import { dialogHidden, dialogShown, openSession, selectTab, selectView, wantStep } from '../wa.mjs';
 
 export const timeout = 300;
 
@@ -165,7 +165,7 @@ export default async ({ page, baseURL, log }) => {
     const dom = await page.evaluate(() => ({
       appIn: document.getElementById('app').parentElement.id,
       dialogsIn: document.getElementById('session-dialogs').parentElement.id,
-      dialogs: [...document.querySelectorAll('#session-overlays dialog')].map((d) => d.id),
+      dialogs: [...document.querySelectorAll('#session-overlays wa-dialog')].map((d) => d.id),
       announcer: document.getElementById('announcer').parentElement.id,
       undefinedTags: [...new Set([...document.querySelectorAll('#app :not(:defined), #session-overlays :not(:defined)')].map((e) => e.localName))],
       features: Object.entries(window.__session.features).filter(([, v]) => v !== 'loaded'),
@@ -273,10 +273,11 @@ export default async ({ page, baseURL, log }) => {
     await shot('f2-session-play');
     // Settings opens from the panel although its dialog lives outside the tabs.
     await page.click('#open-settings');
+    await dialogShown(page, 'settings').catch(() => {});
     check(await page.evaluate(() => document.getElementById('settings').open), 'Settings did not open');
     await shot('f2-session-settings');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.getElementById('settings').open, null, { timeout: 3000 }).catch(() => {});
+    await dialogHidden(page, 'settings').catch(() => {});
     check(await page.evaluate(() => !document.getElementById('settings').open), 'Settings did not close');
   });
 
@@ -368,7 +369,7 @@ export default async ({ page, baseURL, log }) => {
     await open('/');
     await ready();
     const r = await page.evaluate(async () => {
-      const count = () => document.querySelectorAll('#alerts article[role="alert"]').length;
+      const count = () => document.querySelectorAll('#alerts wa-callout[role="alert"]').length;
       const before = count();
       // Handled here so the browser does not report them as uncaught (the runner fails a spec on those);
       // cancelling the event does not stop Session's own listener from seeing it.

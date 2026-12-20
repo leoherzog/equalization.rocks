@@ -1,9 +1,9 @@
 // User-facing errors (ARCHITECTURE.md §2.4, §3.6): every EV.ERROR {message, detail?, fatal} ends here.
-// fatal → #error-dialog (Close / Reload Session); otherwise a dismissible <article role="alert"> in
-// #alerts at the top of #app. No DOM access at import time.
+// fatal → #error-dialog (Close / Reload the page), which sits at body level and so shows on any tab; otherwise a
+// dismissible <wa-callout role="alert"> in #alerts at the top of #app. No DOM access at import time.
 
 import { EV, on } from '../contracts/events.js';
-import { openModal } from './modal.js';
+import { enhanceModal, openModal } from './modal.js';
 import { currentView } from './router.js';
 
 const MAX_ALERTS = 5;
@@ -27,18 +27,22 @@ export function normalizeError(d) {
     }
   }
   const title = d && typeof d === 'object' && typeof d.title === 'string' && d.title.trim()
-    ? d.title.trim() : 'Session stopped working';
+    ? d.title.trim() : 'Session Musician stopped working';
   return { message, detail, fatal: Boolean(d && typeof d === 'object' && d.fatal), title };
 }
 
+const ALERT = 'wa-callout[role="alert"]';
+const DISMISS = 'wa-button[data-action="dismiss-alert"]';
+
 /** @param {string} text */
 function detailsBlock(text) {
-  const details = document.createElement('details');
-  const summary = document.createElement('summary');
-  summary.textContent = 'Technical details';
+  const details = document.createElement('wa-details');
+  details.setAttribute('summary', 'Technical details');
+  details.setAttribute('appearance', 'plain');
   const pre = document.createElement('pre');
+  pre.dataset.field = 'detail';
   pre.textContent = text;
-  details.append(summary, pre);
+  details.append(pre);
   return details;
 }
 
@@ -49,49 +53,68 @@ function detailsBlock(text) {
  */
 export function installErrors(ctx) {
   const alerts = document.getElementById('alerts');
-  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('error-dialog'));
+  const dialog = /** @type {any} */ (document.getElementById('error-dialog'));
+  if (dialog) enhanceModal(dialog);
 
   function addAlert({ message, detail }) {
     if (!alerts) return;
-    for (const existing of alerts.querySelectorAll('article[role="alert"]')) {
-      if (/** @type {HTMLElement} */ (existing).dataset.message === message) {
-        const n = Number(/** @type {HTMLElement} */ (existing).dataset.count || '1') + 1;
-        /** @type {HTMLElement} */ (existing).dataset.count = String(n);
-        const count = existing.querySelector('[data-field="count"]');
-        if (count) count.textContent = ` (${n}×)`;
+    for (const existing of /** @type {NodeListOf<HTMLElement>} */ (alerts.querySelectorAll(ALERT))) {
+      if (existing.dataset.message === message) {
+        const n = Number(existing.dataset.count || '1') + 1;
+        existing.dataset.count = String(n);
+        const count = /** @type {HTMLElement|null} */ (existing.querySelector('[data-field="count"]'));
+        if (count) {
+          count.textContent = `×${n}`;
+          count.hidden = false;
+        }
         return;
       }
     }
-    const article = document.createElement('article');
-    article.setAttribute('role', 'alert');
-    article.dataset.message = message;
+    const callout = document.createElement('wa-callout');
+    callout.setAttribute('variant', 'danger');
+    callout.setAttribute('size', 's');
+    callout.setAttribute('role', 'alert');
+    callout.dataset.message = message;
+    callout.dataset.count = '1';
+    const icon = document.createElement('wa-icon');
+    icon.slot = 'icon';
+    icon.setAttribute('name', 'circle-exclamation');
+    const row = document.createElement('div');
+    row.className = 'wa-flank:end wa-gap-s';
+    const main = document.createElement('div');
+    main.className = 'wa-stack wa-gap-2xs';
     const p = document.createElement('p');
     const text = document.createElement('span');
+    text.dataset.field = 'message';
     text.textContent = message;
-    const count = document.createElement('small');
+    const count = document.createElement('wa-badge');
+    count.setAttribute('variant', 'neutral');
+    count.setAttribute('pill', '');
     count.dataset.field = 'count';
-    p.append(text, count);
-    article.append(p);
-    if (detail) article.append(detailsBlock(detail));
-    const dismiss = document.createElement('button');
-    dismiss.type = 'button';
-    dismiss.className = 'secondary outline';
+    count.hidden = true;
+    p.append(text, ' ', count);
+    main.append(p);
+    if (detail) main.append(detailsBlock(detail));
+    const dismiss = document.createElement('wa-button');
+    dismiss.setAttribute('size', 's');
+    dismiss.setAttribute('appearance', 'plain');
     dismiss.dataset.action = 'dismiss-alert';
     dismiss.textContent = 'Dismiss';
-    article.append(dismiss);
-    alerts.prepend(article);
-    const all = alerts.querySelectorAll('article[role="alert"]');
+    row.append(main, dismiss);
+    callout.append(icon, row);
+    alerts.prepend(callout);
+    const all = alerts.querySelectorAll(ALERT);
     for (let i = MAX_ALERTS; i < all.length; i++) all[i].remove();
   }
 
   const onDismiss = (/** @type {Event} */ e) => {
-    const btn = /** @type {Element} */ (e.target).closest?.('button[data-action="dismiss-alert"]');
+    const btn = /** @type {Element} */ (e.target).closest?.(DISMISS);
     if (!btn) return;
-    const article = btn.closest('article[role="alert"]');
-    const hadFocus = article?.contains(document.activeElement);
-    article?.remove();
+    const callout = btn.closest(ALERT);
+    const hadFocus = callout?.contains(document.activeElement);
+    callout?.remove();
     if (hadFocus) {
-      const next = alerts?.querySelector('button[data-action="dismiss-alert"]');
+      const next = alerts?.querySelector(DISMISS);
       const heading = document.getElementById(`${currentView()}-title`);
       /** @type {HTMLElement|null} */ (next ?? heading)?.focus();
     }
@@ -101,19 +124,15 @@ export function installErrors(ctx) {
   function showFatal({ message, detail, title }) {
     if (!dialog) return addAlert({ message, detail });
     if (dialog.open) return addAlert({ message, detail }); // keep the first (root-cause) error on screen
-    const titleEl = document.getElementById('error-title');
+    dialog.label = title;
     const bodyEl = document.getElementById('error-body');
-    if (titleEl) titleEl.textContent = title;
     if (bodyEl) bodyEl.textContent = message;
     const slot = dialog.querySelector('[data-field="detail"]');
     if (slot) slot.replaceChildren(...(detail ? [detailsBlock(detail)] : []));
-    openModal(dialog);
+    openModal(dialog).then((choice) => {
+      if (choice === 'reload') location.reload();
+    });
   }
-
-  const onClose = () => {
-    if (dialog?.returnValue === 'reload') location.reload();
-  };
-  dialog?.addEventListener('close', onClose);
 
   const off = on(ctx.bus, EV.ERROR, (d) => {
     const err = normalizeError(d);
@@ -124,6 +143,5 @@ export function installErrors(ctx) {
   return () => {
     off();
     alerts?.removeEventListener('click', onDismiss);
-    dialog?.removeEventListener('close', onClose);
   };
 }

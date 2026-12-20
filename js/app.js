@@ -11,7 +11,6 @@ import { createAnnouncer } from './ui/announcer.js';
 import { installErrors } from './ui/errors.js';
 import { sessionActive } from './ui/host-tab.js';
 import { installLeave } from './ui/leave.js';
-import { enhanceAll } from './ui/modal.js';
 import { startRouter } from './ui/router.js';
 import { installSettingsView } from './ui/settings-view.js';
 import { installShortcuts } from './ui/shortcuts.js';
@@ -151,11 +150,9 @@ function start() {
     toBus(reason instanceof Error ? reason.message : String(reason ?? 'Unexpected error.'),
       reason instanceof Error ? reason : undefined);
   });
-  // No Session form ever navigates. Only Session's own containers are watched, so a future host form keeps
-  // working. Dialog forms are still handled by modal.js until the dialogs are converted (F5).
-  const cancelSubmit = (/** @type {Event} */ e) => {
-    if (/** @type {HTMLFormElement} */ (e.target).method !== 'dialog') e.preventDefault();
-  };
+  // No Session form ever navigates or submits: its buttons act on click. Only Session's own containers are
+  // watched, so a future host form keeps working.
+  const cancelSubmit = (/** @type {Event} */ e) => e.preventDefault();
   document.getElementById('app')?.addEventListener('submit', cancelSubmit);
   document.getElementById('session-overlays')?.addEventListener('submit', cancelSubmit);
   // A file dropped outside the import card must not navigate the page away; only while Session's tab shows,
@@ -165,7 +162,6 @@ function start() {
   addEventListener('drop', guardDrop);
 
   installErrors(ctx);
-  enhanceAll(document);
   installSettingsView(ctx);
   installShortcuts(ctx, { active: sessionActive });
   startRouter(ctx);

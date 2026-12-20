@@ -1,12 +1,15 @@
 // F4 shell spec: node tools/run-browser-tests.mjs shell
-// Checks the §11.2 id and attribute contract, routing, dialogs, shortcuts, the composition root's
+// Checks the §11.2 id and attribute contract, routing, the Web Awesome dialogs and alerts, shortcuts, the composition root's
 // missing-versus-broken handling and every §11.3 gate case (ARCHITECTURE.md §12 F4). Session Musician is the
 // first tab of the host page: its views are a nested tab group, and its gate shows inside its own panel.
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { VIEW_OWNERS } from '../../../js/features.js';
-import { openSession, selectTab, selectView, wantStep } from '../wa.mjs';
+import {
+  choose, chooseOption, dialogHidden, dialogShown, innerAttr, openSession, selectTab, selectView, setChecked, toggleDetails,
+  typeInto, valueOf, wantStep,
+} from '../wa.mjs';
 
 export const timeout = 240;
 
@@ -45,8 +48,9 @@ const IDS = [
   // bench: self-tests
   'selftests', 'selftest-rows', 'tpl-selftest-row',
   // settings, confirm, error
-  'settings', 'settings-form', 'output-device', 'confirm-dialog', 'confirm-title', 'confirm-body', 'error-dialog',
-  'error-title', 'error-body',
+  'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume', 'click-volume-readout',
+  'default-count-in-bars', 'default-xfade', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
+  'confirm-dialog', 'confirm-body', 'error-dialog', 'error-body', 'open-settings', 'about',
 ];
 // The gate is a template, cloned into #session-root only when a check fails: its ids are checked in the template.
 const GATE_IDS = ['gate', 'gate-title', 'gate-reason', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser'];
@@ -57,7 +61,8 @@ const HOOKS = {
   '#session-views > wa-tab[panel="play"]': 1,
   '#session-views > wa-tab[panel="footswitch"]': 1,
   '#session-views > wa-tab[panel="bench"]': 1,
-  '#app button#open-settings[commandfor="settings"][command="show-modal"][type="button"]': 1,
+  '#app wa-button#open-settings[data-dialog="open settings"]': 1,
+  '#app > .wa-stack > wa-details#about:last-child': 1,
   '#app #alerts:first-child': 1,
   '#session-overlays > output#announcer': 1,
   'pre#debug-overlay[hidden]': 1,
@@ -103,14 +108,26 @@ const HOOKS = {
   'button[data-selftest="gpu-vs-cpu"]': 1,
   'button[data-selftest="full-parity"]': 1,
   'button[data-selftest="tier-b"]': 1,
-  'dialog#settings form#settings-form': 1,
-  '#settings-form button[data-action="clear-cache"]': 1,
-  '#settings-form button[data-action="reload"][hidden]': 1,
-  'select#output-device[name="sinkId"]': 1,
-  'dialog#confirm-dialog button[value="cancel"]': 1,
-  'dialog#confirm-dialog button[value="ok"]': 1,
-  'dialog#error-dialog #error-title': 1,
-  'dialog#error-dialog #error-body': 1,
+  '#session-overlays > #session-dialogs > wa-dialog': 3,
+  'wa-dialog#settings[label="Settings"][light-dismiss] > form#settings-form': 1,
+  '#settings > [slot="footer"] > wa-button[data-choice="cancel"]': 1,
+  '#settings > [slot="footer"] > wa-button[data-choice="save"][data-validate]': 1,
+  '#settings-form wa-details wa-button[data-action="clear-cache"]': 1,
+  '#settings-form wa-button[data-action="reload"][hidden]': 1,
+  'wa-select#instrument[name="instrument"][value="guitar"]': 1,
+  'wa-select#output-device[name="sinkId"][value=""] > wa-option[value=""]': 1,
+  '#settings-form wa-slider#click-volume[name="clickVolume"]': 1,
+  '#settings-form wa-number-input#default-xfade[name="defaultXfadeMs"]': 1,
+  '#settings-form wa-switch[name]': 3,
+  '#settings-form meter#settings-storage[aria-labelledby="settings-storage-label"]': 1,
+  'wa-dialog#confirm-dialog[light-dismiss] wa-button[data-choice="cancel"]': 1,
+  'wa-dialog#confirm-dialog wa-button[data-choice="ok"]': 1,
+  'wa-dialog#error-dialog[label="Session Musician stopped working"][light-dismiss] #error-body': 1,
+  'wa-dialog#error-dialog wa-button[data-choice="close"]': 1,
+  'wa-dialog#error-dialog wa-button[data-choice="reload"]': 1,
+  // No submit button anywhere in Session: Enter is handled where it is wanted (DESIGN F.0 rule 5).
+  '#session-overlays [type="submit"]': 0,
+  '#session-overlays dialog, #session-overlays select, #session-overlays details, #session-overlays fieldset': 0,
   '#library [data-placeholder]': 1,
   '#play [data-placeholder]': 1,
   '#footswitch [data-placeholder]': 1,
@@ -134,8 +151,13 @@ const ATTRS = [
   ['#follow-lead', { type: 'range', min: '0', max: '1', step: '0.05', value: '0.6' }],
   ['#latency-offset', { type: 'number', min: '-50', max: '50', step: '1', value: '0' }],
   ['#hold-ms', { type: 'number', min: '200', max: '1000', step: '10', value: '450' }],
-  ['#settings-form [name="clickVolume"]', { type: 'range', min: '0', max: '1', step: '0.05' }],
-  ['#settings-form [name="defaultXfadeMs"]', { type: 'number', min: '10', max: '200', step: '10' }],
+  ['#settings-form [name="clickVolume"]', { label: 'Click volume', min: '0', max: '1', step: '0.05' }],
+  ['#settings-form [name="defaultXfadeMs"]', { label: 'Jump crossfade (ms)', min: '10', max: '200', step: '10',
+    hint: 'Used for jumps that have no better crossfade of their own.' }],
+  ['#settings-form [name="renderSize"]', { label: 'Audio block size', hint: 'Applies after a reload.' }],
+  ['#settings-form [name="countInBars"]', { label: 'Default count-in length' }],
+  ['#instrument', { label: 'Your instrument' }],
+  ['#output-device', { label: 'Output device' }],
   ['#cues button[data-cue="again"]', { type: 'button', 'aria-keyshortcuts': 'PageUp' }],
   ['#cues button[data-cue="next"]', { type: 'button', 'aria-keyshortcuts': 'PageDown' }],
   ['#cues button[data-cue="vamp"]', { type: 'button', 'aria-pressed': 'false', 'aria-keyshortcuts': 'V' }],
@@ -152,6 +174,8 @@ const OPTIONS = [
   ['#meter-select', [['auto'], ['3'], ['4']]],
   // Instruments round (D26): the five instruments, none disabled (checked below).
   ['#instrument', [['guitar', 'Guitar'], ['bass', 'Bass'], ['keys', 'Keys'], ['vocals', 'Vocals'], ['drums', 'Drums']]],
+  ['#default-count-in-bars', [['1', '1 bar'], ['2', '2 bars']]],
+  ['#output-device', [['', 'System default']]],
 ];
 const RADIOS = [
   ['modelPolicy', ['auto', 'htdemucs6s', 'scnet4']],
@@ -159,7 +183,7 @@ const RADIOS = [
   ['vampBars', ['1', '2', '4']],
   ['nextQuantize', ['bar', 'phrase']],
 ];
-const SETTINGS_FIELDS = ['modelPolicy', 'instrument', 'sinkId', 'clickVolume', 'renderSize', 'countInBars',
+const SETTINGS_FIELDS = ['modelPolicy', 'instrument', 'sinkId', 'clickVolume', 'renderSize', 'countIn', 'countInBars',
   'vampBars', 'nextQuantize', 'defaultXfadeMs', 'pauseSeparationWhilePlaying', 'debugOverlay'];
 
 // ---- §11.3 exact gate strings ----
@@ -201,27 +225,24 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       await fn();
     } catch (e) {
       failures.push(`${name}: ${e?.stack ?? e}`);
+      // A step that stopped with a dialog open would leave the page inert for every later step.
+      await page.evaluate(async () => {
+        for (const d of document.querySelectorAll('wa-dialog[open]')) d.open = false;
+        await new Promise((r) => setTimeout(r, 600));
+      }).catch(() => {});
     }
     log(`${name}: ${Date.now() - t0} ms`);
   };
 
   /** Load the app on `p` and wait for all feature modules to settle. */
   const openApp = (p) => openSession(p, baseURL, 'library');
-  const dialogState = (p, id) => p.evaluate((i) => {
-    const d = document.getElementById(i);
-    return { open: d.open, returnValue: d.returnValue, cls: document.documentElement.className };
-  }, id);
-  const waitClosed = (p, id) => p.waitForFunction((i) => !document.getElementById(i).open
-    && !document.documentElement.classList.contains('modal-is-open'), id, { timeout: 5000 });
-  const waitOpen = (p, id) => p.waitForFunction((i) => document.getElementById(i).open
-    && !document.documentElement.classList.contains('modal-is-opening'), id, { timeout: 5000 });
-
   /** Click a view's tab and wait until the router has shown the view and focused its heading. */
   const go = (view) => selectView(page, view);
   /** Wait until the gate shows inside the Session Musician panel. */
   const waitGate = (p) => p.waitForFunction(() => {
     const gate = document.querySelector('#session-root > #gate');
-    return gate && !gate.hidden && document.getElementById('gate-title').textContent !== '';
+    return gate && !gate.hidden && document.getElementById('gate-title').textContent !== ''
+      && !document.querySelector('#session-root :not(:defined)') && !document.documentElement.classList.contains('wa-cloak');
   }, null, { timeout: 10000 });
   /** Gate state of a page (after boot settles). */
   const gateState = (p) => p.evaluate(() => {
@@ -234,6 +255,16 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       reason: document.getElementById('gate-reason')?.textContent ?? null,
       footerHidden: document.getElementById('gate-get-browser-row')?.hidden ?? null,
       missing: [...document.querySelectorAll('#gate-missing li')].map((li) => li.textContent),
+      // The Web Awesome gate: a warning callout in the panel, an h2 title, two link buttons in a class-less row.
+      tag: gate?.localName ?? null,
+      variant: gate?.getAttribute('variant') ?? null,
+      titleTag: document.getElementById('gate-title')?.localName ?? null,
+      visible: Boolean(gate?.checkVisibility() && gate.getBoundingClientRect().height > 20),
+      inPanel: Boolean(gate?.closest('#tabs > wa-tab-panel[name="session"]')),
+      rowShown: gate ? getComputedStyle(document.getElementById('gate-get-browser-row')).display !== 'none' : null,
+      detailsShown: gate ? getComputedStyle(document.getElementById('gate-missing').closest('wa-details')).display !== 'none' : null,
+      links: [...document.querySelectorAll('#gate-get-browser > wa-button')].map((b) => [b.textContent.trim(), b.getAttribute('href')]),
+      loading: Boolean(document.getElementById('session-loading')),
       hasSession: Boolean(window.__session),
     };
   });
@@ -258,6 +289,11 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(s.title === want.title, `${name}: title ${JSON.stringify(s.title)} ≠ ${JSON.stringify(want.title)}`);
     if (want.reason) check(s.reason === want.reason, `${name}: reason ${JSON.stringify(s.reason)} ≠ ${JSON.stringify(want.reason)}`);
     check(s.footerHidden === !want.footer, `${name}: #gate-get-browser hidden=${s.footerHidden}, expected ${!want.footer}`);
+    check(s.tag === 'wa-callout' && s.variant === 'warning' && s.titleTag === 'h2', `${name}: gate is <${s.tag} variant=${s.variant}> with a <${s.titleTag}> title`);
+    check(s.visible && s.inPanel && !s.loading, `${name}: gate visible=${s.visible}, in the Session panel=${s.inPanel}, starting line still there=${s.loading}`);
+    check(s.rowShown === want.footer, `${name}: the browser links show=${s.rowShown}, expected ${want.footer}`);
+    check(s.detailsShown === s.missing.length > 0, `${name}: the missing list shows=${s.detailsShown} with ${s.missing.length} entries`);
+    check(JSON.stringify(s.links) === '[["Get Chrome","https://www.google.com/chrome/"],["Get Edge","https://www.microsoft.com/edge"]]', `${name}: gate links ${JSON.stringify(s.links)}`);
     check(!s.hasSession, `${name}: window.__session exists`);
     if (appRequested !== undefined) check(!appRequested, `${name}: js/app.js was requested`);
   };
@@ -300,22 +336,25 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         }
       }
       for (const [sel, want] of OPTIONS) {
-        const got = [...(document.querySelector(sel)?.options ?? [])].map((o) => [o.value, o.textContent.trim()]);
+        // A wa-select holds wa-option elements; the views' selects are still native.
+        const el = document.querySelector(sel);
+        const got = el?.localName === 'wa-select'
+          ? [...el.querySelectorAll('wa-option')].map((o) => [o.getAttribute('value'), o.textContent.trim()])
+          : [...(el?.options ?? [])].map((o) => [o.value, o.textContent.trim()]);
         const ok = got.length === want.length && want.every(([v, t], i) => got[i][0] === v && (t === undefined || got[i][1] === t));
         if (!ok) out.options.push(`${sel} options ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
       }
-      out.instrumentDisabled = [...(document.querySelector('#instrument')?.options ?? [])].filter((o) => o.disabled).map((o) => o.value);
+      out.instrumentDisabled = [...document.querySelectorAll('#instrument > wa-option')].filter((o) => o.disabled).map((o) => o.value);
       const form = document.getElementById('settings-form');
       for (const [name, values] of RADIOS) {
-        const got = [...form.querySelectorAll(`input[type="radio"][name="${name}"]`)].map((i) => i.value);
+        const got = [...form.querySelectorAll(`wa-radio-group[name="${name}"] > wa-radio`)].map((i) => i.getAttribute('value'));
         if (JSON.stringify(got) !== JSON.stringify(values)) out.radios.push(`${name} radios ${JSON.stringify(got)} ≠ ${JSON.stringify(values)}`);
       }
-      for (const name of SETTINGS_FIELDS) if (!form.elements.namedItem(name)) out.fields.push(name);
-      // help texts and labels the contract names
-      const rs = document.getElementById(form.querySelector('[name="renderSize"]').getAttribute('aria-describedby'));
-      out.renderHelp = rs?.textContent.trim();
-      const cib = form.elements.namedItem('countInBars');
-      out.countInLabel = document.querySelector(`label[for="${cib.id}"]`)?.textContent.trim();
+      for (const name of SETTINGS_FIELDS) if (form.querySelectorAll(`[name="${name}"]`).length !== 1) out.fields.push(name);
+      // Every `hidden` element of the shell really is hidden (the kit keeps some elements displayed).
+      out.hiddenShown = [...document.querySelectorAll('#session-overlays [hidden], #alerts [hidden], #open-settings[hidden], #about [hidden]')]
+        .filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.id || el.localName);
+      out.aboutParagraphs = document.querySelectorAll('#about > .wa-stack > p.wa-caption-s').length;
       out.feelLabel = document.querySelector('label[for="latency-offset"]')?.textContent.trim();
       out.rangeEnds = [...document.querySelectorAll('#follow-lead + .range-ends small')].map((s) => s.textContent.trim());
       out.mainChildren = [...document.getElementById('play-main').children].map((c) => c.id);
@@ -363,8 +402,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     for (const m of [...r.attrs, ...r.options, ...r.radios]) check(false, m);
     check(r.instrumentDisabled.length === 0, `#instrument options disabled: ${r.instrumentDisabled.join(', ')}`);
     check(r.fields.length === 0, `settings fields missing: ${r.fields.join(', ')}`);
-    check(r.renderHelp === 'Applies after a reload.', `renderSize help text: ${r.renderHelp}`);
-    check(r.countInLabel === 'Default count-in length', `countInBars label: ${r.countInLabel}`);
+    check(r.hiddenShown.length === 0, `hidden shell elements that still show: ${r.hiddenShown}`);
+    check(r.aboutParagraphs === 3, `credits paragraphs: ${r.aboutParagraphs}`);
     check(r.feelLabel === 'Feel offset (ms)', `#latency-offset label: ${r.feelLabel}`);
     check(JSON.stringify(r.rangeEnds) === '["Leads","Follows"]', `range ends: ${r.rangeEnds}`);
     check(JSON.stringify(r.mainChildren) === '["play-left","play-right"]', `#play-main children: ${r.mainChildren}`);
@@ -442,94 +481,236 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     await go('library');
   });
 
+  // ------------------------------------------------------------------ mount (DESIGN L row 13)
+  await step('mount', async () => {
+    // A second load of the same page: the kit and Session's modules come from the cache, so this is the warm case.
+    await openApp(page);
+    const m = await page.evaluate(() => {
+      const app = document.getElementById('app');
+      const preload = (app.dataset.waPreload ?? '').split(/\s+/).filter(Boolean);
+      return {
+        preload: preload.length,
+        undefinedTags: preload.filter((t) => !customElements.get(t)),
+        tooltip: Boolean(customElements.get('wa-tooltip')),
+        mountMs: performance.getEntriesByName('session-mount', 'measure')[0]?.duration ?? null,
+        notDefined: document.querySelectorAll('#app :not(:defined), #session-overlays :not(:defined)').length,
+      };
+    });
+    metrics.warmMountMs = m.mountMs === null ? null : Math.round(m.mountMs);
+    check(m.tooltip, 'wa-tooltip is not defined after the mount (data-wa-preload on the late-added #app was not honoured)');
+    check(m.preload === 11 && m.undefinedTags.length === 0, `preload tags not defined: ${JSON.stringify(m)}`);
+    check(m.notDefined === 0, `${m.notDefined} undefined elements after the mount`);
+    // mountSession() gives up waiting after 2 s; a warm mount near that means a tag never became defined.
+    check(m.mountMs !== null && m.mountMs < 1500, `warm mountSession() took ${m.mountMs} ms`);
+  });
+
+  // ------------------------------------------------------------------ adapter (DESIGN L row 4)
+  await step('adapter: inner ARIA survives a re-render', async () => {
+    await page.evaluate(async () => {
+      const wa = await import('/js/ui/wa.js');
+      const b = document.createElement('wa-button');
+      b.id = 'spec-button';
+      b.textContent = 'Spec button';
+      b.setAttribute('data-aria-keyshortcuts', 'Space');
+      const box = document.createElement('div');
+      box.id = 'spec-adapter';
+      box.append(b);
+      document.getElementById('library').append(box);
+      wa.applyInnerAria(box);
+      await wa.setPressed(b, true);
+      await wa.setInnerAria(b, { 'aria-description': 'Spec description' });
+    });
+    const read = async () => [await innerAttr(page, '#spec-button', 'aria-pressed'), await innerAttr(page, '#spec-button', 'aria-description'),
+      await innerAttr(page, '#spec-button', 'aria-keyshortcuts')];
+    const first = await read();
+    check(JSON.stringify(first) === '["true","Spec description","Space"]', `inner ARIA after setting: ${JSON.stringify(first)}`);
+    const look = await page.evaluate(() => [document.getElementById('spec-button').variant, document.getElementById('spec-button').appearance]);
+    check(JSON.stringify(look) === '["brand","accent"]', `setPressed look: ${look}`);
+    // Re-renders: a changed size, then a link (the inner <button> becomes an <a>) and back to a button.
+    const kinds = await page.evaluate(async () => {
+      const b = document.getElementById('spec-button');
+      const inner = () => b.shadowRoot.querySelector('button, a');
+      const before = inner();
+      const out = [before.localName];
+      b.size = 's';
+      b.loading = true;
+      await b.updateComplete;
+      b.loading = false;
+      b.href = 'https://example.org/';
+      await b.updateComplete;
+      await new Promise((r) => setTimeout(r, 50));
+      out.push(inner().localName, inner().getAttribute('aria-pressed'));
+      b.href = '';
+      await b.updateComplete;
+      await new Promise((r) => setTimeout(r, 50));
+      out.push(inner().localName, inner() === before ? 'same node' : 'new node');
+      return out;
+    });
+    metrics.innerAriaRerender = kinds;
+    check(kinds[1] === 'a' && kinds[2] === 'true', `as a link the inner control lost aria-pressed: ${JSON.stringify(kinds)}`);
+    const again = await read();
+    check(JSON.stringify(again) === '["true","Spec description","Space"]', `inner ARIA after re-renders: ${JSON.stringify(again)} (${JSON.stringify(kinds)})`);
+    await page.evaluate(async () => {
+      const wa = await import('/js/ui/wa.js');
+      const b = document.getElementById('spec-button');
+      await wa.setPressed(b, false);
+      await wa.setInnerAria(b, { 'aria-description': null });
+    });
+    const off = await read();
+    check(JSON.stringify(off) === '["false",null,"Space"]', `inner ARIA after switching off: ${JSON.stringify(off)}`);
+    // setOptions against the real select: options replaced, value shown, unchanged items not rewritten.
+    const opts = await page.evaluate(async () => {
+      const wa = await import('/js/ui/wa.js');
+      const sel = document.createElement('wa-select');
+      sel.id = 'spec-select';
+      sel.setAttribute('label', 'Spec select');
+      document.getElementById('spec-adapter').append(sel);
+      await customElements.whenDefined('wa-select');
+      const items = [{ value: '', label: 'None' }, { value: 'a', label: 'A' }, { value: 'b', label: 'B' }];
+      const first = await wa.setOptions(sel, items, 'b');
+      const firstNode = sel.querySelector('wa-option');
+      const second = await wa.setOptions(sel, items, '');
+      await sel.updateComplete;
+      return { first, second, kept: sel.querySelector('wa-option') === firstNode, count: sel.querySelectorAll('wa-option').length,
+        shown: sel.shadowRoot.querySelector('input')?.value ?? null, read: wa.readControl(sel) };
+    });
+    check(opts.first === 'b' && opts.second === '' && opts.kept && opts.count === 3 && opts.read === '', `setOptions: ${JSON.stringify(opts)}`);
+    check(opts.shown === 'None', `the select does not show the option of the empty value: ${JSON.stringify(opts.shown)}`);
+    await page.evaluate(() => document.getElementById('spec-adapter').remove());
+  });
+
   // ------------------------------------------------------------------ settings dialog
   await step('settings dialog', async () => {
+    const QUANTIZE = '#settings-form wa-radio-group[name="nextQuantize"]';
+    const XFADE = '#settings-form wa-number-input[name="defaultXfadeMs"]';
     const open = async () => {
       await page.click('#open-settings');
-      const s = await dialogState(page, 'settings');
-      await waitOpen(page, 'settings');
-      return s;
+      await dialogShown(page, 'settings');
     };
-    const first = await open();
-    check(first.open && first.cls.includes('modal-is-opening') && first.cls.includes('modal-is-open'),
-      `opening: ${JSON.stringify(first)}`);
+    const setting = (key) => page.evaluate((k) => window.__session.settings.get(k), key);
+
+    // Opens from the button and loads the stored values; Esc dismisses with no choice.
+    await open();
+    const loaded = await page.evaluate(() => {
+      const f = document.getElementById('settings-form');
+      const v = (name) => f.querySelector(`[name="${name}"]`);
+      return {
+        label: document.getElementById('settings').label,
+        choice: document.getElementById('settings').dataset.choice,
+        quantize: v('nextQuantize').value, policy: v('modelPolicy').value, instrument: v('instrument').value,
+        sink: v('sinkId').value, click: v('clickVolume').value, render: v('renderSize').value,
+        countIn: v('countIn').checked, bars: v('countInBars').value, vamp: v('vampBars').value, xfade: v('defaultXfadeMs').value,
+        readout: document.getElementById('click-volume-readout').textContent,
+        want: window.__session.settings.snapshot(),
+      };
+    });
+    const w = loaded.want;
+    check(loaded.label === 'Settings' && loaded.choice === '', `Settings label/choice: ${JSON.stringify([loaded.label, loaded.choice])}`);
+    check(loaded.quantize === w.nextQuantize && loaded.policy === w.modelPolicy && loaded.instrument === w.instrument
+      && loaded.sink === w.sinkId && Number(loaded.click) === w.clickVolume && String(loaded.render) === String(w.renderSize)
+      && loaded.countIn === w.countIn && String(loaded.bars) === String(w.countInBars) && String(loaded.vamp) === String(w.vampBars)
+      && Number(loaded.xfade) === w.defaultXfadeMs, `the form does not show the stored settings: ${JSON.stringify(loaded)}`);
+    check(loaded.readout === `${Math.round(w.clickVolume * 100)}%`, `click volume readout ${loaded.readout}`);
     await page.keyboard.press('Escape');
-    await waitClosed(page, 'settings');
-    let s = await dialogState(page, 'settings');
-    check(s.returnValue === '' && !s.cls.includes('modal-is'), `Esc: ${JSON.stringify(s)}`);
+    check(await dialogHidden(page, 'settings') === '', 'Esc: a choice was reported');
 
+    // A press on the backdrop dismisses (light-dismiss).
     await open();
-    await page.mouse.click(8, 8); // femto's dialog is the full-viewport overlay
-    await waitClosed(page, 'settings');
-    s = await dialogState(page, 'settings');
-    check(s.returnValue === '', `overlay click: ${JSON.stringify(s)}`);
+    await page.mouse.click(8, 8);
+    check(await dialogHidden(page, 'settings') === '', 'backdrop press: a choice was reported');
 
-    // A click inside the card does not close it.
+    // A click inside the dialog does not close it; the header's close button dismisses.
     await open();
-    await page.click('#settings-title');
+    await page.click('#settings-form h3');
     await sleep(500);
-    check((await dialogState(page, 'settings')).open, 'a click on the card closed Settings');
+    check(await page.evaluate(() => document.getElementById('settings').open), 'a click inside Settings closed it');
+    await page.click('#settings wa-button[part~="close-button"]');
+    check(await dialogHidden(page, 'settings') === '', 'close button: a choice was reported');
 
-    // Save persists a radio setting. (Before the move this was the colour scheme, which the host theme replaced.)
-    await page.check('#settings-form input[name="nextQuantize"][value="phrase"]');
-    await page.click('#settings button[value="save"]');
-    await waitClosed(page, 'settings');
-    s = await dialogState(page, 'settings');
+    // Save persists a radio setting.
+    await open();
+    await setChecked(page, `${QUANTIZE} wa-radio[value="phrase"]`, true);
+    check(await choose(page, 'settings', 'save') === 'save', 'Save: the choice is not "save"');
     const saved = await page.evaluate(() => ({
       setting: window.__session.settings.get('nextQuantize'),
       stored: JSON.parse(localStorage.getItem('session.settings.v1') ?? '{}').nextQuantize,
     }));
-    check(s.returnValue === 'save', `Save returnValue ${s.returnValue}`);
     check(saved.setting === 'phrase' && saved.stored === 'phrase', `Save persisted ${JSON.stringify(saved)}`);
 
-    // Save, reopen, Esc → nothing saved (returnValue was reset to '').
-    const reopened = await open();
-    check(reopened.returnValue === '', `reopen: returnValue ${reopened.returnValue} (not reset)`);
-    const formSaved = await page.isChecked('#settings-form input[name="nextQuantize"][value="phrase"]');
-    check(formSaved, 'reopened form does not show the saved value');
-    await page.check('#settings-form input[name="nextQuantize"][value="bar"]');
-    await page.fill('#settings-form [name="defaultXfadeMs"]', '120');
+    // Save, reopen, Esc → nothing saved (the choice was reset when the dialog opened).
+    await open();
+    check(await page.evaluate(() => document.getElementById('settings').dataset.choice) === '', 'reopen: the choice was not reset');
+    check(await valueOf(page, QUANTIZE) === 'phrase', 'reopened form does not show the saved value');
+    await setChecked(page, `${QUANTIZE} wa-radio[value="bar"]`, true);
+    await typeInto(page, XFADE, '120');
     await page.keyboard.press('Escape');
-    await waitClosed(page, 'settings');
-    s = await dialogState(page, 'settings');
+    check(await dialogHidden(page, 'settings') === '', 'Esc after Save: a choice was reported');
     const after = await page.evaluate(() => ({
       setting: window.__session.settings.get('nextQuantize'),
       xfade: window.__session.settings.get('defaultXfadeMs'),
       stored: JSON.parse(localStorage.getItem('session.settings.v1') ?? '{}').nextQuantize,
     }));
-    check(s.returnValue === '', `Esc after Save: returnValue ${JSON.stringify(s.returnValue)}`);
     check(after.setting === 'phrase' && after.xfade === 30 && after.stored === 'phrase',
       `Esc after Save saved something: ${JSON.stringify(after)}`);
 
     // Cancel discards; the next open shows the stored values again.
     await open();
-    check(await page.isChecked('#settings-form input[name="nextQuantize"][value="phrase"]'), 'form not reloaded on open');
-    check(await page.inputValue('#settings-form [name="defaultXfadeMs"]') === '30', 'xfade field not reloaded on open');
-    await page.check('#settings-form input[name="nextQuantize"][value="bar"]');
-    await page.click('#settings button[value="cancel"]');
-    await waitClosed(page, 'settings');
-    check((await page.evaluate(() => window.__session.settings.get('nextQuantize'))) === 'phrase', 'Cancel saved');
+    check(await valueOf(page, QUANTIZE) === 'phrase', 'form not reloaded on open');
+    check(String(await valueOf(page, XFADE)) === '30', 'xfade field not reloaded on open');
+    await setChecked(page, `${QUANTIZE} wa-radio[value="bar"]`, true);
+    check(await choose(page, 'settings', 'cancel') === 'cancel', 'Cancel: the choice is not "cancel"');
+    check(await setting('nextQuantize') === 'phrase', 'Cancel saved');
+
+    // A select inside the dialog fires its own show and hide events: picking through the listbox must not
+    // close Settings or be taken for a choice.
+    await open();
+    await chooseOption(page, '#default-count-in-bars', '2');
+    await sleep(400);
+    const afterPick = await page.evaluate(() => {
+      const d = document.getElementById('settings');
+      return { open: d.open, choice: d.dataset.choice, bars: document.getElementById('default-count-in-bars').value };
+    });
+    check(afterPick.open && afterPick.choice === '' && afterPick.bars === '2', `after a listbox pick: ${JSON.stringify(afterPick)}`);
+    await toggleDetails(page, '#settings-form wa-details', true);
+    await toggleDetails(page, '#settings-form wa-details', false);
+    check(await page.evaluate(() => document.getElementById('settings').open), 'closing the Storage details closed Settings');
+    check(await choose(page, 'settings', 'cancel') === 'cancel', 'Cancel after the listbox pick');
+    check(await setting('countInBars') === 1, 'a cancelled listbox pick was saved');
+
+    // Save validates: an out-of-range crossfade keeps the dialog open and saves nothing.
+    await open();
+    await typeInto(page, XFADE, '500');
+    await page.click('#settings wa-button[data-choice="save"]');
+    await sleep(600);
+    const invalid = await page.evaluate(() => ({
+      open: document.getElementById('settings').open,
+      valid: document.querySelector('#settings-form [name="defaultXfadeMs"]').checkValidity(),
+      xfade: window.__session.settings.get('defaultXfadeMs'),
+    }));
+    check(invalid.open && !invalid.valid && invalid.xfade === 30, `Save with a crossfade of 500: ${JSON.stringify(invalid)}`);
 
     // Enter in a number field saves.
-    await open();
-    await page.fill('#settings-form [name="defaultXfadeMs"]', '60');
-    await page.press('#settings-form [name="defaultXfadeMs"]', 'Enter');
-    await waitClosed(page, 'settings');
-    check((await page.evaluate(() => window.__session.settings.get('defaultXfadeMs'))) === 60, 'Enter did not save');
+    await typeInto(page, XFADE, '60');
+    await page.press(`${XFADE} input`, 'Enter');
+    check(await dialogHidden(page, 'settings') === 'save', 'Enter in the number field: the choice is not "save"');
+    check(await setting('defaultXfadeMs') === 60, 'Enter did not save');
 
-    // Enter on a focused radio saves too (implicit submission would pick Cancel and lose the edit).
+    // Enter on a switch is the switch's own key: it does not save or close.
     await open();
-    await page.check('#settings-form input[name="nextQuantize"][value="bar"]');
-    await page.press('#settings-form input[name="nextQuantize"][value="bar"]', 'Enter');
-    await waitClosed(page, 'settings');
-    check((await page.evaluate(() => window.__session.settings.get('nextQuantize'))) === 'bar', 'Enter on a radio did not save');
-    await page.evaluate(() => window.__session.settings.set('nextQuantize', 'phrase'));
+    await page.focus('#settings-form wa-switch[name="debugOverlay"]');
+    await page.keyboard.press('Enter');
+    await sleep(400);
+    check(await page.evaluate(() => document.getElementById('settings').open), 'Enter on a switch closed Settings');
+    await page.keyboard.press('Escape');
+    await dialogHidden(page, 'settings');
+    check(await setting('debugOverlay') === false, 'Enter on a switch, then Esc, saved the overlay setting');
 
     // Persistence across a reload; the reload returns to the same tab and view.
     const t0 = Date.now();
     await page.reload();
     await page.waitForFunction(() => window.__session?.ready, null, { timeout: 30000 });
     await page.evaluate(() => window.__session.ready);
+    await page.waitForFunction(() => !document.querySelector('#app :not(:defined), #session-overlays :not(:defined)'), null, { timeout: 30000 });
     metrics.reloadBootMs = Date.now() - t0;
     const reloaded = await page.evaluate(() => ({
       gate: Boolean(document.getElementById('gate')),
@@ -557,26 +738,28 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     });
     const clear = async () => {
       await page.click('#open-settings');
-      await waitOpen(page, 'settings');
-      // The Storage <details> keeps its state between openings: open it only when it is closed.
-      if (!(await page.evaluate(() => document.querySelector('#settings-form details').open))) await page.click('#settings-form details summary');
-      await page.click('#settings-form button[data-action="clear-cache"]');
-      await waitOpen(page, 'confirm-dialog');
+      await dialogShown(page, 'settings');
+      // The Storage details keeps its state between openings: toggleDetails opens it only when it is closed.
+      await toggleDetails(page, '#settings-form wa-details', true);
+      await page.click('#settings-form wa-button[data-action="clear-cache"]');
+      await dialogShown(page, 'confirm-dialog');
       return page.evaluate(() => ({
         settingsOpen: document.getElementById('settings').open,
-        focus: document.activeElement?.getAttribute('value'),
-        title: document.getElementById('confirm-title').textContent,
+        focus: document.activeElement?.dataset?.choice ?? document.activeElement?.localName,
+        title: document.getElementById('confirm-dialog').label,
+        okVariant: document.querySelector('#confirm-dialog wa-button[data-choice="ok"]').variant,
       }));
     };
     const first = await clear();
     check(!first.settingsOpen, 'Settings still open behind the confirmation');
     check(first.focus === 'cancel', `danger confirmation focuses ${first.focus}, not Cancel`);
+    check(first.okVariant === 'danger', `danger confirmation: OK is ${first.okVariant}`);
     check(first.title === 'Clear the stem cache?', `confirmation title ${first.title}`);
     await page.keyboard.press('Escape');
-    await waitClosed(page, 'confirm-dialog');
+    await dialogHidden(page, 'confirm-dialog');
     check((await page.evaluate(() => window.__calls.length)) === 0, 'Esc on the confirmation still cleared');
     await clear();
-    await page.click('#confirm-dialog button[value="ok"]');
+    await choose(page, 'confirm-dialog', 'ok');
     await page.waitForFunction(() => window.__calls.length >= 2, null, { timeout: 5000 });
     await page.waitForFunction(() => document.getElementById('announcer').textContent === 'Stem cache cleared.', null, { timeout: 3000 })
       .catch(() => {});
@@ -590,7 +773,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       window.__session.services.songs = { clearAll: async () => { window.__calls.push('clearAll'); return { ok: false, reason: 'busy', removed: 0 }; } };
     });
     await clear();
-    await page.click('#confirm-dialog button[value="ok"]');
+    await choose(page, 'confirm-dialog', 'ok');
     await page.waitForFunction(() => /stem cache was not cleared/.test(document.getElementById('alerts').textContent), null, { timeout: 5000 })
       .catch(() => {});
     const busy = await page.evaluate(() => ({
@@ -602,40 +785,48 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(busy.said !== 'Stem cache cleared.', 'a refused clear announced "Stem cache cleared."');
     check(/stem cache was not cleared/.test(busy.alert), `no alert for a refused clear: ${JSON.stringify(busy.alert.slice(0, 120))}`);
     await page.evaluate(() => {
-      for (const b of document.querySelectorAll('#alerts button[data-action="dismiss-alert"]')) b.click();
+      for (const b of document.querySelectorAll('#alerts wa-button[data-action="dismiss-alert"]')) b.click();
     });
     await page.evaluate(() => {
       Object.assign(window.__session.services, window.__realServices);
       for (const [k, v] of Object.entries(window.__realServices)) if (v === undefined) delete window.__session.services[k];
     });
-    await waitClosed(page, 'confirm-dialog');
+    await dialogHidden(page, 'confirm-dialog');
   });
 
   // ------------------------------------------------------------------ settings: a reload-only setting
   await step('settings: reload-only setting', async () => {
-    const reloadHidden = () => page.evaluate(() => document.querySelector('#settings-form button[data-action="reload"]').hidden);
+    const RENDER = '#settings-form wa-radio-group[name="renderSize"]';
+    const reloadHidden = () => page.evaluate(() => {
+      const b = document.querySelector('#settings-form wa-button[data-action="reload"]');
+      return b.hidden && getComputedStyle(b).display === 'none';
+    });
     await page.click('#open-settings');
-    await waitOpen(page, 'settings');
+    await dialogShown(page, 'settings');
     check(await reloadHidden(), 'Reload now shows before anything changed');
-    await page.check('#settings-form input[name="renderSize"][value="64"]');
-    await page.click('#settings button[value="save"]');
-    await waitOpen(page, 'confirm-dialog');
-    const offer = await page.evaluate(() => [document.getElementById('confirm-title').textContent,
-      document.querySelector('#confirm-dialog button[value="ok"]').textContent]);
-    check(JSON.stringify(offer) === '["Reload Session now?","Reload now"]', `reload offer ${offer}`);
+    await setChecked(page, `${RENDER} wa-radio[value="64"]`, true);
+    await page.click('#settings wa-button[data-choice="save"]');
+    await dialogShown(page, 'confirm-dialog');
+    const offer = await page.evaluate(() => [document.getElementById('confirm-dialog').label,
+      document.getElementById('confirm-body').textContent,
+      document.querySelector('#confirm-dialog wa-button[data-choice="ok"]').textContent.trim(),
+      document.querySelector('#confirm-dialog wa-button[data-choice="cancel"]').textContent.trim(),
+      document.querySelector('#confirm-dialog wa-button[data-choice="ok"]').variant]);
+    check(JSON.stringify(offer) === JSON.stringify(['Reload the page now?',
+      'The new audio block size applies after a reload. Playback stops, and the Signal Chain and Mixer tabs start empty again.',
+      'Reload now', 'Later', 'brand']), `reload offer ${JSON.stringify(offer)}`);
     check((await page.evaluate(() => window.__session.settings.get('renderSize'))) === 64, 'renderSize not saved as 64');
-    await page.click('#confirm-dialog button[value="cancel"]'); // "Later"
-    await waitClosed(page, 'confirm-dialog');
+    await choose(page, 'confirm-dialog', 'cancel'); // "Later"
     await page.click('#open-settings');
-    await waitOpen(page, 'settings');
+    await dialogShown(page, 'settings');
     check(!(await reloadHidden()), 'Reload now hidden while a reload is pending');
-    await page.check('#settings-form input[name="renderSize"][value="default"]');
-    await page.click('#settings button[value="save"]');
-    await waitClosed(page, 'settings');
+    await setChecked(page, `${RENDER} wa-radio[value="default"]`, true);
+    await choose(page, 'settings', 'save');
+    await sleep(300);
     const after = await page.evaluate(() => ({
       size: window.__session.settings.get('renderSize'),
       confirm: document.getElementById('confirm-dialog').open,
-      hidden: document.querySelector('#settings-form button[data-action="reload"]').hidden,
+      hidden: document.querySelector('#settings-form wa-button[data-action="reload"]').hidden,
     }));
     check(after.size === 'default' && !after.confirm && after.hidden, `back to default: ${JSON.stringify(after)}`);
   });
@@ -646,46 +837,70 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       await page.evaluate((n) => import('/js/ui/modal.js').then((m) => {
         window[n] = m.confirmDialog({ title: `Title ${n}`, body: `Body ${n}`, confirmLabel: 'Do it' });
       }), name);
-      await waitOpen(page, 'confirm-dialog');
-      const texts = await page.evaluate(() => [document.getElementById('confirm-title').textContent,
-        document.getElementById('confirm-body').textContent, document.querySelector('#confirm-dialog button[value="ok"]').textContent]);
-      check(JSON.stringify(texts) === JSON.stringify([`Title ${name}`, `Body ${name}`, 'Do it']), `confirm texts ${texts}`);
+      // A question asked while another dialog shows replaces it: wait for this question's own title.
+      await page.waitForFunction((n) => document.getElementById('confirm-dialog').label === `Title ${n}`, name, { timeout: 5000 });
+      await dialogShown(page, 'confirm-dialog');
+      const texts = await page.evaluate(() => [document.getElementById('confirm-dialog').label,
+        document.getElementById('confirm-body').textContent,
+        document.querySelector('#confirm-dialog wa-button[data-choice="ok"]').textContent.trim(),
+        document.activeElement?.dataset?.choice ?? document.activeElement?.localName]);
+      check(JSON.stringify(texts) === JSON.stringify([`Title ${name}`, `Body ${name}`, 'Do it', 'ok']), `confirm texts and focus ${texts}`);
     };
     // Settled value of a confirmDialog promise, or 'pending' if it has not settled within 5 s.
     const result = (name) => page.evaluate((n) => Promise.race([window[n], new Promise((r) => setTimeout(() => r('pending'), 5000))]), name);
+    const choice = () => page.evaluate(() => document.getElementById('confirm-dialog').dataset.choice);
 
     await ask('c1');
     await page.keyboard.press('Escape');
     check(await result('c1') === false, 'Esc did not resolve false');
 
     await ask('c2');
-    await page.click('#confirm-dialog button[value="ok"]');
+    await page.click('#confirm-dialog wa-button[data-choice="ok"]');
     check(await result('c2') === true, 'OK did not resolve true');
-    check((await dialogState(page, 'confirm-dialog')).returnValue === 'ok', 'OK returnValue');
+    check(await choice() === 'ok', 'OK: the choice is not "ok"');
 
     await ask('c3');
-    check((await dialogState(page, 'confirm-dialog')).returnValue === '', 'returnValue not reset on open');
+    check(await choice() === '', 'the choice was not reset on open');
     await page.keyboard.press('Escape');
     check(await result('c3') === false, 'OK, then a second dialog closed with Esc did not resolve false');
 
     await ask('c4');
-    await page.click('#confirm-dialog button[value="cancel"]');
+    await page.click('#confirm-dialog wa-button[data-choice="cancel"]');
     check(await result('c4') === false, 'Cancel did not resolve false');
 
     await ask('c5');
     await page.mouse.click(8, 8);
-    check(await result('c5') === false, 'overlay click did not resolve false');
-    await waitClosed(page, 'confirm-dialog');
+    check(await result('c5') === false, 'a backdrop press did not resolve false');
+    await dialogHidden(page, 'confirm-dialog');
+
+    await ask('c7');
+    await page.click('#confirm-dialog wa-button[part~="close-button"]');
+    check(await result('c7') === false, 'the close button did not resolve false');
+    await dialogHidden(page, 'confirm-dialog');
+
+    // Enter on the focused OK button confirms.
+    await ask('c8');
+    await page.keyboard.press('Enter');
+    check(await result('c8') === true, 'Enter on the focused OK button did not resolve true');
+    await dialogHidden(page, 'confirm-dialog');
+
+    // A newer question replaces the one on screen, which resolves false.
+    await ask('c9');
+    await ask('c10');
+    check(await result('c9') === false, 'a replaced question did not resolve false');
+    await page.click('#confirm-dialog wa-button[data-choice="ok"]');
+    check(await result('c10') === true, 'the replacing question did not resolve true');
+    await dialogHidden(page, 'confirm-dialog');
 
     // Modals never nest: confirm opened while Settings is open closes Settings first.
     await page.click('#open-settings');
-    await waitOpen(page, 'settings');
+    await dialogShown(page, 'settings');
     await ask('c6');
     const both = await page.evaluate(() => [document.getElementById('settings').open, document.getElementById('confirm-dialog').open]);
     check(JSON.stringify(both) === '[false,true]', `nested modals: settings/confirm open = ${both}`);
-    await page.click('#confirm-dialog button[value="ok"]');
+    await page.click('#confirm-dialog wa-button[data-choice="ok"]');
     check(await result('c6') === true, 'c6');
-    await waitClosed(page, 'confirm-dialog');
+    await dialogHidden(page, 'confirm-dialog');
   });
 
   // ------------------------------------------------------------------ shortcuts
@@ -713,7 +928,72 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const upsOnButton = await page.evaluate(() => window.__spaceUps.splice(0));
     check(JSON.stringify(upsOnButton) === '[false]', `keyup of Space on the button was prevented: ${JSON.stringify(upsOnButton)}`);
     await page.keyboard.press('Escape');
-    await waitClosed(page, 'settings');
+    await dialogHidden(page, 'settings');
+
+    // Space on a focused wa-switch toggles it; Space, Home and End on a focused wa-slider are the slider's.
+    // No command either way (DESIGN L row 3). The views are not converted yet, so the two controls are made here.
+    await page.evaluate(async () => {
+      const box = document.createElement('div');
+      box.id = 'spec-controls';
+      const sw = document.createElement('wa-switch');
+      sw.id = 'spec-switch';
+      sw.textContent = 'Spec switch';
+      const sl = document.createElement('wa-slider');
+      sl.id = 'spec-slider';
+      for (const [k, v] of Object.entries({ label: 'Spec slider', min: '0', max: '10', step: '1', value: '5' })) sl.setAttribute(k, v);
+      box.append(sw, sl);
+      document.getElementById('library').append(box);
+      await Promise.all([customElements.whenDefined('wa-switch'), customElements.whenDefined('wa-slider')]);
+      await Promise.all([sw.updateComplete, sl.updateComplete]);
+    });
+    await page.focus('#spec-switch');
+    await page.keyboard.press('Space');
+    await sleep(200);
+    const sw = await page.evaluate(() => document.getElementById('spec-switch').checked);
+    const cSwitch = await cmds();
+    check(sw === true, 'Space did not toggle the focused wa-switch');
+    check(cSwitch.length === 0, `Space on a wa-switch emitted ${cSwitch}`);
+    // The slider's focusable part is the element with role=slider inside it (the host does not delegate focus).
+    await page.focus('#spec-slider [role="slider"]');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Home');
+    await sleep(200);
+    const slHome = await valueOf(page, '#spec-slider');
+    await page.keyboard.press('End');
+    await sleep(200);
+    const slEnd = await valueOf(page, '#spec-slider');
+    const cSlider = await cmds();
+    check(slHome === 0 && slEnd === 10, `Home and End on a wa-slider: ${slHome}, ${slEnd} (expected 0, 10)`);
+    check(cSlider.length === 0, `Space, Home and End on a wa-slider emitted ${cSlider}`);
+    // [ on the slider is still a shortcut: only the keys a control uses itself are left to it.
+    await page.keyboard.press('BracketLeft');
+    check(JSON.stringify(await cmds()) === '["tempo-down"]', 'a shortcut key on a focused wa-slider emitted nothing');
+    metrics.spaceOnSwitch = sw;
+    await page.evaluate(() => { window.__spaceUps.splice(0); document.getElementById('spec-controls').remove(); });
+
+    // A cue key while the theme menu is open does nothing; after it closes the key is a cue again.
+    const cueProbe = await page.evaluate(() => {
+      window.__cues = [];
+      window.__session.bus.addEventListener('cue', (e) => window.__cues.push(`${e.detail.cue}:${e.detail.phase}`));
+      return Boolean(window.__session.services.footswitch?.manager?.isBound('keyboard', 'key:PageDown', 'keyboard'));
+    });
+    if (check(cueProbe, 'PageDown is not bound to a cue (default bindings expected)')) {
+      await page.click('#theme-dropdown > wa-button[slot="trigger"]');
+      await page.waitForFunction(() => document.getElementById('theme-dropdown').open === true, null, { timeout: 5000 });
+      await page.keyboard.press('PageDown');
+      await page.keyboard.press('KeyL');
+      await sleep(300);
+      const inMenu = await page.evaluate(() => ({ cues: window.__cues.splice(0), cmds: window.__cmds.splice(0) }));
+      check(inMenu.cues.length === 0 && inMenu.cmds.length === 0, `keys in the open theme menu: ${JSON.stringify(inMenu)}`);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.getElementById('theme-dropdown').open === false, null, { timeout: 5000 });
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('PageDown');
+      await sleep(300);
+      const afterMenu = await page.evaluate(() => window.__cues.splice(0));
+      check(afterMenu.length > 0, 'PageDown after the theme menu closed fired no cue (the check above proves nothing)');
+    }
+    await cmds();
 
     // Space on <body>: one play-pause, no scroll. A tall spacer makes the page scrollable.
     await page.setViewportSize({ width: 1280, height: 400 });
@@ -750,7 +1030,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(JSON.stringify(await cmds()) === '["play-pause"]', 'Space keydown before the focus move did not emit play-pause');
     if (swallowed.open) {
       await page.keyboard.press('Escape');
-      await waitClosed(page, 'settings');
+      await dialogHidden(page, 'settings');
     }
     await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur(); });
     // Control: a key the shell does not handle does scroll this page. (ArrowDown: PageDown is the
@@ -842,37 +1122,95 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     });
     // Any open dialog swallows shortcuts.
     await page.click('#open-settings');
-    await waitOpen(page, 'settings');
+    await dialogShown(page, 'settings');
     await page.keyboard.press('KeyL');
     check((await cmds()).length === 0, 'a shortcut fired with Settings open');
     await page.keyboard.press('Escape');
-    await waitClosed(page, 'settings');
+    await dialogHidden(page, 'settings');
   });
 
   // ------------------------------------------------------------------ errors
   await step('errors', async () => {
-    await page.evaluate(() => {
-      const bus = window.__session.bus;
-      const fire = (d) => bus.dispatchEvent(new CustomEvent('error', { detail: d }));
-      fire({ message: 'Spec alert one', fatal: false });
-      fire({ message: 'Spec alert one', fatal: false });
-      fire({ message: 'Spec alert two', detail: 'stack here', fatal: false });
-    });
-    const alerts = await page.evaluate(() => [...document.querySelectorAll('#alerts > article[role="alert"]')]
-      .map((a) => a.textContent.replace(/\s+/g, ' ').trim()));
-    check(alerts.length === 2 && alerts[0].startsWith('Spec alert two') && /Spec alert one \(2×\)/.test(alerts[1]),
-      `alerts: ${JSON.stringify(alerts)}`);
-    await page.click('#alerts button[data-action="dismiss-alert"]');
-    await page.click('#alerts button[data-action="dismiss-alert"]');
-    check(await page.locator('#alerts > article').count() === 0, 'alerts not dismissed');
+    const fire = (detail) => page.evaluate((d) => window.__session.bus.dispatchEvent(new CustomEvent('error', { detail: d })), detail);
+    const alertList = () => page.evaluate(() => [...document.querySelectorAll('#alerts > wa-callout[role="alert"]')].map((a) => ({
+      message: a.querySelector('[data-field="message"]').textContent,
+      count: a.dataset.count,
+      badge: a.querySelector('wa-badge[data-field="count"]').textContent,
+      badgeShown: getComputedStyle(a.querySelector('wa-badge[data-field="count"]')).display !== 'none',
+      detail: a.querySelector('wa-details pre[data-field="detail"]')?.textContent ?? null,
+      variant: a.getAttribute('variant'),
+    })));
+    await fire({ message: 'Spec alert one', fatal: false });
+    await fire({ message: 'Spec alert one', fatal: false });
+    await fire({ message: 'Spec alert two', detail: 'stack here', fatal: false });
+    await page.waitForFunction(() => !document.querySelector('#alerts :not(:defined)'), null, { timeout: 10000 });
+    const alerts = await alertList();
+    check(alerts.length === 2 && alerts[0].message === 'Spec alert two' && alerts[1].message === 'Spec alert one', `alerts: ${JSON.stringify(alerts)}`);
+    check(alerts[1]?.count === '2' && alerts[1]?.badge === '×2' && alerts[1]?.badgeShown, `a repeated alert is not counted: ${JSON.stringify(alerts[1])}`);
+    check(alerts[0]?.count === '1' && !alerts[0]?.badgeShown, `a single alert shows a count: ${JSON.stringify(alerts[0])}`);
+    check(alerts[0]?.detail === 'stack here' && alerts[1]?.detail === null, `alert details: ${JSON.stringify(alerts)}`);
+    check(alerts.every((a) => a.variant === 'danger'), 'an alert is not a danger callout');
+    // The newest five stay.
+    for (let i = 0; i < 6; i++) await fire({ message: `Spec flood ${i}`, fatal: false });
+    const flood = await alertList();
+    check(flood.length === 5 && flood[0].message === 'Spec flood 5', `more than five alerts stay: ${JSON.stringify(flood.map((a) => a.message))}`);
+    // Dismissing with the keyboard moves the focus to the next alert's button, then to the view heading.
+    await page.focus('#alerts > wa-callout:first-child wa-button[data-action="dismiss-alert"]');
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Enter');
+      await sleep(100);
+    }
+    const one = await page.evaluate(() => ({
+      left: document.querySelectorAll('#alerts > wa-callout').length,
+      focus: document.activeElement?.dataset?.action ?? document.activeElement?.id,
+    }));
+    check(one.left === 1 && one.focus === 'dismiss-alert', `after four dismissals: ${JSON.stringify(one)}`);
+    await page.click('#alerts wa-button[data-action="dismiss-alert"]');
+    await sleep(100);
+    const none = await page.evaluate(() => ({ left: document.querySelectorAll('#alerts > wa-callout').length, focus: document.activeElement?.id }));
+    check(none.left === 0 && none.focus === 'library-title', `after the last dismissal: ${JSON.stringify(none)}`);
 
-    await page.evaluate(() => window.__session.bus.dispatchEvent(new CustomEvent('error', {
-      detail: { message: 'Spec fatal', detail: new Error('inner'), fatal: true } })));
-    await waitOpen(page, 'error-dialog');
-    const body = await page.evaluate(() => [document.getElementById('error-title').textContent, document.getElementById('error-body').textContent]);
-    check(body[1] === 'Spec fatal', `error dialog body: ${body}`);
-    await page.click('#error-dialog button[value="close"]');
-    await waitClosed(page, 'error-dialog');
+    // A fatal error opens the dialog; it sits outside the tabs, so it shows on any tab.
+    await selectTab(page, 'mixer');
+    await fire({ message: 'Spec fatal', detail: new Error('inner'), fatal: true });
+    await dialogShown(page, 'error-dialog');
+    const fatal = await page.evaluate(() => {
+      const d = document.getElementById('error-dialog');
+      const inner = d.shadowRoot.querySelector('dialog');
+      return {
+        label: d.label, body: document.getElementById('error-body').textContent,
+        detail: d.querySelector('[data-field="detail"] wa-details pre')?.textContent.split('\n')[0] ?? null,
+        visible: inner.checkVisibility() && inner.getBoundingClientRect().width > 100,
+        tab: document.getElementById('tabs').active,
+        buttons: [...d.querySelectorAll('wa-button[data-choice]')].map((b) => b.textContent.trim()),
+      };
+    });
+    check(fatal.label === 'Session Musician stopped working' && fatal.body === 'Spec fatal' && fatal.detail === 'Error: inner',
+      `error dialog: ${JSON.stringify(fatal)}`);
+    check(fatal.visible && fatal.tab === 'mixer', `the error dialog does not show on the Mixer tab: ${JSON.stringify(fatal)}`);
+    check(JSON.stringify(fatal.buttons) === '["Close","Reload the page"]', `error dialog buttons: ${fatal.buttons}`);
+    // A second fatal error while the dialog is open keeps the first on screen and becomes an alert.
+    await fire({ message: 'Spec fatal two', title: 'Other title', fatal: true });
+    await sleep(200);
+    const second = await page.evaluate(() => ({
+      body: document.getElementById('error-body').textContent,
+      alerts: [...document.querySelectorAll('#alerts [data-field="message"]')].map((e) => e.textContent),
+    }));
+    check(second.body === 'Spec fatal' && JSON.stringify(second.alerts) === '["Spec fatal two"]', `second fatal error: ${JSON.stringify(second)}`);
+    check(await choose(page, 'error-dialog', 'close') === 'close', 'Close: the choice is not "close"');
+    await sleep(300);
+    check(await page.evaluate(() => Boolean(window.__session)), 'Close on the error dialog reloaded the page');
+    // A title of its own is shown as the dialog's label; Esc dismisses.
+    await fire({ message: 'Spec fatal three', title: 'Spec title', fatal: true });
+    await dialogShown(page, 'error-dialog');
+    check(await page.evaluate(() => document.getElementById('error-dialog').label) === 'Spec title', 'the error title is not the dialog label');
+    await page.keyboard.press('Escape');
+    check(await dialogHidden(page, 'error-dialog') === '', 'Esc on the error dialog reported a choice');
+    await selectTab(page, 'session');
+    await page.evaluate(() => {
+      for (const b of document.querySelectorAll('#alerts wa-button[data-action="dismiss-alert"]')) b.click();
+    });
+    check(await page.locator('#alerts > wa-callout').count() === 0, 'alerts not dismissed');
   });
 
   // ------------------------------------------------------------------ missing vs broken features
@@ -937,7 +1275,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       status: window.__session.features,
       order: window.__order,
       probe: window.__session.services.specProbe === true,
-      alerts: [...document.querySelectorAll('#alerts > article[role="alert"]')].map((a) => a.querySelector('p').textContent),
+      alerts: [...document.querySelectorAll('#alerts > wa-callout[role="alert"]')].map((a) => a.querySelector('[data-field="message"]').textContent),
       footswitchPlaceholder: Boolean(document.querySelector('#footswitch [data-placeholder]')),
       benchPlaceholder: Boolean(document.querySelector('#bench [data-placeholder]')),
     }));

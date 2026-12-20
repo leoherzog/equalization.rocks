@@ -144,20 +144,22 @@
 
   <!-- Session Musician's browser gate: cloned into #session-root by js/boot.js when a check fails. -->
   <template id="tpl-session-gate">
-    <article id="gate" aria-labelledby="gate-title">
-      <header><h1 id="gate-title"></h1></header>
-      <p id="gate-reason"></p>
-      <details>
-        <summary>What this browser is missing</summary>
-        <ul id="gate-missing"></ul>
-      </details>
-      <div id="gate-get-browser-row">
-        <footer id="gate-get-browser">
-          <a href="https://www.google.com/chrome/" role="button">Get Chrome</a>
-          <a href="https://www.microsoft.com/edge" role="button" class="secondary">Get Edge</a>
-        </footer>
+    <wa-callout id="gate" variant="warning">
+      <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+      <div class="wa-stack wa-gap-s">
+        <h2 id="gate-title" class="wa-heading-m"></h2>
+        <p id="gate-reason"></p>
+        <wa-details summary="What this browser is missing" appearance="plain">
+          <ul id="gate-missing"></ul>
+        </wa-details>
+        <div id="gate-get-browser-row">
+          <div id="gate-get-browser" class="wa-cluster wa-gap-s">
+            <wa-button href="https://www.google.com/chrome/" variant="brand">Get Chrome</wa-button>
+            <wa-button href="https://www.microsoft.com/edge" appearance="outlined">Get Edge</wa-button>
+          </div>
+        </div>
       </div>
-    </article>
+    </wa-callout>
   </template>
 
   <!-- Session Musician's markup: cloned by js/boot.js the first time its tab is shown. #app goes into
@@ -165,10 +167,13 @@
   <template id="tpl-session">
     <div id="app" hidden data-wa-preload="wa-button-group wa-progress-bar wa-badge wa-tooltip wa-option wa-checkbox wa-slider wa-spinner wa-callout wa-icon wa-details">
       <div class="wa-stack wa-gap-m">
-        <!-- Non-blocking errors: <article role="alert"> cards added by js/ui/errors.js. -->
+        <!-- Non-blocking errors: wa-callout cards added by js/ui/errors.js. -->
         <div id="alerts" class="wa-stack wa-gap-s"></div>
         <div class="wa-cluster wa-justify-content-end">
-          <button type="button" id="open-settings" commandfor="settings" command="show-modal">Settings</button>
+          <wa-button id="open-settings" size="s" appearance="outlined" data-dialog="open settings">
+            <wa-icon slot="start" name="gear"></wa-icon>
+            Settings
+          </wa-button>
         </div>
 
         <wa-tab-group id="session-views" activation="manual">
@@ -671,8 +676,8 @@
           </div></section></wa-tab-panel>
         </wa-tab-group>
 
-        <details id="about">
-          <summary>About and credits</summary>
+        <wa-details id="about" summary="About and credits" appearance="plain">
+          <div class="wa-stack wa-gap-s">
           <p class="wa-caption-s">Session Musician separates a song into stems on this computer and plays the band back
             without your part. Stems are separated with HTDemucs (Meta&rsquo;s <cite>demucs</cite>, MIT code; ONNX conversions by
             yanivbl and kramp, MIT; the licence of the HTDemucs weights is not stated upstream) or SCNet (audiojs, MIT). Beats
@@ -689,134 +694,105 @@
           <p class="wa-caption-s">Built with ONNX Runtime Web 1.31.1 (Microsoft, MIT), Signalsmith Stretch 1.3.2 (Signalsmith Audio, MIT,
             with local patches) and fft.js 4.0.4 (Fedor Indutny, MIT). The interface uses Web Awesome. Versions, hashes and
             ported code are listed in <code>vendor/VENDOR.md</code>.</p>
-        </details>
+          </div>
+        </wa-details>
       </div>
       <pre id="debug-overlay" hidden></pre>
     </div>
 
     <!-- ============================== Dialogs ============================== -->
     <div id="session-dialogs">
-    <dialog id="settings" aria-labelledby="settings-title">
-      <article>
-        <header>
-          <button type="button" rel="prev" aria-label="Close" commandfor="settings" command="close"></button>
-          <h2 id="settings-title">Settings</h2>
-        </header>
+      <wa-dialog id="settings" label="Settings" light-dismiss>
+        <form id="settings-form" class="wa-stack wa-gap-l">
+          <wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"
+            hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem.">
+            <wa-radio value="auto">Automatic (HTDemucs, 6 stems; on the GPU when it can)</wa-radio>
+            <wa-radio value="htdemucs6s">HTDemucs, 6 stems</wa-radio>
+            <wa-radio value="scnet4">SCNet, 4 stems (faster on the CPU)</wa-radio>
+          </wa-radio-group>
+          <wa-select id="instrument" name="instrument" label="Your instrument" value="guitar"
+            hint="Changing it while a song is open reopens the song (playback stops) and prepares Follow mode for that part. On a 4-stem (SCNet) song, Guitar and Keys share the Other stem, so switching between them only renames the part. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other.">
+            <wa-option value="guitar">Guitar</wa-option>
+            <wa-option value="bass">Bass</wa-option>
+            <wa-option value="keys">Keys</wa-option>
+            <wa-option value="vocals">Vocals</wa-option>
+            <wa-option value="drums">Drums</wa-option>
+          </wa-select>
 
-        <form id="settings-form" method="dialog">
-          <fieldset>
-            <legend>Stem separation</legend>
-            <label><input type="radio" name="modelPolicy" value="auto"> Automatic (HTDemucs, 6 stems; on the GPU when it can)</label>
-            <label><input type="radio" name="modelPolicy" value="htdemucs6s"> HTDemucs, 6 stems</label>
-            <label><input type="radio" name="modelPolicy" value="scnet4"> SCNet, 4 stems (faster on the CPU)</label>
-          </fieldset>
-          <small>A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem.</small>
+          <wa-divider></wa-divider>
+          <h3 class="wa-heading-s">Audio</h3>
+          <wa-select id="output-device" name="sinkId" label="Output device" value="">
+            <wa-option value="">System default</wa-option>
+          </wa-select>
+          <div class="wa-stack wa-gap-2xs">
+            <wa-slider id="click-volume" name="clickVolume" label="Click volume" min="0" max="1" step="0.05" value="0.6"></wa-slider>
+            <output id="click-volume-readout" for="click-volume" aria-live="off" class="wa-caption-s">60%</output>
+          </div>
+          <wa-radio-group name="renderSize" label="Audio block size" orientation="vertical" hint="Applies after a reload." value="default">
+            <wa-radio value="default">Browser default</wa-radio>
+            <wa-radio value="64">64 samples (lower latency, more work for the computer)</wa-radio>
+          </wa-radio-group>
+          <wa-button appearance="outlined" data-action="reload" hidden>Reload now</wa-button>
 
-          <label for="instrument">Your instrument</label>
-          <select id="instrument" name="instrument">
-            <option value="guitar">Guitar</option>
-            <option value="bass">Bass</option>
-            <option value="keys">Keys</option>
-            <option value="vocals">Vocals</option>
-            <option value="drums">Drums</option>
-          </select>
-          <small>Changing it while a song is open reopens the song (playback stops) and prepares Follow mode for that part. On a 4-stem (SCNet) song, Guitar and Keys share the Other stem, so switching between them only renames the part. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other.</small>
+          <wa-divider></wa-divider>
+          <h3 class="wa-heading-s">Count-in</h3>
+          <wa-switch name="countIn">Count in before playing</wa-switch>
+          <wa-select id="default-count-in-bars" name="countInBars" label="Default count-in length" value="1"
+            hint="A song&rsquo;s own count-in on the Play screen takes precedence.">
+            <wa-option value="1">1 bar</wa-option>
+            <wa-option value="2">2 bars</wa-option>
+          </wa-select>
+          <wa-radio-group name="vampBars" label="Vamp length" orientation="horizontal" value="2">
+            <wa-radio value="1">1 bar</wa-radio>
+            <wa-radio value="2">2 bars</wa-radio>
+            <wa-radio value="4">4 bars</wa-radio>
+          </wa-radio-group>
+          <wa-radio-group name="nextQuantize" label="&ldquo;Next&rdquo; moves on at" orientation="vertical" value="bar">
+            <wa-radio value="bar">The next bar line</wa-radio>
+            <wa-radio value="phrase">The end of the phrase</wa-radio>
+          </wa-radio-group>
+          <wa-number-input id="default-xfade" name="defaultXfadeMs" label="Jump crossfade (ms)" min="10" max="200" step="10" value="30"
+            hint="Used for jumps that have no better crossfade of their own."></wa-number-input>
 
-          <fieldset>
-            <legend>Audio</legend>
-            <label for="output-device">Output device</label>
-            <select id="output-device" name="sinkId">
-              <option value="">System default</option>
-            </select>
-            <label for="click-volume">Click volume</label>
-            <input type="range" id="click-volume" name="clickVolume" min="0" max="1" step="0.05" value="0.6">
-            <output id="click-volume-readout" for="click-volume" aria-live="off">60%</output>
-            <fieldset>
-              <legend>Audio block size</legend>
-              <label><input type="radio" name="renderSize" value="default" aria-describedby="render-size-help"> Browser default</label>
-              <label><input type="radio" name="renderSize" value="64" aria-describedby="render-size-help"> 64 samples (lower latency, more work for the computer)</label>
-            </fieldset>
-            <small id="render-size-help">Applies after a reload.</small>
-            <button type="button" class="secondary" data-action="reload" hidden>Reload now</button>
-          </fieldset>
+          <wa-divider></wa-divider>
+          <h3 class="wa-heading-s">Performance</h3>
+          <wa-switch name="pauseSeparationWhilePlaying">Pause stem separation while a song plays</wa-switch>
+          <wa-switch name="debugOverlay">Show the timing overlay</wa-switch>
 
-          <fieldset>
-            <legend>Count-in</legend>
-            <label><input type="checkbox" role="switch" name="countIn"> Count in before playing</label>
-            <label for="default-count-in-bars">Default count-in length</label>
-            <select id="default-count-in-bars" name="countInBars">
-              <option value="1">1 bar</option>
-              <option value="2">2 bars</option>
-            </select>
-            <small>A song&rsquo;s own count-in on the Play screen takes precedence.</small>
-          </fieldset>
-
-          <fieldset>
-            <legend>Vamp length</legend>
-            <label><input type="radio" name="vampBars" value="1"> 1 bar</label>
-            <label><input type="radio" name="vampBars" value="2"> 2 bars</label>
-            <label><input type="radio" name="vampBars" value="4"> 4 bars</label>
-          </fieldset>
-
-          <fieldset>
-            <legend>&ldquo;Next&rdquo; moves on at</legend>
-            <label><input type="radio" name="nextQuantize" value="bar"> The next bar line</label>
-            <label><input type="radio" name="nextQuantize" value="phrase"> The end of the phrase</label>
-          </fieldset>
-
-          <label for="default-xfade">Jump crossfade (ms)</label>
-          <input type="number" id="default-xfade" name="defaultXfadeMs" min="10" max="200" step="10" value="30" aria-describedby="default-xfade-help">
-          <small id="default-xfade-help">Used for jumps that have no better crossfade of their own.</small>
-
-          <fieldset>
-            <legend>Performance</legend>
-            <label><input type="checkbox" role="switch" name="pauseSeparationWhilePlaying"> Pause stem separation while a song plays</label>
-            <label><input type="checkbox" role="switch" name="debugOverlay"> Show the timing overlay</label>
-          </fieldset>
-
-          <details>
-            <summary>Storage</summary>
-            <label for="settings-storage">Stem cache</label>
-            <meter id="settings-storage" min="0" max="1" high="0.8" value="0"></meter>
-            <p><small id="settings-storage-text"></small></p>
-            <p>Removing cached stems means the next import of a song separates it again.</p>
-            <button type="button" class="secondary outline" data-action="clear-cache">Clear the stem cache&hellip;</button>
-          </details>
+          <wa-details summary="Storage" appearance="plain">
+            <div class="wa-stack wa-gap-s">
+              <span class="wa-form-control-label" id="settings-storage-label">Storage used by this site</span>
+              <meter id="settings-storage" class="level level-row" min="0" max="1" high="0.8" value="0" aria-labelledby="settings-storage-label"></meter>
+              <p id="settings-storage-text" class="wa-caption-s"></p>
+              <p>Removing cached stems means the next import of a song separates it again.</p>
+              <wa-button appearance="outlined" variant="danger" data-action="clear-cache">Clear the stem cache&hellip;</wa-button>
+            </div>
+          </wa-details>
         </form>
+        <div slot="footer" class="wa-cluster wa-gap-s wa-justify-content-end">
+          <wa-button appearance="outlined" data-choice="cancel">Cancel</wa-button>
+          <wa-button variant="brand" data-choice="save" data-validate>Save</wa-button>
+        </div>
+      </wa-dialog>
 
-        <footer>
-          <button form="settings-form" value="cancel" formnovalidate class="secondary">Cancel</button>
-          <button form="settings-form" value="save">Save</button>
-        </footer>
-      </article>
-    </dialog>
+      <wa-dialog id="confirm-dialog" label="Are you sure?" light-dismiss>
+        <p id="confirm-body"></p>
+        <div slot="footer" class="wa-cluster wa-gap-s wa-justify-content-end">
+          <wa-button appearance="outlined" data-choice="cancel">Cancel</wa-button>
+          <wa-button variant="brand" data-choice="ok">OK</wa-button>
+        </div>
+      </wa-dialog>
 
-    <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
-      <article>
-        <header><h2 id="confirm-title">Are you sure?</h2></header>
-        <form id="confirm-form" method="dialog">
-          <p id="confirm-body"></p>
-        </form>
-        <footer>
-          <button form="confirm-form" value="cancel" class="secondary">Cancel</button>
-          <button form="confirm-form" value="ok">OK</button>
-        </footer>
-      </article>
-    </dialog>
-
-    <dialog id="error-dialog" aria-labelledby="error-title" aria-describedby="error-body">
-      <article>
-        <header><h2 id="error-title">Session stopped working</h2></header>
-        <form id="error-form" method="dialog">
+      <wa-dialog id="error-dialog" label="Session Musician stopped working" light-dismiss>
+        <div class="wa-stack wa-gap-s">
           <p id="error-body"></p>
           <div data-field="detail"></div>
-        </form>
-        <footer>
-          <button form="error-form" value="close" class="secondary">Close</button>
-          <button form="error-form" value="reload">Reload Session</button>
-        </footer>
-      </article>
-    </dialog>
+        </div>
+        <div slot="footer" class="wa-cluster wa-gap-s wa-justify-content-end">
+          <wa-button appearance="outlined" data-choice="close">Close</wa-button>
+          <wa-button variant="brand" data-choice="reload">Reload the page</wa-button>
+        </div>
+      </wa-dialog>
     </div>
   </template>
 

@@ -190,21 +190,22 @@ describe('the mixer note per instrument and model (§2.10 as built, D31)', () =>
 
 describe('the Settings select (index.html)', () => {
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
-  const select = /<select id="instrument" name="instrument">([\s\S]*?)<\/select>/.exec(html);
+  const select = /<wa-select id="instrument" name="instrument"([^>]*)>([\s\S]*?)<\/wa-select>/.exec(html);
 
   test('#instrument offers INSTRUMENTS in order with INSTRUMENT_LABELS, none disabled', () => {
     assert.ok(select, 'the #instrument select');
-    const options = [...select[1].matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map((m) => ({ attrs: m[1].trim(), text: m[2] }));
+    assert.match(select[1], /^ label="Your instrument" value="guitar"\s/, 'its label, and a value (a wa-select selects nothing by itself)');
+    const options = [...select[2].matchAll(/<wa-option([^>]*)>([^<]*)<\/wa-option>/g)].map((m) => ({ attrs: m[1].trim(), text: m[2] }));
     assert.deepEqual(options.map((o) => o.attrs), INSTRUMENTS.map((id) => `value="${id}"`), 'values in order, no other attribute');
     assert.deepEqual(options.map((o) => o.text), INSTRUMENTS.map((id) => INSTRUMENT_LABELS[id]));
-    assert.doesNotMatch(select[1], /disabled|\(later\)/);
-    assert.equal((select[1].match(/<option/g) ?? []).length, 5);
+    assert.doesNotMatch(select[2], /disabled|\(later\)/);
+    assert.equal((select[2].match(/<wa-option/g) ?? []).length, 5);
   });
 
   test('the help texts name the keys caveat and what a change does; the Follow card footer is instrument-neutral', () => {
-    assert.match(html, /<small>A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem\.<\/small>\s*<label for="instrument">/);
-    const after = html.slice(select.index + select[0].length);
-    assert.match(after, /^\s*<small>Changing it while a song is open reopens the song \(playback stops\) and prepares Follow mode for that part\. On a 4-stem \(SCNet\) song, Guitar and Keys share the Other stem, so switching between them only renames the part\. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other\.<\/small>/);
+    // The help texts are the components' hints: attribute text, so the control inside is described by them.
+    assert.match(html, /<wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"\s+hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem\.">/);
+    assert.match(select[1], /\shint="Changing it while a song is open reopens the song \(playback stops\) and prepares Follow mode for that part\. On a 4-stem \(SCNet\) song, Guitar and Keys share the Other stem, so switching between them only renames the part\. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other\."$/);
     assert.match(html, /<footer><small>Hear yourself through your amp, the room or your interface&rsquo;s direct monitoring\. Session never plays your input back\.<\/small><\/footer>/);
     assert.doesNotMatch(html, /Hear your guitar/);
   });

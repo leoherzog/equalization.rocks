@@ -62,3 +62,146 @@ export async function selectView(page, view) {
   await page.click(`#session-views > wa-tab[panel="${view}"]`);
   await page.waitForFunction((v) => !document.getElementById(v).hidden && document.activeElement?.id === `${v}-title`, view, { timeout: 10000 });
 }
+
+// ---- Controls. A wa-* host keeps its real control in an open shadow root: values are read and written as
+// properties of the host, and typing goes to the <input> inside (Playwright's CSS selectors pierce open roots).
+
+/** The focusable control inside a wa-* host, as js/ui/wa.js finds it. */
+const INNER = 'button, a, input, textarea, [role="slider"]';
+
+/**
+ * Set the value of a wa-select / wa-radio-group / wa-slider / wa-number-input / wa-input and fire input + change,
+ * as the component does after a user edit (a value set from script fires nothing).
+ * @param {import('playwright').Page} page @param {string} selector @param {string|number|null} value
+ */
+export async function setValue(page, selector, value) {
+  await page.evaluate(async ([sel, v]) => {
+    const el = document.querySelector(sel);
+    if (!el) throw new Error(`setValue: no element matches ${sel}`);
+    el.value = v;
+    await el.updateComplete;
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    await el.updateComplete;
+  }, [selector, value]);
+}
+
+/**
+ * Pick an option through the real listbox: click the select, then the wa-option. Used once per select kind;
+ * setValue is the fast path everywhere else.
+ * @param {import('playwright').Page} page @param {string} selector @param {string} value
+ */
+export async function chooseOption(page, selector, value) {
+  await page.click(selector);
+  await page.click(`${selector} wa-option[value="${value}"]`);
+  await page.waitForFunction(([sel, v]) => document.querySelector(sel).value === v && !document.querySelector(sel).open,
+    [selector, value], { timeout: 5000 });
+}
+
+/**
+ * Type into the inner <input> of a wa-input / wa-number-input, replacing what is there.
+ * @param {import('playwright').Page} page @param {string} selector @param {string} text
+ */
+export async function typeInto(page, selector, text) {
+  await page.fill(`${selector} input`, text);
+}
+
+/**
+ * Click a wa-switch / wa-checkbox / wa-radio until `checked === on`; awaits updateComplete.
+ * @param {import('playwright').Page} page @param {string} selector @param {boolean} on
+ */
+export async function setChecked(page, selector, on) {
+  for (let i = 0; i < 2 && (await isChecked(page, selector)) !== on; i++) {
+    await page.click(selector);
+    await page.evaluate((sel) => document.querySelector(sel).updateComplete, selector);
+  }
+  if ((await isChecked(page, selector)) !== on) throw new Error(`setChecked: ${selector} did not become ${on ? 'checked' : 'unchecked'}`);
+}
+
+/** @param {import('playwright').Page} page @param {string} selector */
+export async function isChecked(page, selector) {
+  return page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) throw new Error(`isChecked: no element matches ${sel}`);
+    // A wa-radio's own `checked` follows its group one render late; the group's value is the state.
+    const group = el.localName === 'wa-radio' ? el.closest('wa-radio-group') : null;
+    return group ? String(group.value) === String(el.value) : el.checked === true;
+  }, selector);
+}
+
+/** `el.value`: a number for wa-slider, a string or null for the others. @param {import('playwright').Page} page @param {string} selector */
+export async function valueOf(page, selector) {
+  return page.evaluate((sel) => document.querySelector(sel).value, selector);
+}
+
+/** The options of a wa-select as [[value, label], …]. @param {import('playwright').Page} page @param {string} selector */
+export async function optionsOf(page, selector) {
+  return page.evaluate((sel) => [...document.querySelector(sel).querySelectorAll('wa-option')]
+    .map((o) => [o.getAttribute('value') ?? o.value, o.textContent.trim()]), selector);
+}
+
+/**
+ * An attribute of the inner control of a wa-* host (aria-pressed, aria-current, aria-description,
+ * aria-keyshortcuts); null when it is not set.
+ * @param {import('playwright').Page} page @param {string} selector @param {string} name
+ */
+export async function innerAttr(page, selector, name) {
+  return page.evaluate(async ([sel, attr, inner]) => {
+    const host = document.querySelector(sel);
+    if (!host) throw new Error(`innerAttr: no element matches ${sel}`);
+    await host.updateComplete;
+    return host.shadowRoot?.querySelector(inner)?.getAttribute(attr) ?? null;
+  }, [selector, name, INNER]);
+}
+
+// ---- Dialogs. Opening and closing are animated: "shown" is after wa-after-show, "hidden" after wa-after-hide.
+
+/** Wait until a wa-dialog is open and its opening animation is over. @param {import('playwright').Page} page @param {string} id */
+export async function dialogShown(page, id) {
+  await page.waitForFunction((i) => {
+    const d = document.getElementById(i);
+    const inner = d?.shadowRoot?.querySelector('dialog');
+    return Boolean(d?.open && inner?.open && !inner.classList.contains('show'));
+  }, id, { timeout: 5000 });
+}
+
+/**
+ * Wait until a wa-dialog has closed; returns its choice ('' when it was dismissed without one).
+ * @param {import('playwright').Page} page @param {string} id @returns {Promise<string>}
+ */
+export async function dialogHidden(page, id) {
+  await page.waitForFunction((i) => {
+    const d = document.getElementById(i);
+    const inner = d?.shadowRoot?.querySelector('dialog');
+    return Boolean(d && !d.open && !(inner?.open));
+  }, id, { timeout: 5000 });
+  return page.evaluate((i) => document.getElementById(i).dataset.choice ?? '', id);
+}
+
+/**
+ * Click a dialog footer button by data-choice and wait until the dialog is hidden; returns the choice.
+ * @param {import('playwright').Page} page @param {string} dialogId @param {string} choice
+ */
+export async function choose(page, dialogId, choice) {
+  await page.click(`#${dialogId} wa-button[data-choice="${choice}"]`);
+  return dialogHidden(page, dialogId);
+}
+
+/**
+ * Open or close a wa-details by clicking its summary.
+ * @param {import('playwright').Page} page @param {string} selector @param {boolean} open
+ */
+export async function toggleDetails(page, selector, open) {
+  if ((await page.evaluate((sel) => document.querySelector(sel).open, selector)) !== open) {
+    await page.click(`${selector} [part~="header"]`);
+  }
+  await page.waitForFunction(([sel, o]) => document.querySelector(sel).open === o, [selector, open], { timeout: 5000 });
+}
+
+/** Wait until a wa-button is enabled (`disabled` is a property, not an attribute). @param {import('playwright').Page} page @param {string} selector */
+export async function enabled(page, selector) {
+  await page.waitForFunction((sel) => {
+    const el = document.querySelector(sel);
+    return el && el.disabled !== true && el.loading !== true;
+  }, selector, { timeout: 10000 });
+}

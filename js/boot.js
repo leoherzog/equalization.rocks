@@ -1,4 +1,4 @@
-// Browser gate of Session Musician (ARCHITECTURE.md §11.3, [UI §3a]). The host's app.js imports this module the
+// Browser gate of Session Musician (ARCHITECTURE.md §11.3). The host's app.js imports this module the
 // first time the Session Musician tab is the route; nothing of Session loads before that.
 // Checks run in this order and the first failure decides what the gate says:
 //   1. insecure context  2. brand  3. cross-origin isolation  4. blocking features  5. one-tab Web Lock
@@ -46,7 +46,7 @@ function showGate({ title, reason, missing = [], getBrowser = false }) {
   $('gate-title').textContent = title;
   $('gate-reason').textContent = reason;
   $('gate-missing').replaceChildren(...missing.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
-  const details = /** @type {HTMLElement|null} */ ($('gate-missing').closest('wa-details, details'));
+  const details = /** @type {HTMLElement|null} */ ($('gate-missing').closest('wa-details'));
   if (details) details.hidden = missing.length === 0;
   // The row is a class-less wrapper: `hidden` does not hide an element that has a layout class.
   $('gate-get-browser-row').hidden = !getBrowser;
@@ -58,6 +58,7 @@ function showGate({ title, reason, missing = [], getBrowser = false }) {
  * an inactive tab panel cannot show.
  */
 async function mountSession() {
+  const startedAt = performance.now();
   const tpl = /** @type {HTMLTemplateElement} */ (document.getElementById('tpl-session'));
   const frag = /** @type {DocumentFragment} */ (tpl.content.cloneNode(true));
   const app = /** @type {HTMLElement} */ (frag.getElementById('app'));
@@ -75,6 +76,8 @@ async function mountSession() {
     new Promise((r) => setTimeout(r, 2000)),
   ]);
   app.hidden = false;
+  // How long the components took: near two seconds means a tag never became defined (seen in the timeline).
+  performance.measure('session-mount', { start: startedAt, end: performance.now() });
 }
 
 /** @returns {string[]} browser brands (Chromium-only API; empty elsewhere) */
