@@ -134,8 +134,12 @@ const TEXT_RULES = [
     'sets aria-busy on a button; a wa-button shows work with its `loading` property or a wa-spinner'],
 ];
 
-/** Ids that are made at run time (one per row, song or job): never in index.html. */
-const RUNTIME_ID = /^(?:mix-|fs-|selftest-row-|song-|import-|section-)/;
+/**
+ * The exact shapes of the ids made at run time (one per row, song or job), which index.html never has. Only these
+ * are skipped: a static id that shares a prefix (import-jobs, song-file, section-list) is still checked, so a
+ * typo or a rename of it is caught.
+ */
+const RUNTIME_ID = /^(?:section-\d+|selftest-row-\d+|import-job-\d+|song-[0-9a-f]{16}|fs-(?:action|bind|cue|dev)-[\w-]+|mix-(?:level|mute|name|solo|vol)-[\w-]+)$/;
 
 /** Every id of index.html: the document, both Session templates and the row templates inside them. */
 export function pageIds(html = readFileSync(resolve(ROOT, 'index.html'), 'utf8')) {
@@ -164,7 +168,7 @@ export function checkSource(src, ids) {
   });
   const claim = (/** @type {string} */ id, /** @type {number} */ index, /** @type {string} */ how) => {
     // An id built with a template substitution cannot be read here, and run-time ids are not in the page.
-    if (id.includes('${') || RUNTIME_ID.test(id) || ids.has(id)) return;
+    if (id.includes('${') || ids.has(id) || RUNTIME_ID.test(id)) return;
     hits.push({ line: lineOf(index), message: `${how} names #${id}, which index.html does not have` });
   };
   for (const m of code.matchAll(ID_CALL)) {

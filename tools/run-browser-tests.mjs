@@ -18,6 +18,8 @@
 // - Console messages of error level ('error' and failed 'assert') fail the test, except
 //   "Failed to load resource … 404" for /favicon.ico or for a module listed in js/features.js.
 //   Uncaught page errors and crashes fail it too.
+// - SESSION_STEPS (comma-separated substrings) runs only the matching steps of each spec (test/browser/wa.mjs); a spec
+//   none of whose steps match fails with "0 steps ran", and the summary line names the filter.
 // - Prints one JSON line per test and a summary line on stdout, writes $S/results/<test>.json,
 //   and exits 1 on any failure.
 // - Opt-in real-song group (fix round 4, T5): with --realsongs the specs in test/realsongs/*.spec.mjs are
@@ -28,6 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { stepFilter, stepTally } from '../test/browser/wa.mjs';
 import { LS } from '../js/contracts/constants.js';
 import { MODELS, localModelPath } from '../js/contracts/models.js';
 import { ORT_WASM, ORT_WASM_LOCAL_PATH } from '../js/util/ort.js';
@@ -369,6 +372,8 @@ async function runSpec(t, env) {
   const page = await context.newPage();
   const keep = new Set(context.pages());
   keep.delete(page);
+  stepTally.asked = 0;
+  stepTally.ran = 0;
   try {
     const r = await withTimeout(
       Promise.resolve().then(() => mod.default({
@@ -377,6 +382,9 @@ async function runSpec(t, env) {
       out.timeoutS * 1000, 'spec',
     );
     out.result = r === undefined ? { ok: true } : r;
+    if (stepFilter().length && stepTally.asked > 0 && stepTally.ran === 0) {
+      out.failures.push(`SESSION_STEPS=${process.env.SESSION_STEPS} matched none of the spec's ${stepTally.asked} steps (0 steps ran)`);
+    }
   } catch (e) {
     out.failures.push(e?.timeout ? `timed out after ${out.timeoutS} s` : clip(String(e?.stack ?? e), 2000));
   } finally {
@@ -506,6 +514,7 @@ export async function main(argv) {
       userAgent: await blank.evaluate(() => navigator.userAgent).catch(() => null),
     };
     info(`browser: ${browser.version ?? '?'} (${browser.userAgent})`);
+    if (stepFilter().length) info(`SESSION_STEPS filter: ${stepFilter().join(', ')} (a spec whose steps all miss it fails)`);
 
     for (const t of tests) {
       info(`${t.kind} ${t.id} …`);
@@ -573,6 +582,7 @@ export async function main(argv) {
   }
   process.stdout.write(`${JSON.stringify({
     summary: true, total: tests.length, passed, failed, ms: Date.now() - t0, mode, headless: !headed,
+    ...(stepFilter().length ? { steps: stepFilter() } : {}),
     profile: profileDir, results: resultsDir,
     // error-level messages that arrived outside any test (informational, not counted as failures)
     strayErrors: sink.stray.filter((m) => m.verdict === 'fail').map((m) => m.text),

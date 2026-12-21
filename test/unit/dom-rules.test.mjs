@@ -129,8 +129,18 @@ describe('the rules (checkSource)', () => {
   test('ids built at run time are skipped', () => {
     clean('document.getElementById(`${view}-title`);');
     clean('root.querySelector(`#song-${id} td`);');
-    clean("document.getElementById('mix-drums-vol'); document.getElementById('selftest-row-3');");
-    clean("root.querySelector('#fs-row-1, #import-abc, #section-2, #song-ff');");
+    clean("document.getElementById('mix-vol-drums'); document.getElementById('selftest-row-3');");
+    clean("root.querySelector('#fs-action-next, #fs-dev-1, #import-job-12, #section-2, #song-0123456789abcdef');");
+  });
+
+  test('static ids that share a run-time prefix are still checked', () => {
+    // Checked against the real page: index.html has these static ids.
+    assert.deepEqual(checkSource("document.getElementById('import-jobs'); $('section-list'); root.querySelector('#song-file, #import-form');", pageIds()), []);
+    flagged("document.getElementById('import-jobz');", '#import-jobz');
+    flagged("$('song-file-old');", '#song-file-old');
+    flagged("root.querySelector('#section-list-old li');", '#section-list-old');
+    flagged("document.getElementById('mix-drums-vol');", '#mix-drums-vol');
+    flagged("document.getElementById('song-ff');", '#song-ff');
   });
 
   test('pageIds reads every id of index.html, templates included', () => {

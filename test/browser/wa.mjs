@@ -11,9 +11,24 @@ import { readFileSync } from 'node:fs';
  * @param {string} name
  */
 export function wantStep(name) {
-  const filter = (process.env.SESSION_STEPS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  return filter.length === 0 || filter.some((part) => name.includes(part));
+  const filter = stepFilter();
+  const want = filter.length === 0 || filter.some((part) => name.includes(part));
+  stepTally.asked += 1;
+  if (want) stepTally.ran += 1;
+  return want;
 }
+
+/** The SESSION_STEPS substrings, or [] when the variable is unset or empty. */
+export function stepFilter() {
+  return (process.env.SESSION_STEPS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * How many steps asked wantStep() and how many of them ran since the last reset. The runner resets it before each
+ * spec and fails a spec whose steps were all filtered out, so a mistyped or forgotten SESSION_STEPS cannot pass a
+ * spec that ran only its setup.
+ */
+export const stepTally = { asked: 0, ran: 0 };
 
 /** Wait for the kit: without it nothing on the page works, and every later wait would time out with no reason. */
 async function kitLoaded(page) {

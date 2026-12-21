@@ -139,6 +139,10 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
             self.send_error(400, f"Bad request path ({e})")
             return None
         segs = decoded.split("/")
+        # Hidden names are never served, anywhere: the repository root holds .dev.vars (the npm token) and .git/.
+        if any(seg.startswith(".") for seg in segs):
+            self.send_error(404, "File not found")
+            return None
         if len(segs) > 1 and segs[1] in MOUNT_NAMES:
             name = segs[1]
             real = resolve_mount(self.mounts.get(name), "/".join(segs[2:]))

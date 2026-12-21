@@ -350,6 +350,14 @@ describe('tools/serve.py', () => {
     assert.equal((await request(srvNone.port, `/_models/${modelRel}`)).status, 404);
   });
 
+  test('hidden names are refused outside the mounts too (.git, .dev.vars, .npmrc)', async () => {
+    // .git/HEAD and .npmrc exist in the repository root; .dev.vars may (it holds the npm token).
+    for (const p of ['/.git/HEAD', '/.git/config', '/.dev.vars', '/.npmrc', '/%2egit/HEAD', '/js/.hidden', '/.gitignore']) {
+      for (const method of ['HEAD', 'GET']) assert.equal((await request(srv.port, p, { method })).status, 404, `${method} ${p}`);
+    }
+    assert.equal((await request(srv.port, '/index.html')).status, 200);
+  });
+
   test('Range is ignored: 200 with the full length', async () => {
     const r = await request(srv.port, `/_models/${modelRel}`, { method: 'GET', headers: { Range: 'bytes=10-' } });
     assert.equal(r.status, 200);
@@ -581,5 +589,30 @@ describe('test/browser/harness.js in Node', () => {
     const bad = wav({ format: 1, bits: 16, channels: 1, sampleRate: 8000, frames: [[0]] });
     new DataView(bad).setUint16(34, 8, true); // 8-bit PCM is not supported
     assert.throws(() => decodeWavFallback(bad), /unsupported/);
+  });
+});
+
+describe('SESSION_STEPS step filter (test/browser/wa.mjs)', () => {
+  test('wantStep counts the steps asked and run, so the runner can fail a spec whose steps all miss', async () => {
+    const { wantStep, stepFilter, stepTally } = await import('../browser/wa.mjs');
+    const saved = process.env.SESSION_STEPS;
+    try {
+      process.env.SESSION_STEPS = 'no such step';
+      stepTally.asked = 0;
+      stepTally.ran = 0;
+      assert.equal(wantStep('mixer restores'), false);
+      assert.equal(wantStep('default tab'), false);
+      assert.deepEqual(stepFilter(), ['no such step']);
+      assert.deepEqual({ ...stepTally }, { asked: 2, ran: 0 });
+      process.env.SESSION_STEPS = 'tab, mixer';
+      assert.equal(wantStep('default tab'), true);
+      assert.deepEqual({ ...stepTally }, { asked: 3, ran: 1 });
+      delete process.env.SESSION_STEPS;
+      assert.equal(wantStep('anything'), true);
+      assert.deepEqual(stepFilter(), []);
+    } finally {
+      if (saved === undefined) delete process.env.SESSION_STEPS;
+      else process.env.SESSION_STEPS = saved;
+    }
   });
 });
