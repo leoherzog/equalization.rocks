@@ -21,7 +21,10 @@
 // 13. A second song (`waltz`, 3/4) and back again: both play.
 // 14. Fix round 4 (T4): the instrument row's note on what muting "your part" also mutes, per separation model: the
 //     imported `short` (HTDemucs) and `short` seeded as an SCNet song (4 stems, "Other" first); the text, its id and
-//     the mute box's aria-describedby; screenshots light, dark and 390 px under $S/shots/round4/.
+//     the mute box's aria-description; screenshots light, dark and 390 px under $S/shots/round4/.
+// 15. DESIGN L rows 6 and 11 and the layout: #position never turns invalid while written every frame, and no long
+//     animation frame comes from it; seven section groups drawn by the real canvas code are told apart (ΔE ≥ 10)
+//     in light and dark; two columns at 1280 px (left wider), stacked at 600 px. Shots: $S/shots/z3-*.png.
 // Chords and key (added after integration round 4): the header line ends with the detected key; the chord at the
 // position is in #position-readout (shown symbol aria-hidden, spoken copy visually hidden), in the scrubber's
 // spoken value and in the timeline's hover title (`chordProbe`), on `short` after its import (1), on `waltz` (13),
@@ -44,6 +47,7 @@ const songFile = (name) => path.join(SONGS, name, 'mix.wav');
 const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const SHOTS = scratch ? path.join(scratch, 's8', 'shots') : null;
 const SHOTS4 = scratch ? path.join(scratch, 'shots', 'round4') : null;
+const SHOTS_Z3 = scratch ? path.join(scratch, 'shots') : null;
 
 export default async ({ page, baseURL, log }) => {
   const failures = [];
@@ -263,8 +267,7 @@ export default async ({ page, baseURL, log }) => {
   await step('open short: section buttons, mixer names, guitar muted and marked', async () => {
     const ms = await openFromLibrary('short');
     metric('open.short', Math.round(ms), 'ms');
-    // VERIFY in Z3: the aria snapshots are re-recorded against the wa-* markup (role names stay button, checkbox,
-    // slider, meter).
+    // Re-recorded against the wa-* markup in Z3 (role names stay button, checkbox, slider, meter).
     const sectionsSnap = await page.locator('#song-sections').ariaSnapshot();
     const mixerSnap = await page.locator('#stems').ariaSnapshot();
     metric('aria.sections', sectionsSnap);
@@ -293,12 +296,12 @@ export default async ({ page, baseURL, log }) => {
     // The bar range is the inner button's description (the tooltip is not read with the button).
     const desc0 = await innerAttr(page, '#section-0', 'aria-description');
     check(/^Bars? \d+(–\d+)?$/.test(desc0 ?? ''), `section 0 description: ${desc0}`);
-    // VERIFY in Z3: section button names in the snapshot.
+    // Section buttons are named by the section (seen in Z3).
     for (const n of info.names) check(sectionsSnap.includes(`button "${n}"`), `aria snapshot lacks button "${n}": ${sectionsSnap}`);
     for (const [stem, label] of [['drums', 'Drums'], ['bass', 'Bass'], ['other', 'Other'], ['vocals', 'Vocals'], ['guitar', 'Guitar'], ['piano', 'Keys']]) {
       check(info.song.stems.includes(stem), `song lacks stem ${stem}`);
-      // VERIFY in Z3: (names come from mixer-view.js) checkbox "Mute Drums", checkbox "Solo Drums", slider "Volume Drums"
-      // and meter "Level Drums" per DESIGN F.6.
+      // Names from mixer-view.js per DESIGN F.6, seen in Z3: checkbox "Mute Drums", checkbox "Solo Drums",
+      // slider "Volume Drums" and meter "Level Drums".
       for (const pre of ['Mute', 'Solo']) check(mixerSnap.includes(`checkbox "${pre} ${label}"`), `aria snapshot lacks checkbox "${pre} ${label}"`);
       check(mixerSnap.includes(`slider "Volume ${label}"`), `aria snapshot lacks slider "Volume ${label}"`);
       check(mixerSnap.includes(`meter "Level ${label}"`), `aria snapshot lacks meter "Level ${label}"`);
@@ -328,7 +331,7 @@ export default async ({ page, baseURL, log }) => {
     check(/^htdemucs6s/.test(note.modelId) && note.text === note.want && /^HTDemucs’s guitar stem can also carry some keys and other instruments in the same range/.test(note.text ?? ''),
       `mixer note for ${note.modelId}: ${JSON.stringify(note)}`);
     // The note is a wa-tooltip on the "your part" badge, with a visually hidden copy; the mute box carries it as its
-    // description. VERIFY in Z3: (the note's markup comes from mixer-view.js)
+    // description (markup from mixer-view.js, seen in Z3).
     check(note.inRow && note.hidden === false && note.srOnly && note.tooltip === note.want && note.description === note.want,
       `mixer note placement: ${JSON.stringify(note)}`);
     check(info.title.startsWith('mix'), `title: ${info.title}`);
@@ -1163,7 +1166,7 @@ export default async ({ page, baseURL, log }) => {
     check(sc.text === sc.want && /^SCNet makes only 4 stems, so “Other” is your guitar together with the keys and every other instrument except drums, bass and vocals/.test(sc.text ?? ''),
       `SCNet note: ${JSON.stringify(sc)}`);
     check(sc.inRow && sc.srOnly && sc.tooltip === sc.want && sc.description === sc.want, `SCNet note link: ${JSON.stringify(sc)}`);
-    // VERIFY in Z3: (names come from mixer-view.js) the snapshot strings below.
+    // Snapshot strings below seen in Z3 (names from mixer-view.js).
     const ax = await page.locator('#stems').ariaSnapshot();
     metric('aria.mixerScnet', ax);
     check(ax.includes('checkbox "Mute Other"'), 'aria snapshot lacks checkbox "Mute Other"');
@@ -1201,6 +1204,149 @@ export default async ({ page, baseURL, log }) => {
     check(narrowHt.visible && narrowHt.text === narrowHt.want && narrowHt.scrollW <= narrowHt.clientW + 1, `390 px HTDemucs: ${JSON.stringify(narrowHt)}`);
     if (vp) await page.setViewportSize(vp);
     await page.evaluate((dark) => document.documentElement.classList.toggle('wa-dark', dark), darkBefore);
+  });
+
+  // ---- 15. DESIGN L rows 6 and 11, and the Play layout -------------------------------------------------------
+  await step('position slider stays valid while playing; seven timeline colours in both themes; Play layout', async () => {
+    const shotZ3 = async (name, locator = null) => {
+      if (!SHOTS_Z3) return;
+      fs.mkdirSync(SHOTS_Z3, { recursive: true });
+      const file = path.join(SHOTS_Z3, `z3-${name}.png`);
+      if (locator) await locator.screenshot({ path: file }).catch(() => {});
+      else await page.screenshot({ path: file, fullPage: true }).catch(() => {});
+    };
+    await page.evaluate(() => { location.hash = '#session/play'; });
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // L row 6: #position is written every frame while playing; it must never turn invalid, and the writes must
+    // not cost a long task (long animation frames are attributed to their scripts).
+    await playAndWait(0.2);
+    const pos = await page.evaluate(async () => {
+      const el = document.getElementById('position');
+      const long = [];
+      const loaf = [];
+      const obs = [
+        new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(Math.round(e.duration)); }),
+        new PerformanceObserver((l) => {
+          for (const e of l.getEntries()) {
+            if (e.blockingDuration > 0) loaf.push({ ms: Math.round(e.duration), blocking: Math.round(e.blockingDuration), scripts: e.scripts.map((s) => `${s.invoker} ${s.sourceURL.split('/').pop()}`) });
+          }
+        }),
+      ];
+      obs[0].observe({ type: 'longtask' });
+      obs[1].observe({ type: 'long-animation-frame' });
+      let frames = 0;
+      let invalid = 0;
+      let writes = 0;
+      let last = el.value;
+      const values = [];
+      const t0 = performance.now();
+      await new Promise((resolve) => {
+        const tick = () => {
+          frames++;
+          if (!el.validity.valid || el.matches(':state(invalid)')) invalid++;
+          if (el.value !== last) { writes++; last = el.value; if (values.length < 5) values.push(el.value); }
+          if (performance.now() - t0 < 3000) requestAnimationFrame(tick);
+          else resolve();
+        };
+        requestAnimationFrame(tick);
+      });
+      await new Promise((r) => setTimeout(r, 100)); // the observers' last entries
+      for (const o of obs) o.disconnect();
+      const fromSlider = loaf.filter((f) => f.scripts.some((s) => /slider|play-view/.test(s)));
+      return { frames, invalid, writes, values, long, loaf, fromSlider, max: el.max, step: el.step };
+    });
+    await pauseNow();
+    metric('position.playing', JSON.stringify(pos));
+    check(pos.frames > 60 && pos.writes > 30, `position writes while playing: ${JSON.stringify(pos)}`);
+    check(pos.invalid === 0, `#position turned invalid on ${pos.invalid} of ${pos.frames} frames`);
+    check(pos.fromSlider.length === 0, `long animation frames from the slider or the Play view: ${JSON.stringify(pos.fromSlider)}`);
+
+    // L row 11: seven section groups on the real canvas code, drawn on a probe canvas next to #timeline (same
+    // tokens and font), in both themes; the colour bars at the bottom must be told apart.
+    const darkBefore = await page.evaluate(() => document.documentElement.classList.contains('wa-dark'));
+    const colours = {};
+    for (const scheme of ['light', 'dark']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('wa-dark', dark), scheme === 'dark');
+      await sleep(700); // the kit's colour transitions finish before the probe reads its tokens
+      colours[scheme] = await page.evaluate(async () => {
+        const { TimelineCanvas } = await import('/js/ui/timeline-canvas.js');
+        document.querySelector('canvas[data-z3-probe]')?.remove();
+        const real = document.getElementById('timeline');
+        const c = document.createElement('canvas');
+        c.dataset.z3Probe = '';
+        c.className = real.className;
+        c.setAttribute('aria-hidden', 'true');
+        Object.assign(c.style, { display: 'block', inlineSize: '100%', blockSize: '6rem', borderRadius: 'var(--wa-border-radius-m)', background: 'var(--wa-color-surface-lowered)' });
+        real.after(c);
+        const base = window.__session.services.session.grid;
+        const names = ['Intro', 'Verse 1', 'Pre-chorus', 'Chorus 1', 'Bridge', 'Solo / Instrumental', 'Outro'];
+        const sections = names.map((name, i) => {
+          const startBar = Math.floor((i * base.nBars) / 7);
+          const endBar = Math.floor(((i + 1) * base.nBars) / 7);
+          return { name, label: name, group: `g${i}`, startBar, endBar, start: base.barStart(startBar), end: i === 6 ? base.duration : base.barStart(endBar) };
+        });
+        const grid = { sections, nBars: base.nBars, duration: base.duration, barStart: (b) => base.barStart(b), meter: base.meter };
+        const tl = new TimelineCanvas(c, { grid });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        tl.draw({ x: 0, playing: false });
+        const g = c.getContext('2d');
+        const y = c.height - 2;
+        const px = sections.map((s) => {
+          const x = Math.round(((s.start + s.end) / 2 / base.duration) * c.width);
+          const d = g.getImageData(x, y, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        });
+        tl.destroy();
+        // CIE76 colour difference over sRGB → Lab.
+        const lab = ([r, gg, b]) => {
+          const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+          const [R, G, B] = [lin(r), lin(gg), lin(b)];
+          const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+          const X = f((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047);
+          const Y = f(0.2126 * R + 0.7152 * G + 0.0722 * B);
+          const Z = f((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
+          return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+        };
+        const L = px.map(lab);
+        let min = Infinity;
+        let pair = null;
+        for (let i = 0; i < 7; i++) {
+          for (let j = i + 1; j < 7; j++) {
+            const d = Math.hypot(L[i][0] - L[j][0], L[i][1] - L[j][1], L[i][2] - L[j][2]);
+            if (d < min) { min = d; pair = [i, j]; }
+          }
+        }
+        return { px, minDeltaE: Math.round(min * 10) / 10, pair, w: c.width, h: c.height };
+      });
+      await shotZ3(`timeline-${scheme}`, page.locator('canvas[data-z3-probe]'));
+      await shotZ3(`timeline-real-${scheme}`, page.locator('#timeline'));
+      await page.evaluate(() => document.querySelector('canvas[data-z3-probe]')?.remove());
+    }
+    await page.evaluate((dark) => document.documentElement.classList.toggle('wa-dark', dark), darkBefore);
+    metric('timeline.groups', JSON.stringify(colours));
+    for (const scheme of ['light', 'dark']) {
+      const c = colours[scheme];
+      check(c.minDeltaE >= 10, `${scheme}: section colours ${c.pair} differ by only ΔE ${c.minDeltaE}: ${JSON.stringify(c.px)}`);
+    }
+
+    // The Play layout: two columns with the left one wider at 1280 px, one column at 600 px.
+    const cols = () => page.evaluate(() => {
+      const r = (id) => document.getElementById(id).getBoundingClientRect();
+      const a = r('play-left');
+      const b = r('play-right');
+      return { left: { x: Math.round(a.x), y: Math.round(a.y), w: Math.round(a.width), bottom: Math.round(a.bottom) }, right: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width) }, scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth };
+    });
+    const wide = await cols();
+    await shotZ3('play-1280');
+    await page.setViewportSize({ width: 600, height: 900 });
+    await sleep(300);
+    const narrow = await cols();
+    await shotZ3('play-600');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    metric('play.layout', JSON.stringify({ wide, narrow }));
+    check(wide.left.y === wide.right.y && wide.right.x > wide.left.x && wide.left.w > wide.right.w, `1280 px: not two columns with the left wider: ${JSON.stringify(wide)}`);
+    check(narrow.right.y >= narrow.left.bottom && narrow.right.x === narrow.left.x && narrow.scrollW <= narrow.clientW + 1, `600 px: not stacked: ${JSON.stringify(narrow)}`);
   });
 
   // ---- no errors ----------------------------------------------------------------------------------------

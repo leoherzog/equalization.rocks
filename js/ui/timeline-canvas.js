@@ -24,11 +24,14 @@ import { onThemeChange, tokenColor } from './token-color.js';
 
 /**
  * Section-group colours, in order of first appearance: semantic Web Awesome tokens only, so both themes work. The
- * border-normal mid-tones are used because the fill-loud tones are pastel in the light theme.
+ * border-normal mid-tones are used because the fill-loud tones are pastel in the light theme. The last two are the
+ * quiet borders: brand-fill-loud equals brand-border-normal in the dark theme, and text-quiet is nearly the grey of
+ * neutral-border-loud in the light theme, so those two would not tell their groups apart.
  */
 export const GROUP_TOKENS = Object.freeze([
   '--wa-color-brand-border-normal', '--wa-color-success-border-normal', '--wa-color-warning-border-normal',
-  '--wa-color-danger-border-normal', '--wa-color-neutral-border-loud', '--wa-color-brand-fill-loud', '--wa-color-text-quiet',
+  '--wa-color-danger-border-normal', '--wa-color-neutral-border-loud', '--wa-color-brand-border-quiet',
+  '--wa-color-neutral-border-quiet',
 ]);
 
 /** The other colours of the canvas: text, quiet text, ticks and lines, and the playhead, loop and markers. */

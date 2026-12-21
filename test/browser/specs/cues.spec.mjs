@@ -22,6 +22,8 @@
 //  7. Without N1's footswitch service (its module answered 404 in a fresh tab), the Cues card emits the taps
 //     itself: one mouse click is one cue, Enter on a focused button is one cue, and a held Enter (auto-repeat)
 //     is still one cue.
+// The cue buttons are four across at 1280 px and two by two at 400 px, each filling its grid cell (DESIGN L row 10;
+// shots $S/shots/z3-cues-*.png).
 // The improviser's controls (the Improvise switch in this card, the Stems footer with Follow my intensity and
 // the band intensity meter) are shown once a song is open, and the switch drives `settings.improvise`.
 // The cue buttons are wa-button hosts: their pressed state is read from the button inside (innerAttr), and
@@ -40,6 +42,7 @@ const SONGS = process.env.SESSION_TESTSONGS || path.join(scratch, 'testsongs');
 const songFile = (name) => path.join(SONGS, name, 'mix.wav');
 const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const SHOTS = scratch ? path.join(scratch, 'n2', 'shots') : null;
+const SHOTS_Z3 = scratch ? path.join(scratch, 'shots') : null;
 
 export default async ({ page, context, baseURL, log }) => {
   const failures = [];
@@ -253,6 +256,47 @@ export default async ({ page, context, baseURL, log }) => {
     check(info.hasJump && info.stageB === 'done', `jump graph: ${JSON.stringify(info)}`);
     check(info.sections.length === 8, `sections: ${info.sections.join(', ')}`);
     await shot('01-open-basic');
+  });
+
+  // DESIGN L row 10 and G.1 rule 5: four across when wide, two by two when narrow, never three and one; each xl
+  // button fills its grid cell.
+  await step('the cue buttons: four across at 1280 px, two by two at 400 px, filling their cells', async () => {
+    const layout = () => page.evaluate(() => {
+      const bs = [...document.querySelectorAll('#cues wa-button[data-cue]')].map((b) => {
+        const r = b.getBoundingClientRect();
+        const cell = b.parentElement;
+        const cs = getComputedStyle(cell);
+        const inner = cell.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        const colGap = parseFloat(cs.columnGap) || 0;
+        return { cue: b.dataset.cue, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), cellW: Math.round((inner - colGap) / 2) };
+      });
+      return { bs, scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth };
+    });
+    const vp = page.viewportSize();
+    const out = {};
+    try {
+      for (const width of [1280, 400]) {
+        await page.setViewportSize({ width, height: 900 });
+        await sleep(300);
+        out[width] = await layout();
+        if (SHOTS_Z3) {
+          fs.mkdirSync(SHOTS_Z3, { recursive: true });
+          await page.locator('#cues').screenshot({ path: path.join(SHOTS_Z3, `z3-cues-${width}.png`) }).catch(() => {});
+        }
+      }
+    } finally {
+      if (vp) await page.setViewportSize(vp);
+    }
+    metric('cues.layout', JSON.stringify(out));
+    const rows = (l) => [...new Set(l.bs.map((b) => b.y))].length;
+    const filled = (l) => l.bs.every((b) => Math.abs(b.w - b.cellW) <= 2) && l.bs.every((b) => Math.abs(b.w - l.bs[0].w) <= 1);
+    const wide = out[1280];
+    const narrow = out[400];
+    check(rows(wide) === 1 && wide.bs.map((b) => b.x).every((x, i, a) => i === 0 || x > a[i - 1]), `1280 px: not four across: ${JSON.stringify(wide.bs)}`);
+    check(rows(narrow) === 2 && narrow.bs[0].y === narrow.bs[1].y && narrow.bs[2].y === narrow.bs[3].y && narrow.bs[2].y > narrow.bs[0].y,
+      `400 px: not two by two: ${JSON.stringify(narrow.bs)}`);
+    check(filled(wide) && filled(narrow), `cue buttons do not fill their cells: ${JSON.stringify(out)}`);
+    check(narrow.scrollW <= narrow.clientW + 1, `400 px: the page scrolls sideways (${narrow.scrollW} > ${narrow.clientW})`);
   });
 
   await step('the improviser controls are shown; the Improvise switch drives the setting', async () => {
@@ -598,6 +642,12 @@ export default async ({ page, context, baseURL, log }) => {
     await p2.evaluate(() => {
       window.__cues = [];
       window.__q = [];
+      window.__clicks = [];
+      // What screen.js sees: the click retargeted to the wa-button host, with its detail (0 from the keyboard).
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest?.('wa-button[data-cue]');
+        if (b) window.__clicks.push({ cue: b.dataset.cue, detail: e.detail, host: e.target === b });
+      });
       window.__session.bus.addEventListener('cue', (e) => window.__cues.push({ cue: e.detail.cue, phase: e.detail.phase, source: e.detail.source }));
       window.__session.bus.addEventListener('cue-queued', (e) => window.__q.push({ cue: e.detail.cue, atBar: e.detail.atBar }));
     });
@@ -617,20 +667,22 @@ export default async ({ page, context, baseURL, log }) => {
     await p2.click('#cues wa-button[data-cue="next"]');
     await p2.waitForTimeout(150);
     const click = await p2.evaluate(() => ({ cues: window.__cues.slice(), q: window.__q.slice() }));
-    // VERIFY in Z3: Enter on the inner button fires a click with detail 0 that is retargeted to the wa-button
-    // host and counts as exactly one cue (the keyboard-versus-pointer rule).
+    // Enter on the inner button fires a click with detail 0 that is retargeted to the wa-button host and counts as
+    // exactly one cue (the keyboard-versus-pointer rule; DESIGN L row 5, seen in Z3).
     // wa-button delegates focus, so focusing the host puts the focus on its inner <button>.
     await p2.focus('#cues wa-button[data-cue="again"]');
     await p2.keyboard.press('Enter');
     await p2.waitForTimeout(150);
-    const all = await p2.evaluate(() => ({ cues: window.__cues.slice(), q: window.__q.slice() }));
+    const all = await p2.evaluate(() => ({ cues: window.__cues.slice(), q: window.__q.slice(), clicks: window.__clicks.slice() }));
     metric('fallback', JSON.stringify(all));
+    check(all.clicks.length === 2 && all.clicks.every((c) => c.host) && all.clicks[0].cue === 'next' && all.clicks[0].detail >= 1
+      && all.clicks[1].cue === 'again' && all.clicks[1].detail === 0, `clicks as screen.js sees them: ${JSON.stringify(all.clicks)}`);
     check(JSON.stringify(click.cues) === JSON.stringify([{ cue: 'next', phase: 'tap', source: 'screen' }]), `one click gave ${JSON.stringify(click.cues)}`);
     check(click.q.length === 1 && click.q[0].cue === 'next', `queued after the click: ${JSON.stringify(click.q)}`);
     check(JSON.stringify(all.cues.slice(1)) === JSON.stringify([{ cue: 'again', phase: 'tap', source: 'screen' }]), `Enter gave ${JSON.stringify(all.cues.slice(1))}`);
     check(all.q.map((x) => x.cue).join() === 'next,again', `queued ${JSON.stringify(all.q)}`);
-    // VERIFY in Z3: a held Enter auto-repeats (Playwright sends repeat: true for a second keydown of a key that is
-    // down); the repeats are swallowed, so the hold is one cue, not one per repeat.
+    // A held Enter auto-repeats (Playwright sends repeat: true for a second keydown of a key that is down); the
+    // repeats are swallowed, so the hold is one cue, not one per repeat (DESIGN L row 5, seen in Z3).
     const n0 = all.cues.length;
     await p2.focus('#cues wa-button[data-cue="next"]');
     await p2.keyboard.down('Enter');
