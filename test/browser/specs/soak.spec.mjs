@@ -410,7 +410,7 @@ export default async ({ page, baseURL, log }) => {
         importMs: done ? Math.round(done.t - window.__importT0) : null,
         failed: window.__mon.imports.filter((e) => e.stage === 'failed'),
         processorErrors: S.services.session.engine.processorErrors,
-        alerts: [...document.querySelectorAll('#alerts article')].map((a) => a.textContent.trim().slice(0, 200)),
+        alerts: [...document.querySelectorAll('#alerts wa-callout')].map((a) => a.textContent.trim().slice(0, 200)),
         errors: window.__mon.errors,
         droppedWord: window.__mon.droppedWord,
       };

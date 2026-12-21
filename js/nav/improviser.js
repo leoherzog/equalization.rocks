@@ -888,8 +888,10 @@ export function install(ctx) {
 }
 
 /**
- * Bind and un-hide `#improvise` (↔ settings.improvise), `#intensity-follow` (↔ settings.intensityFollow) and
- * `#band-intensity` (shows I from `store.improv.intensity`).
+ * Bind and un-hide `#improvise` (↔ settings.improvise) and `#intensity-follow` (↔ settings.intensityFollow), both
+ * wa-switch, and show the band's level I from `store.improv.intensity` in the `#band-intensity` meter.
+ * The Stems footer is shown here, not in the markup: `#mixer-footer` only gets `slot="footer"` when it is un-hidden,
+ * because a wa-card draws its footer bar for any slotted footer child, hidden or not.
  * @param {AppContext} ctx
  */
 export function mount(ctx) {
@@ -897,12 +899,19 @@ export function mount(ctx) {
   if (!doc) return;
   const { settings, store } = ctx;
   for (const [id, key] of /** @type {[string, string][]} */ ([['improvise', 'improvise'], ['intensity-follow', 'intensityFollow']])) {
-    const el = /** @type {HTMLInputElement|null} */ (doc.getElementById(id));
+    // A wa-switch keeps its state in `checked` (its `value` is always 'on') and fires `change` after it updates.
+    const el = /** @type {any} */ (doc.getElementById(id));
     if (!el) continue;
     el.checked = settings.get(/** @type {any} */ (key)) === true;
-    el.addEventListener('change', () => settings.set(/** @type {any} */ (key), el.checked));
+    el.addEventListener('change', () => settings.set(/** @type {any} */ (key), el.checked === true));
     settings.subscribe?.(/** @type {any} */ (key), (/** @type {boolean} */ v) => { el.checked = v === true; });
     el.hidden = false;
+  }
+  const footer = doc.getElementById('mixer-footer');
+  if (footer) {
+    // Slot and hidden change together (a hidden wrapper must also lose the slot again, or the bar comes back).
+    footer.slot = 'footer';
+    footer.hidden = false;
   }
   const meter = /** @type {HTMLMeterElement|null} */ (doc.getElementById('band-intensity'));
   if (meter) {
@@ -913,6 +922,8 @@ export function mount(ctx) {
     };
     store.subscribe('improv', render);
     render();
-    meter.hidden = false;
+    // The meter sits in a class-less wrapper with its label; the wrapper is what hides.
+    const row = doc.getElementById('band-intensity-row');
+    if (row) row.hidden = false;
   }
 }

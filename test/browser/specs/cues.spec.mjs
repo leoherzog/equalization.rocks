@@ -20,13 +20,18 @@
 //     at the phrase boundary after the loop end; it stays queued while the vamp loops and fires after the
 //     vamp is turned off (nothing cancels it).
 //  7. Without N1's footswitch service (its module answered 404 in a fresh tab), the Cues card emits the taps
-//     itself: one mouse click is one cue, Enter on a focused button is one cue.
+//     itself: one mouse click is one cue, Enter on a focused button is one cue, and a held Enter (auto-repeat)
+//     is still one cue.
+// The improviser's controls (the Improvise switch in this card, the Stems footer with Follow my intensity and
+// the band intensity meter) are shown once a song is open, and the switch drives `settings.improvise`.
+// The cue buttons are wa-button hosts: their pressed state is read from the button inside (innerAttr), and
+// clicks and keys land on the host, where the delegated listeners look for `wa-button[data-cue]`.
 // No alerts and no EV.ERROR; the runner fails the test on any console error.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { enabled, importSong as importFromFile, openSession, openSong, wantStep } from '../wa.mjs';
+import { enabled, importSong as importFromFile, innerAttr, isChecked, openSession, openSong, setChecked, wantStep } from '../wa.mjs';
 
 export const timeout = 600;
 
@@ -145,11 +150,26 @@ export default async ({ page, context, baseURL, log }) => {
     const a = e.audibleState();
     return { t: a.t, x: a.x, bar: a.bar, section: a.section, state: e.state };
   });
+  const VAMP = '#cues wa-button[data-cue="vamp"]';
   /** Click an on-screen cue button with the mouse; returns the pointerdown time stamp (page ms). */
   const clickCue = async (cue) => {
     const n0 = await page.evaluate(() => window.__downs.length);
-    await page.click(`#cues button[data-cue="${cue}"]`);
+    await page.click(`#cues wa-button[data-cue="${cue}"]`);
     return page.evaluate((n) => window.__downs[n]?.t ?? null, n0);
+  };
+  /**
+   * Wait until the Vamp button's inner aria-pressed is `want` (and, when given, store.cues.vamping too). The state
+   * lives inside the wa-button's shadow root, so this polls innerAttr rather than a page-side waitForFunction.
+   */
+  const vampPressed = async (want, { vamping = null, timeoutMs = 2000 } = {}) => {
+    const t1 = Date.now() + timeoutMs;
+    for (;;) {
+      const v = await innerAttr(page, VAMP, 'aria-pressed');
+      const store = vamping === null || (await page.evaluate(() => window.__session.store.get('cues').vamping)) === vamping;
+      if (v === want && store) return true;
+      if (Date.now() > t1) return false;
+      await sleep(5);
+    }
   };
   /** Wait for the committed edge of a kind after page time `since`. */
   const committedEdge = async (kind, since, timeoutMs = 8000) => (await page.waitForFunction(([k, s]) => window.__ev.find((e) => e.type === 'edge-committed' && e.edge?.kind === k && e.t >= s) ?? null,
@@ -219,15 +239,61 @@ export default async ({ page, context, baseURL, log }) => {
         sections: s.grid.sections.map((x) => `${x.name} ${x.startBar}–${x.endBar}`),
         bars: s.grid.nBars, bpm: s.analysis.tempo.songBpm, stageB: s.analysis.stageB, hasJump: Boolean(g?.hasJump),
         cuesHidden: document.getElementById('cues').hidden,
-        vampPressed: document.querySelector('#cues button[data-cue="vamp"]').getAttribute('aria-pressed'),
       };
     });
+    info.vampPressed = await innerAttr(page, VAMP, 'aria-pressed');
+    info.keys = await page.evaluate(() => [...document.querySelectorAll('#cues wa-button[data-cue]')].map((b) => b.dataset.cue));
+    info.keyshortcuts = [];
+    for (const cue of info.keys) info.keyshortcuts.push(await innerAttr(page, `#cues wa-button[data-cue="${cue}"]`, 'aria-keyshortcuts'));
     metric('basic', JSON.stringify(info));
     check(!info.cuesHidden, 'the Cues card is hidden with a song open');
     check(info.vampPressed === 'false', `vamp aria-pressed ${info.vampPressed}`);
+    check(JSON.stringify(info.keys) === JSON.stringify(['again', 'next', 'vamp', 'out'])
+      && JSON.stringify(info.keyshortcuts) === JSON.stringify(['PageUp', 'PageDown', 'V', 'End']), `cue buttons ${JSON.stringify(info.keys)} keys ${JSON.stringify(info.keyshortcuts)}`);
     check(info.hasJump && info.stageB === 'done', `jump graph: ${JSON.stringify(info)}`);
     check(info.sections.length === 8, `sections: ${info.sections.join(', ')}`);
     await shot('01-open-basic');
+  });
+
+  await step('the improviser controls are shown; the Improvise switch drives the setting', async () => {
+    const v = await page.evaluate(async () => {
+      const card = document.getElementById('mixer-card');
+      await card.updateComplete;
+      const footer = document.getElementById('mixer-footer');
+      return {
+        improvise: document.getElementById('improvise').hidden,
+        follow: document.getElementById('intensity-follow').hidden,
+        row: document.getElementById('band-intensity-row').hidden,
+        footerHidden: footer.hidden,
+        slot: footer.getAttribute('slot'),
+        withFooter: card.withFooter === true,
+        footerHeight: footer.getBoundingClientRect().height,
+        setting: window.__session.settings.get('improvise'),
+      };
+    });
+    metric('improviser.controls', JSON.stringify(v));
+    check(!v.improvise && !v.follow && !v.row, `improviser controls hidden: ${JSON.stringify(v)}`);
+    // VERIFY in Z4: the footer slot is set late; the card must then draw its footer (withFooter) with the switch
+    // and the meter inside it, and no empty footer bar before that (DESIGN L row 14).
+    check(!v.footerHidden && v.slot === 'footer' && v.withFooter && v.footerHeight > 0, `Stems footer: ${JSON.stringify(v)}`);
+    check(v.setting === false && (await isChecked(page, '#improvise')) === false, `improvise starts ${v.setting}`);
+    try {
+      await setChecked(page, '#improvise', true);
+      const on = await page.waitForFunction(() => window.__session.settings.get('improvise') === true, null, { timeout: 2000, polling: 20 })
+        .then(() => true).catch(() => false);
+      check(on, 'the Improvise switch did not set settings.improvise');
+      await setChecked(page, '#improvise', false);
+      const off = await page.waitForFunction(() => window.__session.settings.get('improvise') === false, null, { timeout: 2000, polling: 20 })
+        .then(() => true).catch(() => false);
+      check(off, 'the Improvise switch did not clear settings.improvise');
+      // The other way: a settings change (Settings dialog, another tab) moves the switch.
+      await page.evaluate(() => window.__session.settings.set('improvise', true));
+      check((await isChecked(page, '#improvise')) === true, 'settings.improvise = true did not check the switch');
+    } finally {
+      // The cue steps below expect no arrangement changes of their own.
+      await page.evaluate(() => window.__session.settings.set('improvise', false));
+    }
+    check((await isChecked(page, '#improvise')) === false, 'the switch stayed on after settings.improvise = false');
   });
 
   // ---- 1. Next during Verse 1 ------------------------------------------------------------------------
@@ -278,7 +344,7 @@ export default async ({ page, context, baseURL, log }) => {
     check(delay >= 0 && delay <= 2.0, `section ${g.c1.i} heard ${delay} s after the bar line (one bar = 2 s)`);
     check(w.first && Math.abs(w.first.x - (g.c1.start + (w.first.t - edge.tBar))) < 0.05, `heard x after the bar line ${JSON.stringify(w.first)}`);
     const cleared = await page.waitForFunction((sec) => {
-      const b = document.querySelector(`#section-list button[data-section="${sec}"]`);
+      const b = document.querySelector(`#section-list wa-button[data-section="${sec}"]`);
       return b && !b.hasAttribute('data-queued') && window.__session.store.get('cues').pending.length === 0;
     }, g.c1.i, { timeout: 3000, polling: 20 }).then(() => true).catch(() => false);
     check(cleared, 'data-queued stays after the jump');
@@ -326,8 +392,7 @@ export default async ({ page, context, baseURL, log }) => {
     await playFrom(g.barStart[gStart + 1] - 0.5, g.barStart[gStart + 1] + 0.3);
     const t0 = await now();
     await clickCue('vamp');
-    const pressed = await page.waitForFunction(() => document.querySelector('#cues button[data-cue="vamp"]').getAttribute('aria-pressed') === 'true',
-      null, { timeout: 2000, polling: 5 }).then(() => true).catch(() => false);
+    const pressed = await vampPressed('true');
     const tOn = await now();
     check(pressed, 'Vamp aria-pressed did not become true');
     metric('vamp.pressedAfterClick', Number((tOn - t0).toFixed(1)), 'ms');
@@ -356,8 +421,7 @@ export default async ({ page, context, baseURL, log }) => {
     // Off: the current pass finishes, then playback continues past the group end.
     const t2 = await now();
     await clickCue('vamp');
-    const offState = await page.waitForFunction(() => document.querySelector('#cues button[data-cue="vamp"]').getAttribute('aria-pressed') === 'false'
-      && window.__session.store.get('cues').vamping === false, null, { timeout: 2000, polling: 5 }).then(() => true).catch(() => false);
+    const offState = await vampPressed('false', { vamping: false });
     check(offState, 'Vamp did not toggle off');
     const past = await page.waitForFunction((xEnd) => window.__session.services.session.engine.audibleState().x > xEnd + 0.5,
       g.barStart[gEnd], { timeout: 7000, polling: 20 }).then(() => true).catch(() => false);
@@ -514,7 +578,7 @@ export default async ({ page, context, baseURL, log }) => {
 
   await step('no alerts and no error events', async () => {
     const r = await page.evaluate(() => ({
-      alerts: [...document.querySelectorAll('#alerts article')].map((a) => a.textContent.trim().slice(0, 200)),
+      alerts: [...document.querySelectorAll('#alerts wa-callout')].map((a) => a.textContent.trim().slice(0, 200)),
       errors: window.__ev.filter((e) => e.type === 'error').map((e) => e.message),
       processorErrors: window.__session.services.session.engine?.processorErrors?.length ?? 0,
     }));
@@ -549,10 +613,14 @@ export default async ({ page, context, baseURL, log }) => {
       const e = window.__session.services.session.engine;
       return e.state === 'playing' && e.audibleState().x >= m;
     }, x0 + 0.3, { timeout: 15000, polling: 10 });
-    await p2.click('#cues button[data-cue="next"]');
+    await enabled(p2, '#cues wa-button[data-cue="next"]');
+    await p2.click('#cues wa-button[data-cue="next"]');
     await p2.waitForTimeout(150);
     const click = await p2.evaluate(() => ({ cues: window.__cues.slice(), q: window.__q.slice() }));
-    await p2.focus('#cues button[data-cue="again"]');
+    // VERIFY in Z3: Enter on the inner button fires a click with detail 0 that is retargeted to the wa-button
+    // host and counts as exactly one cue (the keyboard-versus-pointer rule).
+    // wa-button delegates focus, so focusing the host puts the focus on its inner <button>.
+    await p2.focus('#cues wa-button[data-cue="again"]');
     await p2.keyboard.press('Enter');
     await p2.waitForTimeout(150);
     const all = await p2.evaluate(() => ({ cues: window.__cues.slice(), q: window.__q.slice() }));
@@ -561,6 +629,20 @@ export default async ({ page, context, baseURL, log }) => {
     check(click.q.length === 1 && click.q[0].cue === 'next', `queued after the click: ${JSON.stringify(click.q)}`);
     check(JSON.stringify(all.cues.slice(1)) === JSON.stringify([{ cue: 'again', phase: 'tap', source: 'screen' }]), `Enter gave ${JSON.stringify(all.cues.slice(1))}`);
     check(all.q.map((x) => x.cue).join() === 'next,again', `queued ${JSON.stringify(all.q)}`);
+    // VERIFY in Z3: a held Enter auto-repeats (Playwright sends repeat: true for a second keydown of a key that is
+    // down); the repeats are swallowed, so the hold is one cue, not one per repeat.
+    const n0 = all.cues.length;
+    await p2.focus('#cues wa-button[data-cue="next"]');
+    await p2.keyboard.down('Enter');
+    for (let i = 0; i < 4; i++) {
+      await p2.waitForTimeout(40);
+      await p2.keyboard.down('Enter');
+    }
+    await p2.keyboard.up('Enter');
+    await p2.waitForTimeout(150);
+    const held = await p2.evaluate((n) => window.__cues.slice(n), n0);
+    metric('fallback.held', JSON.stringify(held));
+    check(JSON.stringify(held) === JSON.stringify([{ cue: 'next', phase: 'tap', source: 'screen' }]), `a held Enter gave ${JSON.stringify(held)}`);
     await p2.evaluate(() => window.__session.services.session.pause());
   });
 
