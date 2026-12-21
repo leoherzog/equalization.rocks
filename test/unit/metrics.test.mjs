@@ -948,7 +948,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
           load: calls.find((c) => c.op === OP.FOL_LOAD)?.args, configure: calls.find((c) => c.op === OP.FOL_CONFIGURE)?.args, started, meta, row,
         };
       };
-      return { svc, calls, opfs, take, settingValues, said };
+      return { svc, calls, opfs, take, settingValues, said, ctx };
     }
 
     test('guitar: the legacy reference, the old configure arguments and exactly the old meta keys', async () => {
@@ -1113,6 +1113,37 @@ describe('the bench per instrument (instruments round, D35)', () => {
       const saved = await svc.stop();
       assert.equal(saved.takeId, next.takeId);
       assert.equal(said.at(-1), 'Take saved.');
+    });
+
+    test('cancel: a take that is still starting stops before it records or plays, and closes what it opened', async () => {
+      // Leaving the tab while the input chain opens (or the song opens, or Follow mode starts): record() must not go
+      // on to record and start playback behind another tab.
+      const { svc, calls, opfs, ctx } = takeRig();
+      /** @type {() => void} */ let release = () => {};
+      const gate = new Promise((r) => { release = () => r(undefined); });
+      let closed = 0;
+      let played = 0;
+      const c = /** @type {any} */ (ctx).services;
+      c.input.openChain = async () => { await gate; return { mono: {}, close() { closed += 1; } }; };
+      c.session.play = async () => { played += 1; };
+      c.session.seek = async () => {};
+      const starting = svc.record({ songId: SONG });
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(svc.status.busy, true);
+      assert.equal(svc.status.recording, false);
+      const cancelling = svc.cancel();
+      release();
+      assert.equal(await cancelling, true, 'a starting take counts as cancelled');
+      await assert.rejects(starting, (e) => e instanceof TakeError && e.code === 'cancelled');
+      assert.equal(played, 0, 'playback never started');
+      assert.equal(closed, 1, 'the input chain it opened is closed');
+      assert.equal(calls.filter((x) => x.op === OP.FOL_RECORD).length, 0, 'fol/record never ran');
+      assert.deepEqual(await opfs.list(['takes']), [], 'no take directory is left');
+      assert.deepEqual({ busy: svc.status.busy, recording: svc.status.recording }, { busy: false, recording: false });
+      assert.equal(await svc.cancel(), false, 'nothing left to cancel');
+      // The next take starts and saves as usual.
+      const next = await svc.record({ songId: SONG, play: false });
+      assert.equal((await svc.stop()).takeId, next.takeId);
     });
   });
 });

@@ -88,6 +88,7 @@ export const TAKE_TEXT = Object.freeze({
   'follow-off': 'Follow mode could not start, so this take cannot follow you.',
   'no-follow': 'Follow mode is not available in this version of Session.',
   'not-recording': 'No take is recording.',
+  cancelled: 'Take cancelled.',
   'part-missing': 'This song’s separated Keys stem holds almost none of your part, so the follower has nothing to follow. Choose another instrument in Settings.',
 });
 
@@ -383,6 +384,9 @@ export function createTakesService(ctx, deps = {}) {
   let rec = null;
   /** A start or stop in progress. */
   let busy = false;
+  /** The take being started: cancel() aborts it, and record() checks it after every await of the start. */
+  /** @type {{ abort: AbortController, settled: Promise<unknown> }|null} */
+  let starting = null;
   /** @type {Set<(s: any) => void>} */
   const changeFns = new Set();
 
@@ -444,13 +448,22 @@ export function createTakesService(ctx, deps = {}) {
     if (mode === 'fixed' && !(rate0 >= 0.5 && rate0 <= 1.5)) throw new RangeError(`takes.record: rate0 must be within 0.5–1.5, got ${rate0}`);
     busy = true;
     changed();
+    const abort = new AbortController();
+    /** @type {(v?: unknown) => void} */ let settle = () => {};
+    starting = { abort, settled: new Promise((res) => { settle = res; }) };
+    /** Await a step of the start; a cancel() meanwhile (leaving the tab) ends the start before anything plays. */
+    const step = async (/** @type {any} */ p) => {
+      const v = await p;
+      if (abort.signal.aborted) throw new TakeError('cancelled');
+      return v;
+    };
     /** @type {any} */
     let r = null;
     try {
-      const p = await prepare(songId, mode);
+      const p = await step(prepare(songId, mode));
       const { session, engine, manifest, modelId, cal, instrument, stem, legacy } = p;
       const ac = engine.context;
-      if (ac.state === 'suspended') await ac.resume().catch(() => {});
+      if (ac.state === 'suspended') await step(ac.resume().catch(() => {}));
       const takeId = newTakeId();
       const dir = takeDir(takeId);
       const client = worker();
@@ -472,13 +485,15 @@ export function createTakesService(ctx, deps = {}) {
         r.prevTempo = engine.tempoPct;
         const pct = Math.round(rate0 * 100);
         if (pct !== engine.tempoPct) session.setTempo(pct);
+        // Each resource is kept on `r` before the step's cancel check, so the teardown below releases it.
         r.chain = await services.input.openChain(ac);
+        await step(null);
         r.cap = await capture(ac, { instrument: r.chain.mono, backingTap: engine.backingTap });
-        await client.call(OP.FOL_INIT, { ring: r.cap.ring, sampleRate: ac.sampleRate });
+        await step(client.call(OP.FOL_INIT, { ring: r.cap.ring, sampleRate: ac.sampleRate }));
         r.cap.start();
-        await client.call(OP.FOL_LOAD, { refPath, grid: followerGrid });
-        await client.call(OP.FOL_CONFIGURE, followConfigureArgs(cal, headphones, { instrument, channel: store.get('input')?.channel ?? null }));
-        await client.call(OP.FOL_TEMPO, { kappaHat: rate0 });
+        await step(client.call(OP.FOL_LOAD, { refPath, grid: followerGrid }));
+        await step(client.call(OP.FOL_CONFIGURE, followConfigureArgs(cal, headphones, { instrument, channel: store.get('input')?.channel ?? null })));
+        await step(client.call(OP.FOL_TEMPO, { kappaHat: rate0 }));
         wireFollower(r);
       }
       wireCommon(r);
@@ -499,23 +514,34 @@ export function createTakesService(ctx, deps = {}) {
       r.tStartCtx = ac.currentTime;
       rec = r;
       // meta.json first (incomplete), so deleting the song removes the take even if the page goes away mid-take.
-      await writeTakeJson(takeId, TAKE_FILES.meta, metaOf(r, null), opfs);
-      await client.call(OP.FOL_RECORD, { takeId, paths: { dir } });
+      await step(writeTakeJson(takeId, TAKE_FILES.meta, metaOf(r, null), opfs));
+      await step(client.call(OP.FOL_RECORD, { takeId, paths: { dir } }));
       r.recording = true;
       busy = false;
+      starting = null;
+      settle();
       changed();
       if (play && !(engine.state === 'playing' || engine.state === 'count-in')) {
         let startX = x0;
         if (startX === null && fromBar !== null && fromBar !== undefined) startX = session.grid.barStart(fromBar);
         if (startX !== null && startX !== undefined) await session.seek(startX, { quantize: 'none' });
+        if (rec !== r) throw new TakeError('cancelled'); // cancel() ran during the seek: nothing may start playing
         await session.play(countIn === undefined ? {} : { countIn });
       }
       ctx.announce?.('Recording a take.');
       return { takeId };
     } catch (e) {
       busy = false;
-      if (r) await teardown(r, { aborted: true });
-      if (rec === r) rec = null;
+      if (r && !r.recording) {
+        if (rec === r) rec = null;
+        await teardown(r, { aborted: true });
+      } else if (r && rec === r) {
+        // The start of playback failed after recording began: the same teardown as before.
+        await teardown(r, { aborted: true });
+        rec = null;
+      }
+      if (starting?.abort === abort) starting = null;
+      settle();
       changed();
       throw e;
     }
@@ -789,11 +815,18 @@ export function createTakesService(ctx, deps = {}) {
   /**
    * Cancel the take being recorded: recording stops and the unfinished take is discarded, with no score and no
    * files kept (the same teardown as a start that failed). Leaving the Session Musician tab calls it, so a take
-   * never keeps the microphone open behind another tab. A take that is starting or already stopping is left alone:
-   * its own record() or stop() finishes it.
-   * @returns {Promise<boolean>} true when a recording take was cancelled
+   * never keeps the microphone open behind another tab. A take that is still starting is aborted at its next step,
+   * before playback starts (its record() rejects with TakeError 'cancelled' and tears down what it opened); this
+   * resolves once that teardown is done. A take that is already stopping is left alone: its stop() finishes it.
+   * @returns {Promise<boolean>} true when a recording or starting take was cancelled
    */
   async function cancel() {
+    if (starting && !starting.abort.signal.aborted) {
+      const { abort, settled } = starting;
+      abort.abort();
+      await settled;
+      return true;
+    }
     const r = rec;
     if (!r || !r.recording || r.stopping) return false;
     // Released first, so stop(), the end timer and live() see no take while the teardown awaits the worker.
