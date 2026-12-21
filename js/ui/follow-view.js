@@ -1,15 +1,18 @@
 // The "Follow me" card (ARCHITECTURE.md §2.11, §8.6, §11.2; [UI §3e]).
 //
-// - `#follow-toggle` (a switch) turns follow mode on and off through `ctx.services.follow`. While follow mode is
-//   unavailable it is disabled and `#follow-warning` (an `article role=alert` with a link to the test bench) says
-//   why; the switch then names the warning text with `aria-describedby`. Warnings raised while running (the
-//   spiral guard, an output that turned out to be Bluetooth, an output or input change) stay there as well, and so
-//   do fix round 4's: the latency guard (`FOLLOW_TEXT.latency`: the round trip no longer matches its measurement) and
-//   the output check (`FOLLOW_TEXT['output-changed']`: "System default" became another device), which stay after
-//   follow mode is off (the output warning until the calibrated output is back or follow mode is switched on again).
-// - `#allow-input` asks for input permission (hidden once granted); `#input-device` and `#input-channel` choose
-//   the instrument input through `ctx.services.input` (refilled on `devicechange`).
-// - `#follow-lead` is the knob f ("The band": 0 leads … 1 follows), stored as `settings.followKnob`.
+// - `#follow-toggle` (a wa-switch) turns follow mode on and off through `ctx.services.follow`. While follow mode is
+//   unavailable it is disabled and `#follow-warning` (a wa-callout with a link to the test bench) says why; the
+//   warning text is then copied into the `aria-description` of the switch's inner control (an id reference on the
+//   host cannot reach the control inside its shadow root). Warnings raised while running (the spiral guard, an
+//   output that turned out to be Bluetooth, an output or input change) stay there as well, and so do fix round 4's:
+//   the latency guard (`FOLLOW_TEXT.latency`: the round trip no longer matches its measurement) and the output
+//   check (`FOLLOW_TEXT['output-changed']`: "System default" became another device), which stay after follow mode
+//   is off (the output warning until the calibrated output is back or follow mode is switched on again).
+// - `#allow-input` asks for input permission (hidden once granted); `#input-device` and `#input-channel` (wa-selects)
+//   choose the instrument input through `ctx.services.input` (refilled on `devicechange`). Before permission the
+//   device select has no options and is disabled, so its placeholder ("Allow audio input first") shows.
+// - `#follow-lead` (a wa-slider) is the knob f ("The band": 0 leads … 1 follows), stored as `settings.followKnob`;
+//   its `valueFormatter` gives the words a screen reader announces for the value.
 // - `#follow-state` (polite: it changes rarely) shows Off / Listening / Locked on / Waiting for you / Lost you;
 //   `#follow-tempo`, `#follow-position` (aria-live off), `#follow-confidence` and `#input-level` are refreshed in
 //   requestAnimationFrame while the Play view shows and follow mode runs, from `follow.latest()`.
@@ -17,6 +20,7 @@
 
 import { fmtBpm, barBeat, fmtDb } from './format.js';
 import { onViewChange } from './router.js';
+import { setOptions, setInnerAria, applyInnerAria, readControl, setText } from './wa.js';
 import { STATE_TEXT } from '../follow/follow-service.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -25,7 +29,8 @@ import { STATE_TEXT } from '../follow/follow-service.js';
 const LEVEL_MIN_DB = -60;
 
 /**
- * `aria-valuetext` of the "The band" range.
+ * The words for a value of the "The band" slider (its `valueFormatter`, which the slider also uses as its
+ * accessible value text).
  * @param {number} f knob 0…1
  */
 export function knobText(f) {
@@ -61,9 +66,13 @@ export function mount(ctx) {
   const { store, settings } = ctx;
   let raf = /** @type {number|null} */ (null);
   let busy = false;
+  /** The description last given to the switch, so a store update that changes nothing writes nothing. */
+  let described = /** @type {string|null} */ (null);
+  /** Counts device-list refreshes: a slow list() must not overwrite a newer one. */
+  let fillSeq = 0;
 
-  /** Write text only when it changes (live regions announce every write). @param {any} el @param {string} t */
-  const setText = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
+  // The switch declares its key hint as data-aria-keyshortcuts; the inner control gets it here.
+  applyInnerAria(card);
 
   // ---- the switch and the warning
   function syncFollow() {
@@ -77,15 +86,18 @@ export function mount(ctx) {
     const text = !on && !f.available && f.code !== 'no-song' ? f.reason : f.warning;
     if (warning) {
       warning.hidden = !text;
-      setText(warningText, text ?? '');
+      if (warningText) setText(warningText, text ?? '');
     }
-    if (text) toggle.setAttribute('aria-describedby', 'follow-warning-text');
-    else toggle.removeAttribute('aria-describedby');
+    const description = text || null;
+    if (description !== described) {
+      described = description;
+      void setInnerAria(toggle, { 'aria-description': description });
+    }
     const st = /** @type {keyof typeof STATE_TEXT} */ (f.display ?? (on ? 'IDLE' : 'off'));
-    setText(stateOut, STATE_TEXT[st] ?? STATE_TEXT.off);
+    if (stateOut) setText(stateOut, STATE_TEXT[st] ?? STATE_TEXT.off);
     if (!on) {
-      setText(tempoOut, '—');
-      setText(posOut, '—');
+      if (tempoOut) setText(tempoOut, '—');
+      if (posOut) setText(posOut, '—');
       if (conf) conf.value = 0;
       if (level) level.value = LEVEL_MIN_DB;
     }
@@ -110,6 +122,7 @@ export function mount(ctx) {
   // ---- input permission, device and channel
   async function fillDevices() {
     if (!device || !input) return;
+    const seq = ++fillSeq;
     const st = store.get('input') ?? {};
     /** @type {{ value: string, label: string }[]} */
     let opts = [];
@@ -121,15 +134,13 @@ export function mount(ctx) {
       } catch (e) {
         console.warn('follow-view: could not list the audio inputs', e);
       }
+      if (seq !== fillSeq) return;
+      // With permission but no device listed, the browser's default input is still a real choice.
+      if (!opts.length) opts = [{ value: '', label: 'Default input' }];
     }
-    if (!opts.length) opts = [{ value: '', label: st.granted ? 'Default input' : 'Allow audio input first' }];
-    const key = JSON.stringify(opts);
-    if (device.dataset.options !== key) {
-      device.dataset.options = key;
-      device.replaceChildren(...opts.map((o) => new Option(o.label, o.value)));
-    }
-    device.value = opts.some((o) => o.value === st.deviceId) ? st.deviceId : opts[0].value;
+    // Without permission there is nothing to choose: no options, and the select's placeholder says why.
     device.disabled = !st.granted || Boolean(st.test);
+    await setOptions(device, opts, st.deviceId);
   }
 
   function syncInput() {
@@ -137,7 +148,7 @@ export function mount(ctx) {
     if (allow) allow.hidden = Boolean(st.granted);
     if (channel) {
       const v = String(st.channel ?? 0);
-      if (channel.value !== v) channel.value = v;
+      if (readControl(channel) !== v) channel.value = v;
       channel.disabled = !st.granted;
     }
     fillDevices();
@@ -153,25 +164,34 @@ export function mount(ctx) {
     }
   });
   device?.addEventListener('change', () => {
-    input?.select({ deviceId: device.value }).catch((/** @type {any} */ e) => ctx.announce(`That input could not be opened: ${e?.message ?? e}`));
+    const deviceId = readControl(device);
+    if (typeof deviceId !== 'string') return; // nothing selected: the select has no options
+    input?.select({ deviceId }).catch((/** @type {any} */ e) => ctx.announce(`That input could not be opened: ${e?.message ?? e}`));
   });
   channel?.addEventListener('change', () => {
-    const v = channel.value === 'sum' ? 'sum' : Number(channel.value);
+    const picked = readControl(channel);
+    if (picked === null) return;
+    const v = picked === 'sum' ? 'sum' : Number(picked);
     input?.select({ channel: v }).catch((/** @type {any} */ e) => ctx.announce(`That channel could not be chosen: ${e?.message ?? e}`));
   });
   globalThis.navigator?.mediaDevices?.addEventListener?.('devicechange', () => fillDevices());
 
   // ---- the knob
+  if (lead) lead.valueFormatter = knobText;
   function syncKnob() {
     if (!lead) return;
     const f = Number(settings.get('followKnob') ?? 0.6);
-    if (Number(lead.value) !== f) lead.value = String(f);
-    lead.setAttribute('aria-valuetext', knobText(f));
+    if (!Number.isFinite(f)) return;
+    // A wa-slider value must sit on its step grid; a stored value from elsewhere is shown at the nearest step
+    // (the setting itself is left as it is).
+    const step = Number(lead.step) > 0 ? Number(lead.step) : 0.05;
+    const shown = Math.min(1, Math.max(0, Math.round(f / step) * step));
+    const rounded = Number(shown.toFixed(6));
+    if (Number(lead.value) !== rounded) lead.value = rounded;
   }
   lead?.addEventListener('input', () => {
     const f = Number(lead.value);
     if (Number.isFinite(f)) settings.set('followKnob', f);
-    lead.setAttribute('aria-valuetext', knobText(f));
   });
 
   // ---- readouts (rAF while following and visible)
@@ -184,12 +204,14 @@ export function mount(ctx) {
     const f = store.get('follow') ?? {};
     if (!f.enabled || !view || view.hidden || card.hidden) return;
     const { update, level: lv } = follow?.latest() ?? {};
-    setText(tempoOut, fmtBpm(f.bpm));
+    if (tempoOut) setText(tempoOut, fmtBpm(f.bpm));
     const grid = /** @type {any} */ (ctx.services).session?.grid;
-    if (update && grid && (update.state === 'TRACK' || update.state === 'SETTLE')) {
-      const mp = grid.musicalPos(update.refSec);
-      setText(posOut, barBeat(mp.bar, mp.beat));
-    } else setText(posOut, '—');
+    if (posOut) {
+      if (update && grid && (update.state === 'TRACK' || update.state === 'SETTLE')) {
+        const mp = grid.musicalPos(update.refSec);
+        setText(posOut, barBeat(mp.bar, mp.beat));
+      } else setText(posOut, '—');
+    }
     if (conf) conf.value = update ? update.conf : 0;
     if (level) {
       const db = lv && Number.isFinite(lv.levelDb) ? Math.max(LEVEL_MIN_DB, Math.min(0, lv.levelDb)) : LEVEL_MIN_DB;

@@ -12,7 +12,11 @@
 //     started exactly at the run's `tStart` (live time 0 = song position 0 emitted).
 //   - Calibration injected for the test source's key: {method: 'cable', rttFrames: 0, biasMs: 0}; headphones off.
 // Checks (§12 R3):
-//   1. With no calibration the switch is disabled and `#follow-warning` explains why.
+//   0. Before any input: `#input-device` (a wa-select) has no options and is disabled; with the test source it
+//      offers exactly "Test source". The knob `#follow-lead` (a wa-slider) stores `followKnob` and speaks its value
+//      through `valueFormatter`.
+//   1. With no calibration the switch is disabled and `#follow-warning` explains why; the warning text is the
+//      `aria-description` of the switch's inner control.
 //   2. Run 1 (follow on from the start): TRACK within 3 s of the guitar's entry; no seek before the entry; mean
 //      |x_engine − x_live| ≤ 80 ms over [entry + 8 s, end − 4 s]; |κ̂/κ_truth − 1| ≤ 10 % from entry + 16 s; the
 //      guitar's mute box is checked and disabled while following without headphones.
@@ -21,6 +25,10 @@
 //      the band's mean |x_engine − x_live| ≤ 150 ms (round 3: 363 ms; the resumed run's catch-up seek, §8.5).
 //   4. Fix round 4 (T3): a follower reference written by older code (header version 1, no onset-scale floor, listed
 //      under featureVersion 1) is detected when the song is reopened and rebuilt at FEATURE_VERSION.
+//   5. Leaving the Session Musician tab switches follow mode off (DESIGN E.3); coming back restarts nothing.
+// The song is seeded straight into storage rather than imported through wa.mjs importSong: the follower needs the
+// truth guitar stem as its reference (see above), which an import cannot give. It is opened from the library row
+// with openSong, the way a user does.
 // SESSION_FOLLOW_RECORD_REENABLE=<dir> also records the follower worker's input from the re-enable on (fol/record)
 // and writes mic/back/state and the control log to <dir> (for an offline replay of run 2).
 // Alignment is measured in song position at the same context time: with no navigation edge a = x for the engine
@@ -29,7 +37,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { openSession, wantStep } from '../wa.mjs';
+import {
+  openSession, wantStep, openSong, selectTab, setChecked, isChecked, setValue, valueOf, optionsOf, innerAttr,
+} from '../wa.mjs';
 
 export const timeout = 900;
 
@@ -94,15 +104,18 @@ export default async ({ page, baseURL, log }) => {
   const ui = () => page.evaluate(() => {
     const $ = (id) => document.getElementById(id);
     const g = $('mix-mute-guitar');
+    // `disabled` and `checked` of a wa-switch are read as properties (`checked` is not reflected).
     return {
       toggleDisabled: $('follow-toggle').disabled, toggleChecked: $('follow-toggle').checked,
-      describedBy: $('follow-toggle').getAttribute('aria-describedby'),
       warningHidden: $('follow-warning').hidden, warning: $('follow-warning-text').textContent,
       state: $('follow-state').textContent, tempo: $('follow-tempo').textContent, position: $('follow-position').textContent,
       confidence: $('follow-confidence').value, level: $('input-level').value, cardHidden: $('follow').hidden,
-      guide: g ? { checked: g.checked, disabled: g.disabled, describedBy: g.getAttribute('aria-describedby') } : null,
+      allowHidden: $('allow-input').hidden, deviceDisabled: $('input-device').disabled,
+      guide: g ? { checked: g.checked, disabled: g.disabled } : null,
     };
   });
+  /** The switch's description as the inner control carries it (an id reference cannot cross the shadow root). */
+  const toggleDescription = () => innerAttr(page, '#follow-toggle', 'aria-description');
 
   await openSession(page, baseURL, 'play');
   await page.evaluate(() => {
@@ -165,7 +178,8 @@ export default async ({ page, baseURL, log }) => {
   });
 
   await step('open the song', async () => {
-    await page.evaluate((id) => window.__session.services.session.open(id), songId);
+    // VERIFY in Z2: the seeded song's library row has an enabled Play button (separation and analysis are 'done').
+    await openSong(page, songId);
     await until(() => {
       const s = window.__session.services.session;
       return s.loaded && !s.busy && window.__session.store.get('song')?.songId;
@@ -173,6 +187,45 @@ export default async ({ page, baseURL, log }) => {
     const s = await page.evaluate(() => ({ stageB: window.__session.services.session.analysis?.stageB, stems: window.__session.store.get('song').stems }));
     check(s.stageB === 'done', `analysis.stageB ${s.stageB}`);
     metric('song.stems', s.stems.join(','));
+  });
+
+  // ---- 0. the input controls and the knob -----------------------------------------------------------------
+  await step('input controls: device select before and with the test source, channel select', async () => {
+    const st = await page.evaluate(() => window.__session.store.get('input'));
+    const opts = await optionsOf(page, '#input-device');
+    const disabled = await page.evaluate(() => document.getElementById('input-device').disabled);
+    metric('input.beforeTestSource', { granted: st?.granted, test: st?.test, options: opts, disabled });
+    // VERIFY in Z2: whether the test browser already reports microphone permission (--use-fake-ui-for-media-stream
+    // may leave it 'granted'); both branches are checked against the store's own state.
+    if (!st?.granted) {
+      check(opts.length === 0, `#input-device options before permission: ${JSON.stringify(opts)}`);
+      check(disabled === true, '#input-device is enabled before permission');
+      check(await page.evaluate(() => document.getElementById('input-device').placeholder) === 'Allow audio input first',
+        '#input-device placeholder');
+      check(await page.evaluate(() => document.getElementById('allow-input').hidden) === false, '#allow-input is hidden before permission');
+    } else {
+      check(opts.length >= 1 && disabled === false, `#input-device with permission: ${JSON.stringify({ opts, disabled })}`);
+    }
+    const channelOpts = await optionsOf(page, '#input-channel');
+    check(JSON.stringify(channelOpts) === JSON.stringify([['0', 'Input 1'], ['1', 'Input 2'], ['sum', 'Both']]),
+      `#input-channel options ${JSON.stringify(channelOpts)}`);
+    check(['0', '1', 'sum'].includes(await valueOf(page, '#input-channel')), '#input-channel has no value');
+  });
+
+  await step('the band knob: setting, value text', async () => {
+    const before = await page.evaluate(() => window.__session.settings.get('followKnob'));
+    const shown = await valueOf(page, '#follow-lead');
+    check(typeof shown === 'number' && Math.abs(shown - Number(before ?? 0.6)) < 0.026, `#follow-lead ${shown} vs followKnob ${before}`);
+    await setValue(page, '#follow-lead', 0.3);
+    const stored = await page.evaluate(() => window.__session.settings.get('followKnob'));
+    check(Math.abs(stored - 0.3) < 1e-9, `followKnob after the slider moved: ${stored}`);
+    const text = await innerAttr(page, '#follow-lead', 'aria-valuetext');
+    metric('knob.valueText', text);
+    // VERIFY in Z2: the kit writes valueFormatter's result to aria-valuetext of the inner [role="slider"].
+    check(text === 'The band mostly leads (30 percent)', `#follow-lead value text ${JSON.stringify(text)}`);
+    // Put the knob back: the runs below are tuned for the stored value.
+    await setValue(page, '#follow-lead', Number(before ?? 0.6));
+    check(await page.evaluate(() => window.__session.settings.get('followKnob')) === Number(before ?? 0.6), 'followKnob not restored');
   });
 
   // ---- 1. preconditions: input, then calibration ---------------------------------------------------------
@@ -203,13 +256,21 @@ export default async ({ page, baseURL, log }) => {
       S.settings.set('headphones', false);
     });
     await until(() => window.__session.store.get('follow')?.code === 'no-calibration', null, 10000, 'the no-calibration state');
+    // The device select is refilled asynchronously (setOptions waits for the select to render).
+    await until(() => Boolean(document.querySelector('#input-device wa-option[value="test-source"]')), null, 5000, 'the test source option');
     await sleep(100);
     const u = await ui();
     metric('precondition.noCalibration', u);
     check(u.toggleDisabled === true, 'the switch is enabled without a calibration');
     check(u.warningHidden === false && /latency/i.test(u.warning) && /test bench/i.test(u.warning), `#follow-warning: ${JSON.stringify(u.warning)} hidden ${u.warningHidden}`);
-    check(u.describedBy === 'follow-warning-text', `switch aria-describedby ${u.describedBy}`);
+    const desc = await toggleDescription();
+    check(desc === u.warning, `switch aria-description ${JSON.stringify(desc)} vs the warning ${JSON.stringify(u.warning)}`);
     check(u.cardHidden === false, '#follow is hidden with a song open');
+    const devOpts = await optionsOf(page, '#input-device');
+    check(JSON.stringify(devOpts) === JSON.stringify([['test-source', 'Test source']]), `#input-device with the test source: ${JSON.stringify(devOpts)}`);
+    check(await valueOf(page, '#input-device') === 'test-source', '#input-device does not select the test source');
+    check(u.deviceDisabled === true, '#input-device is enabled while the test source is set');
+    check(u.allowHidden === true, '#allow-input still shows with the test source');
     await shot('01-no-calibration');
     // Inject the calibration for the test source's key.
     const cal = await page.evaluate(async () => {
@@ -231,6 +292,8 @@ export default async ({ page, baseURL, log }) => {
     const v = await ui();
     metric('precondition.calibrated', { toggleDisabled: v.toggleDisabled, warningHidden: v.warningHidden });
     check(v.toggleDisabled === false && v.warningHidden === true, `after calibrating: ${JSON.stringify(v)}`);
+    const descAfter = await toggleDescription();
+    check(descAfter === null, `switch aria-description after calibrating: ${JSON.stringify(descAfter)}`);
   });
 
   /** Start a run with the live take starting at its tStart; recorders on. */
@@ -274,7 +337,7 @@ export default async ({ page, baseURL, log }) => {
   // ---- 2. run 1: follow on from the start ----------------------------------------------------------------
   let run1 = null;
   await step('run 1: follow the drifting take through the song', async () => {
-    await page.click('#follow-toggle');
+    await setChecked(page, '#follow-toggle', true);
     await until(() => window.__session.store.get('follow')?.phase === 'on', null, 20000, 'follow mode on');
     await sleep(150);
     const g = await ui();
@@ -365,7 +428,7 @@ export default async ({ page, baseURL, log }) => {
     const t0 = run.tStart;
     await until((t) => window.__session.services.session.engine.context.currentTime > t, t0 + entry + 20, 60000, 'entry + 20 s');
     const offAt = await page.evaluate(() => window.__session.services.session.engine.context.currentTime);
-    await page.click('#follow-toggle');
+    await setChecked(page, '#follow-toggle', false);
     await until(() => window.__session.store.get('follow')?.enabled === false, null, 10000, 'follow mode off');
     // The rate returns to κ_ref (planner slew 0.2/s); the next segments carry it.
     const back = await until(() => {
@@ -381,7 +444,7 @@ export default async ({ page, baseURL, log }) => {
     check(off.guide?.disabled === false, `guitar mute box still disabled after follow off: ${JSON.stringify(off.guide)}`);
     const rate = await page.evaluate(() => window.__session.services.session.engine.audibleState().rate);
     await until((t) => window.__session.services.session.engine.context.currentTime > t, t0 + entry + 25, 30000, 'entry + 25 s');
-    await page.click('#follow-toggle');
+    await setChecked(page, '#follow-toggle', true);
     await until(() => window.__session.store.get('follow')?.phase === 'on', null, 20000, 'follow mode on again');
     const onAt = await page.evaluate(() => window.__session.services.session.engine.context.currentTime);
     if (process.env.SESSION_FOLLOW_RECORD_REENABLE) {
@@ -450,7 +513,7 @@ export default async ({ page, baseURL, log }) => {
     check(ls?.resume === true, `the synthetic start after a recent lock is not a resumed run: ${JSON.stringify(ls)}`);
     check(engT.length > 150 && /** @type {number} */ (avg(engT)) <= 150, `band after re-enabling: mean ${avg(engT)} ms over ${engT.length} samples (> 150 ms)`);
     await stopRun();
-    await page.click('#follow-toggle');
+    await setChecked(page, '#follow-toggle', false);
     await until(() => window.__session.store.get('follow')?.enabled === false, null, 10000, 'follow mode off at the end');
     const cal = await page.evaluate(() => window.__session.services.calibration.current);
     metric('run2.savedBiasMs', cal?.biasMs);
@@ -502,9 +565,25 @@ export default async ({ page, baseURL, log }) => {
     await until(() => window.__session.store.get('follow')?.available === true, null, 20000, 'follow mode available with the rebuilt reference');
   });
 
+  // ---- 5. leaving the tab (DESIGN E.3) -----------------------------------------------------------------
+  await step('leaving the tab switches follow mode off; returning restarts nothing', async () => {
+    await setChecked(page, '#follow-toggle', true);
+    await until(() => window.__session.store.get('follow')?.phase === 'on', null, 20000, 'follow mode on before leaving');
+    await selectTab(page, 'mixer');
+    await until(() => window.__session.store.get('follow')?.enabled === false, null, 10000, 'follow mode off after leaving');
+    await selectTab(page, 'session');
+    await page.waitForFunction(() => !document.getElementById('play').hidden, null, { timeout: 10000 });
+    await sleep(300);
+    const u = await ui();
+    metric('leave.afterReturn', { toggleChecked: u.toggleChecked, state: u.state, enabled: (await followStore()).enabled });
+    check(u.toggleChecked === false && !(await isChecked(page, '#follow-toggle')), 'the switch is checked again after returning');
+    check(u.state === 'Off', `#follow-state after returning: ${u.state}`);
+    check((await followStore()).enabled === false, 'follow mode restarted by itself after returning');
+  });
+
   await step('no alerts and no error events', async () => {
     const r = await page.evaluate(() => ({
-      alerts: [...document.querySelectorAll('#alerts article')].map((a) => a.textContent.trim().slice(0, 200)),
+      alerts: [...document.querySelectorAll('#alerts wa-callout')].map((a) => a.textContent.trim().slice(0, 200)),
       errors: window.__ev.filter((e) => e.type === 'error').map((e) => e.message),
       states: window.__ev.filter((e) => e.type === 'follow-state').map((e) => e.display),
     }));
