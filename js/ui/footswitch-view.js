@@ -7,12 +7,18 @@
 //   source's line says what it is for.
 // - "Reconnect «name»" (#reconnect-ble) shows when a Bluetooth MIDI pedal was used before and none is
 //   connected in this page (Web Bluetooth forgets the grant on reload).
-// - Devices: one row per device from `store.footswitch.devices`, with a Disconnect button for pedals.
+// - Devices: one row per device from `store.footswitch.devices`, its status as a wa-badge, with a Disconnect
+//   button for pedals.
 // - Mapping: one row per cue (Again … Count-in) with its bindings (`<kbd>` for keys), the pedal action
-//   (vamp: hold to loop / press on, press off; others: press / long press), Learn ("Stop learning" while
-//   learning; Esc cancels) and Clear. `#hold-ms` edits the hold time. A learn belongs to this view:
-//   leaving the view (any route change that hides #footswitch) cancels it and announces "Learning
-//   cancelled.", so a key pressed elsewhere is never learned by a forgotten learn.
+//   (a wa-select; vamp: hold to loop / press on, press off; others: press / long press), Learn ("Stop
+//   learning" while learning; Esc cancels) and Clear in a wa-button-group. `#hold-ms` (a wa-number-input)
+//   edits the hold time. A learn belongs to this view: leaving the view or the Session Musician tab (the
+//   router hides #footswitch in both cases) cancels it and announces "Learning cancelled.", so a key
+//   pressed elsewhere is never learned by a forgotten learn.
+//
+// The controls are Web Awesome hosts: ARIA reaches the control inside through setInnerAria, options are
+// wa-option elements built by setOptions, and a busy Connect button shows `loading` (it is disabled while
+// busy anyway).
 // - Raw monitor: the last 20 inputs, newest first, each in a `<samp>`.
 //
 // Browser only (mount runs in the page).
@@ -21,13 +27,14 @@ import { CUES, EV, emit } from '../contracts/events.js';
 import { CUE_LABELS, SOURCE_LABELS, actionOptions, describeBinding, describeEvent } from '../input/default-bindings.js';
 import { bleRequestOptions } from '../input/sources/ble-midi.js';
 import { USB_FILTERS } from '../input/sources/usb.js';
+import { readControl, setInnerAria, setOptions, setText, writeControl } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').Cue} Cue */
 
 /** How many raw messages the monitor keeps. */
 export const RAW_MONITOR_SIZE = 20;
 
-/** The `<small>` that explains each Connect button (§11.2 ids). */
+/** The caption under each Connect button that says what it is for, or why it cannot be used (§11.2 ids). */
 export const WHY_IDS = Object.freeze({ midi: 'midi-why', 'ble-midi': 'ble-why', hid: 'hid-why', usb: 'usb-why' });
 
 /** @param {string} id */
@@ -84,14 +91,14 @@ function bindConnect(svc, announce, report) {
     hid: () => /** @type {any} */ (navigator).hid.requestDevice({ filters: [] }),
     usb: () => /** @type {any} */ (navigator).usb.requestDevice({ filters: [...USB_FILTERS] }),
   };
-  for (const btn of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('#connect button[data-connect]'))) {
+  for (const btn of /** @type {NodeListOf<any>} */ (document.querySelectorAll('#connect wa-button[data-connect]'))) {
     const kind = /** @type {string} */ (btn.dataset.connect);
     btn.addEventListener('click', () => {
       const request = attempt(requests[kind]);              // FIRST statement: keeps the user activation
       run(btn, svc.connect(kind, { request }), kind, announce, report);
     });
   }
-  const reconnect = /** @type {HTMLButtonElement|null} */ ($('reconnect-ble'));
+  const reconnect = /** @type {any} */ ($('reconnect-ble'));
   reconnect?.addEventListener('click', () => {
     const request = attempt(() => /** @type {any} */ (navigator).bluetooth.requestDevice(bleRequestOptions({ name: svc.lastBle }))); // FIRST
     run(reconnect, svc.connect('ble-midi', { request }), 'ble-midi', announce, report).then(() => refreshReconnect(svc));
@@ -107,14 +114,15 @@ function bindConnect(svc, announce, report) {
 }
 
 /**
- * @param {HTMLButtonElement} btn
+ * @param {any} btn a wa-button
  * @param {Promise<any>} pending
  * @param {string} kind
  * @param {(msg: string) => void} announce
  * @param {(message: string, detail?: unknown) => void} report
  */
 async function run(btn, pending, kind, announce, report) {
-  btn.setAttribute('aria-busy', 'true');
+  // `loading` swallows clicks, which is right here: a second request while one is pending would only fail.
+  btn.loading = true;
   try {
     const r = await pending;
     if (r.cancelled) return;
@@ -123,7 +131,7 @@ async function run(btn, pending, kind, announce, report) {
     if (r.names?.length) announce(`Connected: ${r.names.join(', ')}.`);
     else if (r.message) announce(r.message);
   } finally {
-    btn.removeAttribute('aria-busy');
+    btn.loading = false;
   }
 }
 
@@ -152,23 +160,29 @@ async function refreshAvailability(svc) {
  * @param {string} kind @param {{ available: boolean, reason: string|null, hint: string }} a
  */
 function applyAvailability(kind, a) {
-  const btn = /** @type {HTMLButtonElement|null} */ (document.querySelector(`#connect button[data-connect="${kind}"]`));
+  const btn = /** @type {any} */ (document.querySelector(`#connect wa-button[data-connect="${kind}"]`));
   const why = $(WHY_IDS[kind] ?? `${kind}-why`);
-  if (btn) btn.disabled = !a.available;
-  if (why) why.textContent = a.available ? a.hint : `${btnLabel(btn)}: ${a.reason}`;
+  const text = a.available ? a.hint : `${btnLabel(btn)}: ${a.reason}`;
+  if (why) setText(why, text);
+  if (btn) {
+    btn.disabled = !a.available;
+    // The caption sits in the light DOM and the button in a shadow root, so an id reference cannot cross
+    // over to it; the same text goes onto the inner button as its description.
+    void setInnerAria(btn, { 'aria-description': text || null });
+  }
 }
 
-/** @param {HTMLButtonElement|null} btn */
+/** @param {any} btn a wa-button (its light-DOM text is its label) */
 const btnLabel = (btn) => (btn?.textContent ?? '').trim() || 'This source';
 
 /** @param {any} svc */
 function refreshReconnect(svc) {
-  const btn = /** @type {HTMLButtonElement|null} */ ($('reconnect-ble'));
+  const btn = /** @type {any} */ ($('reconnect-ble'));
   if (!btn) return;
   const name = svc.lastBle;
   const show = Boolean(name) && availability['ble-midi']?.available === true && !svc.bleConnected;
   btn.hidden = !show;
-  if (show) btn.textContent = `Reconnect «${name}»`;
+  if (show) setText(btn, `Reconnect «${name}»`);
 }
 
 // ---- Devices ----
@@ -182,8 +196,11 @@ function bindDevices(ctx, svc, announce) {
   const tbody = $('devices-rows');
   const tpl = /** @type {HTMLTemplateElement|null} */ ($('tpl-device-row'));
   if (!tbody || !tpl) return () => {};
+  /** The device name each Disconnect button was last described with, so a re-render writes nothing new. */
+  /** @type {WeakMap<object, string>} */
+  const described = new WeakMap();
   tbody.addEventListener('click', (e) => {
-    const btn = /** @type {HTMLElement} */ (e.target).closest?.('button[data-action="disconnect"]');
+    const btn = /** @type {HTMLElement} */ (e.target).closest?.('wa-button[data-action="disconnect"]');
     if (!btn) return;
     const key = /** @type {HTMLElement} */ (btn.closest('tr')).dataset.key ?? '';
     const name = /** @type {HTMLElement} */ (btn.closest('tr')).querySelector('[data-field="name"]')?.textContent ?? key;
@@ -205,7 +222,8 @@ function bindDevices(ctx, svc, announce) {
       th.id = `fs-dev-${i}`;
       th.textContent = d.name;
       /** @type {HTMLElement} */ (tr.querySelector('[data-field="source"]')).textContent = SOURCE_LABELS[d.source] ?? d.source;
-      /** @type {HTMLElement} */ (tr.querySelector('[data-field="status"]')).textContent = d.status;
+      renderStatus(/** @type {HTMLElement} */ (tr.querySelector('[data-field="status"]')), d.status);
+      if (tr.dataset.status !== d.status) tr.dataset.status = d.status;
       const last = /** @type {HTMLElement} */ (tr.querySelector('[data-field="last"]'));
       if (last.textContent !== d.last) {
         last.replaceChildren();
@@ -215,9 +233,13 @@ function bindDevices(ctx, svc, announce) {
           last.append(samp);
         }
       }
-      const btn = /** @type {HTMLButtonElement} */ (tr.querySelector('button[data-action="disconnect"]'));
+      const btn = /** @type {any} */ (tr.querySelector('wa-button[data-action="disconnect"]'));
       btn.hidden = d.source === 'keyboard' || d.source === 'screen' || d.status === 'Disconnected';
-      btn.setAttribute('aria-describedby', th.id);
+      // The row header cannot be referenced from inside the button's shadow root: the name is copied instead.
+      if (described.get(btn) !== d.name) {
+        described.set(btn, d.name);
+        void setInnerAria(btn, { 'aria-description': d.name });
+      }
       want.push(tr);
     });
     // Update in place: rows that stay where they are are not detached, so a focused Disconnect button
@@ -231,6 +253,41 @@ function bindDevices(ctx, svc, announce) {
       else tbody.insertBefore(tr, at);
     });
   };
+}
+
+/**
+ * The badge look of a device status. The service reports 'Always on' (keys, on-screen buttons), 'Connected',
+ * 'Reconnecting…' (a Bluetooth pedal that dropped) and 'Disconnected' (a pedal that went away by itself; the
+ * user's own Disconnect removes the row).
+ * @param {string} status
+ * @returns {{ variant: string, attention: string|null }}
+ */
+export function statusLook(status) {
+  if (/^connected$/i.test(status)) return { variant: 'success', attention: null };
+  if (/connecting/i.test(status)) return { variant: 'neutral', attention: 'pulse' };
+  if (/^disconnected$|fail/i.test(status)) return { variant: 'danger', attention: null };
+  return { variant: 'neutral', attention: null };
+}
+
+/**
+ * Show a status as one wa-badge in its cell, updated in place: the table re-renders on every pedal message.
+ * @param {HTMLElement} td
+ * @param {string} status
+ */
+function renderStatus(td, status) {
+  let badge = /** @type {HTMLElement|null} */ (td.querySelector('wa-badge'));
+  if (!badge) {
+    badge = document.createElement('wa-badge');
+    td.replaceChildren(badge);
+  }
+  const { variant, attention } = statusLook(status);
+  if (badge.getAttribute('variant') !== variant) badge.setAttribute('variant', variant);
+  if (attention) {
+    if (badge.getAttribute('attention') !== attention) badge.setAttribute('attention', attention);
+  } else if (badge.hasAttribute('attention')) {
+    badge.removeAttribute('attention');
+  }
+  setText(badge, status);
 }
 
 // ---- Pedal mapping ----
@@ -254,21 +311,26 @@ function bindMapping(svc, announce, report) {
     th.textContent = CUE_LABELS[cue];
     const cell = /** @type {HTMLElement} */ (tr.querySelector('[data-field="binding"]'));
     cell.id = `fs-bind-${cue}`;
-    const select = /** @type {HTMLSelectElement} */ (tr.querySelector('select[name="action"]'));
+    const select = /** @type {any} */ (tr.querySelector('wa-select[name="action"]'));
     select.id = `fs-action-${cue}`;
-    select.setAttribute('aria-labelledby', `action-h fs-cue-${cue}`);
-    select.replaceChildren(...actionOptions(cue).map((o) => new Option(o.label, o.value)));
-    select.value = svc.modeFor(cue);
+    // The label is visually hidden (class wa-visually-hidden-label); the column header shows it on screen.
+    select.label = `Pedal action for ${CUE_LABELS[cue]}`;
+    void setOptions(select, actionOptions(cue), svc.modeFor(cue));
     select.addEventListener('change', () => {
-      const { blocked } = svc.setMode(cue, /** @type {'tap'|'hold'} */ (select.value));
+      const mode = readControl(select);
+      if (mode !== 'tap' && mode !== 'hold') return;
+      const { blocked } = svc.setMode(cue, mode);
       if (blocked.length) announce(`${CUE_LABELS[cue]}: one pedal kept its action, because that pedal latches or its other action is in use.`);
     });
-    const learnBtn = /** @type {HTMLButtonElement} */ (tr.querySelector('button[data-learn]'));
+    // The group's label names the cue for both buttons ("Change Next": Learn, Clear).
+    const group = /** @type {any} */ (tr.querySelector('wa-button-group'));
+    group.label = `Change ${CUE_LABELS[cue]}`;
+    const learnBtn = /** @type {any} */ (tr.querySelector('wa-button[data-learn]'));
     learnBtn.dataset.learn = cue;
-    learnBtn.setAttribute('aria-describedby', `fs-cue-${cue}`);
     learnBtn.addEventListener('click', () => {
       if (svc.learnState?.cue === cue) { svc.cancelLearn(); announce('Learning cancelled.'); return; }
-      svc.learn(cue, { mode: /** @type {'tap'|'hold'} */ (select.value) }).then((/** @type {any} */ r) => {
+      const mode = readControl(select) === 'hold' ? 'hold' : 'tap';
+      svc.learn(cue, { mode }).then((/** @type {any} */ r) => {
         const d = describeBinding(r.binding, cue);
         const what = d.kbd ?? d.samp ?? '';
         announce(`${CUE_LABELS[cue]} is now on ${what}${r.trigger ? ' (a latching pedal: every press is one tap)' : ''}.`);
@@ -276,9 +338,8 @@ function bindMapping(svc, announce, report) {
         if (e?.name !== 'AbortError') report(`Learning ${CUE_LABELS[cue]} failed.`, e);
       });
     });
-    const clearBtn = /** @type {HTMLButtonElement} */ (tr.querySelector('button[data-clear]'));
+    const clearBtn = /** @type {any} */ (tr.querySelector('wa-button[data-clear]'));
     clearBtn.dataset.clear = cue;
-    clearBtn.setAttribute('aria-describedby', `fs-cue-${cue}`);
     clearBtn.addEventListener('click', () => {
       if (svc.learnState?.cue === cue) svc.cancelLearn();
       if (svc.clear(cue)) announce(`${CUE_LABELS[cue]}: no pedal or key.`);
@@ -291,11 +352,12 @@ function bindMapping(svc, announce, report) {
     const ls = svc.learnState;
     for (const [cue, tr] of rows) {
       const cell = /** @type {HTMLElement} */ (tr.querySelector('[data-field="binding"]'));
-      const learnBtn = /** @type {HTMLButtonElement} */ (tr.querySelector('button[data-learn]'));
-      const clearBtn = /** @type {HTMLButtonElement} */ (tr.querySelector('button[data-clear]'));
-      const select = /** @type {HTMLSelectElement} */ (tr.querySelector('select[name="action"]'));
+      const learnBtn = /** @type {any} */ (tr.querySelector('wa-button[data-learn]'));
+      const clearBtn = /** @type {any} */ (tr.querySelector('wa-button[data-clear]'));
+      const select = /** @type {any} */ (tr.querySelector('wa-select[name="action"]'));
       const bindings = svc.manager.bindingsFor(cue);
       if (ls?.cue === cue) {
+        // aria-busy stays on the cell (a td), not on the button: the cell's text is what changes.
         cell.setAttribute('aria-busy', 'true');
         if (ls.stage === 'latch') cell.replaceChildren('Release the pedal…');
         else {
@@ -303,14 +365,16 @@ function bindMapping(svc, announce, report) {
           kbd.textContent = 'Esc';
           cell.replaceChildren('Press a pedal or key… ', kbd, ' cancels');
         }
-        learnBtn.textContent = 'Stop learning';
+        setText(learnBtn, 'Stop learning');
       } else {
         cell.removeAttribute('aria-busy');
         cell.replaceChildren(...bindingNodes(bindings, cue));
-        learnBtn.textContent = 'Learn';
+        setText(learnBtn, 'Learn');
       }
       clearBtn.disabled = bindings.length === 0;
-      if (document.activeElement !== select) select.value = svc.modeFor(cue);
+      // A focused select (document.activeElement is the host) may have its list open: leave it alone.
+      const mode = svc.modeFor(cue);
+      if (document.activeElement !== select && readControl(select) !== mode) writeControl(select, mode);
     }
   };
 }
@@ -344,22 +408,27 @@ function bindingNodes(bindings, cue) {
 
 /** @param {any} svc */
 function bindHoldMs(svc) {
-  const input = /** @type {HTMLInputElement|null} */ ($('hold-ms'));
+  const input = /** @type {any} */ ($('hold-ms'));
   if (!input) return;
   syncHoldMs(svc);
   const commit = () => {
-    if (input.value === '' || !input.checkValidity()) { syncHoldMs(svc); return; }
-    svc.setHoldMs(Number(input.value));
-    syncHoldMs(svc);
+    const value = readControl(input);
+    // checkValidity() mirrors the inner input's min, max and step (the component does not clamp).
+    if (value !== '' && input.checkValidity()) svc.setHoldMs(Number(value));
+    // Show what is stored now, also while the field still has focus: `change` fires before focus leaves, so
+    // syncHoldMs (which leaves a focused field alone) would keep a refused value on screen.
+    writeControl(input, svc.manager.holdMs);
   };
   input.addEventListener('change', commit);
+  // Enter in the field: the component calls form.requestSubmit(null) (it is the form's only submittable
+  // field); app.js cancels the navigation and this listener commits.
   $('mapping')?.addEventListener('submit', commit);
 }
 
 /** @param {any} svc */
 function syncHoldMs(svc) {
-  const input = /** @type {HTMLInputElement|null} */ ($('hold-ms'));
-  if (input && document.activeElement !== input) input.value = String(svc.manager.holdMs);
+  const input = /** @type {any} */ ($('hold-ms'));
+  if (input && document.activeElement !== input) writeControl(input, svc.manager.holdMs);
 }
 
 // ---- Raw monitor ----

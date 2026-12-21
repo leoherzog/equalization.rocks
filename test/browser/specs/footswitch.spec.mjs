@@ -2,9 +2,12 @@
 // (ARCHITECTURE.md §2.12, §9.3, §11.4, §12 N1). No hardware exists and no device chooser is opened:
 // the keyboard and on-screen sources are driven with real key and mouse input; the MIDI path runs
 // against a fake Web MIDI installed by an init script; the Connect buttons are checked with the
-// browser's real APIs and again with every opt-in API removed.
+// browser's real APIs and again with every opt-in API removed. The view's controls are Web Awesome hosts
+// (wa-button, wa-select, wa-number-input, wa-badge); values and ARIA are read through the helper layer.
 
-import { openSession, wantStep } from '../wa.mjs';
+import {
+  dialogHidden, dialogShown, innerAttr, openSession, optionsOf, selectTab, setValue, typeInto, valueOf, wantStep,
+} from '../wa.mjs';
 
 export const timeout = 240;
 
@@ -55,7 +58,15 @@ export default async ({ page, context, baseURL, log }) => {
     await p.waitForFunction((v) => !document.getElementById(v).hidden, view, { timeout: 5000 });
   };
   const blurAll = (p = page) => p.evaluate(() => { document.activeElement?.blur?.(); });
-  const learnBtn = (cue) => `#mapping-rows button[data-learn="${cue}"]`;
+  const learnBtn = (cue) => `#mapping-rows wa-button[data-learn="${cue}"]`;
+  const clearBtn = (cue) => `#mapping-rows wa-button[data-clear="${cue}"]`;
+  const connectBtn = (kind) => `#connect wa-button[data-connect="${kind}"]`;
+  /** Un-hide the Cues card and enable its buttons (they belong to the Play view, which needs a song). */
+  const showCueButtons = (p = page) => p.evaluate(() => {
+    const card = document.getElementById('cues');
+    card.hidden = false;
+    for (const b of card.querySelectorAll('wa-button[data-cue]')) b.disabled = false;
+  });
   const cell = (p, cue) => p.evaluate((c) => {
     const td = document.getElementById(`fs-bind-${c}`);
     return { text: td.textContent.trim(), kbd: [...td.querySelectorAll('kbd')].map((k) => k.textContent), busy: td.getAttribute('aria-busy') };
@@ -81,6 +92,13 @@ export default async ({ page, context, baseURL, log }) => {
       view: window.__session.features['./ui/footswitch-view.js'],
       holdMs: document.getElementById('hold-ms').value,
       ids: [...document.querySelectorAll('#footswitch [id]')].map((e) => e.id),
+      selectLabels: [...document.querySelectorAll('#mapping-rows wa-select')].map((s) => `${s.id}=${s.label}`),
+      groupLabels: [...document.querySelectorAll('#mapping-rows wa-button-group')].map((g) => g.label),
+      keyboardBadge: (() => {
+        const b = document.querySelector('#devices-rows tr[data-key="keyboard"] [data-field="status"] wa-badge');
+        return b && { text: b.textContent, variant: b.getAttribute('variant'), status: b.closest('tr').dataset.status };
+      })(),
+      nativeControls: document.querySelectorAll('#footswitch :is(button, select, option, input)').length,
     }));
     check(s.feature === 'loaded' && s.view === 'loaded', `features: service ${s.feature}, view ${s.view}`);
     check(!s.placeholder, 'placeholder still there');
@@ -89,6 +107,17 @@ export default async ({ page, context, baseURL, log }) => {
     check(s.devices[0] === 'Computer keyboard' && s.devices[1] === 'On-screen cue buttons', `devices ${s.devices}`);
     check(s.holdMs === '450', `hold-ms ${s.holdMs}`);
     check(new Set(s.ids).size === s.ids.length, 'duplicate ids in the footswitch view');
+    check(s.selectLabels[0] === 'fs-action-again=Pedal action for Again' && s.selectLabels[5] === 'fs-action-start-stop=Pedal action for Play / pause',
+      `select labels ${s.selectLabels}`);
+    check(s.groupLabels[1] === 'Change Next' && s.groupLabels.length === 8, `button group labels ${s.groupLabels}`);
+    check(s.keyboardBadge?.text === 'Always on' && s.keyboardBadge.variant === 'neutral' && s.keyboardBadge.status === 'Always on',
+      `keyboard status badge ${JSON.stringify(s.keyboardBadge)}`);
+    check(s.nativeControls === 0, `${s.nativeControls} native button/select/option/input elements in the view`);
+    const vampOptions = await optionsOf(page, '#fs-action-vamp');
+    const nextOptions = await optionsOf(page, '#fs-action-next');
+    check(JSON.stringify(vampOptions) === JSON.stringify([['hold', 'Hold to loop'], ['tap', 'Press on, press off']]), `vamp options ${JSON.stringify(vampOptions)}`);
+    check(JSON.stringify(nextOptions) === JSON.stringify([['tap', 'Press'], ['hold', 'Long press']]), `next options ${JSON.stringify(nextOptions)}`);
+    check(await valueOf(page, '#fs-action-vamp') === 'hold' && await valueOf(page, '#fs-action-next') === 'tap', 'pedal actions do not show the modes');
     metrics.mappingRows = s.rows.length;
   });
 
@@ -103,14 +132,24 @@ export default async ({ page, context, baseURL, log }) => {
       };
       const why = { midi: 'midi-why', 'ble-midi': 'ble-why', hid: 'hid-why', usb: 'usb-why' };
       return Object.fromEntries(Object.keys(api).map((k) => {
-        const b = document.querySelector(`#connect button[data-connect="${k}"]`);
-        return [k, { api: api[k], disabled: b.disabled, why: document.getElementById(why[k]).textContent, describedBy: b.getAttribute('aria-describedby') }];
+        const b = document.querySelector(`#connect wa-button[data-connect="${k}"]`);
+        return [k, { api: api[k], disabled: b.disabled === true, why: document.getElementById(why[k]).textContent }];
       }));
     });
     for (const [k, v] of Object.entries(s)) {
       check(v.disabled === !v.api, `${k}: disabled ${v.disabled} with API present ${v.api}`);
       check(v.why.length > 10, `${k}: no explanation`);
-      check(v.describedBy && v.describedBy.endsWith('-why'), `${k}: not described by its why text`);
+    }
+    // The caption cannot be referenced from the shadow root: its text is the inner button's description.
+    for (const k of Object.keys(s)) {
+      const sel = connectBtn(k);
+      await page.waitForFunction((sl) => {
+        const host = document.querySelector(sl);
+        const why = host.parentElement.querySelector('[id$="-why"]').textContent;
+        return host.shadowRoot?.querySelector('button')?.getAttribute('aria-description') === why;
+      }, sel, { timeout: 5000 }).catch(() => {});
+      const desc = await innerAttr(page, sel, 'aria-description');
+      check(desc === s[k].why, `${k}: inner aria-description ${JSON.stringify(desc)} is not the why text`);
     }
     metrics.connect = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, { enabled: !v.disabled, why: v.why }]));
     const reconnectHidden = await page.evaluate(() => document.getElementById('reconnect-ble').hidden);
@@ -155,7 +194,8 @@ export default async ({ page, context, baseURL, log }) => {
     await page.keyboard.press('PageDown');
     await page.keyboard.press('End');
     const range = await page.evaluate(() => document.getElementById('n1-test-range').value);
-    // A select: every key belongs to it.
+    // A wa-select (focus goes to its inner combobox): every key belongs to it.
+    // VERIFY in Z2: page.focus on the wa-select host moves focus inside (the component has a focus() method).
     await page.focus('#fs-action-out');
     await page.keyboard.press('KeyT');
     await page.waitForTimeout(100);
@@ -168,6 +208,43 @@ export default async ({ page, context, baseURL, log }) => {
     await page.waitForTimeout(50);
     check((await cues()).map((x) => x.phase).join() === 'hold-start,hold-end', 'V on a range did not vamp');
     await page.evaluate(() => document.getElementById('n1-test-range').remove());
+    await blurAll();
+  });
+
+  await step('a focused wa-switch keeps Space even when Space is a bound cue', async () => {
+    // Bind Space to Play / pause first (it has no key by default): Learn, move focus off the learn button
+    // (Space there would stop the learn), press Space.
+    await page.click(learnBtn('start-stop'));
+    await page.waitForFunction(() => window.__session.store.get('footswitch').learning === 'start-stop', null, { timeout: 3000 });
+    await blurAll();
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => window.__session.store.get('footswitch').learning === null, null, { timeout: 3000 });
+    check((await bindings()).bindings.some((b) => b.control === 'key:Space' && b.tap === 'start-stop'), 'Space was not learned for Play / pause');
+    // A temporary switch in the view (none of the Footswitch view's own controls is a switch).
+    await page.evaluate(async () => {
+      const sw = document.createElement('wa-switch');
+      sw.id = 'n1-test-switch';
+      sw.textContent = 'Test switch';
+      document.querySelector('#footswitch > div').append(sw);
+      await customElements.whenDefined('wa-switch');
+      await sw.updateComplete;
+    });
+    await resetCues();
+    await page.focus('#n1-test-switch');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(100);
+    const s = await page.evaluate(() => ({ checked: document.getElementById('n1-test-switch').checked, cmds: [...window.__cmds] }));
+    check(s.checked === true, 'Space on the focused switch did not toggle it');
+    check((await cues()).length === 0, `Space on the switch fired cues ${JSON.stringify(await cues())}`);
+    check(s.cmds.length === 0, `Space on the switch sent commands ${s.cmds}`);
+    // The same key with nothing focused is the cue.
+    await blurAll();
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(80);
+    check(JSON.stringify((await cues()).map((x) => [x.cue, x.phase])) === JSON.stringify([['start-stop', 'tap']]), `Space with no focus gave ${JSON.stringify(await cues())}`);
+    await page.evaluate(() => document.getElementById('n1-test-switch').remove());
+    await page.click(clearBtn('start-stop'));
+    check(!(await bindings()).bindings.some((b) => b.control === 'key:Space'), 'Clear left Space bound');
     await blurAll();
   });
 
@@ -255,7 +332,7 @@ export default async ({ page, context, baseURL, log }) => {
   });
 
   await step('a key held while learning a hold cue binds as a hold, not a trigger', async () => {
-    const mode = await page.$eval('#fs-action-vamp', (s) => s.value);
+    const mode = await valueOf(page, '#fs-action-vamp');
     check(mode === 'hold', `vamp action is ${mode}`);
     await page.click(learnBtn('vamp'));
     await page.waitForFunction(() => window.__session.store.get('footswitch').learning === 'vamp', null, { timeout: 3000 });
@@ -298,23 +375,21 @@ export default async ({ page, context, baseURL, log }) => {
     const cmds = await page.evaluate(() => window.__cmds);
     check(JSON.stringify(c.map((x) => [x.cue, x.phase])) === JSON.stringify([['count-in', 'tap']]), `C after learning gave ${JSON.stringify(c)}`);
     check(cmds.length === 0, `the shortcut still ran: ${cmds}`);
-    await page.click('#mapping-rows button[data-clear="count-in"]');
+    await page.click(clearBtn('count-in'));
     await blurAll();
   });
 
   await step('on-screen cue buttons never resolve a learn and are never rewritten', async () => {
     const before = JSON.stringify(await bindings());
-    await page.evaluate(() => {
-      for (const b of document.querySelectorAll('#cues button[data-cue]')) b.disabled = false;
-    });
+    await showCueButtons();
     await blurAll();
     await resetCues();
     // Learn Vamp ("Hold to loop"), then activate the on-screen Vamp and Next buttons (detail-0 clicks).
     await page.click(learnBtn('vamp'));
     await page.waitForFunction(() => window.__session.store.get('footswitch').learning === 'vamp', null, { timeout: 3000 });
-    await page.evaluate(() => document.querySelector('#cues button[data-cue="vamp"]').click());
+    await page.evaluate(() => document.querySelector('#cues wa-button[data-cue="vamp"]').click());
     await page.waitForTimeout(60);
-    await page.evaluate(() => document.querySelector('#cues button[data-cue="next"]').click());
+    await page.evaluate(() => document.querySelector('#cues wa-button[data-cue="next"]').click());
     await page.waitForTimeout(100);
     const ls = await learnState();
     const c = await cues();
@@ -351,15 +426,9 @@ export default async ({ page, context, baseURL, log }) => {
     await page.click(learnBtn('again'));
     await page.waitForFunction(() => window.__session.store.get('footswitch').learning === 'again', null, { timeout: 3000 });
     await route(page, 'play');
-    await page.evaluate(() => {
-      const card = document.getElementById('cues');
-      card.hidden = false;
-      for (const b of card.querySelectorAll('button[data-cue]')) b.disabled = false;
-      document.getElementById('play-left')?.removeAttribute('hidden');
-      document.getElementById('play-main')?.removeAttribute('hidden');
-    });
+    await showCueButtons();
     await resetCues();
-    await page.click('#cues button[data-cue="next"]');
+    await page.click('#cues wa-button[data-cue="next"]');
     await page.waitForTimeout(150);
     const c = await cues();
     check(JSON.stringify(c.map((x) => [x.cue, x.phase, x.source])) === JSON.stringify([['next', 'tap', 'screen']]), `on-screen Next gave ${JSON.stringify(c)}`);
@@ -368,11 +437,48 @@ export default async ({ page, context, baseURL, log }) => {
     metrics.learnCancelledOnLeave = true;
   });
 
+  await step('leaving the Session Musician tab cancels a learn; bound keys on the Mixer tab emit no cue', async () => {
+    const before = JSON.stringify(await bindings());
+    await page.click(learnBtn('next'));
+    await page.waitForFunction(() => window.__session.store.get('footswitch').learning === 'next', null, { timeout: 3000 });
+    await selectTab(page, 'mixer');
+    await page.waitForFunction(() => window.__session.store.get('footswitch').learning === null, null, { timeout: 3000 });
+    const ls = await learnState();
+    check(ls.svc === null && ls.store === null, `the learn survived leaving the tab: ${JSON.stringify(ls)}`);
+    check(await page.evaluate(() => document.getElementById('footswitch').hidden), '#footswitch is not hidden on the Mixer tab');
+    check(/Learning cancelled/.test(await page.textContent('#announcer')), 'leaving the tab did not announce the cancel');
+    await blurAll();
+    await resetCues();
+    await page.keyboard.press('PageDown');
+    await page.keyboard.press('KeyN');
+    await page.keyboard.down('KeyV');
+    await page.waitForTimeout(100);
+    await page.keyboard.up('KeyV');
+    await page.waitForTimeout(80);
+    check((await cues()).length === 0, `bound keys on the Mixer tab gave cues ${JSON.stringify(await cues())}`);
+    // VERIFY in Z2: that the host Mixer leaves PageDown, N and V unprevented (the keyboard source is inactive).
+    const keys = await page.evaluate(() => window.__keys);
+    check(keys.length > 0 && keys.every((k) => !k.prevented), `keys on the Mixer tab were prevented: ${JSON.stringify(keys)}`);
+    check(JSON.stringify(await bindings()) === before, 'the bindings changed');
+    await selectTab(page, 'session');
+    await route(page, 'footswitch');
+    await blurAll();
+    await resetCues();
+    await page.keyboard.press('PageDown');
+    await page.waitForTimeout(60);
+    check(JSON.stringify((await cues()).map((x) => x.cue)) === JSON.stringify(['next']), `after returning PageDown gave ${JSON.stringify(await cues())}`);
+  });
+
   await step('cue keys are left alone while a dialog is open; Escape closes it', async () => {
     await resetCues();
+    const vampBars = '#settings wa-radio-group[name="vampBars"]';
     await page.click('#open-settings');
-    await page.waitForFunction(() => document.getElementById('settings').open, null, { timeout: 3000 });
-    await page.focus('#settings input[name="vampBars"]');
+    await dialogShown(page, 'settings');
+    const savedBars = await valueOf(page, vampBars);
+    const otherBars = String(savedBars) === '4' ? '1' : '4';
+    await setValue(page, vampBars, otherBars);
+    // VERIFY in Z2: a wa-radio host takes focus from page.focus (the group gives it tabindex 0 when checked).
+    await page.focus(`${vampBars} wa-radio[value="${otherBars}"]`);
     const keys0 = await page.evaluate(() => window.__keys.length);
     await page.keyboard.press('PageDown');
     await page.keyboard.press('KeyT');
@@ -382,8 +488,10 @@ export default async ({ page, context, baseURL, log }) => {
     const keys = await page.evaluate((n) => window.__keys.slice(n), keys0);
     check(during.length === 0, `keys in the open dialog gave cues ${JSON.stringify(during)}`);
     check(keys.length === 3 && keys.every((k) => !k.prevented), `keys in the dialog were prevented: ${JSON.stringify(keys)}`);
+    check(String(await valueOf(page, vampBars)) === otherBars, 'the keys changed the vamp length');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.getElementById('settings').open, null, { timeout: 3000 });
+    const choice = await dialogHidden(page, 'settings');
+    check(choice === '', `Escape closed Settings with the choice ${JSON.stringify(choice)}`);
     await blurAll();
     await page.keyboard.press('PageDown');
     await page.waitForTimeout(60);
@@ -408,21 +516,14 @@ export default async ({ page, context, baseURL, log }) => {
 
   await step('on-screen cue buttons: one click = one cue; Enter/Space on a focused button = one cue', async () => {
     await route(page, 'play');
-    await page.evaluate(() => {
-      // The Cues card belongs to N2; un-hide it for this test if N2 has not.
-      const card = document.getElementById('cues');
-      card.hidden = false;
-      for (const b of card.querySelectorAll('button[data-cue]')) b.disabled = false;
-      document.getElementById('play-left')?.removeAttribute('hidden');
-      document.getElementById('play-main')?.removeAttribute('hidden');
-    });
+    await showCueButtons();
     await resetCues();
-    await page.click('#cues button[data-cue="next"]');
+    await page.click('#cues wa-button[data-cue="next"]');
     await page.waitForTimeout(150);
     const click = await cues();
     check(JSON.stringify(click.map((x) => [x.cue, x.phase, x.source])) === JSON.stringify([['next', 'tap', 'screen']]), `one click gave ${JSON.stringify(click)}`);
     await resetCues();
-    await page.focus('#cues button[data-cue="again"]');
+    await page.focus('#cues wa-button[data-cue="again"]');
     await page.keyboard.press('Enter');
     await page.waitForTimeout(150);
     const enter = await cues();
@@ -435,16 +536,16 @@ export default async ({ page, context, baseURL, log }) => {
     // The detail rule itself: a click event with detail ≥ 1 (a pointer click) adds nothing, even when it
     // is not paired with pointer events; detail 0 (keyboard or assistive technology) is one cue.
     await resetCues();
-    await page.evaluate(() => document.querySelector('#cues button[data-cue="next"]').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
+    await page.evaluate(() => document.querySelector('#cues wa-button[data-cue="next"]').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
     await page.waitForTimeout(60);
     const synthetic1 = (await cues()).length;
-    await page.evaluate(() => document.querySelector('#cues button[data-cue="next"]').click());   // detail 0
+    await page.evaluate(() => document.querySelector('#cues wa-button[data-cue="next"]').click());   // detail 0
     await page.waitForTimeout(60);
     const synthetic0 = (await cues()).length;
     check(synthetic1 === 0 && synthetic0 === 1, `click detail 1 → ${synthetic1} cues, detail 0 → ${synthetic0 - synthetic1}`);
     await resetCues();
-    await page.click('#cues button[data-cue="vamp"]');
-    await page.click('#cues button[data-cue="out"]', { delay: 600 });   // a long mouse press is still one tap
+    await page.click('#cues wa-button[data-cue="vamp"]');
+    await page.click('#cues wa-button[data-cue="out"]', { delay: 600 });   // a long mouse press is still one tap
     await page.waitForTimeout(150);
     const more = await cues();
     check(JSON.stringify(more.map((x) => [x.cue, x.phase])) === JSON.stringify([['vamp', 'tap'], ['out', 'tap']]), `vamp/out clicks gave ${JSON.stringify(more)}`);
@@ -452,10 +553,11 @@ export default async ({ page, context, baseURL, log }) => {
     metrics.screenEnterCues = enter.length;
   });
 
-  await step('keys typed in the library filter are ignored', async () => {
+  await step('keys typed in the library filter (a wa-input) are ignored', async () => {
     await route(page, 'library');
     await page.evaluate(() => { document.getElementById('library-card').hidden = false; });
-    await page.focus('#library-filter');
+    // Focus the text field inside the wa-input: the key target is then the inner <input>.
+    await page.focus('#library-filter input');
     await resetCues();
     await page.keyboard.type('nvt');
     await page.keyboard.press('PageDown');
@@ -463,10 +565,10 @@ export default async ({ page, context, baseURL, log }) => {
     await page.keyboard.press('KeyN');
     await page.waitForTimeout(100);
     const c = await cues();
-    const value = await page.$eval('#library-filter', (i) => i.value);
+    const value = await valueOf(page, '#library-filter');
     check(c.length === 0, `typing in the filter fired ${JSON.stringify(c)}`);
     check(value === 'nvtn', `filter value ${JSON.stringify(value)}`);
-    await page.$eval('#library-filter', (i) => { i.value = ''; });
+    await setValue(page, '#library-filter', '');
     await blurAll();
   });
 
@@ -489,17 +591,33 @@ export default async ({ page, context, baseURL, log }) => {
     check((await cues()).map((x) => `${x.cue}:${x.phase}`).join() === 'next:tap,vamp:hold-start,vamp:hold-end', `after reload: ${JSON.stringify(await cues())}`);
   });
 
-  await step('hold time and Clear', async () => {
-    await page.fill('#hold-ms', '600');
-    await page.press('#hold-ms', 'Tab');
+  await step('hold time (blur and Enter) and Clear', async () => {
+    const holdMs = () => page.evaluate(() => window.__session.services.footswitch.manager.holdMs);
+    // Commit on blur (the component's change event).
+    await typeInto(page, '#hold-ms', '600');
+    await page.press('#hold-ms input', 'Tab');
     await page.waitForFunction(() => window.__session.services.footswitch.manager.holdMs === 600, null, { timeout: 3000 });
     check((await bindings()).holdMs === 600, 'holdMs not saved');
-    await page.click('#mapping-rows button[data-clear="tap-tempo"]');
+    // Commit on Enter: the component submits the form (its only submittable field) and the view commits.
+    await typeInto(page, '#hold-ms', '700');
+    await page.press('#hold-ms input', 'Enter');
+    await page.waitForFunction(() => window.__session.services.footswitch.manager.holdMs === 700, null, { timeout: 3000 })
+      .catch(() => {});
+    check(await holdMs() === 700, `Enter did not commit the hold time (holdMs ${await holdMs()})`);
+    check(page.url().includes('#session/footswitch'), `Enter in the hold time navigated: ${page.url()}`);
+    // Off the step grid: refused, the field shows the stored value again.
+    await typeInto(page, '#hold-ms', '705');
+    await page.press('#hold-ms input', 'Tab');
+    await page.waitForTimeout(100);
+    check(await holdMs() === 700, `an off-step hold time was accepted (holdMs ${await holdMs()})`);
+    check(await valueOf(page, '#hold-ms') === '700', `the field shows ${JSON.stringify(await valueOf(page, '#hold-ms'))} after a refused value`);
+    await page.click(clearBtn('tap-tempo'));
     check((await cell(page, 'tap-tempo')).text === 'Not bound', 'Clear did not clear Tap tempo');
     check(!(await bindings()).bindings.some((b) => b.tap === 'tap-tempo' && b.source !== 'screen'), 'T still bound after Clear');
-    check((await page.$eval('#mapping-rows button[data-clear="tap-tempo"]', (b) => b.disabled)), 'Clear stays enabled with nothing bound');
-    await page.fill('#hold-ms', '450');
-    await page.press('#hold-ms', 'Tab');
+    check(await page.$eval(clearBtn('tap-tempo'), (b) => b.disabled === true), 'Clear stays enabled with nothing bound');
+    await typeInto(page, '#hold-ms', '450');
+    await page.press('#hold-ms input', 'Tab');
+    await page.waitForFunction(() => window.__session.services.footswitch.manager.holdMs === 450, null, { timeout: 3000 });
   });
 
   // ---- a fake Web MIDI pedal (no hardware): the browser MIDI path end to end ----
@@ -519,8 +637,16 @@ export default async ({ page, context, baseURL, log }) => {
     });
     await openApp(midiPage);
     await midiPage.waitForSelector('#devices-rows tr[data-key="midi:Test:FS-1 Test"]', { timeout: 5000 });
-    const row = await midiPage.$eval('#devices-rows tr[data-key="midi:Test:FS-1 Test"]', (tr) => [...tr.children].map((c) => c.textContent.trim()));
+    const midiRow = '#devices-rows tr[data-key="midi:Test:FS-1 Test"]';
+    const row = await midiPage.$eval(midiRow, (tr) => [...tr.children].map((c) => c.textContent.trim()));
     check(row[0] === 'FS-1 Test' && row[1] === 'MIDI' && row[2] === 'Connected', `MIDI device row ${row}`);
+    const badge = await midiPage.$eval(midiRow, (tr) => {
+      const b = tr.querySelector('[data-field="status"] wa-badge');
+      return { variant: b?.getAttribute('variant'), attention: b?.getAttribute('attention') ?? null, status: tr.dataset.status };
+    });
+    check(badge.variant === 'success' && badge.attention === null && badge.status === 'Connected', `MIDI status badge ${JSON.stringify(badge)}`);
+    const disconnectDesc = await innerAttr(midiPage, `${midiRow} wa-button[data-action="disconnect"]`, 'aria-description');
+    check(disconnectDesc === 'FS-1 Test', `Disconnect is described as ${JSON.stringify(disconnectDesc)}`);
     check(await midiPage.evaluate(() => window.__fakeMidi.requests === 1), 'MIDI not restored exactly once on load');
     // Learn Next on CC 80 (momentary).
     await midiPage.click(learnBtn('next'));
@@ -560,11 +686,11 @@ export default async ({ page, context, baseURL, log }) => {
     const mon = await midiPage.$eval('#raw-monitor > li', (li) => li.textContent);
     check(mon === 'FS-1 Test: CC 81 = 0 · ch 1', `raw monitor newest ${mon}`);
     // The Connect button path (the handler calls requestMIDIAccess first).
-    await midiPage.click('#connect button[data-connect="midi"]');
+    await midiPage.click(connectBtn('midi'));
     await midiPage.waitForFunction(() => /Connected: FS-1 Test/.test(document.getElementById('announcer').textContent), null, { timeout: 3000 });
     check(await midiPage.evaluate(() => window.__fakeMidi.requests === 2), 'MIDI connect did not request access');
     // Disconnect.
-    await midiPage.click('#devices-rows tr[data-key="midi:Test:FS-1 Test"] button[data-action="disconnect"]');
+    await midiPage.click(`${midiRow} wa-button[data-action="disconnect"]`);
     check(await midiPage.$('#devices-rows tr[data-key="midi:Test:FS-1 Test"]') === null, 'device row still there after Disconnect');
     await resetCues(midiPage);
     await midiPage.evaluate(() => window.__fakeMidi.send([0xB0, 80, 127]));
@@ -584,7 +710,7 @@ export default async ({ page, context, baseURL, log }) => {
     await bare.waitForFunction(() => document.getElementById('usb-why').textContent.trim(), null, { timeout: 5000 });
     const s = await bare.evaluate(() => [['midi', 'midi-why'], ['ble-midi', 'ble-why'], ['hid', 'hid-why'], ['usb', 'usb-why']].map(([k, w]) => ({
       k, api: k === 'midi' ? 'requestMIDIAccess' in navigator : (k === 'ble-midi' ? 'bluetooth' : k) in navigator,
-      disabled: document.querySelector(`#connect button[data-connect="${k}"]`).disabled, why: document.getElementById(w).textContent,
+      disabled: document.querySelector(`#connect wa-button[data-connect="${k}"]`).disabled === true, why: document.getElementById(w).textContent,
     })));
     for (const x of s) {
       check(!x.api, `${x.k}: API still present`);
