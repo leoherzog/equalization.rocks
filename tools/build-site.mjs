@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Assemble the published site for Cloudflare Pages (README "Publish it", ARCHITECTURE.md §1 Deployment).
+// Assemble the published site for Cloudflare Pages (AGENTS.md "Publishing", ARCHITECTURE.md §1 Deployment).
 //
 //   node tools/build-site.mjs [--out DIR]          default: dist/ in the repository
 //

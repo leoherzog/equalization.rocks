@@ -7,7 +7,7 @@ How this was checked:
 - Versions, licenses and file lists come from the npm registry tarballs (`npm pack`, unpacked in the scratch dir) and the libraries' own source.
 - Every loading path and API claim marked **tested** was run in headless Chrome for Testing 159 (Playwright's `chromium-1255` build) on the M2 Pro, served by the dev server in section 5.
 - **Unverified** marks anything that was not tested.
-- Test pages and scripts are in `/private/tmp/claude-501/s/380470644214/scratchpad/session-build/runtime-libs/` (`site/test/*.html`, `scripts/`). That folder is scratch space and may be cleared.
+- Test pages and scripts (`site/test/*.html`, `scripts/`) were in the scout's scratch directory, which was not kept.
 
 ## Decisions at a glance
 

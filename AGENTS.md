@@ -274,7 +274,7 @@ Session Musician is the former standalone Session app, moved into this repositor
 - `wa-stack`, `wa-cluster`, `wa-split`, `wa-flank`, `wa-flank:end`, `wa-grid` -- layout
 - `wa-flex-nowrap` -- keeps Mixer strips and fader rows on one line
 - `wa-gap-*` -- spacing between items
-- `wa-align-items-center`, `wa-align-items-start`, `wa-align-self-stretch`, `wa-justify-content-center` -- alignment
+- `wa-align-items-center`, `wa-align-items-start`, `wa-align-self-stretch`, `wa-justify-content-center`, `wa-justify-content-end` -- alignment
 - `wa-heading-xl`, `wa-heading-l`, `wa-heading-m`, `wa-heading-s`, `wa-body-m`, `wa-caption-l`, `wa-caption-m`, `wa-caption-s`, `wa-form-control-label`, `wa-form-control-hint`, `wa-font-size-xs`, `wa-font-size-s`, `wa-font-size-2xs` -- typography
 - `wa-zebra-rows`, `wa-hover-rows`, `wa-tabular-nums`, `wa-list-plain` -- Session Musician's tables and lists
 - `wa-text-truncate` -- clips long track names in strip headers and the toolbar status text; it needs a block element
@@ -320,7 +320,7 @@ SESSION_STEPS='mixer restores' node tools/run-browser-tests.mjs host   # only th
 
 - **One test browser at a time.** Every browser the tests start goes through `tools/pw.mjs`, which takes a lock shared by every process on the computer (`~/.cache/session-dev/browser.lock`, or `SESSION_BROWSER_LOCK`). A second run waits and prints `[pw] waiting for the browser lock` once a minute. Several test browsers separating songs at once can use up the memory of a 16 GB computer and restart it. Never start a test browser any other way, never bypass the lock, and run one real-song import at a time. `node tools/pw.mjs --lock-status` shows who holds it.
 - **The full run shares one profile** (`$S/pw-profiles/all`; a filtered run uses the filter's name), so OPFS, localStorage and settings carry over from one spec to the next. A spec that checks a setting's value sets the value it starts from itself.
-- **`SESSION_STEPS`** (comma-separated substrings) runs only the matching steps of a spec. `host.spec.mjs` step names are fixed so that `mixer restores` and `signal-chain restores` select the two steps that never start Session Musician.
+- **`SESSION_STEPS`** (comma-separated substrings) runs only the matching steps of a spec. `host.spec.mjs` step names are fixed so that `mixer restores` and `signal-chain restores` select the two steps that never start Session Musician. A spec whose steps all miss the filter fails with "0 steps ran", and the summary line names the filter, so a mistyped or forgotten `SESSION_STEPS` cannot pass a run that tested nothing.
 - **The kit is a network dependency.** Every UI test loads the Web Awesome kit and its icons, so browser tests need network access, and a kit outage turns the UI suite red. `test/browser/wa.mjs` `openSession()` then fails with "Web Awesome did not load".
 - **Helpers**: specs drive components through `test/browser/wa.mjs` (`openSession`, `selectTab`, `selectView`, `setValue`, `setChecked`, `choose`, `importSong`, `openSong`, and others).
 - **Static checks**: `node tools/check-converted.mjs <files>` checks converted files for the rules of the Session Musician section.
@@ -331,6 +331,8 @@ SESSION_STEPS='mixer restores' node tools/run-browser-tests.mjs host   # only th
 Cloudflare Pages serves the site. `tools/build-site.mjs` copies only the published files into `dist/`, byte for byte: the `SITE` list (`index.html`, `styles.css`, the root modules, `js/`, `workers/`, `worklets/`, `vendor/`, `assets/`, `robots.txt`, `sitemap.xml`) and `_headers`. It fails on a file over 25 MiB, Cloudflare's limit. `test/unit/deploy.test.mjs` fails when a root entry is in none of `SITE`, `PAGES_CONFIG` or `NOT_SITE`, so a new root file must be added to one of them.
 
 The Pages project still publishes the repository root as it is. Until it is switched to the build command `node tools/build-site.mjs` with the output directory `dist`, `docs/`, `test/` and `tools/` are public URLs; they hold no secret. Serving the root keeps working because the build only leaves files out.
+
+With a build command set, the Pages build image may first run `npm clean-install`, because `package.json` and `package-lock.json` are at the root. The one dependency, `@web.awesome.me/webawesome-pro`, comes from a private registry whose token (`WEBAWESOME_NPM_TOKEN`, read by `.npmrc`) only `.dev.vars` holds, so that install would fail the deploy. `build-site.mjs` needs no package: set the Pages environment variable `SKIP_DEPENDENCY_INSTALL=1` when switching (or give the project the token as a secret).
 
 ## NPM with `.dev.vars`
 
@@ -344,7 +346,7 @@ env $(cat .dev.vars | xargs) npm <command>
 
 ## Web Awesome Reference
 
-Use the `webawesome` skill for component API docs. It ships in the npm package at `node_modules/@web.awesome.me/webawesome-pro/dist/skills/webawesome/` (`SKILL.md` and one reference file per component); the `.claude/skills/webawesome` symlink points at another machine's path and is broken here. Components auto-load via the kit script -- no cherry-pick imports needed. The kit also loads a custom "Awesome" theme variant.
+Use the `webawesome` skill for component API docs. It ships in the npm package at `node_modules/@web.awesome.me/webawesome-pro/dist/skills/webawesome/` (`SKILL.md` and one reference file per component). Components auto-load via the kit script -- no cherry-pick imports needed. The kit also loads a custom "Awesome" theme variant.
 
 ### Versioning
 

@@ -1,4 +1,4 @@
-// Unit tests for the Cloudflare Pages deployment (README "Publish it", ARCHITECTURE.md §1 Deployment):
+// Unit tests for the Cloudflare Pages deployment (AGENTS.md "Publishing", ARCHITECTURE.md §1 Deployment):
 // tools/build-site.mjs and _headers. Offline. Run: node --test test/unit/deploy.test.mjs
 //
 // Pages serves exactly the folder that tools/build-site.mjs writes, each file with the headers in _headers.
