@@ -12,6 +12,7 @@
 //                               Follow input channel, D33);
 //   useEstimate()               the uncalibrated estimate (baseLatency + outputLatency + input latency);
 //   saveBias(ms, instrument)    the follow controller's learned bias for the current key and the instrument (§8.5);
+//   cancel()                    aborts the running job (leaving the Session Musician tab calls it); true when one ran;
 //   current, key, busy, last, getOutput(), refresh().
 // It writes `store.calibration` (the Calibration for the current input label + output + render size, or
 // null) and emits EV.CALIBRATION whenever that changes.
@@ -21,10 +22,10 @@
 // follow mode can tell when "System default" has become another device (`currentOutputLabel()`,
 // follow-service's `outputMismatch`).
 //
-// mount(ctx) binds `#latency-card`: Allow input, device and loopback-channel selects (through
-// `ctx.services.input`), method, Measure, the readouts, `#headphones` ↔ settings.headphones (the single
-// source the mixer and follow mode read), `#latency-offset` ↔ settings.feelOffsetMs, the bleed test,
-// "use the estimate" and `#calibration-status`.
+// mount(ctx) binds `#latency-card` (Web Awesome controls): Allow input, the device and loopback-channel wa-selects
+// (through `ctx.services.input`), method, Measure, the readouts, the `#headphones` wa-switch ↔ settings.headphones
+// (the single source the mixer and follow mode read), the `#latency-offset` wa-number-input ↔ settings.feelOffsetMs,
+// the bleed test, "use the estimate" and `#calibration-status`.
 //
 // Browser only; nothing runs at import time.
 
@@ -40,6 +41,7 @@ import { STEM_LABELS, instrumentStem } from '../contracts/stems.js';
 import { peekSharedContext } from '../audio/context.js';
 import { createCapture } from '../follow/capture.js';
 import { getWorker } from '../util/worker-pool.js';
+import { setOptions, setText } from '../ui/wa.js';
 
 /** @typedef {import('../contracts/types.js').Calibration} Calibration */
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -120,6 +122,8 @@ function partStems(ctx, instrument) {
  * @property {() => Calibration|null} refresh re-read the current key and publish
  * @property {() => Promise<string>} currentOutputLabel the name of the output in use ('' when the browser does not
  *   tell; fix round 4)
+ * @property {() => boolean} cancel abort the running job (it rejects with an AbortError and stores nothing); true when
+ *   a job was running
  */
 
 /**
@@ -193,6 +197,8 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   let key = '';
   /** @type {CalibrationService['last']} */
   let last = null;
+  /** Aborts the running job; one per job, so a cancel never reaches the next one. @type {AbortController|null} */
+  let jobAbort = null;
 
   function inputLabel() {
     return String(ctx.store?.get('input')?.label ?? '');
@@ -256,14 +262,30 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     return current;
   }
 
-  /** @param {string} job */
-  function claim(job) {
+  /**
+   * Mark `job` as running. Returns the signal the job must honour: cancel() aborts it, and so does the caller's own
+   * signal when one is given.
+   * @param {string} job
+   * @param {AbortSignal} [signal]
+   * @returns {AbortSignal}
+   */
+  function claim(job, signal) {
     if (busy) throw new Error(`A calibration step is already running (${busy})`);
     busy = job;
+    jobAbort = new AbortController();
+    return signal ? AbortSignal.any([signal, jobAbort.signal]) : jobAbort.signal;
   }
 
   function release() {
     busy = null;
+    jobAbort = null;
+  }
+
+  /** Abort the running job (leaving the tab, E.3 step 4). Its own `finally` releases the input, the capture and the mix. */
+  function cancel() {
+    if (!busy || !jobAbort) return false;
+    jobAbort.abort(new DOMException('Calibration cancelled', 'AbortError'));
+    return true;
   }
 
   function needInput() {
@@ -300,11 +322,12 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   async function measure({ method = 'cable', channel = 1, runs, engineOffset = true, signal, onProgress } = {}) {
     if (method !== 'cable' && method !== 'acoustic') throw new TypeError(`calibration.measure: method must be 'cable' or 'acoustic', got ${String(method)}`);
     if (channel !== 0 && channel !== 1) throw new TypeError(`calibration.measure: channel must be 0 or 1, got ${String(channel)}`);
-    claim('measure');
+    const sig = claim('measure', signal);
     try {
       const input = needInput();
       const a = await audio();
       const out = outputFor(a);
+      sig.throwIfAborted();
       const chain = await input.openChain(a, { channel });
       /** @type {RoundTrip} */
       let rt;
@@ -313,12 +336,13 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       /** @type {string|null} */
       let stretchError = null;
       try {
-        rt = await measureRoundTrip(a, chain.mono, { runs, via: 'buffer', output: out, signal, onProgress });
+        sig.throwIfAborted();
+        rt = await measureRoundTrip(a, chain.mono, { runs, via: 'buffer', output: out, signal: sig, onProgress });
         if (engineOffset) {
           try {
-            rs = await measureRoundTrip(a, chain.mono, { runs, via: 'stretch', output: out, signal, onProgress });
+            rs = await measureRoundTrip(a, chain.mono, { runs, via: 'stretch', output: out, signal: sig, onProgress });
           } catch (err) {
-            if (signal?.aborted) throw err;
+            if (sig.aborted) throw err;
             stretchError = err instanceof Error ? err.message : String(err);
             console.warn('calibration: the engine-offset measurement failed; keeping the previous offset', err);
           }
@@ -326,6 +350,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       } finally {
         chain.close();
       }
+      sig.throwIfAborted();
       last = { buffer: rt, stretch: rs, stretchError };
       const label = inputLabel();
       const sinkOut = outputSinkId();
@@ -339,6 +364,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
         inputLabel: label,
         sinkId: sinkOut,
       }, prev));
+      sig.throwIfAborted(); // a cancel while the output's name was read: store nothing
       saveCalibration(cal, opts);
       refresh();
       return cal;
@@ -357,18 +383,21 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     if (!cal || cal.method === 'estimate' || cal.loopChannel === null) {
       throw new Error('Measure the round trip with a loopback first: the engine offset is measured against it.');
     }
-    claim('engine-offset');
+    const sig = claim('engine-offset', signal);
     try {
       const input = needInput();
       const a = await audio();
+      sig.throwIfAborted();
       const chain = await input.openChain(a, { channel: cal.loopChannel });
       /** @type {RoundTrip} */
       let rs;
       try {
-        rs = await measureRoundTrip(a, chain.mono, { runs, via: 'stretch', output: outputFor(a), signal, onProgress });
+        sig.throwIfAborted();
+        rs = await measureRoundTrip(a, chain.mono, { runs, via: 'stretch', output: outputFor(a), signal: sig, onProgress });
       } finally {
         chain.close();
       }
+      sig.throwIfAborted();
       last = { buffer: null, stretch: rs, stretchError: null };
       const next = updateCalibration(keyOf(cal), { engineOffsetMs: ((rs.rttFrames - cal.rttFrames) / rs.sampleRate) * 1000 }, opts);
       refresh();
@@ -404,7 +433,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       const muted = inst ? `the ${STEM_LABELS[/** @type {StemName} */ (inst)] ?? inst} stem` : 'no stem';
       throw new Error(`The open song mutes ${muted}, not your ${PART_NOUNS[id]} part: the bleed test needs your own part muted.`);
     }
-    claim('bleed');
+    const sig = claim('bleed', signal);
     /** @type {import('../follow/capture.js').Capture|null} */
     let cap = null;
     /** @type {{ mute: boolean, solo: boolean, volDb: number } | null} */
@@ -415,10 +444,13 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       const input = needInput();
       const a = await audio();
       if (engine.context && engine.context !== a) throw new Error('The song plays on another AudioContext');
+      sig.throwIfAborted();
       chain = await input.openChain(a); // the Follow channel: the instrument input
+      sig.throwIfAborted();
       cap = await capture(a, { instrument: chain.mono, backingTap: engine.backingTap });
       const worker = followerWorker();
       await worker.call(OP.FOL_INIT, { ring: cap.ring, sampleRate: a.sampleRate });
+      sig.throwIfAborted();
       cap.start();
       if (inst && engine.mixer.getStem(inst).mute === false) {
         restoreMix = engine.mixer.getStem(inst);
@@ -431,8 +463,9 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
         if (run) tStart = run.tStart;
       }
       // Listen once the backing has made the round trip to the input.
-      await sleepUntil(a, tStart + cal.rttFrames / cal.sampleRate + 0.1, signal);
-      const res = await worker.call(OP.FOL_ESTIMATE_BLEED, { seconds, rtFrames: cal.rttFrames }, { signal });
+      await sleepUntil(a, tStart + cal.rttFrames / cal.sampleRate + 0.1, sig);
+      const res = await worker.call(OP.FOL_ESTIMATE_BLEED, { seconds, rtFrames: cal.rttFrames }, { signal: sig });
+      sig.throwIfAborted(); // an answer that crossed a cancel is dropped
       // The parts of the record as stored now (not as at the start), so nothing written meanwhile is lost.
       const stored = loadCalibration(keyOf(cal), opts) ?? cal;
       const channel = ctx.store?.get('input')?.channel ?? null;
@@ -453,11 +486,11 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
    * @type {CalibrationService['useEstimate']}
    */
   async function useEstimate() {
-    claim('estimate');
+    const sig = claim('estimate');
     try {
       const a = await audio();
       // outputLatency reads 0 until audio has flowed for a moment.
-      if (a.currentTime < 1) await sleepUntil(a, 1);
+      if (a.currentTime < 1) await sleepUntil(a, 1, sig);
       /** @type {number|null} */
       let inputLatencyMs = null;
       const st = ctx.store?.get('input');
@@ -465,7 +498,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       if (input && st?.granted && !st.test) {
         const chain = await input.openChain(a);
         try {
-          await sleep(300);
+          await sleep(300, sig);
           const track = chain.stream?.getAudioTracks()[0];
           const lat = /** @type {any} */ (track)?.stats?.latency;
           if (typeof lat === 'number' && Number.isFinite(lat)) inputLatencyMs = lat;
@@ -493,6 +526,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
         inputLabel: label,
         sinkId: sinkOut,
       }, prev));
+      sig.throwIfAborted();
       saveCalibration(cal, opts);
       refresh();
       return cal;
@@ -544,6 +578,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     useEstimate,
     saveBias,
     updateCurrent,
+    cancel,
     get current() { return current; },
     get key() { return key; },
     get busy() { return busy; },
@@ -626,44 +661,52 @@ function bindLatencyCard(ctx, svc, doc) {
   const card = doc?.getElementById('latency-card');
   if (!card) return;
   const $ = (/** @type {string} */ id) => /** @type {any} */ (doc.getElementById(id));
-  const allowBtn = /** @type {HTMLButtonElement|null} */ ($('latency-allow-input'));
-  const deviceSel = /** @type {HTMLSelectElement|null} */ ($('latency-input'));
-  const channelSel = /** @type {HTMLSelectElement|null} */ ($('latency-channel'));
-  const methodSel = /** @type {HTMLSelectElement|null} */ ($('latency-method'));
-  const measureBtn = /** @type {HTMLButtonElement|null} */ ($('measure-latency'));
+  // wa-button, wa-select, wa-switch and wa-number-input hosts; any of them may be missing (the unit tests' stand-in
+  // page has only the card, the status line and the bleed button).
+  const allowBtn = $('latency-allow-input');
+  const deviceSel = $('latency-input');
+  const channelSel = $('latency-channel');
+  const methodSel = $('latency-method');
+  const measureBtn = $('measure-latency');
   const rttOut = $('rtt');
   const reportedOut = $('rtt-reported');
   const spreadOut = $('rtt-spread');
   const offsetOut = $('engine-offset');
-  const hpBox = /** @type {HTMLInputElement|null} */ ($('headphones'));
-  const bleedBtn = /** @type {HTMLButtonElement|null} */ ($('measure-bleed'));
-  const feelInput = /** @type {HTMLInputElement|null} */ ($('latency-offset'));
-  const estimateBtn = /** @type {HTMLButtonElement|null} */ ($('use-estimate'));
+  const hpBox = $('headphones');
+  const bleedBtn = $('measure-bleed');
+  const feelInput = $('latency-offset');
+  const estimateBtn = $('use-estimate');
   const statusOut = $('calibration-status');
   /** Progress or result of the last action; cleared when the calibration changes. */
   let note = '';
 
   const input = ctx.services?.input;
-  const setText = (/** @type {any} */ el, /** @type {string} */ t) => { if (el) el.textContent = t; };
+  // The readouts and the status line are rewritten on every sweep, mostly with the same text: write only changes.
+  const write = (/** @type {any} */ el, /** @type {string} */ t) => { if (el) setText(el, t); };
 
   function render() {
     const cal = svc.current;
-    setText(rttOut, cal ? `${fmtMs(cal.rttMs)}${cal.method === 'estimate' ? ' (estimate)' : ''}` : '—');
-    setText(reportedOut, cal ? fmtMs((cal.baseLatency + cal.outputLatency) * 1000, 1) : '—');
-    setText(spreadOut, cal && cal.method !== 'estimate' ? `± ${fmtMs(cal.jitterMs)} over ${cal.runs} sweeps` : '—');
-    setText(offsetOut, cal && cal.method !== 'estimate' ? fmtMs(cal.engineOffsetMs) : '—');
+    write(rttOut, cal ? `${fmtMs(cal.rttMs)}${cal.method === 'estimate' ? ' (estimate)' : ''}` : '—');
+    write(reportedOut, cal ? fmtMs((cal.baseLatency + cal.outputLatency) * 1000, 1) : '—');
+    write(spreadOut, cal && cal.method !== 'estimate' ? `± ${fmtMs(cal.jitterMs)} over ${cal.runs} sweeps` : '—');
+    write(offsetOut, cal && cal.method !== 'estimate' ? fmtMs(cal.engineOffsetMs) : '—');
     const hp = settingOf(ctx, 'headphones') === true;
     const status = statusText(cal, hp, instrumentOf(ctx), ctx.store?.get('input')?.channel ?? null);
-    setText(statusOut, note ? `${note} ${status}` : status);
+    write(statusOut, note ? `${note} ${status}` : status);
     const isBusy = svc.busy !== null;
     for (const b of [measureBtn, estimateBtn]) if (b) b.disabled = isBusy || !input;
+    // The spinner is safe here: Measure is disabled while any job runs, so `loading` swallows no click.
+    if (measureBtn) measureBtn.loading = svc.busy === 'measure';
     if (bleedBtn) bleedBtn.disabled = isBusy || hp || !cal;
-    if (hpBox) hpBox.checked = hp;
+    if (hpBox && hpBox.checked !== hp) hpBox.checked = hp;
     if (feelInput && doc.activeElement !== feelInput) feelInput.value = String(settingOf(ctx, 'feelOffsetMs') ?? 0);
     if (allowBtn) allowBtn.hidden = !input || ctx.store?.get('input')?.granted === true;
   }
 
-  /** Fill the device select from the input service. */
+  /**
+   * Fill the device wa-select from the input service. Before permission it has no option at all (its placeholder
+   * asks for input first) and is disabled; with permission but no named device it offers "Default input" (value '').
+   */
   async function fillDevices() {
     if (!deviceSel) return;
     const st = ctx.store?.get('input') ?? {};
@@ -681,10 +724,9 @@ function bindLatencyCard(ctx, svc, doc) {
       if (labelled.length) labelled.forEach((d, i) => opts.push({ value: d.deviceId, label: d.label || `Audio input ${i + 1}` }));
       if (st.deviceId && !opts.some((o) => o.value === st.deviceId)) opts.unshift({ value: st.deviceId, label: st.label || 'Selected input' });
     }
-    deviceSel.replaceChildren(...(opts.length
-      ? opts.map((o) => new Option(o.label, o.value, false, o.value === st.deviceId))
-      : [new Option(st.granted ? 'Default input' : 'Allow audio input first', '', true, true)]));
     deviceSel.disabled = !opts.length || st.test === true;
+    const items = opts.length ? opts : st.granted ? [{ value: '', label: 'Default input' }] : [];
+    await setOptions(deviceSel, items, st.deviceId ?? '');
   }
 
   /**
@@ -702,10 +744,15 @@ function bindLatencyCard(ctx, svc, doc) {
       note = keep;
       ctx.announce?.(say);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      note = err instanceof LoopbackError ? msg : `Calibration failed: ${msg}`;
-      console.warn('calibration:', err);
-      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: note, detail: err instanceof Error ? err : String(err), fatal: false });
+      if (/** @type {any} */ (err)?.name === 'AbortError') {
+        // svc.cancel() (leaving the tab) is the user's doing, not a failure: say so in the status line, no alert.
+        note = 'Calibration cancelled.';
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        note = err instanceof LoopbackError ? msg : `Calibration failed: ${msg}`;
+        console.warn('calibration:', err);
+        if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: note, detail: err instanceof Error ? err : String(err), fatal: false });
+      }
     } finally {
       render();
     }
@@ -777,9 +824,11 @@ function bindLatencyCard(ctx, svc, doc) {
   });
 
   feelInput?.addEventListener('change', () => {
-    const v = Number(feelInput.value);
+    // A wa-number-input's value is a string after typing, and null when it is empty.
+    const text = String(feelInput.value ?? '').trim();
+    const v = Number(text);
     try {
-      if (feelInput.value.trim() === '' || !Number.isFinite(v)) throw new TypeError('not a number');
+      if (text === '' || !Number.isFinite(v)) throw new TypeError('not a number');
       ctx.settings?.set('feelOffsetMs', Math.round(v));
     } catch {
       // Out of range or not a number: show the stored value again.

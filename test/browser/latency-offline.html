@@ -5,6 +5,8 @@
   <meta name="test-timeout" content="300">
   <link rel="icon" href="data:,">
   <title>Latency calibration test: recorder worklet, GCC-PHAT, Signalsmith offset, calibration card</title>
+  <!-- The card is built from Web Awesome components: the same kit the app page loads defines them. -->
+  <script src="https://kit.webawesome.com/c091c003930a4b78.js" crossorigin="anonymous"></script>
 </head>
 <body>
   <h1>Latency calibration</h1>
@@ -308,6 +310,14 @@
       // Session's markup is a template in the host page; the card sits in its content fragment.
       const card = document.importNode(dom.getElementById('tpl-session').content.getElementById('latency-card'), true);
       document.getElementById('card-host').append(card);
+      // Until the kit has defined every wa-* element of the card, .disabled, .value and .checked are plain
+      // properties and a click toggles nothing, so the assertions below would pass or fail for the wrong reason.
+      // VERIFY in Z2: the kit serves this page's origin (the runner's host) and defines the card's tags in time.
+      const undefinedEnd = performance.now() + 20000;
+      while (card.matches(':not(:defined)') || card.querySelector(':not(:defined)')) {
+        if (performance.now() > undefinedEnd) throw new Error(`Web Awesome did not define ${card.querySelector(':not(:defined)')?.localName ?? card.localName}`);
+        await sleep(20);
+      }
       const settingsStore = new Map();
       const bus = new EventTarget();
       const announced = [];
@@ -525,6 +535,9 @@
       const svc = ctx.services.calibration;
       const hp = $('headphones');
       hp.click();
+      // A wa-switch fires change only after its update, so the setting is written a little after the click.
+      await hp.updateComplete;
+      await sleep(0);
       assert(ctx.settings.get('headphones') === true && hp.checked, '#headphones → settings.headphones');
       assert(svc.current.headphones === true, 'the calibration records headphones');
       assert($('measure-bleed').disabled === true, 'no bleed test with headphones');
@@ -553,6 +566,28 @@
       assert(/\(estimate\)/.test($('rtt').textContent) && $('engine-offset').textContent === '—', `#rtt ${$('rtt').textContent}`);
       assert(/estimate/.test($('calibration-status').textContent), $('calibration-status').textContent);
       assert(errors.length === 0, `EV.ERROR: ${JSON.stringify(errors.map((e) => e.message))}`);
+    });
+
+    test('calibration card: cancel() during a measurement stores nothing and says "Calibration cancelled." without an alert', async () => {
+      const { ctx, errors, announced } = await cardApp();
+      const svc = ctx.services.calibration;
+      const storedBefore = localStorage.getItem(LS.latency);
+      const nErrors = errors.length;
+      const nSaid = announced.length;
+      assert(svc.cancel() === false, 'nothing to cancel while idle');
+      $('measure-latency').click();
+      await sleep(30);
+      assert(svc.busy === 'measure', `busy ${svc.busy}`);
+      assert($('measure-latency').loading === true && $('measure-latency').disabled === true, 'Measure shows its spinner and is disabled');
+      await sleep(300); // inside the settle before the first sweep
+      assert(svc.cancel() === true, 'cancel() reports the running measurement');
+      await untilIdle(svc);
+      assert(/^Calibration cancelled\. /.test($('calibration-status').textContent), $('calibration-status').textContent);
+      assert(localStorage.getItem(LS.latency) === storedBefore, 'a cancelled measurement stores nothing');
+      assert(errors.length === nErrors, `EV.ERROR after a cancel: ${JSON.stringify(errors.slice(nErrors).map((e) => e.message))}`);
+      assert(announced.length === nSaid, `announced after a cancel: ${JSON.stringify(announced.slice(nSaid))}`);
+      assert($('measure-latency').disabled === false && $('measure-latency').loading === false, 'Measure is usable again');
+      assert(svc.cancel() === false, 'nothing left to cancel');
     });
 
     test('calibration service: errors are reported, not thrown away', async () => {

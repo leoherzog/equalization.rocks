@@ -16,6 +16,7 @@ import {
 import { statusText, bleedPrompt, BLEED_SECONDS, createCalibrationService, mount } from '../../js/bench/calibration-flow.js';
 import { LS } from '../../js/contracts/constants.js';
 import { OP } from '../../js/contracts/messages.js';
+import { EV, on } from '../../js/contracts/events.js';
 import { validateCalibration } from '../../js/contracts/schema.js';
 
 /** Deterministic PRNG (mulberry32). @param {number} seed */
@@ -770,6 +771,44 @@ describe('calibrate: bleed and bias per instrument (instruments round D33)', () 
       assert.deepEqual(said, ['Speaker bleed measured: median gain −20.0 dB.']);
       assert.equal(status.textContent, `Speaker bleed measured: median gain −20.0 dB. ${statusText(svc.current, false)}`);
       assert.match(status.textContent, / Speaker bleed measured\.$/);
+    }
+  });
+
+  test('cancel() aborts the running job: nothing is stored, the mix and the input are restored, and the card says "Calibration cancelled." without an alert', async () => {
+    {
+      // The service: a cancel while the follower measures. The worker's answer that crosses it is dropped.
+      let cancelled = null;
+      const { svc, cal, stored, log } = bleedRig({ instrument: 'guitar', channel: 1, during: ({ svc: s }) => { cancelled = s.cancel(); } });
+      assert.equal(svc.cancel(), false, 'nothing to cancel before a job runs');
+      await assert.rejects(svc.estimateBleed({ seconds: 5 }), (e) => e?.name === 'AbortError');
+      assert.equal(cancelled, true, 'cancel() reports the running job');
+      assert.equal(JSON.stringify(stored()), JSON.stringify(cal), 'nothing stored');
+      assert.deepEqual(log.slice(-5), [[OP.FOL_ESTIMATE_BLEED], ['pause'], ['setStem', 'guitar', false], ['dispose'], ['close']], 'the backing stops, the stem is unmuted, the capture and the input close');
+      assert.equal(svc.busy, null);
+      assert.equal(svc.cancel(), false, 'nothing to cancel once it ended');
+      // The next job is not affected by the earlier cancel.
+      const { svc: svc2, stored: stored2 } = bleedRig({ instrument: 'guitar', channel: 1 });
+      await svc2.estimateBleed({ seconds: 5 });
+      assert.deepEqual(stored2().bleedG, BLEED.bleedG);
+    }
+    {
+      // The card: the cancel ends in the status line through the error path, with no EV.ERROR and nothing announced.
+      const { ctx, svc, said } = bleedRig({ instrument: 'guitar', channel: 1, during: ({ svc: s }) => { s.cancel(); } });
+      const bus = new EventTarget();
+      const errorEvents = [];
+      on(bus, EV.ERROR, (d) => errorEvents.push(d));
+      /** @type {any} */ (ctx).bus = bus;
+      const el = () => ({ textContent: '', hidden: true, disabled: false, value: '', on: {}, addEventListener(t, f) { this.on[t] = f; } });
+      const els = { 'latency-card': el(), 'calibration-status': el(), 'measure-bleed': el() };
+      mount(/** @type {any} */ (ctx), /** @type {any} */ ({ getElementById: (id) => els[id] ?? null, activeElement: null }));
+      els['measure-bleed'].on.click();
+      for (let i = 0; i < 200 && svc.busy !== null; i++) await new Promise((r) => setTimeout(r, 5));
+      await new Promise((r) => setTimeout(r, 5));
+      assert.equal(svc.busy, null);
+      assert.equal(els['calibration-status'].textContent, `Calibration cancelled. ${statusText(svc.current, false)}`);
+      assert.deepEqual(errorEvents, [], 'no error alert');
+      assert.deepEqual(said, [], 'nothing announced');
+      assert.equal(els['measure-bleed'].disabled, false, 'the bleed button is usable again');
     }
   });
 });
