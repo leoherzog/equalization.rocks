@@ -196,6 +196,13 @@ export default async ({ page, context, baseURL, log }) => {
       await sleep(50);
     }
   };
+  /** A screenshot of one element into $S/shots for review (nothing is asserted on it); skipped without $S. */
+  const shot = async (name, selector) => {
+    if (!process.env.S) return;
+    const dir = path.join(process.env.S, 'shots');
+    fs.mkdirSync(dir, { recursive: true });
+    await page.locator(selector).screenshot({ path: path.join(dir, `${name}.png`) }).catch(() => {});
+  };
   const now = () => page.evaluate(() => performance.now());
   const saidSince = (t) => page.evaluate((s) => window.__said.filter((x) => x.t >= s).map((x) => x.text), t);
   const manifestOf = (id) => page.evaluate((songId) => window.__session.services.songs.get(songId), id);
@@ -381,8 +388,15 @@ export default async ({ page, context, baseURL, log }) => {
     }
     window.__said = [];
     const out = document.getElementById('announcer');
-    new MutationObserver(() => { if (out.textContent) window.__said.push({ t: performance.now(), text: out.textContent }); })
-      .observe(out, { childList: true, characterData: true, subtree: true });
+    // Read every text written, not the text at callback time: Save in Settings announces "Your part is now …"
+    // (the instrument subscriber) and then "Settings saved." in the same task, so one callback sees both writes.
+    new MutationObserver((muts) => {
+      const t = performance.now();
+      for (const m of muts) {
+        const texts = m.type === 'characterData' ? [m.target.data] : [...m.addedNodes].map((n) => n.textContent);
+        for (const text of texts) if (text) window.__said.push({ t, text });
+      }
+    }).observe(out, { childList: true, characterData: true, subtree: true });
     window.__sessionEv = [];
     for (const type of ['loading', 'loaded', 'closed', 'analysis']) {
       S.services.session.addEventListener(type, (e) => window.__sessionEv.push({ t: performance.now(), type, songId: e.detail?.songId ?? null }));
@@ -610,7 +624,7 @@ export default async ({ page, context, baseURL, log }) => {
         return s.engine.state === 'playing' && s.engine.audibleState().x > 2;
       }, null, 15000, 'playback past 2 s');
       // The position is read with Bass already chosen in the open dialog, right before Save.
-      // VERIFY in Z2: the Save click and the dialog's hide animation fit in the ±0.5 s position check below.
+      // The Save click and the dialog's hide animation fit in the ±0.5 s check below (seen in Z4: 0.25 s apart).
       const xBefore = await pickInstrument('bass', async () => {
         since2 = await now();
         return page.evaluate(() => window.__session.services.session.engine.audibleState().x);
@@ -669,6 +683,91 @@ export default async ({ page, context, baseURL, log }) => {
       check(!same(nav.session.activeFrac, pairBefore.activeFrac), 'session.analysis still holds the guitar rates');
       // The worker merges the rates the reference was built with (P3): the .bin header and parts.bass agree.
       check(same(ref.rates, parts.bass), `parts.bass differs from the bass header's rates: ${JSON.stringify(ref.rates).slice(0, 120)}`);
+    });
+
+    // ---- 3b. the Stems card as the converted markup draws it (DESIGN F.5, F.6, L rows 10 and 14) ------------
+    await step('3b. Stems card: control names, slider length, meters, the your-part tooltip, the footer slot', async () => {
+      const vp0 = page.viewportSize();
+      await page.setViewportSize({ width: 1280, height: 900 });
+      try {
+        await page.locator('#mixer-card').scrollIntoViewIfNeeded();
+        // Names as the accessibility tree has them (the checkboxes' slot text, the slider's label, the meter's aria-label).
+        const snap = await page.locator('#mixer-card').ariaSnapshot();
+        for (const want of ['checkbox "Mute Drums"', 'checkbox "Solo Drums"', 'slider "Volume Drums"', 'meter "Level Drums"']) {
+          check(snap.includes(want), `Stems accessibility tree lacks ${want}`);
+        }
+        // L row 10: the volume track is at least 6rem long at 1280 px.
+        const geo = await page.evaluate(() => {
+          const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+          const track = document.querySelector('#mix-vol-drums')?.shadowRoot?.querySelector('[part~="track"]');
+          const level = document.getElementById('mix-level-drums');
+          const out = document.querySelector('#mix-vol-drums + output');
+          const lb = level.getBoundingClientRect();
+          // A meter.level outside the Stems card keeps the host Mixer's vertical rule (styles.css is unchanged for it).
+          const probe = document.createElement('meter');
+          probe.className = 'level';
+          document.querySelector('wa-tab-panel[name="mixer"]').append(probe);
+          const hostMode = getComputedStyle(probe).writingMode;
+          probe.remove();
+          const scroller = document.querySelector('#stems wa-scroller');
+          const table = scroller?.querySelector('table');
+          return {
+            rem, track: track ? track.getBoundingClientRect().width : null,
+            slider: document.getElementById('mix-vol-drums').getBoundingClientRect().width,
+            // The table must still fit the card: a sideways scroll would hide the Level column.
+            overflowX: table && scroller ? Math.round(table.getBoundingClientRect().width - scroller.getBoundingClientRect().width) : null,
+            level: { w: lb.width, h: lb.height, mode: getComputedStyle(level).writingMode },
+            hostMode,
+            outputLines: out ? Math.round(out.getBoundingClientRect().height / parseFloat(getComputedStyle(out).lineHeight || '20')) : null,
+          };
+        });
+        metric('stems.look', geo);
+        check(geo.slider >= 6 * geo.rem, `Stems volume slider ${geo.slider} px, under 6rem (${6 * geo.rem} px) at 1280 px`);
+        check(geo.overflowX !== null && geo.overflowX <= 0, `the Stems table is ${geo.overflowX} px wider than its scroller at 1280 px`);
+        check(geo.level.mode === 'horizontal-tb' && geo.level.w > geo.level.h, `Stems level meter not horizontal: ${JSON.stringify(geo.level)}`);
+        check(geo.hostMode === 'vertical-lr', `host Mixer meter.level is not vertical any more: ${geo.hostMode}`);
+        await shot('z4-stems', '#mixer-card');
+        // Paused, every meter sits at the floor; set three levels (low, high, over) to see the shared meter.level colours.
+        await page.evaluate(() => {
+          for (const [stem, db] of [['drums', -30], ['other', -10], ['vocals', -2]]) document.getElementById(`mix-level-${stem}`).value = db;
+        });
+        await shot('z4-stems-meters', '#mixer-card');
+
+        // The "your part" badge shows its note in a tooltip on hover.
+        await page.hover('#mix-part-mark');
+        const tip = await until(() => {
+          const t = document.querySelector('wa-tooltip[for="mix-part-mark"]');
+          return t?.open ? t.textContent.trim() : null;
+        }, null, 3000, 'the your-part tooltip to open');
+        check(tip === NOTE.bass, `your-part tooltip text: ${JSON.stringify(tip)}`);
+        await shot('z4-stems-tooltip', '#mixer-card');
+        await page.mouse.move(0, 0);
+
+        // L row 14: the card draws its footer only while #mixer-footer holds slot="footer" (improviser.js sets it).
+        const footer = () => page.evaluate(async () => {
+          const card = document.getElementById('mixer-card');
+          await card.updateComplete;
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const part = card.shadowRoot.querySelector('[part~="footer"]');
+          const f = document.getElementById('mixer-footer');
+          return { slot: f.getAttribute('slot'), hidden: f.hidden, withFooter: card.withFooter, height: part ? part.getBoundingClientRect().height : 0 };
+        });
+        const on = await footer();
+        await shot('z4-stems-footer-on', '#mixer-card');
+        // As before improviser.js mounts: the wrapper hidden and without the slot.
+        await page.evaluate(() => { const f = document.getElementById('mixer-footer'); f.hidden = true; f.removeAttribute('slot'); });
+        const off = await footer();
+        await shot('z4-stems-footer-off', '#mixer-card');
+        await page.evaluate(() => { const f = document.getElementById('mixer-footer'); f.slot = 'footer'; f.hidden = false; });
+        const back = await footer();
+        metric('stems.footer', { on, off, back });
+        check(on.slot === 'footer' && !on.hidden && on.withFooter && on.height > 0, `footer after mount: ${JSON.stringify(on)}`);
+        check(!off.withFooter && off.height === 0, `an empty footer bar shows without the slot: ${JSON.stringify(off)}`);
+        check(back.withFooter && back.height > 0, `footer not drawn again once the slot is set late: ${JSON.stringify(back)}`);
+      } finally {
+        await page.mouse.move(0, 0).catch(() => {});
+        if (vp0) await page.setViewportSize(vp0).catch(() => {});
+      }
     });
 
     // ---- 4. Follow run: bass --------------------------------------------------------------------------------

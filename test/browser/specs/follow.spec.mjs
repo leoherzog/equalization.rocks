@@ -108,6 +108,8 @@ export default async ({ page, baseURL, log }) => {
     return {
       toggleDisabled: $('follow-toggle').disabled, toggleChecked: $('follow-toggle').checked,
       warningHidden: $('follow-warning').hidden, warning: $('follow-warning-text').textContent,
+      // What the page draws: the callout's computed display and height, not only its hidden property.
+      warningShown: getComputedStyle($('follow-warning')).display !== 'none' && $('follow-warning').getBoundingClientRect().height > 0,
       state: $('follow-state').textContent, tempo: $('follow-tempo').textContent, position: $('follow-position').textContent,
       confidence: $('follow-confidence').value, level: $('input-level').value, cardHidden: $('follow').hidden,
       allowHidden: $('allow-input').hidden, deviceDisabled: $('input-device').disabled,
@@ -178,7 +180,7 @@ export default async ({ page, baseURL, log }) => {
   });
 
   await step('open the song', async () => {
-    // VERIFY in Z2: the seeded song's library row has an enabled Play button (separation and analysis are 'done').
+    // The seeded song's library row has an enabled Play button (separation and analysis are 'done').
     await openSong(page, songId);
     await until(() => {
       const s = window.__session.services.session;
@@ -195,8 +197,8 @@ export default async ({ page, baseURL, log }) => {
     const opts = await optionsOf(page, '#input-device');
     const disabled = await page.evaluate(() => document.getElementById('input-device').disabled);
     metric('input.beforeTestSource', { granted: st?.granted, test: st?.test, options: opts, disabled });
-    // VERIFY in Z2: whether the test browser already reports microphone permission (--use-fake-ui-for-media-stream
-    // may leave it 'granted'); both branches are checked against the store's own state.
+    // The test browser (--use-fake-ui-for-media-stream) may already report microphone permission (Z2 saw it
+    // granted); both branches are checked against the store's own state.
     if (!st?.granted) {
       check(opts.length === 0, `#input-device options before permission: ${JSON.stringify(opts)}`);
       check(disabled === true, '#input-device is enabled before permission');
@@ -221,7 +223,7 @@ export default async ({ page, baseURL, log }) => {
     check(Math.abs(stored - 0.3) < 1e-9, `followKnob after the slider moved: ${stored}`);
     const text = await innerAttr(page, '#follow-lead', 'aria-valuetext');
     metric('knob.valueText', text);
-    // VERIFY in Z2: the kit writes valueFormatter's result to aria-valuetext of the inner [role="slider"].
+    // The kit writes valueFormatter's result to aria-valuetext of the inner [role="slider"].
     check(text === 'The band mostly leads (30 percent)', `#follow-lead value text ${JSON.stringify(text)}`);
     // Put the knob back: the runs below are tuned for the stored value.
     await setValue(page, '#follow-lead', Number(before ?? 0.6));
@@ -263,6 +265,7 @@ export default async ({ page, baseURL, log }) => {
     metric('precondition.noCalibration', u);
     check(u.toggleDisabled === true, 'the switch is enabled without a calibration');
     check(u.warningHidden === false && /latency/i.test(u.warning) && /test bench/i.test(u.warning), `#follow-warning: ${JSON.stringify(u.warning)} hidden ${u.warningHidden}`);
+    check(u.warningShown === true, '#follow-warning is not drawn while follow mode is unavailable');
     const desc = await toggleDescription();
     check(desc === u.warning, `switch aria-description ${JSON.stringify(desc)} vs the warning ${JSON.stringify(u.warning)}`);
     check(u.cardHidden === false, '#follow is hidden with a song open');
@@ -292,6 +295,8 @@ export default async ({ page, baseURL, log }) => {
     const v = await ui();
     metric('precondition.calibrated', { toggleDisabled: v.toggleDisabled, warningHidden: v.warningHidden });
     check(v.toggleDisabled === false && v.warningHidden === true, `after calibrating: ${JSON.stringify(v)}`);
+    check(v.warningShown === false, '#follow-warning is still drawn after calibrating');
+    await shot('02-calibrated');
     const descAfter = await toggleDescription();
     check(descAfter === null, `switch aria-description after calibrating: ${JSON.stringify(descAfter)}`);
   });

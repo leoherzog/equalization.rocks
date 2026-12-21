@@ -298,3 +298,8 @@ meter.level-row {
   outline: var(--wa-border-width-m) dashed var(--wa-color-brand-border-loud);
   outline-offset: calc(-1 * var(--wa-space-xs));
 }
+
+/* A slider in an auto-width table cell shrinks to its thumb's reach; 6rem keeps the Stems volume usable in the narrow right column. */
+#mixer-rows wa-slider {
+  min-inline-size: 6rem;
+}

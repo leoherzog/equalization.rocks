@@ -317,8 +317,8 @@ export default async ({ page, context, baseURL, log }) => {
     });
     metric('improviser.controls', JSON.stringify(v));
     check(!v.improvise && !v.follow && !v.row, `improviser controls hidden: ${JSON.stringify(v)}`);
-    // VERIFY in Z4: the footer slot is set late; the card must then draw its footer (withFooter) with the switch
-    // and the meter inside it, and no empty footer bar before that (DESIGN L row 14).
+    // The footer slot is set late; the card then draws its footer (withFooter) with the switch and the meter inside
+    // it (DESIGN L row 14; instruments.spec step 3b checks that no bar shows without the slot).
     check(!v.footerHidden && v.slot === 'footer' && v.withFooter && v.footerHeight > 0, `Stems footer: ${JSON.stringify(v)}`);
     check(v.setting === false && (await isChecked(page, '#improvise')) === false, `improvise starts ${v.setting}`);
     try {
