@@ -112,6 +112,8 @@ export default async ({ page, baseURL, log }) => {
       warningShown: getComputedStyle($('follow-warning')).display !== 'none' && $('follow-warning').getBoundingClientRect().height > 0,
       state: $('follow-state').textContent, tempo: $('follow-tempo').textContent, position: $('follow-position').textContent,
       confidence: $('follow-confidence').value, level: $('input-level').value, cardHidden: $('follow').hidden,
+      // Drawn widths of the two meters: the Confidence one sits in a row of the readout list.
+      meterWidths: [$('follow-confidence').getBoundingClientRect().width, $('input-level').getBoundingClientRect().width],
       allowHidden: $('allow-input').hidden, deviceDisabled: $('input-device').disabled,
       guide: g ? { checked: g.checked, disabled: g.disabled } : null,
     };
@@ -269,6 +271,7 @@ export default async ({ page, baseURL, log }) => {
     const desc = await toggleDescription();
     check(desc === u.warning, `switch aria-description ${JSON.stringify(desc)} vs the warning ${JSON.stringify(u.warning)}`);
     check(u.cardHidden === false, '#follow is hidden with a song open');
+    check(u.meterWidths[0] >= 100 && u.meterWidths[0] >= u.meterWidths[1] / 3, `the Confidence meter is not drawn wide enough: ${JSON.stringify(u.meterWidths)}`);
     const devOpts = await optionsOf(page, '#input-device');
     check(JSON.stringify(devOpts) === JSON.stringify([['test-source', 'Test source']]), `#input-device with the test source: ${JSON.stringify(devOpts)}`);
     check(await valueOf(page, '#input-device') === 'test-source', '#input-device does not select the test source');

@@ -27,7 +27,7 @@ import { CUES, EV, emit } from '../contracts/events.js';
 import { CUE_LABELS, SOURCE_LABELS, actionOptions, describeBinding, describeEvent } from '../input/default-bindings.js';
 import { bleRequestOptions } from '../input/sources/ble-midi.js';
 import { USB_FILTERS } from '../input/sources/usb.js';
-import { readControl, setInnerAria, setOptions, setText, writeControl } from './wa.js';
+import { quietBadge, readControl, setInnerAria, setOptions, setText, writeControl } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').Cue} Cue */
 
@@ -223,7 +223,12 @@ function bindDevices(ctx, svc, announce) {
       th.textContent = d.name;
       /** @type {HTMLElement} */ (tr.querySelector('[data-field="source"]')).textContent = SOURCE_LABELS[d.source] ?? d.source;
       renderStatus(/** @type {HTMLElement} */ (tr.querySelector('[data-field="status"]')), d.status);
-      if (tr.dataset.status !== d.status) tr.dataset.status = d.status;
+      if (tr.dataset.status !== d.status) {
+        // The status badge is not a live region: a change on a row already shown (a Bluetooth pedal that drops,
+        // reconnects or goes away by itself) is announced once. New rows are announced by the connect request.
+        if (tr.dataset.status) announce(`${d.name}: ${d.status.replace(/[.…]+$/, '')}.`);
+        tr.dataset.status = d.status;
+      }
       const last = /** @type {HTMLElement} */ (tr.querySelector('[data-field="last"]'));
       if (last.textContent !== d.last) {
         last.replaceChildren();
@@ -279,6 +284,7 @@ function renderStatus(td, status) {
   if (!badge) {
     badge = document.createElement('wa-badge');
     td.replaceChildren(badge);
+    void quietBadge(badge); // the device table is not a live region
   }
   const { variant, attention } = statusLook(status);
   if (badge.getAttribute('variant') !== variant) badge.setAttribute('variant', variant);

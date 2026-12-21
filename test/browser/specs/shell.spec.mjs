@@ -869,9 +869,12 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         focus: document.activeElement?.dataset?.choice ?? document.activeElement?.localName,
         title: document.getElementById('confirm-dialog').label,
         okVariant: document.querySelector('#confirm-dialog wa-button[data-choice="ok"]').variant,
+        description: document.getElementById('confirm-dialog').shadowRoot.querySelector('dialog').getAttribute('aria-description'),
+        body: document.getElementById('confirm-body').textContent,
       }));
     };
     const first = await clear();
+    check(Boolean(first.body) && first.description === first.body, `the confirmation does not describe itself with its body: ${JSON.stringify(first)}`);
     check(!first.settingsOpen, 'Settings still open behind the confirmation');
     check(first.focus === 'cancel', `danger confirmation focuses ${first.focus}, not Cancel`);
     check(first.okVariant === 'danger', `danger confirmation: OK is ${first.okVariant}`);
@@ -1305,10 +1308,12 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         visible: inner.checkVisibility() && inner.getBoundingClientRect().width > 100,
         tab: document.getElementById('tabs').active,
         buttons: [...d.querySelectorAll('wa-button[data-choice]')].map((b) => b.textContent.trim()),
+        description: inner.getAttribute('aria-description'),
       };
     });
     check(fatal.label === 'Session Musician stopped working' && fatal.body === 'Spec fatal' && fatal.detail === 'Error: inner',
       `error dialog: ${JSON.stringify(fatal)}`);
+    check(fatal.description === 'Spec fatal', `the error dialog does not describe itself with the message: ${fatal.description}`);
     check(fatal.visible && fatal.tab === 'mixer', `the error dialog does not show on the Mixer tab: ${JSON.stringify(fatal)}`);
     check(JSON.stringify(fatal.buttons) === '["Close","Reload the page"]', `error dialog buttons: ${fatal.buttons}`);
     // A second fatal error while the dialog is open keeps the first on screen and becomes an alert.

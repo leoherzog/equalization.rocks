@@ -119,6 +119,21 @@ export default async ({ page, baseURL, log }) => {
     check(!s.locks.includes('session-app'), `the session-app lock is held: ${s.locks}`);
     check(s.loading === 'Starting Session Musician…', `the Session panel changed: ${s.loading}`);
     check(sessionRequests().length === 0, `Session code was requested: ${sessionRequests().slice(0, 5)}`);
+
+    // No route hash names an element, so the browser does not scroll to a fragment and push the header and the
+    // tab strip off a short screen.
+    await page.setViewportSize({ width: 390, height: 320 });
+    for (const hash of ['#mixer', '#signal-chain']) {
+      await open(`/${hash}`);
+      await page.waitForFunction((h) => document.getElementById('tabs').active === h.slice(1), hash);
+      await page.waitForTimeout(500);
+      const at = await page.evaluate((h) => ({
+        scrollY: Math.round(scrollY), page: document.documentElement.scrollHeight, named: Boolean(document.getElementById(h.slice(1))),
+      }), hash);
+      metrics[`scroll${hash}`] = at;
+      check(at.scrollY === 0 && !at.named, `${hash} names an element or scrolled the page: ${JSON.stringify(at)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await step('signal-chain restores', async () => {
@@ -425,6 +440,20 @@ export default async ({ page, baseURL, log }) => {
     check(r.active === 'session', `not on the Session tab: ${r.active}`);
     check(r.afterHost === r.before, `a host-side error made an alert: ${JSON.stringify(r)}`);
     check(r.afterSession === r.before + 1, `a Session error made no alert: ${JSON.stringify(r)}`);
+
+    // On another tab the alert sits in a hidden panel, so a non-fatal error (a background import that fails) is
+    // announced through the body-level announcer as well; on the Session tab it is not.
+    await selectTab(page, 'mixer');
+    const away = await page.evaluate(async () => {
+      const { EV, emit } = await import('/js/contracts/events.js');
+      const message = 'Could not import test.mp3 (test error).';
+      emit(window.__session.bus, EV.ERROR, { message, fatal: false });
+      await new Promise((res) => setTimeout(res, 200));
+      return { message, announced: document.getElementById('announcer').textContent, alert: [...document.querySelectorAll('#alerts wa-callout')].some((c) => c.dataset.message === message) };
+    });
+    metrics.errors.away = away;
+    check(away.announced === away.message && away.alert, `a non-fatal error on another tab: ${JSON.stringify(away)}`);
+    await selectTab(page, 'session');
   });
 
   await step('theme menu and cue keys', async () => {
@@ -749,6 +778,49 @@ export default async ({ page, baseURL, log }) => {
       return b.textContent === 'Record take' && !b.disabled && !b.loading && !document.getElementById('take-song').disabled;
     }, null, 10000, 'the take form to unlock');
     check(!(await page.evaluate(() => window.__session.services.session.playing)), 'returning restarted playback');
+
+    // A take that is still starting: the input chain opens slowly, and the user leaves meanwhile. The start is
+    // aborted: nothing plays behind the Mixer tab, the chain it opened is closed, and no take is kept.
+    await page.evaluate(() => {
+      const input = window.__session.services.input;
+      const open = input.openChain.bind(input);
+      window.__chain = { opened: 0, closed: 0 };
+      input.__openChain = open;
+      input.openChain = async (ac) => {
+        await new Promise((r) => setTimeout(r, 1500));
+        const chain = await open(ac);
+        window.__chain.opened += 1;
+        const close = chain.close.bind(chain);
+        chain.close = () => { window.__chain.closed += 1; return close(); };
+        return chain;
+      };
+    });
+    await enabled(page, '#take-record');
+    await page.click('#take-record');
+    await until(() => window.__session.services.takes.status.busy, null, 5000, 'the take to start');
+    await selectTab(page, 'mixer');
+    await until(() => !window.__session.services.takes.status.busy, null, 10000, 'the starting take to end');
+    await sleep(1500);
+    const starting = await page.evaluate(async () => {
+      const S = window.__session;
+      const input = S.services.input;
+      input.openChain = input.__openChain;
+      delete input.__openChain;
+      return {
+        status: S.services.takes.status, playing: S.services.session.playing, chain: window.__chain,
+        listed: (await S.services.takes.list()).map((t) => t.takeId),
+        readout: document.getElementById('take-readout')?.textContent ?? null,
+      };
+    });
+    metrics.leaveStartingTake = starting;
+    check(!starting.status.recording && !starting.playing, `a take starting while leaving went on: ${JSON.stringify(starting)}`);
+    check(starting.chain.opened === starting.chain.closed, `the starting take left its input chain open: ${JSON.stringify(starting.chain)}`);
+    check(JSON.stringify(starting.listed) === JSON.stringify(takesBefore), `a cancelled start kept a take: ${JSON.stringify(starting.listed)}`);
+    await selectTab(page, 'session');
+    await until(() => {
+      const b = document.getElementById('take-record');
+      return b.textContent === 'Record take' && !b.disabled && !b.loading;
+    }, null, 10000, 'the take form to unlock after a cancelled start');
   });
 
   return { ok: failures.length === 0, failures, metrics };

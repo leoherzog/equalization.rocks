@@ -27,8 +27,8 @@ const fakeDoc = { createElement: (name) => fakeEl(name) };
 
 describe('the module', () => {
   test('exports exactly the adapter functions', () => {
-    assert.deepEqual(Object.keys(wa).sort(), ['applyInnerAria', 'createOption', 'innerControl', 'lazyTooltip', 'readControl',
-      'readoutRow', 'setInnerAria', 'setOptions', 'setPressed', 'setProgress', 'setText', 'whenDefinedUnder', 'writeControl']);
+    assert.deepEqual(Object.keys(wa).sort(), ['applyInnerAria', 'createOption', 'innerControl', 'lazyTooltip', 'quietBadge',
+      'readControl', 'readoutRow', 'setInnerAria', 'setOptions', 'setPressed', 'setProgress', 'setText', 'whenDefinedUnder', 'writeControl']);
   });
 });
 

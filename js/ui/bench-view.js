@@ -27,7 +27,7 @@ import { monoMean } from '../dsp/resample.js';
 import { tokenColor, onThemeChange } from './token-color.js';
 import { fmtTime, fmtPct } from './format.js';
 import { onViewChange } from './router.js';
-import { setOptions, setProgress, readoutRow, setText } from './wa.js';
+import { quietBadge, setOptions, setProgress, readoutRow, setText } from './wa.js';
 import { replayTake } from '../bench/replay.js';
 import { TakeError, takeText, partOfSession } from '../bench/takes.js';
 import { formEquivalence } from '../bench/ground-truth.js';
@@ -92,6 +92,7 @@ function showStatus(cell, status) {
   if (!badge) {
     badge = cell.ownerDocument.createElement('wa-badge');
     cell.replaceChildren(badge);
+    void quietBadge(badge); // the announcer speaks the outcome; the badge would say "Passed" a second time
   }
   badge.setAttribute('variant', /** @type {any} */ (STATUS_VARIANT)[status] ?? 'neutral');
   badge.setAttribute('attention', status === 'Running…' ? 'pulse' : 'none');
@@ -334,8 +335,8 @@ async function tierBInApp(ctx, variants, title) {
 function drawPlot(canvas, plot) {
   const dpr = globalThis.devicePixelRatio || 1;
   const cssW = Math.max(200, canvas.clientWidth || canvas.parentElement?.clientWidth || 600);
-  const cssH = 180;
-  canvas.style.height = `${cssH}px`;
+  // The height is the stylesheet's (#error-plot block-size); 176 px is that size at the default font size.
+  const cssH = canvas.clientHeight || 176;
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
   const g = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));

@@ -55,7 +55,7 @@
       <h1 class="wa-heading-xl"><wa-icon name="message-music"></wa-icon> Equalization Rocks!</h1>
       <wa-dropdown id="theme-dropdown">
         <wa-button slot="trigger" appearance="plain">
-          <wa-icon id="theme-icon" name="circle-half-stroke"></wa-icon>
+          <wa-icon id="theme-icon" name="circle-half-stroke" label="Color theme"></wa-icon>
         </wa-button>
         <wa-dropdown-item value="auto">
           <wa-icon slot="icon" name="circle-half-stroke"></wa-icon>
@@ -97,7 +97,7 @@
         </wa-tab-panel>
 
         <wa-tab-panel name="mixer">
-          <div id="mixer"></div>
+          <div id="mx-root"></div>
         </wa-tab-panel>
       </wa-tab-group>
     </main>
@@ -106,7 +106,7 @@
   <div class="fab" hidden>
   <wa-dropdown id="add-dropdown" placement="top-end" distance="8">
     <wa-button slot="trigger" variant="brand" size="l" pill>
-      <wa-icon name="plus"></wa-icon>
+      <wa-icon name="plus" label="Add effect"></wa-icon>
     </wa-button>
     <wa-dropdown-item value="equalization">
       <wa-icon slot="icon" name="sliders"></wa-icon>
@@ -203,33 +203,47 @@
               <wa-card>
                 <h3 slot="header" class="wa-heading-m">Importing <cite data-field="title"></cite></h3>
                 <ol class="wa-stack wa-gap-s wa-list-plain">
-                  <li data-stage="hash" class="wa-stack wa-gap-2xs">
-                    <div class="wa-split wa-caption-m"><span data-field="label">Read the file</span><span data-field="state">Waiting</span></div>
-                    <wa-progress-bar label="Read the file" value="0"></wa-progress-bar>
+                  <li data-stage="hash">
+                    <div class="wa-stack wa-gap-2xs">
+                      <div class="wa-split wa-caption-m"><span data-field="label">Read the file</span><span data-field="state">Waiting</span></div>
+                      <wa-progress-bar label="Read the file" value="0"></wa-progress-bar>
+                    </div>
                   </li>
-                  <li data-stage="decode" class="wa-stack wa-gap-2xs">
-                    <div class="wa-split wa-caption-m"><span data-field="label">Decode audio</span><span data-field="state">Waiting</span></div>
-                    <wa-progress-bar label="Decode audio" value="0"></wa-progress-bar>
+                  <li data-stage="decode">
+                    <div class="wa-stack wa-gap-2xs">
+                      <div class="wa-split wa-caption-m"><span data-field="label">Decode audio</span><span data-field="state">Waiting</span></div>
+                      <wa-progress-bar label="Decode audio" value="0"></wa-progress-bar>
+                    </div>
                   </li>
-                  <li data-stage="model" class="wa-stack wa-gap-2xs">
-                    <div class="wa-split wa-caption-m"><span data-field="label">Download the separation model (first time only)</span><span data-field="state">Waiting</span></div>
-                    <wa-progress-bar label="Download the separation model (first time only)" value="0"></wa-progress-bar>
+                  <li data-stage="model">
+                    <div class="wa-stack wa-gap-2xs">
+                      <div class="wa-split wa-caption-m"><span data-field="label">Download the separation model (first time only)</span><span data-field="state">Waiting</span></div>
+                      <wa-progress-bar label="Download the separation model (first time only)" value="0"></wa-progress-bar>
+                    </div>
                   </li>
-                  <li data-stage="separate" class="wa-stack wa-gap-2xs">
-                    <div class="wa-split wa-caption-m"><span data-field="label">Separate stems</span><span data-field="state">Waiting</span></div>
-                    <wa-progress-bar label="Separate stems" value="0"></wa-progress-bar>
+                  <li data-stage="separate">
+                    <div class="wa-stack wa-gap-2xs">
+                      <div class="wa-split wa-caption-m"><span data-field="label">Separate stems</span><span data-field="state">Waiting</span></div>
+                      <wa-progress-bar label="Separate stems" value="0"></wa-progress-bar>
+                    </div>
                   </li>
-                  <li data-stage="analyze-a" class="wa-stack wa-gap-2xs">
-                    <div class="wa-split wa-caption-m"><span data-field="label">Find beats, bars and sections</span><span data-field="state">Waiting</span></div>
-                    <wa-progress-bar label="Find beats, bars and sections" value="0"></wa-progress-bar>
+                  <li data-stage="analyze-a">
+                    <div class="wa-stack wa-gap-2xs">
+                      <div class="wa-split wa-caption-m"><span data-field="label">Find beats, bars and sections</span><span data-field="state">Waiting</span></div>
+                      <wa-progress-bar label="Find beats, bars and sections" value="0"></wa-progress-bar>
+                    </div>
                   </li>
-                  <li data-stage="analyze-b" class="wa-stack wa-gap-2xs">
-                    <div class="wa-split wa-caption-m"><span data-field="label">Find chords, key and jump points</span><span data-field="state">Waiting</span></div>
-                    <wa-progress-bar label="Find chords, key and jump points" value="0"></wa-progress-bar>
+                  <li data-stage="analyze-b">
+                    <div class="wa-stack wa-gap-2xs">
+                      <div class="wa-split wa-caption-m"><span data-field="label">Find chords, key and jump points</span><span data-field="state">Waiting</span></div>
+                      <wa-progress-bar label="Find chords, key and jump points" value="0"></wa-progress-bar>
+                    </div>
                   </li>
-                  <li data-stage="save" class="wa-stack wa-gap-2xs">
-                    <div class="wa-split wa-caption-m"><span data-field="label">Save to this computer</span><span data-field="state">Waiting</span></div>
-                    <wa-progress-bar label="Save to this computer" value="0"></wa-progress-bar>
+                  <li data-stage="save">
+                    <div class="wa-stack wa-gap-2xs">
+                      <div class="wa-split wa-caption-m"><span data-field="label">Save to this computer</span><span data-field="state">Waiting</span></div>
+                      <wa-progress-bar label="Save to this computer" value="0"></wa-progress-bar>
+                    </div>
                   </li>
                 </ol>
                 <wa-button slot="footer" appearance="outlined" data-action="cancel-import">Cancel</wa-button>
@@ -450,7 +464,7 @@
                       <div class="wa-split"><dt class="wa-caption-m">State</dt><dd><output id="follow-state">Off</output></dd></div>
                       <div class="wa-split"><dt class="wa-caption-m">Your tempo</dt><dd><output id="follow-tempo" aria-live="off">&mdash;</output></dd></div>
                       <div class="wa-split"><dt class="wa-caption-m">Your position</dt><dd><output id="follow-position" aria-live="off">&mdash;</output></dd></div>
-                      <div class="wa-split"><dt class="wa-caption-m" id="follow-confidence-label">Confidence</dt>
+                      <div class="wa-flank"><dt class="wa-caption-m" id="follow-confidence-label">Confidence</dt>
                         <dd><meter id="follow-confidence" class="level level-row" min="0" max="1" low="0.4" high="0.7" optimum="1" value="0" aria-labelledby="follow-confidence-label"></meter></dd></div>
                     </dl>
                   </div>

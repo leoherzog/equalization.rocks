@@ -190,7 +190,7 @@ meter.level:-moz-meter-sub-sub-optimum::-moz-meter-bar {
 }
 
 /* Teaching text rides in each control's hint for screen readers; sighted users get it from the tooltips. */
-#mixer wa-slider::part(hint) {
+#mx-root wa-slider::part(hint) {
   display: none;
 }
 
@@ -308,4 +308,23 @@ meter.level-row {
    right column is allowed to, and the table's wa-scroller scrolls instead of the page. */
 #play-right {
   min-inline-size: 0;
+}
+
+/* wa-button-group wraps its buttons, so an auto-width table squeezed the Actions and Change cells until Play and
+   Delete, or Learn and Clear, stacked on a phone. Kept on one line, the table scrolls in its wa-scroller instead. */
+:is(#library-rows, #mapping-rows) wa-button-group::part(button-group) {
+  flex-wrap: nowrap;
+}
+
+/* The same squeeze left the Pedal action select only its arrow; this is wide enough for "Hold to loop". */
+#mapping-rows wa-select {
+  min-inline-size: 10rem;
+}
+
+/* wa-badge's attention="pulse" loops for as long as a self-test runs or a pedal reconnects, and the kit's badge
+   style has no reduced-motion rule. */
+@media (prefers-reduced-motion: reduce) {
+  wa-badge[attention] {
+    animation: none;
+  }
 }

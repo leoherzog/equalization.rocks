@@ -141,7 +141,7 @@ function driveCurve(drive) {
 
 // --- Panel ---
 
-const root = document.getElementById('mixer');
+const root = document.getElementById('mx-root');
 root.innerHTML = `
   <div id="mx-empty">
     <div class="wa-stack wa-gap-m">

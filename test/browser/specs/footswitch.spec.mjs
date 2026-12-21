@@ -105,7 +105,8 @@ export default async ({ page, context, baseURL, log }) => {
       groupLabels: [...document.querySelectorAll('#mapping-rows wa-button-group')].map((g) => g.label),
       keyboardBadge: (() => {
         const b = document.querySelector('#devices-rows tr[data-key="keyboard"] [data-field="status"] wa-badge');
-        return b && { text: b.textContent, variant: b.getAttribute('variant'), status: b.closest('tr').dataset.status };
+        return b && { text: b.textContent, variant: b.getAttribute('variant'), status: b.closest('tr').dataset.status,
+          live: b.shadowRoot?.querySelector('[role="status"]')?.getAttribute('aria-live') ?? null };
       })(),
       nativeControls: document.querySelectorAll('#footswitch :is(button, select, option, input)').length,
     }));
@@ -121,6 +122,8 @@ export default async ({ page, context, baseURL, log }) => {
     check(s.groupLabels[1] === 'Change Next' && s.groupLabels.length === 8, `button group labels ${s.groupLabels}`);
     check(s.keyboardBadge?.text === 'Always on' && s.keyboardBadge.variant === 'neutral' && s.keyboardBadge.status === 'Always on',
       `keyboard status badge ${JSON.stringify(s.keyboardBadge)}`);
+    // The badge's role="status" span is not a live region: status changes are announced once by the view.
+    check(s.keyboardBadge?.live === 'off', `the device status badge is a live region: ${JSON.stringify(s.keyboardBadge)}`);
     check(s.nativeControls === 0, `${s.nativeControls} native button/select/option/input elements in the view`);
     const vampOptions = await optionsOf(page, '#fs-action-vamp');
     const nextOptions = await optionsOf(page, '#fs-action-next');
@@ -128,6 +131,27 @@ export default async ({ page, context, baseURL, log }) => {
     check(JSON.stringify(nextOptions) === JSON.stringify([['tap', 'Press'], ['hold', 'Long press']]), `next options ${JSON.stringify(nextOptions)}`);
     check(await valueOf(page, '#fs-action-vamp') === 'hold' && await valueOf(page, '#fs-action-next') === 'tap', 'pedal actions do not show the modes');
     metrics.mappingRows = s.rows.length;
+
+    // On a phone the mapping table scrolls in its wa-scroller instead of squeezing its controls: Learn and Clear
+    // stay on one line and the Pedal action select keeps room for its value.
+    const vp = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(300);
+    const narrow = await page.evaluate(() => {
+      const tr = document.querySelector('#mapping-rows tr');
+      const learn = tr.querySelector('wa-button[data-learn]').getBoundingClientRect();
+      const clear = tr.querySelector('wa-button[data-clear]').getBoundingClientRect();
+      const select = tr.querySelector('wa-select').getBoundingClientRect();
+      return {
+        learnTop: Math.round(learn.top), clearTop: Math.round(clear.top), selectW: Math.round(select.width),
+        pageScrollW: document.documentElement.scrollWidth, pageW: document.documentElement.clientWidth,
+      };
+    });
+    if (vp) await page.setViewportSize(vp);
+    metrics.mapping390 = narrow;
+    check(narrow.learnTop === narrow.clearTop, `390 px: Learn and Clear stack: ${JSON.stringify(narrow)}`);
+    check(narrow.selectW >= 150, `390 px: the Pedal action select is squeezed: ${JSON.stringify(narrow)}`);
+    check(narrow.pageScrollW <= narrow.pageW + 1, `390 px: the page scrolls sideways: ${JSON.stringify(narrow)}`);
   });
 
   await step('connect buttons follow API presence, with reasons', async () => {

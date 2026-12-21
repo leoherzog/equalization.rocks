@@ -410,8 +410,8 @@ export class ImportPipeline extends EventTarget {
     const help = doc.getElementById('song-file-help');
     const card = doc.getElementById('import');
     this.#dom = { input, help, card, helpText: help?.textContent ?? '' };
-    // No aria-invalid until a bad file is chosen: femto draws aria-invalid="false" as a green "valid" check,
-    // which would claim something about a file input nobody has used yet.
+    // No aria-invalid until a bad file is chosen: an aria-invalid="false" would claim something about a file input
+    // nobody has used yet.
     input?.removeAttribute('aria-invalid');
     input?.addEventListener('change', () => {
       const files = [...(input.files ?? [])];

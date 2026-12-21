@@ -336,7 +336,7 @@ class LibraryView {
       const id = /** @type {string} */ (li.dataset.stage);
       const st = job.stages?.[id] ?? { state: 'waiting', value: 0, max: 1, label: '' };
       li.dataset.state = st.state;
-      li.hidden = background && st.state === 'skipped';
+      li.hidden = background && st.state === 'skipped'; // the li is class-less, so `hidden` hides it (DESIGN F.0 rule 1)
       const bar = /** @type {any} */ (li.querySelector('wa-progress-bar'));
       const state = /** @type {HTMLElement} */ (li.querySelector('[data-field="state"]'));
       const running = st.state === 'running' && job.status !== 'queued';

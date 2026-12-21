@@ -176,6 +176,12 @@ describe('index.html: host shell', () => {
     assert.equal(fab[0].parent.tag, 'body');
   });
 
+  test('an icon-only button names itself through its icon label (theme menu, Add button)', () => {
+    const iconOnly = [...html.matchAll(/<wa-button\b[^>]*>\s*(<wa-icon\b[^>]*>)\s*<\/wa-icon>\s*<\/wa-button>/g)];
+    assert.ok(iconOnly.length >= 2);
+    for (const [, icon] of iconOnly) assert.match(icon, /\slabel="[^"]+"/, icon);
+  });
+
   test('one script in the body, the entry module; no inline script of Session', () => {
     const scripts = els.filter((e) => e.tag === 'script' && inside(e, els.find((x) => x.tag === 'body')));
     assert.deepEqual(scripts.map((e) => [e.attrs.type, e.attrs.src]), [['module', 'app.js']]);
@@ -239,7 +245,9 @@ describe('index.html: Session Musician templates', () => {
   });
 
   test('ids: the Stems form is renamed, the old page chrome is gone', () => {
-    assert.equal(one('mixer').tag, 'div', 'id "mixer" is the host Mixer panel only');
+    assert.equal(one('mx-root').tag, 'div', 'the host Mixer panel root');
+    // No element is named like a top-level route: the browser would scroll to it on #mixer and hide the header.
+    for (const id of ['session', 'signal-chain', 'mixer']) assert.equal(byId(id).length, 0, `id "${id}" names a route`);
     assert.equal(one('stems').tag, 'form');
     assert.ok(inside(one('stems'), one('mixer-card')));
     assert.match(html, /<h3 slot="header" id="mixer-title" class="wa-heading-m">Stems<\/h3>/);
@@ -333,6 +341,10 @@ describe('index.html: Session Musician templates', () => {
       assert.ok(!('slot' in one('mixer-footer').attrs));
       assert.ok('hidden' in one('mixer-footer').attrs && 'hidden' in one('band-intensity-row').attrs);
       assert.equal(one('mixer-footer').parent, one('mixer-card'));
+      // library-view.js hides the skipped stages of a repair or regrid job with `li.hidden`.
+      const stages = els.filter((e) => e.tag === 'li' && 'data-stage' in e.attrs);
+      assert.equal(stages.length, 7);
+      for (const li of stages) assert.ok(hiddenAllowed(li), `${where(li)} takes \`hidden\` from JS`);
     });
 
     test('every custom element is closed explicitly and cue buttons are wa-buttons', () => {

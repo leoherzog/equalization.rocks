@@ -1,6 +1,6 @@
 // The page's one polite live region (ARCHITECTURE.md §2.4, [UI §6.3]).
-// `#announcer` is an <output> (implicit role=status) in the footer. Write short sentences on state
-// changes ("Stems ready", "Next: Chorus 2 at bar 33"), never on every tick.
+// `#announcer` is an <output> (implicit role=status) in #session-overlays at body level, so it is heard on every
+// tab. Write short sentences on state changes ("Stems ready", "Next: Chorus 2 at bar 33"), never on every tick.
 
 const DEDUPE_MS = 1000;
 

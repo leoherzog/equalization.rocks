@@ -871,15 +871,20 @@ export default async ({ page, baseURL, log }) => {
     const during = await page.evaluate(async () => {
       const s = window.__session.services.session;
       const statusNow = document.getElementById('play-status').textContent;
+      // The repair's job card hides the stages it skips (`li.hidden` on a class-less li; a layout class would beat it).
+      const skipped = [...document.querySelectorAll('#import-jobs li[data-stage][data-state="skipped"]')]
+        .map((li) => ({ stage: li.dataset.stage, hidden: li.hidden, display: getComputedStyle(li).display }));
       await s.play({ countIn: false });
       const e = s.engine;
       await new Promise((r) => setTimeout(r, 600));
       const a = e.audibleState().x;
       await new Promise((r) => setTimeout(r, 500));
       const b = e.audibleState().x;
-      return { statusNow, stillRepairing: s.busy, dx: b - a, state: e.state };
+      return { statusNow, stillRepairing: s.busy, dx: b - a, state: e.state, skipped };
     });
     metric('repair.during', JSON.stringify(during));
+    check(during.skipped.length > 0 && during.skipped.every((x) => x.hidden && x.display === 'none'),
+      `the repair card's skipped stages: ${JSON.stringify(during.skipped)}`);
     check(during.statusNow === 'Finishing analysis…', `#play-status right after open: "${during.statusNow}"`);
     check(during.state === 'playing' && during.dx > 0.3, `playback during the repair: ${JSON.stringify(during)}`);
     await page.waitForFunction(() => window.__session.store.get('song')?.stageB === 'done' && !window.__session.services.session.busy, null, { timeout: 120000, polling: 100 });

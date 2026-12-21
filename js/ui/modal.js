@@ -11,6 +11,8 @@
 // every listener here first checks that the event is the dialog's own.
 // No DOM access at import time.
 
+import { setInnerAria } from './wa.js';
+
 /**
  * @typedef {{ onShow: (() => void)[], onClose: ((choice: string) => void)[], next: string|null, closing: boolean,
  *   hiding: Promise<void>|null, hidden: (() => void)|null, waiters: ((choice: string) => void)[] }} ModalState
@@ -162,6 +164,9 @@ export async function confirmDialog({ title, body = '', confirmLabel = 'OK', can
   dialog.label = title;
   const bodyEl = document.getElementById('confirm-body');
   if (bodyEl) bodyEl.textContent = body;
+  // The question's consequence is read with the title: focus lands on a button, and a light-DOM id cannot be
+  // referenced from the <dialog> in the shadow root, so the text is copied (DESIGN F.0 rule 7).
+  void setInnerAria(dialog, { 'aria-description': body || null });
   const ok = dialog.querySelector('wa-button[data-choice="ok"]');
   const cancel = dialog.querySelector('wa-button[data-choice="cancel"]');
   if (ok) {

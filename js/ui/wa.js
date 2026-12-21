@@ -9,8 +9,11 @@
 const BOOLEAN_HOSTS = new Set(['wa-switch', 'wa-checkbox']);
 const TEXT_HOSTS = new Set(['wa-input', 'wa-number-input', 'wa-textarea']);
 const CHOICE_HOSTS = new Set(['wa-select', 'wa-radio-group']);
-/** What a wa-* host keeps inside for the keyboard: wa-button, wa-input and friends, wa-slider. */
-const INNER = 'button, a, input, textarea, [role="slider"]';
+/**
+ * What a wa-* host keeps inside for the keyboard: wa-button, wa-input and friends, wa-slider; for wa-dialog the
+ * native <dialog> (its outermost element, so it is matched before the buttons inside it).
+ */
+const INNER = 'dialog, button, a, input, textarea, [role="slider"]';
 
 /**
  * Resolve once every wa-* tag under root is defined, or after timeoutMs.
@@ -180,6 +183,20 @@ export function applyInnerAria(root) {
     }
     if (Object.keys(attrs).length) void setInnerAria(host, attrs);
   }
+}
+
+/**
+ * Take the live region out of a wa-badge. The badge wraps its text in a `role="status"` span in its shadow root, so
+ * every change of a status badge would be spoken; where the announcer already speaks the outcome (self-tests) or
+ * the table is meant to be silent (footswitch devices), `aria-live="off"` on that span overrides the role's
+ * implicit polite live region. The span is static in the badge's template, so setting it once is enough.
+ * @param {any} badge a wa-badge
+ * @returns {Promise<void>}
+ */
+export async function quietBadge(badge) {
+  await customElements.whenDefined(badge.localName);
+  await badge.updateComplete;
+  badge.shadowRoot?.querySelector('[role="status"]')?.setAttribute('aria-live', 'off');
 }
 
 /**

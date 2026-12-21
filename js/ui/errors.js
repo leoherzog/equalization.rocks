@@ -1,10 +1,13 @@
 // User-facing errors (ARCHITECTURE.md §2.4, §3.6): every EV.ERROR {message, detail?, fatal} ends here.
 // fatal → #error-dialog (Close / Reload the page), which sits at body level and so shows on any tab; otherwise a
-// dismissible <wa-callout role="alert"> in #alerts at the top of #app. No DOM access at import time.
+// dismissible <wa-callout role="alert"> in #alerts at the top of #app, also announced when another tab is
+// selected. No DOM access at import time.
 
 import { EV, on } from '../contracts/events.js';
 import { enhanceModal, openModal } from './modal.js';
 import { currentView } from './router.js';
+import { sessionActive } from './host-tab.js';
+import { setInnerAria } from './wa.js';
 
 const MAX_ALERTS = 5;
 
@@ -57,6 +60,9 @@ export function installErrors(ctx) {
   if (dialog) enhanceModal(dialog);
 
   function addAlert({ message, detail }) {
+    // An alert inside the hidden Session Musician panel is not spoken: on another tab (an import that fails in
+    // the background) the message goes to the body-level announcer too. The callout waits for the return.
+    if (!sessionActive()) ctx.announce?.(message);
     if (!alerts) return;
     for (const existing of /** @type {NodeListOf<HTMLElement>} */ (alerts.querySelectorAll(ALERT))) {
       if (existing.dataset.message === message) {
@@ -127,6 +133,7 @@ export function installErrors(ctx) {
     dialog.label = title;
     const bodyEl = document.getElementById('error-body');
     if (bodyEl) bodyEl.textContent = message;
+    void setInnerAria(dialog, { 'aria-description': message }); // read with the title (DESIGN F.0 rule 7)
     const slot = dialog.querySelector('[data-field="detail"]');
     if (slot) slot.replaceChildren(...(detail ? [detailsBlock(detail)] : []));
     openModal(dialog).then((choice) => {
