@@ -1,7 +1,7 @@
 {
   "name": "Equalization Rocks!",
   "short_name": "Equalization",
-  "description": "Build an audio effects chain or mix a multitrack recording in your browser. Stack EQ, compression, delay, reverb, distortion, gating, and panning, and hear each change live.",
+  "description": "Play along with any song in your browser: split it into stems, mute your part and let the band follow you. Or build an audio effects chain, or mix a multitrack recording, and hear each change live.",
   "start_url": "../",
   "scope": "../",
   "display": "standalone",

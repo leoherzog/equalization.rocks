@@ -706,6 +706,9 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       await dialogShown(page, 'settings');
     };
     const setting = (key) => page.evaluate((k) => window.__session.settings.get(k), key);
+    // The full run shares one profile, and play.spec leaves the count-in default at 2 bars; the listbox check
+    // below needs the stored default to be 1 so that picking 2 is a change.
+    await page.evaluate(() => window.__session.settings.set('countInBars', 1));
 
     // Opens from the button and loads the stored values; Esc dismisses with no choice.
     await open();

@@ -63,7 +63,7 @@ describe('module purity', () => {
 
 // =============================================================================================
 describe('router on the host tab owner', () => {
-  const STATIC_TITLE = 'Equalization Rocks! · Effects Chain and Multitrack Mixer';
+  const STATIC_TITLE = 'Equalization Rocks! · Session Musician, Effects Chain and Multitrack Mixer';
   const LABEL = { library: 'Songs', play: 'Play', footswitch: 'Footswitch', bench: 'Test bench' };
 
   /** A fake page: the host tab group, the nested group, four sections and their headings. */

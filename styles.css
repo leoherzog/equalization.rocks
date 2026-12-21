@@ -303,3 +303,9 @@ meter.level-row {
 #mixer-rows wa-slider {
   min-inline-size: 6rem;
 }
+
+/* With that minimum the Stems table is wider than a phone; a flex item never shrinks below its content, so the
+   right column is allowed to, and the table's wa-scroller scrolls instead of the page. */
+#play-right {
+  min-inline-size: 0;
+}

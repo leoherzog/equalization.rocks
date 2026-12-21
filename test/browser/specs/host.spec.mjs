@@ -16,7 +16,7 @@ import { dialogHidden, dialogShown, enabled, innerAttr, openSession, selectTab, 
 export const timeout = 300;
 
 const SITE = 'Equalization Rocks!';
-const STATIC_TITLE = `${SITE} · Effects Chain and Multitrack Mixer`;
+const STATIC_TITLE = `${SITE} · Session Musician, Effects Chain and Multitrack Mixer`;
 const scratch = process.env.S ?? null;
 const SHOTS = scratch ? path.join(scratch, 'shots') : null;
 

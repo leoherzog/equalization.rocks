@@ -1698,7 +1698,7 @@ There is no `app.css`. Everything the standalone app styled itself is now a comp
 8. `#timeline`, `#error-plot`: a canvas needs a CSS box of fixed height for its `ResizeObserver`.
 9. `#debug-overlay` (fixed, at the start edge, `pointer-events: none`, no `display`, so `hidden` works) and `#raw-monitor-scroller { max-block-size: 15lh; }`.
 10. `#import[data-dropping]`: the dashed outline of the card-wide drop target.
-11. `#mixer-rows wa-slider { min-inline-size: 6rem; }`: in the auto-width table cell the Stems volume slider shrank to about 3rem in the right column at 1280 px.
+11. `#mixer-rows wa-slider { min-inline-size: 6rem; }`: in the auto-width table cell the Stems volume slider shrank to about 3rem in the right column at 1280 px. With it the table is wider than a phone, so `#play-right { min-inline-size: 0; }` lets the right column shrink below its content and the table's `wa-scroller` scrolls instead of the page.
 
 Also in the host section: `wa-page > header h1 { margin: 0; }` (the brand became an `<h1>`) and `:is(#tabs, #session-views)::part(nav) { overflow-x: clip; }` (the strip's scroll buttons widened the page at 390 px). The final stylesheet has no `[hidden]` rule.
 
