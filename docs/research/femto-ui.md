@@ -1,3 +1,4 @@
+> Historical note: this research describes the femto UI of the standalone Session app. Session Musician, its successor in equalization.rocks, uses Web Awesome instead (see `docs/ARCHITECTURE.md` §11); femto is no longer a dependency.
 # Session UI with femto: a semantic HTML pattern guide
 
 Scope: how the Session prototype builds its UI from plain semantic HTML styled by femto 3.0.0-beta.2, with ARIA only where HTML has no element or attribute for the job, and one small `css/app.css`.

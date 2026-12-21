@@ -1,24 +1,30 @@
 # equalization.rocks
 
-A client-side audio workbench with two tabs, built on the Web Audio API. **Signal Chain** plays one audio file through effect cards that the user adds, reorders, and removes between a fixed Source and Output. **Mixer** loads a multitrack session, a .zip or several loose audio files, into one channel strip per track and plays every track in sample-accurate sync. It can also split one finished song on the GPU into six instrument stems, which then play like any session. Nothing is uploaded; all decoding and processing happen in the browser.
+A client-side audio workbench with three tabs, built on the Web Audio API. **Session Musician** is the first tab and the default one: a musician picks a song file, the tab separates it into stems, mutes the player's instrument and plays the rest of the band back, which can follow the player's tempo and position and take footswitch cues; it runs in Chrome and Edge 135 or later. **Signal Chain** plays one audio file through effect cards that the user adds, reorders, and removes between a fixed Source and Output. **Mixer** loads a multitrack session, a .zip or several loose audio files, into one channel strip per track and plays every track in sample-accurate sync. It can also split one finished song on the GPU into six instrument stems, which then play like any session. Nothing is uploaded; all decoding and processing happen in the browser.
 
 ## Tech Stack
 
-- **Web Awesome Pro** loaded via CDN kit script -- all UI components (`wa-page`, `wa-tab-group`, `wa-card`, `wa-dropdown`, `wa-button`, `wa-icon`, `wa-slider`, `wa-file-input`, `wa-scroller`, `wa-tooltip`, `wa-progress-bar`, `wa-callout`, `wa-divider`) and Font Awesome icons
-- **Web Audio API** -- native nodes for both tabs, plus an AudioWorklet processor that streams Mixer tracks
-- **Web Worker, DecompressionStream, OPFS** -- the Mixer reads zips, unpacks audio, and stores it off the main thread
-- **WebGPU and ONNX Runtime Web 1.31.1** -- split a song into stems with the HTDemucs-6s model. The runtime's entry module and wasm glue are vendored in `vendor/`; its 28.7 MB wasm comes from jsDelivr (unpkg as a second mirror) with Subresource Integrity, because Cloudflare Pages caps an asset at 25 MiB. The 216 MB model downloads from Hugging Face at a pinned revision
-- **Vanilla JS modules** -- no framework, no bundler, no build step
+- **Web Awesome Pro** loaded via CDN kit script -- all UI components (`wa-page`, `wa-tab-group`, `wa-card`, `wa-dropdown`, `wa-button`, `wa-icon`, `wa-slider`, `wa-file-input`, `wa-scroller`, `wa-tooltip`, `wa-progress-bar`, `wa-callout`, `wa-divider`; Session Musician adds `wa-dialog`, `wa-select`, `wa-option`, `wa-switch`, `wa-checkbox`, `wa-radio-group`, `wa-radio`, `wa-input`, `wa-number-input`, `wa-details`, `wa-button-group`, `wa-badge`, `wa-spinner` and a nested `wa-tab-group`) and Font Awesome icons
+- **Web Audio API** -- native nodes in every tab, plus an AudioWorklet processor that streams Mixer tracks; Session Musician adds AudioWorklets for capture and loopback recording, and Signalsmith Stretch for tempo changes without pitch changes
+- **Web Worker, DecompressionStream, OPFS** -- the Mixer reads zips, unpacks audio, and stores it off the main thread; Session Musician keeps its songs, stems and analysis in OPFS under `session/v1/`
+- **WebGPU and ONNX Runtime Web 1.31.1** -- split a song into stems with the HTDemucs-6s model. The runtime's entry module and wasm glue are vendored in `vendor/`; its 28.7 MB wasm comes from jsDelivr (unpkg as a second mirror) with Subresource Integrity, because Cloudflare Pages caps an asset at 25 MiB. The 216 MB model downloads from Hugging Face at a pinned revision. Session Musician also runs SCNet, Beat This!, LinkSeg and ChordMini through the same runtime
+- **Cross-origin isolation, SharedArrayBuffer, Web Locks** -- `_headers` isolates the page so Session Musician gets shared memory and wasm threads; a Web Lock keeps Session Musician to one browser tab
+- **Web MIDI, Web Bluetooth, WebHID, WebUSB** -- footswitches in Session Musician
+- **Vanilla JS modules** -- no framework, no bundler, no transformation. The site runs straight from the repository; `tools/build-site.mjs` only copies the published files (see Publishing)
 - Static HTML/CSS/JS served directly
 
 ## File Structure
 
 | File | Purpose |
 |---|---|
-| `index.html` | Page shell: `<wa-page>` header with the theme picker, a `wa-tab-group` with the Signal Chain and Mixer panels, and the Signal Chain's floating Add button. Loads only `app.js` |
-| `app.js` | Entry module: imports `signalchain.js` and `mixer.js`, then applies the color theme from the header picker |
+| `index.html` | Page shell: `<wa-page>` header with the theme picker, `<main id="main-content">` around a `wa-tab-group` with the Session Musician, Signal Chain and Mixer panels, the Signal Chain's floating Add button, and `#session-overlays` (Session Musician's live region and dialogs). Session Musician's markup lives in two templates at the end, `#tpl-session-gate` and `#tpl-session`. Loads only `app.js` |
+| `app.js` | Entry module: imports `signalchain.js` and `mixer.js`, calls `initTabs()`, imports `js/boot.js` the first time the route's tab is Session Musician, and applies the color theme from the header picker |
+| `tabs.js` | The one owner of the selected tab, the URL hash and `document.title` for every tab: `route()`, `onRoute()`, `navigate()`, `activeTab()`. No DOM or `location` access at import, so Node can import it |
+| `_headers` | Cloudflare Pages headers for every path: COOP `same-origin` and COEP `credentialless` (see Isolation) |
+| `js/` | Session Musician's code: `js/boot.js` (browser gate, lock, mount), `js/app.js` (composition root), feature modules and views. `docs/ARCHITECTURE.md` §1 lists every file |
+| `workers/`, `worklets/` | Session Musician's Web Workers (separation, analysis, file I/O, follower) and AudioWorklet processors (capture, loopback recorder) |
 | `signalchain.js` | Signal Chain tab: chain state, render loop, add/delete/move/reset logic, Web Audio graph, and the Add button's visibility |
-| `effects.js` | `EFFECTS` metadata and the `makeImpulseResponse` and `makeDistortionCurve` DSP helpers, shared by both tabs |
+| `effects.js` | `EFFECTS` metadata and the `makeImpulseResponse` and `makeDistortionCurve` DSP helpers, shared by Signal Chain and the Mixer |
 | `mixer.js` | Mixer tab: panel UI, AudioContext, strip and bus graph, transport, meters, teaching tooltips, and the split flow (song decode, status, errors) |
 | `mixer-worker.js` | Module Worker, one per session: zip, WAV, and AIFF reading, unpacking, 16-bit storage of tracks or split stems, and chunk serving |
 | `mixer-worklet.js` | AudioWorklet processor `track-player`: plays one track from streamed chunks at absolute context frames, with a built-in gate and compressor |
@@ -26,11 +32,16 @@ A client-side audio workbench with two tabs, built on the Web Audio API. **Signa
 | `separation-runtime.js` | Loads ONNX Runtime (vendored entry, SRI-checked wasm), probes WebGPU, and creates the inference session |
 | `separation-model.js` | The pinned HTDemucs-6s model: Hugging Face download with Range resume, OPFS cache, SHA-256 check, and a memory fallback |
 | `separation-dsp.js` | Pure DSP for the model: segment schedule, overlap-add, input normalization, the inverse STFT, and checks. No browser globals at import, so Node can import it |
-| `vendor/` | Byte copies of ONNX Runtime Web 1.31.1 and fft.js 4.0.4 with their MIT licenses; `vendor/README.md` records sources and SHA-256 hashes |
-| `styles.css` | Chain layout, connector lines, EQ slider sizing, the Add button, and the Mixer's layout, strips, faders, and meters |
+| `vendor/` | Byte copies of ONNX Runtime Web 1.31.1, fft.js 4.0.4 and the patched Signalsmith Stretch 1.3.2 with their MIT licenses. The Mixer and Session Musician load the same ORT and fft.js files |
+| `vendor/VENDOR.md` | Sources, versions, SHA-256 hashes and licences of every vendored file, the run-time models and the ported code. `test/unit/vendor.test.mjs` parses its tables, so keep their format |
+| `styles.css` | Chain layout, connector lines, EQ slider sizing, the Add button, the Mixer's layout, strips, faders, and meters, and a short "Session Musician" section at the end |
 | `assets/` | Favicons, app icons, web app manifest, Open Graph card, and `generate.py`, which renders the raster images |
 | `robots.txt`, `sitemap.xml` | Crawler directives; must stay at the site root |
-| `README.md` | Public project description and license |
+| `test/` | Unit tests (`test/unit`, Node), browser pages and specs (`test/browser`), fixtures and the optional real-song suite |
+| `tools/` | Dev server (`serve.py`), browser test runner and launcher (`run-browser-tests.mjs`, `pw.mjs`), site build (`build-site.mjs`), model fetcher, vendoring, test-song and static-check scripts |
+| `docs/` | `docs/ARCHITECTURE.md`, Session Musician's architecture (code comments cite its section numbers), and `docs/research/`, the research notes it cites |
+| `package.json` | `"type": "module"` (Node loads the repository's `.js` files as modules) and the unit-test script; the Web Awesome npm package for reference only |
+| `README.md` | Public project description, credits and license |
 
 ## SEO and Icons
 
@@ -38,13 +49,24 @@ A client-side audio workbench with two tabs, built on the Web Audio API. **Signa
 
 `assets/favicon.svg` is the hand-placed Font Awesome Pro `message-music` duotone glyph and the single source for every other icon. `uv run assets/generate.py` reads its two paths and renders `og-image.png`, the app icons, and `favicon.ico`, using Inter fetched from Fontsource and colors from the kit's elegant palette. Commit the rendered images; nothing renders them at deploy time.
 
+## Tabs and the URL
+
+- **Order**: Session Musician, Signal Chain, Mixer. Session Musician is the first `wa-tab`, so it is the default with no `active` attribute on `#tabs`.
+- **Owner**: `tabs.js` owns the selected tab, the URL hash and `document.title`. Code that needs the selected tab reads `route()` or `activeTab()` and subscribes with `onRoute(fn(route, previous, cause))`; nothing reads `tabs.active`, `location.hash` or writes the title. A subscriber is called once when it joins, with the cause of the latest route change (`'init'`, `'user'`, `'url'` or `'code'`). `app.js` calls `initTabs()` once, after the host modules are imported.
+- **Activation**: `#tabs` (and Session Musician's nested `#session-views`) have `activation="manual"`: arrow keys move focus along the strip, and Enter, Space or a click selects. Selecting a tab rewrites the URL, can start Session Musician, and stops the Mixer's transport, so arrows must not select.
+- **Hashes**: `#session`, `#session/<view>` (`library`, `play`, `footswitch`, `bench`), `#signal-chain`, `#mixer`. The old Session hashes `#library`, `#play`, `#footswitch`, `#bench` are read and rewritten to `#session/<view>`. Every other hash, `#main-content` included, is foreign: it is ignored and never rewritten. An empty hash at load is the default route, and nothing is written. An empty hash reached by Back (`hashchange`) is also the default route, and the static title comes back.
+- **History**: tab and view picks use `history.replaceState`, so they add no history entry. Only real fragment links add entries, such as `<a href="#session/library">` inside Session Musician.
+- **Title**: written only while the hash names a route: `Play · Session Musician · Equalization Rocks!`, `Mixer · Equalization Rocks!`. While the hash names none, the static `<title>` stays.
+- **Reload**: every pick is in the URL, so a reload returns to the same tab and view. One exception: after the skip link the hash is `#main-content`, which names no route, so a reload before the next pick opens the default tab.
+- **Restoring at load**: when the hash names another tab, `initTabs()` sets the `active` attribute on `#tabs`. That works before and after the group's first update; the first selection may fire no `wa-tab-show`, so code that must know the tab at load reads `activeTab()`.
+
 ## Signal Chain
 
 - **State**: `chain` array of `{ id, type, params }` objects in `signalchain.js`; `outputVolume` scalar; Web Audio refs (`audioCtx`, `sourceNode`, `outputGainNode`, `activeNodes`)
 - **Rendering**: Source card and output card are created once at init and persist across renders. An `#effects-container` div between them is rebuilt on every state change. Slider `input` events update `params` and `AudioParam` values in-place without re-render.
 - **Audio graph**: `initAudio()` creates AudioContext and MediaElementSourceNode lazily on first file selection. `buildAudioGraph()` reconnects the full chain (source → effects → outputGain → destination) at the end of every `render()` call. Each effect stores its audio nodes on `effect._audioNodes` for real-time parameter updates from sliders.
 - **Events**: `wa-select` on the Add dropdown (a floating action button in the bottom-right corner, outside `<wa-page>`, using `placement="top-end"` so the menu opens upward); click delegation on `#chain` for action buttons (`data-action` / `data-id` attributes)
-- **Tabs**: `wa-tab-show` and `wa-tab-hide` on `#tabs` hide the Add button outside this tab and pause the player when the tab is left. The first selection fires no event and `tabs.active` is `''` until then, so an empty value means Signal Chain.
+- **Tabs**: the Add button starts with the `hidden` attribute in the markup; `syncFab(activeTab())` shows it when the page opens on Signal Chain, and `wa-tab-show` and `wa-tab-hide` on `#tabs` (with `e.target === tabs`) hide it outside this tab and pause the player when the tab is left. Read the selected tab from `tabs.js`, never from `tabs.active` (see Tabs and the URL).
 - **Effect types** defined in the `EFFECTS` map in `effects.js` with label, icon, description, and `defaults` for initial parameter values. The Mixer reuses the descriptions in its tooltips.
   - **Equalization**: 9-band graphic EQ (32 Hz–16 kHz) using peaking BiquadFilterNodes. Vertical sliders inside a `<wa-scroller>` for mobile support. Has a reset button.
   - **Compressor**: DynamicsCompressorNode with threshold, ratio, attack, release
@@ -107,7 +129,7 @@ The end of the song is caught by a `setTimeout`, because rAF pauses in hidden ta
 
 ### Splitting a Song
 
-`split(file)` turns one finished song into a session of six stems. The separation worker runs HTDemucs-6s (the `yanivbl/stem-splitter-htdemucs-6s` ONNX export, whose graph stops before the inverse STFT, which `separation-dsp.js` does in JS) on WebGPU through ONNX Runtime Web, and posts each finished range of the stems to mixer-worker, which stores them as streaming tracks. Playback can start a few seconds after the model is ready, while the rest of the song splits. The DSP, the model pin, and the safeguards are ported from the session project.
+`split(file)` turns one finished song into a session of six stems. The separation worker runs HTDemucs-6s (the `yanivbl/stem-splitter-htdemucs-6s` ONNX export, whose graph stops before the inverse STFT, which `separation-dsp.js` does in JS) on WebGPU through ONNX Runtime Web, and posts each finished range of the stems to mixer-worker, which stores them as streaming tracks. Playback can start a few seconds after the model is ready, while the rest of the song splits. The DSP, the model pin, and the safeguards are ported from Session Musician's separation code (`js/separation/`, `docs/ARCHITECTURE.md` §2.7 and §5).
 
 1. `split()` starts a session, creates the separation worker, and posts `init`. The worker probes WebGPU before anything downloads and answers `gpu` with the model's rate, 44.1 kHz, and its stem order. It then loads the runtime and the model while main decodes the song.
 2. While the GPU is probed, main reads the song's length without decoding it: mixer-worker's `length` parses a WAV or AIFF header, and any other format loads only its metadata into an `<audio>` element, for up to 3 seconds. `decodeAudioData` holds the whole song as floats before it reports a length, about 2.5 GB for a two-hour MP3, so a song too long stops here: over 15 minutes by a header, and over 30 by the element, which estimates some lengths from the first frames, such as a VBR MP3's without a Xing header. A file over 1 GiB is refused unread. The decoded length is checked against 15 minutes again, which also covers songs whose length neither source knows, such as a stream that reports Infinity. So the 15-minute limit bounds the separation worker's whole-song copy, and the checks before the decode bound main's to about 30 minutes of audio, except for a song whose length neither source knows.
@@ -141,13 +163,13 @@ The end of the song is caught by a `setTimeout`, because rAF pauses in hidden ta
 
 **Status.** The toolbar's `#mx-unpack` is the one status line, for unpacking too: the text in `#mx-status` above a thin progress bar, widened from 10rem to 12rem by the `split` class. `showSplitStatus()` picks, in order of precedence: downloading (with a notice that the model downloads once), reading the song, loading the model, splitting with a percentage, and checking the graphics processor. mixer-worker's `done` hides it. The visually hidden `role="status"` region `#mx-announce` reads out each phase's name once, never its numbers, and "All six stems are ready." at the end; a split that stops clears it, since its notice is read out instead.
 
-**Model cache.** The worker keeps the model in the OPFS directory `models/`, writes it through a sync access handle, and resumes an interrupted download with a Range request; Hugging Face supports Range, and the Cache API cannot resume. Every load verifies the file's SHA-256, about 1 second, so a partial or corrupt file is never trusted and no record file is needed. A Web Lock, `separation-model`, serializes tabs and the worker that replaces a terminated one. Without OPFS or room in it, the model downloads into memory and main warns that the next split downloads it again. Only an OPFS failure costs the cached file: a browser that cannot allocate the model's 216 MB throws a RangeError, which keeps a complete file and shows the `session` copy about memory. The cache never calls `navigator.storage.persist()`, because Firefox prompts for it.
+**Model cache.** The worker keeps the model in the OPFS directory `models/`, writes it through a sync access handle, and resumes an interrupted download with a Range request; Hugging Face supports Range, and the Cache API cannot resume. Every load verifies the file's SHA-256, about 1 second, so a partial or corrupt file is never trusted and no record file is needed. A Web Lock, `separation-model`, serializes tabs and the worker that replaces a terminated one. Without OPFS or room in it, the model downloads into memory and main warns that the next split downloads it again. Only an OPFS failure costs the cached file: a browser that cannot allocate the model's 216 MB throws a RangeError, which keeps a complete file and shows the `session` copy about memory. The Mixer never calls `navigator.storage.persist()`, because Firefox prompts for it. Session Musician does call it on its first import; it runs only in Chrome and Edge, which do not prompt.
 
 **Runtime.** `ort.webgpu.min.mjs` and its glue `ort-wasm-simd-threaded.asyncify.mjs` are vendored, because a cross-origin `import()` cannot carry integrity. The worker fetches the wasm itself with SRI, from jsDelivr and then unpkg, and passes it as `env.wasm.wasmBinary`, so ORT fetches nothing. It runs with `numThreads = 1` and no proxy; the WebGPU kernels do not depend on threads. The session uses the WebGPU provider with graph optimization off and no graph capture. There is no WebAssembly fallback: one non-isolated thread would split several times slower than real time and need 1 to 1.5 GB more memory.
 
-**Safeguards.** Kept from the session project: the adapter probe (no fallback adapter, buffers of at least 256 MiB for the attention step's 231 MB input) before the download; a check of the device's limits and the model's input and output names; a NaN and infinity check on every output; the repeat check, which runs segment 0 twice and requires 60 dB or more per stem before any audio reaches the player; running segment k + 1 during the iSTFT of segment k, with macrotask yields; never two runs in flight, and awaiting a pending run before release; a `device.lost` watch; and terminating the worker after the job, since wasm memory never shrinks. Dropped: the GPU-versus-WASM parity check (a second 216 MB session at one thread), the end-of-song spot check (replaced by the repeat check), resuming a half-split song, throttling, and int16 input.
+**Safeguards.** Kept from Session Musician's separation code: the adapter probe (no fallback adapter, buffers of at least 256 MiB for the attention step's 231 MB input) before the download; a check of the device's limits and the model's input and output names; a NaN and infinity check on every output; the repeat check, which runs segment 0 twice and requires 60 dB or more per stem before any audio reaches the player; running segment k + 1 during the iSTFT of segment k, with macrotask yields; never two runs in flight, and awaiting a pending run before release; a `device.lost` watch; and terminating the worker after the job, since wasm memory never shrinks. Dropped: the GPU-versus-WASM parity check (a second 216 MB session at one thread), the end-of-song spot check (replaced by the repeat check), resuming a half-split song, throttling, and int16 input.
 
-**Browsers.** Splitting needs WebGPU and WebAssembly shared memory without cross-origin isolation, which ORT's glue always allocates. No browser has run this site's non-isolated, one-thread path yet. Chrome is expected to work, since the session project runs the same runtime and model there; Firefox and Safari are unverified. Main disables both split inputs when `navigator.gpu` is missing; every other failure needs the worker's async probe and shows after a pick, with copy from `SPLIT_ERRORS`. A session loaded from one loose file offers to split it instead.
+**Browsers.** Splitting needs WebGPU and WebAssembly shared memory, which ORT's glue always allocates. It must also work without cross-origin isolation, because the Mixer may not rely on it (see Isolation), so it keeps one thread. Chrome is expected to work, since Session Musician runs the same runtime and model there; Firefox and Safari are unverified. Main disables both split inputs when `navigator.gpu` is missing; every other failure needs the worker's async probe and shows after a pick, with copy from `SPLIT_ERRORS`. A session loaded from one loose file offers to split it instead.
 
 **Test overrides.** Main passes the `localStorage` keys `equalization.rocks:model-url` and `equalization.rocks:ort-wasm-url`, when set, as `init`'s `modelUrl` and `wasmUrl`. The worker resolves them against its own URL and still checks the pinned SHA-256 and SRI hash, so an override changes only where identical bytes come from.
 
@@ -200,7 +222,19 @@ Strip tooltips are created on a control's first `focusin` or first `pointermove`
 - **Toggles**: Mute and Solo are `wa-button`s, solid red (`danger`, `accent`) when on and neutral `outlined` when off. A `wa-button` has no pressed state and does not forward ARIA from its host, so `setToggle()` sets `aria-pressed` and `aria-description` on the inner `<button>` in its open shadow root.
 - **Slider values**: a value whose distance from `min` is not a whole number of `step`s makes the slider invalid.
 - **Fader length**: a vertical `wa-slider` track's length is set only through `::part(track)`; host height does nothing.
-- **Not cross-origin isolated**: the site sends no COOP or COEP headers, so there is no SharedArrayBuffer and no wasm threads. ORT runs with `numThreads = 1`; never assert `crossOriginIsolated`.
+- **wa-file-input in Session Musician**: `#song-file` stays a native `<input type="file">`. `wa-file-input` has no `showPicker()` and no `cancel` event, drops files outside `accept` with no event, and stops propagation of its drop and dragover events, which the card-wide drop target needs.
+- **Submit buttons**: a `wa-button type="submit"` clicks a temporary light-DOM copy that carries the same id and `data-*` attributes, so a delegated click handler sees a second click. No `type="submit"` button is used; dialog results come from `wa-button[data-choice]`, and Enter is handled explicitly.
+- **loading and disabled**: a `wa-button` that is `loading` or `disabled` swallows clicks with `stopImmediatePropagation()`. Use `loading` only on buttons that are disabled while busy anyway. `disabled` is a property and is not reflected, so test `el.disabled`, never `:not([disabled])`.
+- **Keys after a tab click**: a focused `wa-tab` calls `preventDefault()` on Enter, Space, Home, End and the arrows, so window-level shortcuts that skip `defaultPrevented` events go dead. After a route change into a Session Musician view, the router moves focus to the view's `<h2 id="<view>-title" tabindex="-1">` once the panel has rendered; never on load. Signal Chain and Mixer keep focus on the tab.
+- **Dialogs in hidden panels**: a `wa-dialog` inside an inactive tab panel is suspended (it closes its inner `<dialog>` and reopens when shown). Page-level dialogs and live regions therefore sit in `#session-overlays`, at body level outside `<wa-page>`.
+- **Inactive panels and live regions**: an inactive `wa-tab-panel` is `display: none` and `aria-hidden="true"`, so a live region inside it is silent. Session Musician's `#announcer` lives in `#session-overlays` so an import that finishes is announced on any tab.
+- **`#main-content`**: `wa-page` adds a skip link to `#main-content`. The page provides `<main id="main-content" tabindex="-1">` itself, so `wa-page` adds no wrapper of its own; hash handling must ignore `#main-content`.
+- **`hidden`**: works on `wa-*` hosts and on class-less native elements. It does not hide a native element with a `wa-stack`, `wa-cluster`, `wa-grid`, `wa-flank`, `wa-split` or `wa-frame` class, nor a native `button`, `label`, `summary` or `input[type=file|range]`, because the kit's CSS sets their `display`. A group that needs a layout class and `hidden` gets a class-less wrapper (`#mx-empty`, `#mixer-footer`, `#gate-get-browser-row`). `styles.css` has no `[hidden]` rule.
+- **Control values**: `wa-switch.value` is always `'on'`, so read `checked`. A `wa-select` with nothing selected has the value `null` and ignores native `<option>` children; use `<wa-option>`, and `<wa-option value="">` works. A `wa-radio-group` holds the `name` and the value, not its radios. `wa-number-input.value` is a string after typing and is not clamped. A `wa-input` that was never typed in has the value `null`, so coerce it before string operations.
+- **Naming**: a `wa-tooltip` adds its id to the anchor's `aria-labelledby`, which replaces the anchor's accessible name. A `wa-checkbox` forwards only `title`; its name is its slot text, so an unlabelled checkbox gets a `wa-visually-hidden` span in its slot. ARIA attributes on a host do not reach the control in its shadow root, and `aria-describedby` or `aria-labelledby` cannot cross the shadow boundary: `js/ui/wa.js` `setInnerAria()` sets them on the inner control.
+- **Playwright**: `::part()` is not a Playwright selector; use `[part~="header"]`, which pierces open shadow roots. `page.focus()` on a `wa-slider` host does nothing; focus its inner `[role="slider"]`.
+- **Package type**: `package.json` has `"type": "module"`. Without it Node loads the repository's `.js` files as CommonJS and the unit tests fail to import them.
+- **Isolation is not for the host tabs**: `_headers` makes the page cross-origin isolated in Chrome, Edge and desktop Firefox, but not everywhere, so nothing outside Session Musician may rely on it. The Mixer keeps ORT at `numThreads = 1` and never asserts `crossOriginIsolated`.
 - **Probe adapter**: never call `requestDevice` on the adapter the probe gets, and leave `ort.env.webgpu.adapter` unset. ORT requests its own adapter with that adapter's maximum limits.
 - **Model fetch**: use `cache: 'no-store'` and `credentials: 'omit'`, and no `integrity`, which would buffer the whole 216 MB body and stall progress. Re-resolve the pinned Hugging Face URL for every request; never keep the signed CDN URL it redirects to.
 - **OPFS names**: `openStore()` deletes every entry whose name starts with `mixer-`, so the model lives in `models/`.
@@ -211,27 +245,85 @@ Strip tooltips are created on a control's first `focusin` or first `pointermove`
 - **Stem stages**: never reuse a stored stage. Without OPFS, `storePiece()` keeps the array itself.
 - **`aiffAsWav` before `extract`**: `blockFrames` is 0 until extract, so it steps by `blockFrames || 65536`.
 
+## Session Musician
+
+Session Musician is the former standalone Session app, moved into this repository as the first tab. Its architecture, module catalogue, protocols, storage layout and test plan are in `docs/ARCHITECTURE.md`; code comments cite its section numbers (`ARCHITECTURE.md §11.2`), so keep the file name and the numbering. Session-only traps (worklets, shared memory, the Signalsmith patches, the OPFS layout) are documented there.
+
+- **Start**: nothing of Session Musician loads until its tab is the route, at load or later. Then `app.js` imports `js/boot.js`, which runs the browser gate: secure context, brand (Chrome or Edge), cross-origin isolation, the blocking features (`SharedArrayBuffer`, AudioWorklet, OPFS, Chrome or Edge 135 or later, Web Locks), then the one-tab Web Lock `session-app`. A failed check clones `#tpl-session-gate` into `#session-root` inside the Session Musician panel only; the header, the other tabs and the title stay as they are. When every check passes, `mountSession()` clones `#tpl-session`: `#app` goes into the panel and `#session-dialogs` into `#session-overlays`, and `js/app.js` is imported. A visitor whose URL names Signal Chain or the Mixer loads no Session code, takes no lock and reads no OPFS.
+- **Markup**: Session Musician's markup lives in the two templates in `index.html`; no markup is fetched or built in JS. Repeated rows come from `<template>`s inside `#tpl-session`. Every id in the document and both templates is unique.
+- **Views**: Songs, Play, Footswitch and Test bench are the four panels of the nested `#session-views` tab group. Each holds `<section id="library|play|footswitch|bench">`. The adapter rule: `js/ui/router.js` sets `section.hidden` to true unless the Session Musician tab is selected and the section is the showing view, so every reader of `section.hidden` (animation-frame loops, the footswitch service, the learn-cancelling observer) also stops on the host tabs. Views use `viewVisible(id)` and `onViewChange(fn)` from the router, and `sessionActive()` and `onSessionTab(fn)` from `js/ui/host-tab.js`. Session Musician never reads `#tabs`, the hash or the title, and never writes `document.title`.
+- **Leaving the tab** (`js/ui/leave.js`): leaving pauses playback with the position kept, switches Follow mode off (the microphone is released), cancels a footswitch learn, a latency calibration and a take, closes Settings and Confirm (the error dialog stays), releases held cue keys, and suspends Session Musician's AudioContext 2 seconds later. Returning only resumes the context; nothing restarts by itself. Imports and analysis keep running, footswitch devices stay connected, and the lock is kept.
+- **Keys**: shortcuts and cue keys act only while the Session Musician tab is selected; on the other tabs they do nothing and prevent nothing, so Space on the Signal Chain player stays the player's. Hardware cues (MIDI, HID, USB, Bluetooth) are dropped while the tab is not selected. The key tests look at the element that really has focus (`js/ui/key-target.js` `innerTarget()`), ignore keys inside an open popup (the header theme menu, any `wa-select`) and treat an open `wa-dialog` as a dialog.
+- **Errors**: `js/app.js` turns an uncaught error into an alert in `#alerts` only when its file or a stack frame lies under Session Musician's own folders (`js/`, `workers/`, `worklets/`, `vendor/signalsmith-stretch/`). Host and kit errors stay in the console.
+- **Web Awesome conversion rules**: no `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `DOMParser` or `setHTML` under `js/`; markup comes from templates, `createElement`, `textContent` and component properties. Delegated selectors name the tag (`closest('wa-button[data-action]')`). `js/ui/wa.js` is the one module that knows how the components differ from native controls (`readControl`, `writeControl`, `setOptions`, `setInnerAria`, `setProgress`); `tools/check-converted.mjs` and `test/unit/dom-rules.test.mjs` enforce these rules.
+- **Storage**: Session Musician keeps OPFS data under `session/v1/` and localStorage keys under `session.*`. Nothing of Session Musician may be named `mixer-*` at the OPFS root or live in the root `models/`, because the Mixer deletes the first and owns the second. The two features do not share the 216 MB HTDemucs model, so a user of both stores it twice. The color theme is the header menu's only: Session Musician follows `wa-dark` on `<html>` and stores no theme of its own.
+- **Audio**: the three tabs use three independent AudioContexts; Session Musician's runs at 44.1 kHz. Each tab silences itself when left, so only one tab is audible at a time. A Session Musician import and a Mixer split can run at once, each with its own model copy and GPU device; nothing guards against that.
+
+## Isolation
+
+`_headers` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` on every path, and `tools/serve.py` sends the same two (no `Cross-Origin-Resource-Policy`). The page is isolated in Chrome, Edge and desktop Firefox; nothing outside Session Musician may rely on it. The kit, Signal Chain and the Mixer were checked under these headers in Chromium. Cross-origin resources still load: the kit script is fetched with `crossorigin="anonymous"`, and COEP `credentialless` sends other cross-origin no-cors requests without credentials instead of blocking them. A new cross-origin resource must work under these headers; check it in the browser.
+
 ## Web Awesome Utilities Used
 
-- `wa-stack`, `wa-cluster`, `wa-split`, `wa-flank`, `wa-flank:end` -- layout
+- `wa-stack`, `wa-cluster`, `wa-split`, `wa-flank`, `wa-flank:end`, `wa-grid` -- layout
 - `wa-flex-nowrap` -- keeps Mixer strips and fader rows on one line
 - `wa-gap-*` -- spacing between items
 - `wa-align-items-center`, `wa-align-items-start`, `wa-align-self-stretch`, `wa-justify-content-center` -- alignment
-- `wa-heading-xl`, `wa-body-m`, `wa-caption-m`, `wa-caption-s`, `wa-form-control-label`, `wa-font-size-xs` -- typography
+- `wa-heading-xl`, `wa-heading-l`, `wa-heading-m`, `wa-heading-s`, `wa-body-m`, `wa-caption-l`, `wa-caption-m`, `wa-caption-s`, `wa-form-control-label`, `wa-form-control-hint`, `wa-font-size-xs`, `wa-font-size-s`, `wa-font-size-2xs` -- typography
+- `wa-zebra-rows`, `wa-hover-rows`, `wa-tabular-nums`, `wa-list-plain` -- Session Musician's tables and lists
 - `wa-text-truncate` -- clips long track names in strip headers and the toolbar status text; it needs a block element
-- `wa-visually-hidden` -- the Mixer's status live region, which screen readers hear and the page does not show
+- `wa-visually-hidden` -- the Mixer's status live region and Session Musician's `#announcer`, which screen readers hear and the page does not show; also the slot labels of Session Musician's Mute and Solo checkboxes
+- `wa-visually-hidden-label` -- a component label that screen readers hear and the page does not show
 - `wa-tooltip` -- hover descriptions on effect card headers, EQ band sliders, and every Mixer control
 - `wa-slider[hint]` -- inline descriptions on Signal Chain effect sliders, and screen-reader text on Mixer controls
 
 ## Running Locally
 
 ```sh
-uv run python -m http.server
+python3 tools/serve.py
 ```
 
-Open `http://localhost:8000`. Use `localhost`, not `127.0.0.1`: the kit's domain allowlist rejects 127.0.0.1, so icons fail to load.
+Open `http://localhost:8642/`. Use `localhost`, not `127.0.0.1`: the kit's domain allowlist rejects 127.0.0.1, so icons fail to load. `serve.py` sends the two isolation headers and `Cache-Control: no-cache`, so Session Musician passes its gate. Any other static server, such as `uv run python -m http.server`, still serves Signal Chain and the Mixer, but the Session Musician panel then says the server sends no isolation headers.
 
-Splitting a song needs WebGPU, which needs a secure context; `localhost` is one. The first split downloads the 216 MB model from Hugging Face and the runtime's wasm from jsDelivr.
+Splitting a song needs WebGPU, which needs a secure context; `localhost` is one. The first split downloads the 216 MB model from Hugging Face and the runtime's wasm from jsDelivr. Session Musician's first import downloads its own models (about 216 MB and 30 MB). To use a local mirror instead, fetch the pinned models once into a directory outside the repository and serve them:
+
+```sh
+python3 -I tools/fetch-models.py --dest ~/.cache/session-dev/session-build/models
+python3 tools/serve.py --models-dir ~/.cache/session-dev/session-build/models
+```
+
+Then open `http://localhost:8642/?models=local`.
+
+## Testing
+
+Unit tests run in Node (24 here). Quote the glob so Node expands it; `node --test test/unit/` runs no test on Node 22 and later:
+
+```sh
+node --test "test/unit/*.test.mjs"
+```
+
+Browser tests run in Playwright's Chrome for Testing, headless, each run with its own profile and server port. Generated files (Playwright, models, test songs, profiles, results) live in a scratch directory outside the repository; on this machine that is `~/.cache/session-dev/session-build`. One-time setup and the full list of environment variables are in `docs/ARCHITECTURE.md` §13.2. Then:
+
+```sh
+export S=~/.cache/session-dev/session-build
+export SESSION_PW=$S/pw
+node tools/run-browser-tests.mjs                 # every browser page and spec (about 27 minutes)
+node tools/run-browser-tests.mjs host            # one spec or page (substring filter)
+SESSION_STEPS='mixer restores' node tools/run-browser-tests.mjs host   # only the steps whose names contain a substring
+```
+
+- **One test browser at a time.** Every browser the tests start goes through `tools/pw.mjs`, which takes a lock shared by every process on the computer (`~/.cache/session-dev/browser.lock`, or `SESSION_BROWSER_LOCK`). A second run waits and prints `[pw] waiting for the browser lock` once a minute. Several test browsers separating songs at once can use up the memory of a 16 GB computer and restart it. Never start a test browser any other way, never bypass the lock, and run one real-song import at a time. `node tools/pw.mjs --lock-status` shows who holds it.
+- **`SESSION_STEPS`** (comma-separated substrings) runs only the matching steps of a spec. `host.spec.mjs` step names are fixed so that `mixer restores` and `signal-chain restores` select the two steps that never start Session Musician.
+- **The kit is a network dependency.** Every UI test loads the Web Awesome kit and its icons, so browser tests need network access, and a kit outage turns the UI suite red. `test/browser/wa.mjs` `openSession()` then fails with "Web Awesome did not load".
+- **Helpers**: specs drive components through `test/browser/wa.mjs` (`openSession`, `selectTab`, `selectView`, `setValue`, `setChecked`, `choose`, `importSong`, `openSong`, and others).
+- **Static checks**: `node tools/check-converted.mjs <files>` checks converted files for the rules of the Session Musician section.
+- **Real hardware**: the checks that need a person (real songs through WebGPU, a real instrument, a physical footswitch, Edge, Bluetooth output, Firefox and Safari on the host tabs) are listed in `docs/ARCHITECTURE.md` §13.6.
+
+## Publishing
+
+Cloudflare Pages serves the site. `tools/build-site.mjs` copies only the published files into `dist/`, byte for byte: the `SITE` list (`index.html`, `styles.css`, the root modules, `js/`, `workers/`, `worklets/`, `vendor/`, `assets/`, `robots.txt`, `sitemap.xml`) and `_headers`. It fails on a file over 25 MiB, Cloudflare's limit. `test/unit/deploy.test.mjs` fails when a root entry is in none of `SITE`, `PAGES_CONFIG` or `NOT_SITE`, so a new root file must be added to one of them.
+
+The Pages project still publishes the repository root as it is. Until it is switched to the build command `node tools/build-site.mjs` with the output directory `dist`, `docs/`, `test/` and `tools/` are public URLs; they hold no secret. Serving the root keeps working because the build only leaves files out.
 
 ## NPM with `.dev.vars`
 
@@ -245,7 +337,7 @@ env $(cat .dev.vars | xargs) npm <command>
 
 ## Web Awesome Reference
 
-Use the `webawesome` skill for component API docs. Components auto-load via the kit script -- no cherry-pick imports needed. The kit also loads a custom "Awesome" theme variant.
+Use the `webawesome` skill for component API docs. It ships in the npm package at `node_modules/@web.awesome.me/webawesome-pro/dist/skills/webawesome/` (`SKILL.md` and one reference file per component); the `.claude/skills/webawesome` symlink points at another machine's path and is broken here. Components auto-load via the kit script -- no cherry-pick imports needed. The kit also loads a custom "Awesome" theme variant.
 
 ### Versioning
 

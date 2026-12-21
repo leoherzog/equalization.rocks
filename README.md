@@ -4,7 +4,37 @@
 
 ## What is this?
 
-[Equalization Rocks!](https://equalization.rocks/) is an audio workbench that runs entirely in your browser. On the **Signal Chain** tab, you load a song, stack effects between the source and your speakers, and hear each change as you drag a slider. On the **Mixer** tab, you load a multitrack recording and balance every instrument into one finished song. Playback and processing happen on your device with the [Web Audio API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API), so your audio is never uploaded.
+[Equalization Rocks!](https://equalization.rocks/) is an audio workbench that runs entirely in your browser, in three tabs. On the **Session Musician** tab, you pick a song, mute your own instrument and play along with the rest of the band, which can follow your tempo and take cues from a footswitch. On the **Signal Chain** tab, you load a song, stack effects between the source and your speakers, and hear each change as you drag a slider. On the **Mixer** tab, you load a multitrack recording and balance every instrument into one finished song. Playback and processing happen on your device with the [Web Audio API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API), so your audio is never uploaded.
+
+### Session Musician
+
+- Pick a song file (WAV, MP3, FLAC, AAC/M4A or anything else Chrome decodes, up to 10 minutes) and it is split into drums, bass, guitar, keys, vocals and everything else, with HTDemucs on your graphics processor (or SCNet, four stems, on the CPU)
+- The beats, bars, sections, chords and key are found and stored with the stems, so a song opens at once the next time
+- Your instrument (guitar, bass, keys, vocals or drums) is muted and marked "your part"; mix the other stems, loop a section, start with a count-in, and change the tempo from 50 % to 150 % without changing the pitch
+- Follow mode: the band listens to you through an audio input and follows your tempo and position, after a one-time latency measurement on the Test bench
+- Cues from the keyboard, the screen or a footswitch (keyboard-style, USB MIDI, Bluetooth MIDI, HID or USB pedals): Again, Next, Vamp and Out move the band at the next bar line
+- Let the band improvise: it can stretch a solo you play strongly, or wait for you when you drop out, and it can play softer or dig in with your intensity
+- A Test bench that measures the round-trip latency, records takes against the song and scores how well the band followed
+
+Session Musician runs in **Google Chrome or Microsoft Edge, version 135 or later**, on a desktop computer. Other browsers, including Chromium forks such as Brave, Opera and Vivaldi, see a short explanation in the Session Musician tab, and the other tabs work as usual. WebGPU makes separation fast; without it, separation runs on the CPU and is slower. Only one browser tab can run Session Musician at a time.
+
+The first import downloads the separation model (about 216 MB) and the analysis models (about 30 MB) from Hugging Face, and the ONNX Runtime engine from jsDelivr. They stay in your browser's storage with your songs and stems. Session Musician and the Mixer each keep their own copy of the HTDemucs model, so using both stores it twice. Your songs are never uploaded.
+
+| Key | Action |
+|---|---|
+| `Space` | Play / pause |
+| `Home` | Back to the start |
+| `L` | Loop the current section on or off |
+| `[` / `]` | Tempo −1 % / +1 % (with `Shift`: ±5 %) |
+| `C` | Count-in on or off |
+| `M` | Mute or unmute your part |
+| `F` | Follow mode on or off |
+| `PageUp` / `PageDown` / `End` | Again / Next / Out |
+| `V` (hold) | Vamp while held |
+| `T` | Tap tempo |
+| `Esc` | Cancel a learn, close a dialog |
+
+The keys work only while the Session Musician tab is selected, and do nothing while a slider, field, checkbox or button that uses them has the focus. Every cue also has an on-screen button. To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style pedals need nothing; MIDI, Bluetooth MIDI, HID and USB pedals use the matching Connect button), pick **Tap** or **Long press** for a cue, click **Learn** and press the pedal. Bindings are saved in your browser.
 
 ### Signal Chain
 
@@ -39,13 +69,13 @@ Splitting a song needs a browser with WebGPU: a current Chrome or Edge, and othe
 
 ## Running Locally
 
-There is no build step. Serve the folder with any static file server:
+There is no build step. Serve the folder with the dev server, which sends the cross-origin isolation headers Session Musician needs:
 
 ```sh
-uv run python -m http.server
+python3 tools/serve.py
 ```
 
-Then open `http://localhost:8000`. The UI comes from a [Web Awesome Pro](https://webawesome.com/) kit loaded in `index.html`, so a fork needs its own kit in place of mine.
+Then open `http://localhost:8642/` (use `localhost`, not `127.0.0.1`). Any other static file server works for Signal Chain and the Mixer, but the Session Musician tab then explains that the server sends no isolation headers. The UI comes from a [Web Awesome Pro](https://webawesome.com/) kit loaded in `index.html`, so a fork needs its own kit in place of mine.
 
 ## Icons and Social Cards
 
@@ -57,13 +87,27 @@ uv run assets/generate.py
 
 ## Credits
 
-- The stems come from HTDemucs 6-stem by Simon Rouard, Francisco Massa, and Alexandre Défossez at Meta AI ([demucs](https://github.com/facebookresearch/demucs), code under the MIT License), in the ONNX conversion [`yanivbl/stem-splitter-htdemucs-6s`](https://huggingface.co/yanivbl/stem-splitter-htdemucs-6s) at revision `c418299`. The model downloads at run time and is not redistributed here. Meta has not stated a license for the weights.
-- [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.31.1, © Microsoft Corporation, MIT License, in `vendor/onnxruntime-web/`
+The same credits are in the Session Musician tab, under "About and credits". `vendor/VENDOR.md` lists every version, hash and licence.
+
+Models, downloaded at run time from Hugging Face at pinned revisions and not redistributed here:
+
+- The stems come from HTDemucs 6-stem by Simon Rouard, Francisco Massa, and Alexandre Défossez at Meta AI ([demucs](https://github.com/facebookresearch/demucs), code under the MIT License), in the ONNX conversions [`yanivbl/stem-splitter-htdemucs-6s`](https://huggingface.co/yanivbl/stem-splitter-htdemucs-6s) at revision `c418299` (the Mixer and Session Musician) and `kramp/htdemucs-6s-webgpu-onnx` (Session Musician; both conversions MIT). Meta has not stated a license for the weights.
+- SCNet 4-stem, int8 ONNX by `audiojs/scnet`: MIT.
+- Beat This! `small0` (Institute of Computational Perception, JKU Linz), ONNX export `openmirlab/beat-this-onnx`: MIT.
+- ChordMini ChordNet and its CQT plan, ONNX `musetric/chordmini-onnx`: MIT.
+- This application uses the LinkSeg 7-class music structure model by M. Buisson, B. McFee and S. Essid, from "Using Pairwise Link Prediction and Graph Attention Networks for Music Structure Analysis", ISMIR 2024 ([github.com/morgan76/LinkSeg](https://github.com/morgan76/LinkSeg)), in the ONNX conversion [elicwhite/linkseg-7c-onnx](https://huggingface.co/elicwhite/linkseg-7c-onnx) (revision `b15f9d9f5f68409cbd2cc0e78beb208df497c6f5`). The model is licensed under the Creative Commons Attribution 4.0 International licence ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). It is used unmodified, downloaded at run time and not redistributed.
+
+Libraries, vendored in `vendor/`:
+
+- [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.31.1, © Microsoft Corporation, MIT License, in `vendor/onnxruntime-web/`. Its WebAssembly binary is fetched at run time from jsDelivr.
+- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 1.3.2, © Signalsmith Audio, MIT License, with five local patches, in `vendor/signalsmith-stretch/`
 - [fft.js](https://github.com/indutny/fft.js) 4.0.4, © Fedor Indutny, MIT License, in `vendor/fft.js/`
+
+Session Musician also ports code from LinkSeg-web, musetric's CQT and chord smoothing, openmirlab's Beat This! inference, msaf's Foote segmentation and ideas from InfiniteJukeboxAlgorithm, all MIT; `vendor/VENDOR.md` lists them with commits. Its follower restates parameters of the GPL-2 MATCH Vamp plugin but copies none of its code.
 
 ## License
 
-The source code is under the MIT License (MIT). Files under `vendor/` keep their own MIT licenses. `assets/favicon.svg` and the images rendered from it are Font Awesome Pro artwork, © Fonticons, Inc., used under the Font Awesome Pro license and not covered by the grant below.
+The source code, Session Musician's included, is under the MIT License (MIT). Files under `vendor/` keep their own MIT licenses. `assets/favicon.svg` and the images rendered from it are Font Awesome Pro artwork, © Fonticons, Inc., used under the Font Awesome Pro license and not covered by the grant below.
 
 Copyright © 2026 Leo Herzog
 
