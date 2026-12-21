@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { VIEW_OWNERS } from '../../../js/features.js';
 import {
-  choose, chooseOption, dialogHidden, dialogShown, innerAttr, openSession, selectTab, selectView, setChecked, toggleDetails,
+  choose, chooseOption, dialogHidden, dialogShown, innerAttr, isChecked, openSession, selectTab, selectView, setChecked, toggleDetails,
   typeInto, valueOf, wantStep,
 } from '../wa.mjs';
 
@@ -134,8 +134,8 @@ const HOOKS = {
   'form#follow-form': 1,
   'wa-switch#follow-toggle[name="follow"]': 1,
   'wa-button#allow-input': 1,
-  'wa-select#input-device[name="inputDevice"][label="Input device"][placeholder="Allow audio input first"][disabled]': 1,
-  'wa-select#input-device > wa-option': 0,
+  // Disabled and empty only before permission; the 'device selects' check below reads the store for that.
+  'wa-select#input-device[name="inputDevice"][label="Input device"][placeholder="Allow audio input first"]': 1,
   'wa-select#input-channel[name="inputChannel"][label="Input channel"][value="0"]': 1,
   'meter#input-level.level.level-row[aria-labelledby="input-level-label"]': 1,
   'wa-callout#follow-warning[variant="warning"][role="alert"][hidden] > p#follow-warning-text': 1,
@@ -160,7 +160,7 @@ const HOOKS = {
   // Test bench
   '#bench-top.wa-grid > wa-card#latency-card + wa-card#take-card': 1,
   'wa-button#latency-allow-input': 1,
-  'wa-select#latency-input[name="latencyInput"][label="Input device"][placeholder="Allow audio input first"][disabled]': 1,
+  'wa-select#latency-input[name="latencyInput"][label="Input device"][placeholder="Allow audio input first"]': 1,
   'wa-select#latency-channel[name="latencyChannel"][label="Loopback channel"][value="0"]': 1,
   'wa-select#latency-method[name="latencyMethod"][label="Method"][value="cable"]': 1,
   'wa-button#measure-latency[variant="brand"]': 1,
@@ -528,6 +528,20 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(t.result.every((n) => n === 1), `result row: ${t.result}`);
     check(t.selftest.every((n) => n === 1), `self-test row: ${t.selftest}`);
     check(t.idsInside.length === 0, `templates containing ids: ${t.idsInside}`);
+    // The device selects depend on microphone permission, which the test browser may already report as granted
+    // (--use-fake-ui-for-media-stream): before permission each is disabled with no option, so its placeholder shows.
+    const dev = await page.evaluate(() => ({
+      granted: window.__session.store.get('input')?.granted === true,
+      selects: ['input-device', 'latency-input'].map((id) => {
+        const el = document.getElementById(id);
+        return { id, disabled: el.disabled, options: el.querySelectorAll('wa-option').length };
+      }),
+    }));
+    metrics.deviceSelects = dev;
+    for (const d of dev.selects) {
+      if (!dev.granted) check(d.disabled && d.options === 0, `#${d.id} before permission: ${JSON.stringify(d)}`);
+      else check(d.options >= 1, `#${d.id} with permission has no option: ${JSON.stringify(d)}`);
+    }
     metrics.contractIds = IDS.length;
     metrics.contractHooks = Object.keys(HOOKS).length;
   });
@@ -1190,27 +1204,28 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     // as S8's mount would.)
     await go('play');
     await page.evaluate(() => { document.getElementById('transport').hidden = false; });
-    await page.evaluate(() => { document.getElementById('tempo').value = '120'; });
-    await page.focus('#tempo');
+    await page.evaluate(() => { document.getElementById('tempo').value = 120; });
+    // A wa-slider host does not take page.focus(); its inner [role="slider"] does.
+    await page.focus('#tempo [role="slider"]');
     await page.keyboard.press('Home');
     await sleep(100);
-    const tempo = await page.inputValue('#tempo');
+    const tempo = await valueOf(page, '#tempo');
     const c4 = await cmds();
-    check(tempo === '50', `Home on #tempo left value ${tempo} (expected the browser to move it to 50)`);
-    check(c4.length === 0, `Home on a focused range emitted ${c4}`);
+    check(tempo === 50, `Home on #tempo left value ${tempo} (expected the slider to move it to 50)`);
+    check(c4.length === 0, `Home on a focused slider emitted ${c4}`);
     metrics.homeOnRangeValue = Number(tempo);
-    // Space on a focused checkbox toggles it and emits nothing; [ on the range is still a shortcut.
+    // Space on a focused switch toggles it and emits nothing; [ on the slider is still a shortcut.
     await page.focus('#count-in');
-    const before = await page.isChecked('#count-in');
+    const before = await isChecked(page, '#count-in');
     await page.keyboard.press('Space');
-    check(await page.isChecked('#count-in') !== before, 'Space did not toggle the focused checkbox');
-    await page.focus('#tempo');
+    check(await isChecked(page, '#count-in') !== before, 'Space did not toggle the focused switch');
+    await page.focus('#tempo [role="slider"]');
     await page.keyboard.press('BracketLeft');
     const c5 = await cmds();
     check(JSON.stringify(c5) === '["tempo-down"]', `keys on focused controls: ${JSON.stringify(c5)}`);
     await page.evaluate(() => {
       const t = document.getElementById('tempo');
-      t.value = '100';
+      t.value = 100;
       document.getElementById('count-in').checked = false;
       document.getElementById('transport').hidden = true;
     });

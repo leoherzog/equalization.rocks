@@ -298,7 +298,10 @@ class MixerView {
         const desc = [lock ? FORCED_HINT : '', r.noteText].filter(Boolean).join(' ') || null;
         if (desc !== r.desc) {
           r.desc = desc;
-          void setInnerAria(r.mute, { 'aria-description': desc });
+          // The checkbox's input carries a static aria-describedby="hint" that points at the empty hint slot, and
+          // Chrome lets that empty description win over aria-description, so the note would be silent. The hint
+          // slot is never used here, so the reference goes.
+          void setInnerAria(r.mute, { 'aria-describedby': null, 'aria-description': desc });
         }
       }
       r.solo.checked = Boolean(m.solo);

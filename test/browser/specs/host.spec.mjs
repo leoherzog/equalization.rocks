@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { dialogHidden, dialogShown, openSession, selectTab, selectView, wantStep } from '../wa.mjs';
+import { dialogHidden, dialogShown, enabled, innerAttr, openSession, selectTab, selectView, setValue, wantStep } from '../wa.mjs';
 
 export const timeout = 300;
 
@@ -73,6 +73,34 @@ export default async ({ page, baseURL, log }) => {
     if (!SHOTS) return;
     fs.mkdirSync(SHOTS, { recursive: true });
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`), ...(clip ? { clip } : { fullPage: true }) }).catch(() => {});
+  };
+
+  /** The header, the tab strip and the page in light and in dark (for review; nothing is asserted). */
+  const themeShots = async (name) => {
+    if (!SHOTS) return;
+    const dark0 = await page.evaluate(() => document.documentElement.classList.contains('wa-dark'));
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('wa-dark', d), dark);
+      // Two frames for the canvases, then time for the kit's colour transitions to finish.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.waitForTimeout(600);
+      const scheme = dark ? 'dark' : 'light';
+      await shot(`${name}-header-${scheme}`, { x: 0, y: 0, width: 1280, height: 200 });
+      await shot(`${name}-${scheme}`);
+    }
+    await page.evaluate((d) => document.documentElement.classList.toggle('wa-dark', d), dark0);
+  };
+
+  /** The accessible description Chrome computes for the first node with this role and name (null when none). */
+  const axDescription = async (role, name) => {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+      const n = nodes.find((x) => x.role?.value === role && x.name?.value === name);
+      return n ? (n.description?.value ?? null) : undefined;
+    } finally {
+      await cdp.detach();
+    }
   };
 
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -155,6 +183,9 @@ export default async ({ page, baseURL, log }) => {
     await ready();
     metrics.preloadDefined = await page.evaluate(() => Object.fromEntries(
       document.getElementById('app').dataset.waPreload.split(' ').map((tag) => [tag, Boolean(customElements.get(tag))])));
+    // mountSession() waits at most 2 s for the components (DESIGN B.2); on a slow kit fetch one may still be loading.
+    metrics.undefinedAtReady = await page.evaluate(() => [...new Set([...document.querySelectorAll('#app :not(:defined), #session-overlays :not(:defined)')].map((e) => e.localName))]);
+    await page.waitForFunction(() => !document.querySelector('#app :not(:defined), #session-overlays :not(:defined)'), null, { timeout: 15000 }).catch(() => {});
     const s = await state();
     check(s.hash === '', `the empty hash was rewritten: ${s.hash}`);
     check(s.title === STATIC_TITLE, `title ${s.title}`);
@@ -189,6 +220,7 @@ export default async ({ page, baseURL, log }) => {
     await page.waitForTimeout(1000); // icons
     await shot('f2-header-after', { x: 0, y: 0, width: 1280, height: 140 });
     await shot('f2-session-library');
+    await themeShots('z2-songs');
   });
 
   await step('tab pick', async () => {
@@ -443,8 +475,10 @@ export default async ({ page, baseURL, log }) => {
     }, start);
   });
 
-  await step('leaving pauses and suspends', async () => {
-    await openSession(page, baseURL, 'play');
+  /** Open Session on `view` with `basic` seeded and loaded, a test instrument as input, a calibration for it and
+   *  Follow me available (no import, no model). Used by both leave steps, so each can run on its own. */
+  const seedAndCalibrate = async (view) => {
+    await openSession(page, baseURL, view);
     // Seed `basic` with its truth stems straight into storage (as bench.spec and follow.spec do): no import, no model.
     const seeded = await page.evaluate(async () => {
       const S = window.__session;
@@ -492,7 +526,7 @@ export default async ({ page, baseURL, log }) => {
       return s.loaded && !s.busy && window.__session.store.get('song')?.songId;
     }, null, 60000, 'the song to load');
 
-    // Follow me on, with a test instrument (the live take of `basic`) as its input and a calibration for it.
+    // A test instrument (the live take of `basic`) as the input, and a calibration for it.
     await page.evaluate(async () => {
       const S = window.__session;
       const ac = await S.getAudioContext();
@@ -510,6 +544,14 @@ export default async ({ page, baseURL, log }) => {
       S.settings.set('headphones', false);
     });
     await until(() => Boolean(window.__session.store.get('input')?.label), null, 10000, 'the test input');
+    if (view === 'play') {
+      // Without a calibration Follow me is unavailable: the switch is described by the warning's text.
+      await until(() => !document.getElementById('follow-warning').hidden, null, 10000, 'the Follow me warning');
+      const warning = await page.evaluate(() => document.getElementById('follow-warning-text').textContent);
+      const desc = await axDescription('switch', 'Follow my tempo and position');
+      metrics.followDescription = desc;
+      check(Boolean(warning) && desc === warning, `the Follow me switch's description: ${JSON.stringify({ desc, warning })}`);
+    }
     await page.evaluate(async () => {
       const S = window.__session;
       const ac = await S.getAudioContext();
@@ -524,9 +566,14 @@ export default async ({ page, baseURL, log }) => {
       return S.services.calibration.refresh();
     });
     await until(() => window.__session.store.get('follow')?.available === true, null, 10000, 'Follow me to become available');
+
+    return seeded;
+  };
+
+  await step('leaving pauses and suspends', async () => {
+    await seedAndCalibrate('play');
     const enabled = await page.evaluate(() => window.__session.services.follow.enable());
     check(enabled === true && await page.evaluate(() => window.__session.services.follow.enabled), `Follow me did not switch on: ${enabled}`);
-
     // Play (through the session service, not the view), feed the live take, and start a footswitch learn.
     await page.evaluate(async () => {
       const S = window.__session;
@@ -540,6 +587,14 @@ export default async ({ page, baseURL, log }) => {
     });
     await until(() => window.__session.services.session.playing && window.__session.store.get('transport').x > 1.5, null, 15000, 'playback past 1.5 s');
     await recordBus();
+    await themeShots('z2-play');
+    // The forced mute box says why it is locked and what muting the part takes away: its accessible description
+    // is the inner input's aria-description (an empty aria-describedby would win over it in Chrome).
+    const mute = await axDescription('checkbox', 'Mute Guitar');
+    const muteDesc = await innerAttr(page, '#mix-mute-guitar', 'aria-description');
+    metrics.muteDescription = mute;
+    check(Boolean(muteDesc) && muteDesc.startsWith('Muted while following without headphones ') && mute === muteDesc,
+      `the forced mute box's description: ${JSON.stringify({ ax: mute, attr: muteDesc })}`);
     const before = await page.evaluate(() => ({
       x: window.__session.store.get('transport').x,
       learning: window.__session.services.footswitch.learnState?.cue ?? null,
@@ -596,10 +651,104 @@ export default async ({ page, baseURL, log }) => {
     await inject();
     await until(() => window.__cues.length > 0, null, 3000, 'a cue after returning').catch(() => {});
     check(JSON.stringify(await page.evaluate(() => window.__cues)) === '["next:tap"]', `the cue after returning: ${JSON.stringify(await page.evaluate(() => window.__cues))}`);
-    await page.evaluate(() => {
+    // DESIGN L row 9: after the suspend and resume, Play starts from script (no click) and the Bluetooth output
+    // check still answers once a second of audio has been output.
+    const replay = await page.evaluate(async () => {
+      const S = window.__session;
       try { window.__src.stop(); } catch { /* not started */ }
-      window.__session.services.session.stop();
+      await S.services.session.play({ countIn: false });
+      await new Promise((r) => setTimeout(r, 1500));
+      const { outputLooksBluetooth } = await import('/js/audio/context.js');
+      const ctx = S.services.session.engine.context;
+      return { playing: S.services.session.playing, ctx: ctx.state, bluetooth: outputLooksBluetooth(ctx) };
     });
+    metrics.leave.replay = replay;
+    check(replay.playing && replay.ctx === 'running', `Play after returning: ${JSON.stringify(replay)}`);
+    check(typeof replay.bluetooth === 'boolean', `outputLooksBluetooth after returning: ${replay.bluetooth}`);
+    await page.evaluate(() => window.__session.services.session.stop());
+  });
+
+  await step('leaving cancels a calibration and a take', async () => {
+    // Runs on its own too: seed again unless the leave step above left the song open with its test input.
+    const ready12 = await page.evaluate(() => Boolean(window.__session?.store.get('song')?.songId && window.__session.store.get('input')?.test));
+    if (!ready12) await seedAndCalibrate('bench');
+    else {
+      await selectTab(page, 'session');
+      await selectView(page, 'bench');
+    }
+    await page.waitForFunction(() => !document.getElementById('bench').hidden, null, { timeout: 10000 });
+    await recordBus();
+
+    // A running latency measurement: Measure, then another tab. The card ends with "Calibration cancelled." in its
+    // status line, stores nothing, and raises no alert.
+    const storedBefore = await page.evaluate(() => localStorage.getItem('session.latency.v1'));
+    const alertsBefore = await page.evaluate(() => document.querySelectorAll('#alerts > wa-callout').length);
+    await page.waitForFunction(() => {
+      const b = document.getElementById('measure-latency');
+      return b && !b.disabled && !b.loading;
+    }, null, { timeout: 10000 });
+    await page.click('#measure-latency');
+    await until(() => window.__session.services.calibration.busy === 'measure', null, 5000, 'the measurement to start');
+    await selectTab(page, 'mixer');
+    await until(() => !window.__session.services.calibration.busy, null, 10000, 'the measurement to stop');
+    const cal = await page.evaluate(() => ({
+      status: document.getElementById('calibration-status').textContent,
+      stored: localStorage.getItem('session.latency.v1'),
+      alerts: document.querySelectorAll('#alerts > wa-callout').length,
+      again: window.__session.services.calibration.cancel(),
+      measure: { disabled: document.getElementById('measure-latency').disabled, loading: document.getElementById('measure-latency').loading },
+    }));
+    metrics.leaveCalibration = { status: cal.status, alerts: cal.alerts, measure: cal.measure };
+    check(/^Calibration cancelled\./.test(cal.status), `calibration status after leaving: ${JSON.stringify(cal.status)}`);
+    check(cal.stored === storedBefore, 'a cancelled measurement stored a calibration');
+    check(cal.alerts === alertsBefore, `a cancelled measurement raised an alert (${alertsBefore} -> ${cal.alerts})`);
+    check(cal.again === false && !cal.measure.loading, `the measurement is still running: ${JSON.stringify(cal)}`);
+
+    // A take that is recording: Record take, then another tab. The take is discarded (no files, no Results row) and
+    // "Take cancelled." is announced.
+    await selectTab(page, 'session');
+    await page.waitForFunction(() => !document.getElementById('bench').hidden, null, { timeout: 10000 });
+    const songId = await page.evaluate(() => window.__session.store.get('song').songId);
+    await page.waitForFunction((id) => document.querySelector(`#take-song wa-option[value="${id}"]`), songId, { timeout: 10000 });
+    await setValue(page, '#take-song', songId);
+    await setValue(page, '#take-mode', 'fixed');
+    await setValue(page, '#take-rate', '1');
+    const takesBefore = await page.evaluate(async () => (await window.__session.services.takes.list()).map((t) => t.takeId));
+    await enabled(page, '#take-record');
+    await page.click('#take-record');
+    await until(() => window.__session.services.takes.status.recording, null, 30000, 'the take to record');
+    await sleep(1000);
+    const takeId = await page.evaluate(() => window.__session.services.takes.status.takeId);
+    await selectTab(page, 'mixer');
+    await until(() => {
+      const t = window.__session.services.takes.status;
+      return !t.recording && !t.busy;
+    }, null, 10000, 'the take to stop');
+    await until(() => document.getElementById('announcer').textContent === 'Take cancelled.', null, 3000, 'the take cancel announcement').catch(() => {});
+    const take = await page.evaluate(async (id) => {
+      const S = window.__session;
+      const { list } = await import('/js/storage/opfs.js');
+      return {
+        announced: document.getElementById('announcer').textContent,
+        playing: S.services.session.playing,
+        dirs: (await list(['takes'])).map((e) => e.name).filter((n) => n === id),
+        listed: (await S.services.takes.list()).map((t) => t.takeId),
+        row: Boolean(document.querySelector(`#results-rows tr[data-take="${id}"]`)),
+      };
+    }, takeId);
+    metrics.leaveTake = { takeId, announced: take.announced, playing: take.playing };
+    check(Boolean(takeId), 'no take id while recording');
+    check(take.announced === 'Take cancelled.', `announced after leaving during a take: ${JSON.stringify(take.announced)}`);
+    check(!take.playing, 'Session still plays after leaving during a take');
+    check(take.dirs.length === 0 && !take.row, `the cancelled take ${takeId} left files or a Results row: ${JSON.stringify(take)}`);
+    check(JSON.stringify(take.listed) === JSON.stringify(takesBefore), `takes before ${JSON.stringify(takesBefore)}, after ${JSON.stringify(take.listed)}`);
+    // Back on the tab the take form is usable again and nothing restarted.
+    await selectTab(page, 'session');
+    await until(() => {
+      const b = document.getElementById('take-record');
+      return b.textContent === 'Record take' && !b.disabled && !b.loading && !document.getElementById('take-song').disabled;
+    }, null, 10000, 'the take form to unlock');
+    check(!(await page.evaluate(() => window.__session.services.session.playing)), 'returning restarted playback');
   });
 
   return { ok: failures.length === 0, failures, metrics };

@@ -91,7 +91,9 @@ export function mount(ctx) {
     const description = text || null;
     if (description !== described) {
       described = description;
-      void setInnerAria(toggle, { 'aria-description': description });
+      // The switch's input carries a static aria-describedby="hint" that points at the empty hint slot, and Chrome
+      // lets that empty description win over aria-description. The hint slot is never used here, so the reference goes.
+      void setInnerAria(toggle, { 'aria-describedby': null, 'aria-description': description });
     }
     const st = /** @type {keyof typeof STATE_TEXT} */ (f.display ?? (on ? 'IDLE' : 'off'));
     if (stateOut) setText(stateOut, STATE_TEXT[st] ?? STATE_TEXT.off);
