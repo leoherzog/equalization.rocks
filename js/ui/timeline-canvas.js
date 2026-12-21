@@ -15,7 +15,7 @@
 // No DOM access at import time.
 
 import { chordAt } from './chord-names.js';
-import { onThemeChange, tokenColor } from './token-color.js';
+import { onThemeChange, themeReady, tokenColor, whenThemeReady } from './token-color.js';
 
 /** @typedef {import('../contracts/grid.js').Grid} Grid */
 /** @typedef {import('./chord-names.js').LaneChord} LaneChord */
@@ -218,6 +218,18 @@ export class TimelineCanvas {
       timer = setTimeout(() => { this.#readColors(); this.#redrawLast(); }, 300);
     });
     this.#cleanup.push(offTheme, () => clearTimeout(timer));
+
+    // The kit adds its theme stylesheets from script, so the tokens may not exist yet when a song opens
+    // straight after the page loads: read the colours again once they do.
+    if (!themeReady()) {
+      let alive = true;
+      this.#cleanup.push(() => { alive = false; });
+      whenThemeReady().then(() => {
+        if (!alive) return;
+        this.#readColors();
+        this.#redrawLast();
+      });
+    }
 
     const xAt = (/** @type {PointerEvent} */ e) => {
       const r = canvas.getBoundingClientRect();

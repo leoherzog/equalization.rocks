@@ -71,8 +71,10 @@ async function mountSession() {
     for (const el of root.querySelectorAll(':not(:defined)')) if (el.localName.startsWith('wa-')) pending.add(el.localName);
     for (const name of (root.dataset.waPreload ?? '').split(/\s+/)) if (name) pending.add(name);
   }
+  // The kit adds its theme stylesheets from script; canvases read colour tokens when they mount, so wait for them too.
+  const { whenThemeReady } = await import('./ui/token-color.js');
   await Promise.race([
-    Promise.all([...pending].map((t) => customElements.whenDefined(t))),
+    Promise.all([whenThemeReady(), ...[...pending].map((t) => customElements.whenDefined(t))]),
     new Promise((r) => setTimeout(r, 2000)),
   ]);
   app.hidden = false;

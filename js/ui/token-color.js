@@ -19,6 +19,33 @@ export function tokenColor(scope, token) {
   return value;
 }
 
+/** Tokens that exist on :root once the kit's theme and palette stylesheets are applied. */
+const READY_TOKENS = ['--wa-color-text-normal', '--wa-color-neutral-10'];
+/** @type {Promise<void>|null} */ let readyPromise = null;
+
+/**
+ * Whether the theme's colour tokens are in the cascade. The kit script adds its stylesheets asynchronously,
+ * so a canvas mounted early can find the tokens undefined and would draw in the inherited text colour.
+ * @returns {boolean}
+ */
+export function themeReady() {
+  const style = getComputedStyle(document.documentElement);
+  return READY_TOKENS.every((t) => style.getPropertyValue(t).trim() !== '');
+}
+
+/**
+ * Resolves once {@link themeReady} is true (checked every 50 ms), or after 20 s if the kit never arrives.
+ * @returns {Promise<void>}
+ */
+export function whenThemeReady() {
+  readyPromise ??= new Promise((resolve) => {
+    const giveUp = performance.now() + 20_000;
+    const check = () => (themeReady() || performance.now() > giveUp ? resolve() : setTimeout(check, 50));
+    check();
+  });
+  return readyPromise;
+}
+
 /**
  * Call `fn` whenever the effective colour scheme may have changed: the system preference changes (the host's
  * "Auto" follows it), or the host's theme menu adds or removes the class `wa-dark` on <html>. Several changes in
