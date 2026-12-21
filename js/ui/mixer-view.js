@@ -1,19 +1,22 @@
-// The Mixer card (ARCHITECTURE.md §2.10, §7.5, §8.6, §11.2, [UI §3c]).
+// The Stems card (ARCHITECTURE.md §2.10, §7.5, §8.6, §11.2, [UI §3c]; DESIGN F.6).
 //
 // - One row per stem of the open song from `#tpl-mixer-row`, in model order with the instrument stem first,
-//   flagged with `<mark>your part</mark>`. Each control is named by its column and row headers
-//   (`aria-labelledby="mute-h mix-name-<stem>"` → "Mute Drums", "Volume Guitar", "Level Bass").
-// - Mute and solo are checkboxes, volume a −60…+6 dB range with an `<output>` and a dB `aria-valuetext`; one
-//   delegated `input` listener on `#stems` sends every change to `ctx.services.session.setStem`.
+//   flagged with a "your part" badge. Every control carries its own name: the checkboxes' visually hidden slot
+//   text ("Mute Drums", "Solo Drums"), the slider's `label` ("Volume Guitar") and the meter's `aria-label`
+//   ("Level Bass"). Column and row headers cannot name a control inside a component's shadow root.
+// - Mute and solo are wa-checkboxes, volume a −60…+6 dB wa-slider whose `valueFormatter` gives screen readers the dB
+//   text, with an `<output>` beside it for the eye; one delegated `input` listener on `form#stems` sends every
+//   change to `ctx.services.session.setStem`.
 // - While Follow mode is on without headphones (§8.6) the instrument's mute box is checked and disabled with
 //   the hint "Muted while following without headphones".
 // - Fix round 4 (T4): the instrument row also says what muting "your part" takes away with it, worded per
 //   separation model (`partNote`): SCNet's 4-stem "Other" is the guitar plus the keys and everything else except
 //   drums, bass and vocals; HTDemucs's guitar stem can carry some keys and other instruments in the same range
-//   (on a real multitrack, muting it removed about 29 % of the keys' energy). The note is a Femto tooltip on the
-//   "your part" mark (`data-tooltip`, shown on hover and on focus, so the mark is focusable). Screen readers do
-//   not read `data-tooltip`, so the same text also sits in a visually hidden `#mix-part-note`, which the mute box
-//   names with `aria-describedby` ("mix-part-note", after "mix-guide-hint" while the guide is forced).
+//   (on a real multitrack, muting it removed about 29 % of the keys' energy). The note is a wa-tooltip on the
+//   "your part" badge (shown on hover and on focus, so the badge is focusable). The mute box gets the same text as
+//   `aria-description` on its inner input (after the guide hint while the guide is forced): a description by id
+//   cannot reach into the component. The text also sits in a visually hidden `#mix-part-note`, kept as the
+//   source string the specs read and hidden from assistive technology, which already hears it on the mute box.
 // - Instruments round (ARCHITECTURE §2.10 as built, D26, D31): the note is worded per instrument from the song's
 //   own `store.song.instrument` (the setting it was opened with; `songPartNote`), grounded on a real multitrack:
 //   HTDemucs's keys stem is mostly acoustic piano (a Rhodes and vibes went 52–60 % to Guitar), the bass stem takes a
@@ -28,6 +31,7 @@ import { MODELS } from '../contracts/models.js';
 import { legacyRefStem, partMissing, partPresence } from '../contracts/instruments.js';
 import { fmtDb } from './format.js';
 import { onViewChange } from './router.js';
+import { setInnerAria, setText } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../contracts/types.js').StemName} StemName */
@@ -115,10 +119,17 @@ export function mixerOrder(stems, instrument) {
   return instrument && stems.includes(instrument) ? [instrument, ...stems.filter((s) => s !== instrument)] : [...stems];
 }
 
+/**
+ * The volume as the row shows it and as screen readers hear it: whole dB without a decimal ("−12 dB", "−11.5 dB"),
+ * because the volume cell is narrow.
+ * @param {number} db
+ */
+const volText = (db) => fmtDb(db, { decimals: Number.isInteger(db) ? 0 : 1 });
+
 class MixerView {
   /** @type {AppContext} */ ctx;
   /** @type {SongSession} */ session;
-  /** @type {Map<StemName, { row: HTMLTableRowElement, mute: HTMLInputElement, solo: HTMLInputElement, vol: HTMLInputElement, out: HTMLOutputElement, meter: HTMLMeterElement, hint: HTMLElement|null, note: HTMLElement|null }>} */
+  /** @type {Map<StemName, { row: HTMLTableRowElement, mute: any, solo: any, vol: any, out: HTMLOutputElement, meter: HTMLMeterElement, hint: HTMLElement|null, noteText: string, desc: string|null }>} */
   rows = new Map();
   /** @type {number|null} */ raf = null;
   /** @type {string} */ renderedKey = '';
@@ -140,7 +151,8 @@ class MixerView {
 
   mount() {
     if (!this.card || !this.body || !this.tpl) return;
-    this.form?.addEventListener('input', (e) => this.onInput(/** @type {HTMLInputElement} */ (e.target)));
+    // The checkboxes and the slider fire `input` from their hosts (composed), so e.target is the wa-* element.
+    this.form?.addEventListener('input', (e) => this.onInput(/** @type {any} */ (e.target)));
     const { store, settings } = this.ctx;
     store.subscribe('song', () => this.render());
     store.subscribe('mix', () => this.sync());
@@ -183,69 +195,74 @@ class MixerView {
    * @param {string} [noteText] what muting "your part" also mutes (`partNote`)
    */
   buildRow(stem, isInstrument, noteText = '') {
-    const tr = /** @type {HTMLTableRowElement} */ (this.tpl.content.firstElementChild?.cloneNode(true));
+    // importNode, not cloneNode: the row's components are created in this document and upgraded at once, so the
+    // properties set below (label, valueFormatter) land on the components themselves.
+    const tr = /** @type {HTMLTableRowElement} */ (document.importNode(this.tpl.content, true).firstElementChild);
     tr.dataset.stem = stem;
-    const nameId = `mix-name-${stem}`;
+    const label = STEM_LABELS[stem] ?? stem;
     const th = /** @type {HTMLElement} */ (tr.querySelector('[data-field="name"]'));
     const name = document.createElement('span');
-    name.id = nameId;
-    name.textContent = STEM_LABELS[stem] ?? stem;
+    name.id = `mix-name-${stem}`;
+    name.textContent = label;
     th.replaceChildren(name);
     /** @type {HTMLElement|null} */
     let hint = null;
-    /** @type {HTMLElement|null} */
-    let note = null;
     if (isInstrument) {
-      const mark = document.createElement('mark');
+      const mark = document.createElement('wa-badge');
       mark.id = 'mix-part-mark';
+      mark.setAttribute('variant', 'brand');
+      mark.setAttribute('appearance', 'outlined');
       mark.textContent = 'your part';
-      // The row header is named by the stem and the mark only (integration round 4): the guide hint and the
-      // part note below describe the mute box (aria-describedby), so screen readers do not repeat them as the
-      // header of every cell in the row.
-      th.setAttribute('aria-labelledby', `${nameId} ${mark.id}`);
+      // The row header is named by the stem and the badge only (integration round 4). The tooltip names the badge
+      // by its own id (labelled-by), and the hint and the note sit in this cell too; an explicit name keeps
+      // the note out of the header that screen readers repeat for every cell of the row.
+      th.setAttribute('aria-label', `${label} your part`);
       hint = document.createElement('small');
       hint.id = 'mix-guide-hint';
       hint.hidden = true;
       hint.textContent = FORCED_HINT;
       th.append(' ', mark, hint);
       if (noteText) {
-        // Femto tooltip on the mark: hover or focus shows it, so the mark takes keyboard focus. Femto's tooltip is
-        // CSS-only and screen readers skip it, so the visually hidden copy below describes the mute box.
-        mark.dataset.tooltip = noteText;
-        mark.dataset.placement = 'bottom';
+        // A tooltip shows on hover and on focus of its anchor, so the badge takes keyboard focus as the old mark did.
         mark.tabIndex = 0;
-        note = document.createElement('span');
+        const tip = document.createElement('wa-tooltip');
+        tip.setAttribute('for', mark.id);
+        tip.setAttribute('placement', 'bottom');
+        tip.textContent = noteText;
+        const note = document.createElement('span');
         note.id = 'mix-part-note';
-        note.className = 'visually-hidden';
+        note.className = 'wa-visually-hidden';
+        // Screen readers hear the note as the mute box's description; reading it here as well would repeat it.
+        note.setAttribute('aria-hidden', 'true');
         note.textContent = noteText;
-        th.append(note);
+        th.append(tip, note);
       }
     }
-    const mute = /** @type {HTMLInputElement} */ (tr.querySelector('input[name="mute"]'));
-    const solo = /** @type {HTMLInputElement} */ (tr.querySelector('input[name="solo"]'));
-    const vol = /** @type {HTMLInputElement} */ (tr.querySelector('input[name="vol"]'));
+    const mute = /** @type {any} */ (tr.querySelector('wa-checkbox[name="mute"]'));
+    const solo = /** @type {any} */ (tr.querySelector('wa-checkbox[name="solo"]'));
+    const vol = /** @type {any} */ (tr.querySelector('wa-slider[name="vol"]'));
     const out = /** @type {HTMLOutputElement} */ (tr.querySelector('output'));
     const meter = /** @type {HTMLMeterElement} */ (tr.querySelector('meter'));
     mute.id = `mix-mute-${stem}`;
     mute.value = stem;
-    mute.setAttribute('aria-labelledby', `mute-h ${nameId}`);
+    setText(/** @type {HTMLElement} */ (mute.querySelector('[data-field="mute-label"]')), `Mute ${label}`);
     solo.id = `mix-solo-${stem}`;
     solo.value = stem;
-    solo.setAttribute('aria-labelledby', `solo-h ${nameId}`);
+    setText(/** @type {HTMLElement} */ (solo.querySelector('[data-field="solo-label"]')), `Solo ${label}`);
     vol.id = `mix-vol-${stem}`;
     vol.dataset.stem = stem;
-    vol.setAttribute('aria-labelledby', `vol-h ${nameId}`);
+    vol.label = `Volume ${label}`;
+    vol.valueFormatter = volText;
     out.htmlFor.value = vol.id;
     meter.id = `mix-level-${stem}`;
-    meter.setAttribute('aria-labelledby', `lvl-h ${nameId}`);
-    if (note) mute.setAttribute('aria-describedby', note.id);
-    this.rows.set(stem, { row: tr, mute, solo, vol, out, meter, hint, note });
+    meter.setAttribute('aria-label', `Level ${label}`);
+    this.rows.set(stem, { row: tr, mute, solo, vol, out, meter, hint, noteText: isInstrument ? noteText : '', desc: null });
     return tr;
   }
 
-  /** @param {HTMLInputElement} el */
+  /** @param {any} el the wa-checkbox or wa-slider that fired `input` */
   onInput(el) {
-    const stem = /** @type {StemName} */ (el?.closest('tr')?.dataset.stem);
+    const stem = /** @type {StemName} */ (el?.closest?.('tr')?.dataset.stem);
     if (!stem || !this.rows.has(stem)) return;
     if (el.name === 'mute') this.session.setStem(stem, { mute: el.checked });
     else if (el.name === 'solo') this.session.setStem(stem, { solo: el.checked });
@@ -260,10 +277,7 @@ class MixerView {
   renderVol(stem, db) {
     const r = this.rows.get(stem);
     if (!r) return;
-    // Whole dB without a decimal ("−12 dB", "−11.5 dB"): the volume cell is narrow.
-    const text = fmtDb(db, { decimals: Number.isInteger(db) ? 0 : 1 });
-    if (r.out.textContent !== text) r.out.textContent = text;
-    r.vol.setAttribute('aria-valuetext', text);
+    setText(r.out, volText(db));
   }
 
   /** Reflect `store.mix` and the forced guide mute in the controls. */
@@ -280,12 +294,15 @@ class MixerView {
       r.mute.disabled = lock;
       if (r.hint) r.hint.hidden = !lock;
       if (isInst) {
-        const ids = [lock ? 'mix-guide-hint' : '', r.note ? r.note.id : ''].filter(Boolean).join(' ');
-        if (ids) r.mute.setAttribute('aria-describedby', ids);
-        else r.mute.removeAttribute('aria-describedby');
+        // The hint first, then the note, as the old description by ids read them.
+        const desc = [lock ? FORCED_HINT : '', r.noteText].filter(Boolean).join(' ') || null;
+        if (desc !== r.desc) {
+          r.desc = desc;
+          void setInnerAria(r.mute, { 'aria-description': desc });
+        }
       }
       r.solo.checked = Boolean(m.solo);
-      if (Number(r.vol.value) !== m.volDb) r.vol.value = String(m.volDb);
+      if (Number(r.vol.value) !== m.volDb) r.vol.value = m.volDb;
       this.renderVol(stem, m.volDb);
     }
   }

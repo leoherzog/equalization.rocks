@@ -46,11 +46,16 @@
 // runs again in a fresh page of the context.
 // Known limitation (P4), not asserted otherwise: a switch while a regrid of the song runs leaves the new stem without
 // a reference until the next open. This spec never regrids.
+// Web Awesome (DESIGN F.6, I.4): the instrument is switched through the Settings dialog (#instrument with setValue,
+// then Save), a seeded song is opened from its library row (wa.mjs openSong), the vocals volume is set on its
+// wa-slider with setValue, the "your part" mark is the wa-badge #mix-part-mark, and the mute box's note is read
+// as the aria-description of its inner input (innerAttr). Seeding stays a test hook: the songs are made of truth
+// stems under ids of their own, which an import through #song-file cannot do.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openSession, wantStep } from '../wa.mjs';
+import { choose, dialogShown, innerAttr, openSession, openSong, setValue, wantStep } from '../wa.mjs';
 
 export const timeout = 900;
 /**
@@ -106,6 +111,8 @@ const TAKE_X0 = 8;
 const TAKE_S = 8;
 const TAKE_MEDIAN_MAX_S = 0.1;
 
+/** The guide hint mixer-view.js puts first in the mute box's description while the guide is forced. */
+const FORCED_HINT = 'Muted while following without headphones';
 const NOUN = { guitar: 'guitar', bass: 'bass', keys: 'keys', vocals: 'vocal', drums: 'drum' };
 const STEM = { guitar: 'guitar', bass: 'bass', keys: 'piano', vocals: 'vocals', drums: 'drums' };
 const PROFILE = { guitar: 'default', bass: 'bass', keys: 'default', vocals: 'vocals', drums: 'drums' };
@@ -215,7 +222,7 @@ export default async ({ page, context, baseURL, log }) => {
     const rows = [...document.querySelectorAll('#mixer-rows tr')].map((tr) => {
       const stem = tr.dataset.stem;
       const box = document.getElementById(`mix-mute-${stem}`);
-      return { stem, mute: box?.checked ?? null, disabled: box?.disabled ?? null, vol: Number(document.getElementById(`mix-vol-${stem}`)?.value), mark: tr.querySelector('mark')?.textContent ?? null };
+      return { stem, mute: box?.checked ?? null, disabled: box?.disabled ?? null, vol: Number(document.getElementById(`mix-vol-${stem}`)?.value), mark: tr.querySelector('wa-badge#mix-part-mark')?.textContent.trim() ?? null };
     });
     const p = partPresence(S.services.session.analysis?.intensity, song?.instrumentStem);
     return {
@@ -242,10 +249,35 @@ export default async ({ page, context, baseURL, log }) => {
   }, id);
   /** The legacy pair in analysis.json, as `pairBefore` holds it, for the central invariant. */
   const legacyPair = (intensity) => ({ onsetRate: intensity?.instrumentOnsetRate ?? null, activeFrac: intensity?.instrumentActiveFrac ?? null });
+  /**
+   * Pick the instrument the way a user does: open Settings, choose it in #instrument, Save. `beforeSave` runs with
+   * the dialog open and the value chosen, right before Save (step 2 reads the playback position there).
+   */
+  const pickInstrument = async (inst, beforeSave = async () => {}) => {
+    await page.click('#open-settings');
+    await dialogShown(page, 'settings');
+    await setValue(page, '#instrument', inst);
+    const out = await beforeSave();
+    const choice = await choose(page, 'settings', 'save');
+    if (choice !== 'save') throw new Error(`Settings closed with ${JSON.stringify(choice)}, not "save"`);
+    // The dialog saves as it closes; wait until the setting holds the pick.
+    await until((i) => window.__session.settings.get('instrument') === i, inst, 10000, `the instrument setting ${inst}`);
+    return out;
+  };
+  /** The aria-description of a mute box's inner input, once it equals `want` (setInnerAria is asynchronous). */
+  const muteDescription = async (stem, want, timeoutMs = 3000) => {
+    const t0 = Date.now();
+    let d = await innerAttr(page, `#mix-mute-${stem}`, 'aria-description');
+    while (d !== want && Date.now() - t0 < timeoutMs) {
+      await sleep(100);
+      d = await innerAttr(page, `#mix-mute-${stem}`, 'aria-description');
+    }
+    return d;
+  };
   /** Switch the instrument setting and wait until the open song carries it. @returns page time before the switch */
   const switchTo = async (inst) => {
     const since = await now();
-    await page.evaluate((i) => window.__session.settings.set('instrument', i), inst);
+    await pickInstrument(inst);
     await until((i) => {
       const S = window.__session;
       const s = S.services.session;
@@ -324,13 +356,8 @@ export default async ({ page, context, baseURL, log }) => {
     const m = await songs.get(id);
     return { ran: rep.ran, stageB: m.analysis.stageB, followerRefs: m.followerRefs, ms: Math.round(performance.now() - t0) };
   }, o);
-  const openSong = async (id) => {
-    await page.evaluate((songId) => window.__session.services.session.open(songId), id);
-    await until((songId) => {
-      const s = window.__session.services.session;
-      return s.loaded && window.__session.store.get('song')?.songId === songId;
-    }, id, 60000, 'the song to load');
-  };
+  /** Open a seeded song from its library row, as a user does; ends on the Play view (#follow-toggle is there). */
+  const openSeeded = (id) => openSong(page, id);
 
   await openSession(page, baseURL, 'play');
   // Read only: everything this spec changes is changed inside the try block, so its finally block covers it.
@@ -422,6 +449,11 @@ export default async ({ page, context, baseURL, log }) => {
       return { guide: box ? { checked: box.checked, disabled: box.disabled } : null, loads: window.__folLoads.slice(n0), warning: window.__session.store.get('follow').warning };
     }, [STEM[inst], loads0]);
     check(on.guide?.checked === true && on.guide?.disabled === true, `${inst}: the ${STEM[inst]} mute box while following: ${JSON.stringify(on.guide)}`);
+    // The forced mute puts the guide hint first in the box's description, the part note after it.
+    const note = await page.evaluate(() => document.getElementById('mix-part-note')?.textContent ?? '');
+    const wantDesc = [FORCED_HINT, note].filter(Boolean).join(' ');
+    const desc = await muteDescription(STEM[inst], wantDesc);
+    check(desc === wantDesc, `${inst}: the ${STEM[inst]} mute box description while following: ${JSON.stringify(desc)}`);
     const load = on.loads[on.loads.length - 1] ?? null;
     check(on.loads.length === 1 && load.profile === PROFILE[inst], `${inst}: fol/load ${JSON.stringify(on.loads)} (profile ${PROFILE[inst]} expected)`);
     const wantRef = inst === 'guitar' ? `follower-44100-f2-${MODEL}.bin` : `follower-44100-f2-${MODEL}-${STEM[inst]}.bin`;
@@ -567,26 +599,21 @@ export default async ({ page, context, baseURL, log }) => {
     // ---- 2. open, vocals at −6 dB, play, switch to Bass -----------------------------------------------------
     let since2 = 0;
     await step('2. switch to Bass while playing: stop at the position, the part and the mix follow', async () => {
-      await openSong(ID.basic);
+      await openSeeded(ID.basic);
       const m0 = await mixerState();
       check(m0.rows[0]?.stem === 'guitar' && m0.song.instrument === 'guitar', `opened as: ${JSON.stringify({ rows: m0.rows.map((x) => x.stem), song: m0.song })}`);
-      await page.evaluate(() => {
-        const el = document.getElementById('mix-vol-vocals');
-        el.value = '-6';
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      });
+      await setValue(page, '#mix-vol-vocals', -6);
       check((await page.evaluate(() => window.__session.store.get('mix').vocals?.volDb)) === -6, 'vocals not at −6 dB after the slider');
       await page.evaluate(() => window.__session.services.session.play({ countIn: false }));
       await until(() => {
         const s = window.__session.services.session;
         return s.engine.state === 'playing' && s.engine.audibleState().x > 2;
       }, null, 15000, 'playback past 2 s');
-      since2 = await now();
-      const xBefore = await page.evaluate(() => {
-        const S = window.__session;
-        const x = S.services.session.engine.audibleState().x;
-        S.settings.set('instrument', 'bass');
-        return x;
+      // The position is read with Bass already chosen in the open dialog, right before Save.
+      // VERIFY in Z2: the Save click and the dialog's hide animation fit in the ±0.5 s position check below.
+      const xBefore = await pickInstrument('bass', async () => {
+        since2 = await now();
+        return page.evaluate(() => window.__session.services.session.engine.audibleState().x);
       });
       await until(() => {
         const S = window.__session;
@@ -611,6 +638,9 @@ export default async ({ page, context, baseURL, log }) => {
       check(byStem.guitar?.mute === false && byStem.guitar.vol === 0 && m.mix.guitar?.mute === false && m.mix.guitar.volDb === 0, `guitar row: ${JSON.stringify([byStem.guitar, m.mix.guitar])}`);
       check(byStem.vocals?.vol === -6 && m.mix.vocals?.volDb === -6 && byStem.vocals.mute === false, `vocals row: ${JSON.stringify([byStem.vocals, m.mix.vocals])}`);
       check(m.note === m.want && m.note === NOTE.bass, `bass note: ${JSON.stringify({ note: m.note, want: m.want })}`);
+      // The note reaches the mute box as the description of its inner input (Follow mode is off: no guide hint).
+      const desc = await muteDescription('bass', NOTE.bass);
+      check(desc === NOTE.bass, `bass mute box aria-description: ${JSON.stringify(desc)}`);
       announced(await saidSince(since2), 'Your part is now Bass.');
     });
 
@@ -938,7 +968,7 @@ export default async ({ page, context, baseURL, log }) => {
       });
       metric('seed.short', { ran: r.ran, stageB: r.stageB, followerRefs: r.followerRefs, ms: r.ms });
       check(r.stageB === 'done' && r.followerRefs.length === 1 && r.followerRefs[0].stem === undefined, `repair: ${JSON.stringify(r)}`);
-      await openSong(ID.short);
+      await openSeeded(ID.short);
       const since = await switchTo('keys');
       await settle();
       const done = await page.evaluate((s) => ({
@@ -988,20 +1018,20 @@ export default async ({ page, context, baseURL, log }) => {
       const closed = await page.evaluate(() => ({ instrument: window.__session.services.session.instrument, stem: window.__session.services.session.instrumentStem }));
       metric('deleteOpen.session', closed);
       check(closed.instrument === null && closed.stem === null, `session after deleting the open song: ${JSON.stringify(closed)}`);
-      await page.evaluate(() => window.__session.settings.set('instrument', 'guitar'));
+      await pickInstrument('guitar');
       const r = await seed({
         id: ID.short, name: 'short', model: 'scnet4', title: 'short (instruments, SCNet)',
         map: { drums: ['drums'], bass: ['bass'], other: ['keys', 'guitar'], vocals: ['vocals'] },
       });
       metric('seed.shortScnet', { ran: r.ran, stageB: r.stageB, followerRefs: r.followerRefs, ms: r.ms });
       check(r.stageB === 'done' && same(r.followerRefs, [{ sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f2-scnet4.bin' }]), `SCNet repair: ${JSON.stringify(r)}`);
-      await openSong(ID.short);
+      await openSeeded(ID.short);
       await settle();
       const g = await mixerState();
       check(g.song.instrument === 'guitar' && g.song.instrumentStem === 'other', `SCNet as guitar: ${JSON.stringify(g.song)}`);
       const refs0 = (await manifestOf(ID.short)).followerRefs;
       const since = await now();
-      await page.evaluate(() => window.__session.settings.set('instrument', 'keys'));
+      await pickInstrument('keys');
       await until(() => window.__session.store.get('song')?.instrument === 'keys', null, 10000, 'store.song.instrument keys');
       await sleep(1000);
       // A reopen would have been queued at the switch: once the queue is through, its 'loading' event is recorded.
@@ -1039,7 +1069,7 @@ export default async ({ page, context, baseURL, log }) => {
     // ---- 11. no alerts, no error events ---------------------------------------------------------------------
     await step('11. no alerts and no error events', async () => {
       const r = await page.evaluate(() => ({
-        alerts: [...document.querySelectorAll('#alerts article')].map((a) => a.textContent.trim().slice(0, 200)),
+        alerts: [...document.querySelectorAll('#alerts wa-callout[role="alert"]')].map((a) => a.textContent.trim().slice(0, 200)),
         errors: window.__ev.filter((e) => e.type === 'error' || e.type === 'import-failed').map((e) => `${e.type}: ${e.message}`),
         said: window.__said.map((x) => x.text),
       }));
@@ -1058,7 +1088,7 @@ export default async ({ page, context, baseURL, log }) => {
       const raised = [];
       const onRaised = (e) => raised.push(`${e.type}: ${e.detail?.message ?? (typeof e.detail?.error === 'string' ? e.detail.error : '')}`);
       for (const type of ['error', 'import-failed']) S.bus.addEventListener(type, onRaised);
-      const alertsNow = () => new Map([...document.querySelectorAll('#alerts article[role="alert"]')].map((a) => [a.dataset.message, a.dataset.count ?? '1']));
+      const alertsNow = () => new Map([...document.querySelectorAll('#alerts wa-callout[role="alert"]')].map((a) => [a.dataset.message, a.dataset.count ?? '1']));
       const alerts0 = alertsNow();
       const tryDo = async (what, fn, ms = 15000) => {
         let timer;
