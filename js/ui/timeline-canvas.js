@@ -1,6 +1,6 @@
 // The transport's timeline canvas (ARCHITECTURE.md §2.10, [UI §3d], [UI §6.4]).
 //
-// `TimelineCanvas` draws, from back to front: section blocks (one femto colour token per section group), the
+// `TimelineCanvas` draws, from back to front: section blocks (one Web Awesome colour token per section group), the
 // waveform overview of the backing (min/max bins), bar ticks (taller at section starts), section names, the
 // chord lane, the loop range, queued-edge markers and the playhead. Everything but the playhead lives in a cached
 // layer that is redrawn only when the song, size, theme, loop or markers change, so a frame is one drawImage plus
@@ -22,11 +22,20 @@ import { onThemeChange, tokenColor } from './token-color.js';
 /** @typedef {{ min: Float32Array, max: Float32Array, peak: number, durationS: number }} Peaks */
 /** @typedef {{ x: number, kind: string }} Marker */
 
-/** Section-group colours, in order of first appearance (femto tokens only, [UI §5]). */
+/**
+ * Section-group colours, in order of first appearance: semantic Web Awesome tokens only, so both themes work. The
+ * border-normal mid-tones are used because the fill-loud tones are pastel in the light theme.
+ */
 export const GROUP_TOKENS = Object.freeze([
-  '--femto-primary', '--femto-ins-color', '--femto-mark-background-color', '--femto-del-color',
-  '--femto-code-color', '--femto-h1-color', '--femto-muted-color',
+  '--wa-color-brand-border-normal', '--wa-color-success-border-normal', '--wa-color-warning-border-normal',
+  '--wa-color-danger-border-normal', '--wa-color-neutral-border-loud', '--wa-color-brand-fill-loud', '--wa-color-text-quiet',
 ]);
+
+/** The other colours of the canvas: text, quiet text, ticks and lines, and the playhead, loop and markers. */
+const TEXT = '--wa-color-text-normal';
+const QUIET = '--wa-color-text-quiet';
+const LINES = '--wa-color-surface-border';
+const ACCENT = '--wa-color-brand-fill-loud';
 
 /** @param {number} v @param {number} lo @param {number} hi */
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -196,7 +205,8 @@ export class TimelineCanvas {
     }
     this.#cleanup.push(() => ro.disconnect());
 
-    // Theme switches: femto animates colours for 0.2 s, so read them again a little later too ([UI §2.3]).
+    // Theme switches: the colours are read one frame after the switch, and again a little later in case the
+    // theme animates its colour change ([UI §2.3]).
     /** @type {any} */ let timer = null;
     const offTheme = onThemeChange(() => {
       this.#readColors();
@@ -319,11 +329,21 @@ export class TimelineCanvas {
   #readColors() {
     const scope = this.#canvas.parentElement ?? document.body;
     const c = /** @type {Record<string, string>} */ ({});
-    for (const t of [...GROUP_TOKENS, '--femto-color', '--femto-muted-border-color', '--femto-card-sectioning-background-color']) {
+    for (const t of new Set([...GROUP_TOKENS, TEXT, QUIET, LINES, ACCENT])) {
       c[t] = tokenColor(scope, t);
     }
     this.#colors = c;
     this.#dirty = true;
+  }
+
+  /**
+   * The canvas's own CSS font (its class sets the size, the page sets the family), scaled to bitmap pixels.
+   * @param {number} dpr bitmap pixels per CSS pixel
+   */
+  #font(dpr) {
+    const cs = getComputedStyle(this.#canvas);
+    const size = parseFloat(cs.fontSize) || 11;
+    return `${cs.fontStyle} ${cs.fontWeight} ${Math.round(size * dpr)}px ${cs.fontFamily || 'sans-serif'}`;
   }
 
   #redrawLast() {
@@ -350,6 +370,7 @@ export class TimelineCanvas {
     const dpr = this.#dpr;
     const px = (/** @type {number} */ x) => (x / D) * W;
     const col = this.#colors;
+    const font = this.#font(dpr);
 
     // Section blocks, one colour per group.
     /** @type {Map<string, string>} */
@@ -361,7 +382,7 @@ export class TimelineCanvas {
       const x0 = px(s.start);
       const x1 = px(sectionEnd(s.end, D));
       g.globalAlpha = 0.16;
-      g.fillStyle = groupColor.get(s.group) ?? col['--femto-muted-color'];
+      g.fillStyle = groupColor.get(s.group) ?? col[QUIET];
       g.fillRect(x0, 0, Math.max(1, x1 - x0), H);
       g.globalAlpha = 0.9;
       g.fillRect(x0, H - 3 * dpr, Math.max(1, x1 - x0 - dpr), 3 * dpr);
@@ -380,7 +401,7 @@ export class TimelineCanvas {
     if (peaks && peaks.min.length) {
       const n = peaks.min.length;
       const norm = peaks.peak > 0 ? 1 / peaks.peak : 1;
-      g.fillStyle = col['--femto-color'];
+      g.fillStyle = col[TEXT];
       g.globalAlpha = 0.55;
       for (let c = 0; c < W; c++) {
         const b0 = Math.floor((c * n) / W);
@@ -398,7 +419,7 @@ export class TimelineCanvas {
       }
       g.globalAlpha = 1;
     } else {
-      g.fillStyle = col['--femto-muted-border-color'];
+      g.fillStyle = col[LINES];
       g.fillRect(0, mid - dpr / 2, W, dpr);
     }
 
@@ -414,9 +435,9 @@ export class TimelineCanvas {
       // one-bar segments of a 2-minute song at 1280 px.
       const capXs = x0s.map((x) => x + 2 * dpr);
       const chordRooms = lane.map((c, i) => x1s[i] - capXs[i] - dpr);
-      g.font = `${Math.round(11 * dpr)}px system-ui, sans-serif`;
+      g.font = font;
       const names = fitChordCaptions(lane, chordRooms, (t) => g.measureText(t).width);
-      g.fillStyle = col['--femto-muted-border-color'];
+      g.fillStyle = col[LINES];
       g.fillRect(0, y0, W, Math.max(1, Math.round(dpr)));
       const tickGap = 3 * dpr;
       let lastTick = -Infinity;
@@ -426,14 +447,14 @@ export class TimelineCanvas {
         lastTick = x;
         g.fillRect(x, y0, Math.max(1, dpr), laneH);
       });
-      g.fillStyle = col['--femto-color'];
+      g.fillStyle = col[TEXT];
       g.textBaseline = 'middle';
       names.forEach((text, i) => { if (text) g.fillText(text, capXs[i], y0 + laneH / 2 + dpr / 2); });
     }
 
     // Bar ticks: short for bars, full height at section starts (down to the chord lane when there is one).
     const starts = new Set(grid.sections.map((s) => s.startBar));
-    g.fillStyle = col['--femto-muted-border-color'];
+    g.fillStyle = col[LINES];
     const minGap = 3 * dpr;
     let lastX = -Infinity;
     for (let b = 0; b < grid.nBars; b++) {
@@ -442,11 +463,11 @@ export class TimelineCanvas {
       if (!isSection && x - lastX < minGap) continue;
       lastX = x;
       if (isSection) {
-        g.fillStyle = col['--femto-color'];
+        g.fillStyle = col[TEXT];
         g.globalAlpha = 0.5;
         g.fillRect(x, 0, Math.max(1, dpr), lane ? laneTop : H);
         g.globalAlpha = 1;
-        g.fillStyle = col['--femto-muted-border-color'];
+        g.fillStyle = col[LINES];
       } else {
         g.fillRect(x, top - 5 * dpr, Math.max(1, dpr), 5 * dpr);
       }
@@ -454,8 +475,8 @@ export class TimelineCanvas {
 
     // Section names: the longest deliberate form that fits, one abbreviation level per label, else
     // nothing (the full name is on the section buttons below and in the canvas's hover title).
-    g.fillStyle = col['--femto-color'];
-    g.font = `${Math.round(11 * dpr)}px system-ui, sans-serif`;
+    g.fillStyle = col[TEXT];
+    g.font = font;
     g.textBaseline = 'top';
     const capX = grid.sections.map((s) => px(s.start) + 3 * dpr);
     const rooms = grid.sections.map((s, i) => px(sectionEnd(s.end, D)) - capX[i] - 3 * dpr);
@@ -466,7 +487,7 @@ export class TimelineCanvas {
     if (this.#loop) {
       const x0 = px(this.#loop.x0);
       const x1 = px(this.#loop.x1);
-      g.fillStyle = col['--femto-primary'];
+      g.fillStyle = col[ACCENT];
       g.globalAlpha = 0.18;
       g.fillRect(x0, 0, Math.max(1, x1 - x0), H);
       g.globalAlpha = 1;
@@ -476,7 +497,7 @@ export class TimelineCanvas {
 
     // Queued or committed edges: dashed lines at the cut.
     if (this.#markers.length) {
-      g.strokeStyle = col['--femto-primary'];
+      g.strokeStyle = col[ACCENT];
       g.lineWidth = 2 * dpr;
       g.setLineDash([4 * dpr, 3 * dpr]);
       for (const m of this.#markers) {
@@ -511,7 +532,7 @@ export class TimelineCanvas {
     const col = this.#colors;
     const x = this.#dragX ?? state.x;
     const px = Math.round(clamp(x / D, 0, 1) * (W - 2 * dpr));
-    g.fillStyle = col['--femto-primary'];
+    g.fillStyle = col[ACCENT];
     g.fillRect(px, 0, 2 * dpr, H);
     if (this.#dragX !== null) {
       g.globalAlpha = 0.35;

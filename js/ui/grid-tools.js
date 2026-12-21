@@ -1,6 +1,6 @@
 // Beat-grid tools in the Transport card (ARCHITECTURE.md §2.10, §4.5 `user`, §6.5, [ANA §2.5]).
 //
-// `<details id="grid-tools">`: "Tempo ×2" / "Tempo ÷2" (`user.tempoScale` 2 · 1 · 0.5), the meter (`user.meter`:
+// `<wa-details id="grid-tools">`: "Tempo ×2" / "Tempo ÷2" (`user.tempoScale` 2 · 1 · 0.5), the meter (`user.meter`:
 // as detected, 3/4 or 4/4), "Shift the one a beat earlier/later" (`user.downbeatShift` −1/+1), and the
 // "uncertain grid" notice from `analysis.gridFlags.uncertain` (the tools open by themselves then). Every edit
 // goes through `ctx.services.session.regrid(patch)`, which patches `manifest.user`, runs the importer's queued
@@ -46,16 +46,17 @@ class GridTools {
   constructor(ctx, session) {
     this.ctx = ctx;
     this.session = session;
-    this.details = /** @type {HTMLDetailsElement|null} */ (document.getElementById('grid-tools'));
-    this.meter = /** @type {HTMLSelectElement|null} */ (document.getElementById('meter-select'));
+    /** wa-details @type {any} */ this.details = document.getElementById('grid-tools');
+    /** wa-select @type {any} */ this.meter = document.getElementById('meter-select');
     this.uncertain = document.getElementById('grid-uncertain');
-    this.buttons = /** @type {HTMLButtonElement[]} */ ([...(this.details?.querySelectorAll('button[data-grid]') ?? [])]);
+    /** wa-buttons @type {any[]} */ this.buttons = [...(this.details?.querySelectorAll('wa-button[data-grid]') ?? [])];
   }
 
   mount() {
     if (!this.details) return;
     this.details.addEventListener('click', (e) => {
-      const btn = /** @type {HTMLButtonElement|null} */ (/** @type {HTMLElement} */ (e.target)?.closest?.('button[data-grid]'));
+      // A wa-button's `disabled` is a property; the click's target is the host.
+      const btn = /** @type {any} */ (/** @type {HTMLElement} */ (e.target)?.closest?.('wa-button[data-grid]'));
       if (!btn || btn.disabled) return;
       this.apply(/** @type {any} */ (btn.dataset.grid));
     });
