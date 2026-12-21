@@ -3,7 +3,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -11,12 +12,8 @@ import { blankComments, checkFiles, checkSource, pageIds } from '../../tools/che
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
-/** Files that still drive the transplanted native markup. Each conversion package removes its own; the list ends empty. */
-const PENDING = [
-  'js/ui/play-view.js', 'js/ui/grid-tools.js', 'js/ui/timeline-canvas.js',
-  'js/ui/cues-view.js', 'js/ui/mixer-view.js', 'js/ui/follow-view.js', 'js/ui/footswitch-view.js',
-  'js/ui/bench-view.js', 'js/nav/improviser.js', 'js/bench/calibration-flow.js',
-];
+/** Files exempt from the rules while they still drove the transplanted native markup. Every view is converted, so it stays empty. */
+const PENDING = [];
 
 /** Every script under the three published folders, '/'-separated and relative to the repository. */
 function scripts() {
@@ -161,8 +158,17 @@ describe('the script files obey the rules', () => {
     const tool = path.join(ROOT, 'tools/check-converted.mjs');
     const ok = spawnSync(process.execPath, [tool, 'js/ui/wa.js', 'js/ui/modal.js'], { cwd: ROOT, encoding: 'utf8' });
     assert.equal(ok.status, 0, ok.stderr);
-    const bad = spawnSync(process.execPath, [tool, PENDING[0]], { cwd: ROOT, encoding: 'utf8' });
-    assert.equal(bad.status, 1);
-    assert.match(bad.stderr, new RegExp(`^${PENDING[0].replace(/[./]/g, '\\$&')}:\\d+: `, 'm'));
+    // No script of the site breaks a rule any more, so the failing input is a throwaway file outside the repository.
+    const dir = mkdtempSync(path.join(tmpdir(), 'check-converted-'));
+    try {
+      const file = path.join(dir, 'bad.js');
+      writeFileSync(file, "const a = 1;\nel.innerHTML = '<b>x</b>';\n");
+      const bad = spawnSync(process.execPath, [tool, file], { cwd: ROOT, encoding: 'utf8' });
+      assert.equal(bad.status, 1);
+      const name = path.relative(ROOT, file);
+      assert.ok(bad.stderr.split('\n').some((line) => line.startsWith(`${name}:2: `)), bad.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
