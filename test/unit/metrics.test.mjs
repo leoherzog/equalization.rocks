@@ -923,8 +923,10 @@ describe('the bench per instrument (instruments round, D35)', () => {
         on: () => () => {},
       };
       const opfs = memOpfs();
+      /** @type {string[]} what the take announced */
+      const said = [];
       const ctx = {
-        store, settings, bus: new EventTarget(), announce() {},
+        store, settings, bus: new EventTarget(), announce: (/** @type {string} */ m) => { said.push(m); },
         services: { session, calibration: { current: CAL }, input: { openChain: async () => ({ mono: {}, close() {} }) } },
       };
       const svc = createTakesService(/** @type {any} */ (ctx), {
@@ -946,7 +948,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
           load: calls.find((c) => c.op === OP.FOL_LOAD)?.args, configure: calls.find((c) => c.op === OP.FOL_CONFIGURE)?.args, started, meta, row,
         };
       };
-      return { svc, calls, opfs, take, settingValues };
+      return { svc, calls, opfs, take, settingValues, said };
     }
 
     test('guitar: the legacy reference, the old configure arguments and exactly the old meta keys', async () => {
@@ -1086,6 +1088,31 @@ describe('the bench per instrument (instruments round, D35)', () => {
       const rows = await svc.list();
       assert.deepEqual(Object.fromEntries(rows.map((r) => [r.takeId, r.instrument])), { 'tp-piano': 'keys', 'tp-drums': 'drums', 'tp-none': 'guitar', 'tp-junk': 'guitar' });
       assert.deepEqual(Object.fromEntries(rows.map((r) => [r.takeId, songCell(r)])), { 'tp-piano': 'basic (Keys)', 'tp-drums': 'basic (Drums)', 'tp-none': 'basic', 'tp-junk': 'basic' });
+    });
+
+    test('cancel: a recording take is discarded with no score and no files; nothing to cancel resolves false', async () => {
+      const { svc, calls, opfs, said } = takeRig();
+      assert.equal(await svc.cancel(), false, 'no take');
+      const { takeId } = await svc.record({ songId: SONG, play: false });
+      assert.equal(svc.status.recording, true);
+      assert.ok((await opfs.list(['takes'])).length, 'the incomplete meta was written at the start');
+      calls.length = 0;
+      assert.equal(await svc.cancel(), true);
+      assert.deepEqual(calls.filter((c) => c.op === OP.FOL_RECORD).map((c) => c.args), [{ takeId: null }], 'fol/record ended once');
+      assert.ok(calls.some((c) => c.op === OP.FOL_STOP), 'the fixed-rate follower run stopped');
+      assert.equal(svc.status.recording, false);
+      assert.equal(svc.live(), null);
+      assert.deepEqual(await opfs.list(['takes']), [], 'the take directory is gone');
+      assert.equal(await opfs.fileSize([...takeDir(takeId), TAKE_FILES.score]), null, 'not scored');
+      assert.deepEqual(await svc.list(), []);
+      assert.equal(said.at(-1), 'Take cancelled.');
+      assert.equal(await svc.cancel(), false, 'a second cancel has nothing to do');
+      await assert.rejects(svc.stop(), (e) => e instanceof TakeError && e.code === 'not-recording');
+      // A new take can start afterwards and is saved as usual.
+      const next = await svc.record({ songId: SONG, play: false });
+      const saved = await svc.stop();
+      assert.equal(saved.takeId, next.takeId);
+      assert.equal(said.at(-1), 'Take saved.');
     });
   });
 });

@@ -17,6 +17,10 @@
 // error ≤ 100 ms; a replay reproduces follower.json exactly and two replays are identical; the Results card lists
 // the take and Show fills the detail list and the plot; the Self-tests card runs `istft` and a one-row benchmark
 // and shows their rows; no alerts or EV.ERROR.
+// Web Awesome (DESIGN F.9): the controls are wa-select / wa-radio-group / wa-button hosts, set through wa.mjs
+// (setValue, enabled); #take-progress counts 0 to 100; a running take can be cancelled (takes.cancel, which leaving
+// the tab calls) and leaves no files; a self-test shows a wa-spinner on its button and a wa-badge status, and a
+// second click while it runs still arrives and gives a "Refused" row.
 // Fix round 4 (T4):
 //   - a follow-mode take of 3 minutes (sections 1–4 of `basic` looped, the "player" looping the same span in time
 //     with the band): the follower worker's control log, as `fol/record` returns it, stays ≤ 5 MB per minute (the
@@ -30,7 +34,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { openSession, wantStep } from '../wa.mjs';
+import { openSession, wantStep, setValue, enabled } from '../wa.mjs';
 
 export const timeout = 900;
 
@@ -187,10 +191,19 @@ export default async ({ page, baseURL, log }) => {
   // ---- 1. a fixed-rate take from bar 4 through the UI -------------------------------------------------------
   let take = null;
   await step('fixed-rate take on basic from bar 4 through #take-record', async () => {
-    // Choose the song, fixed mode, 100 %; play from bar 4 with the song's count-in.
-    await page.selectOption('#take-song', songId);
-    await page.check('#take-form input[name="mode"][value="fixed"]');
-    await page.selectOption('#take-rate', '1');
+    // Choose the song, fixed mode, 100 %; play from bar 4 with the song's count-in. The song list is filled
+    // asynchronously (setOptions), so its option is waited for first.
+    await page.waitForFunction((id) => document.querySelector(`#take-song wa-option[value="${id}"]`), songId, { timeout: 10000 });
+    await setValue(page, '#take-song', songId);
+    await setValue(page, '#take-mode', 'fixed');
+    await setValue(page, '#take-rate', '1');
+    const form = await page.evaluate(() => ({
+      song: document.getElementById('take-song').value, mode: document.getElementById('take-mode').value,
+      rate: document.getElementById('take-rate').value, rateDisabled: document.getElementById('take-rate').disabled,
+    }));
+    metric('take.form', form);
+    check(form.song === songId && form.mode === 'fixed' && form.rate === '1' && form.rateDisabled === false, `take form ${JSON.stringify(form)}`);
+    await enabled(page, '#take-record');
     await page.evaluate(async ({ x0, rtFrames }) => {
       const S = window.__session;
       await S.services.session.seek(x0, { quantize: 'none' });
@@ -212,9 +225,20 @@ export default async ({ page, baseURL, log }) => {
     check(Math.abs(run.x0 - X0) < 1e-6, `the run starts at x0 = ${run.x0}`);
     await sleep(1500);
     await shot('01-recording');
-    const live = await page.evaluate(() => ({ readout: document.getElementById('take-readout').textContent, button: document.getElementById('take-record').textContent }));
+    const live = await page.evaluate(() => {
+      const b = document.getElementById('take-record');
+      return {
+        readout: document.getElementById('take-readout').textContent, button: b.textContent, disabled: b.disabled, loading: b.loading,
+        progress: document.getElementById('take-progress').value, songDisabled: document.getElementById('take-song').disabled,
+        modeDisabled: document.getElementById('take-mode').disabled, rateDisabled: document.getElementById('take-rate').disabled,
+      };
+    });
     metric('take.liveReadout', live);
     check(/^Recording/.test(live.readout) && live.button === 'Stop take', `live readout ${JSON.stringify(live)}`);
+    check(live.disabled === false && live.loading === false, `the record button stops the take while recording: ${JSON.stringify(live)}`);
+    // wa-progress-bar counts 0 to 100 (setProgress takes a fraction).
+    check(live.progress > 0 && live.progress <= 100, `take progress ${live.progress} (0 to 100)`);
+    check(live.songDisabled && live.modeDisabled && live.rateDisabled, `the form is locked while recording: ${JSON.stringify(live)}`);
     // Until the band has played COVER_S + 1 s past bar 4, then Stop.
     await until(({ x }) => window.__session.services.session.engine.xAtT(window.__session.services.session.engine.context.currentTime) >= x, { x: X0 + COVER_S + 1 }, 60000, 'the take to cover 8+ bars');
     await page.click('#take-record');
@@ -239,6 +263,8 @@ export default async ({ page, baseURL, log }) => {
         engine: { segments: parts.engine.segments.length, xsegs: parts.engine.xsegs.length, edges: parts.engine.edges.length, runs: parts.engine.runs, clicks: parts.engine.clicks.length },
         score: parts.score,
         readout: document.getElementById('take-readout').textContent,
+        progress: document.getElementById('take-progress').value,
+        button: document.getElementById('take-record').textContent,
       };
     });
     metric('take.id', take.takeId);
@@ -248,6 +274,7 @@ export default async ({ page, baseURL, log }) => {
     metric('take.engine', take.engine);
     metric('take.counts', { updates: take.updates, controllerTicks: take.controller, cues: take.cues });
     metric('take.readoutAfterStop', take.readout);
+    check(take.progress === 100 && take.button === 'Record take', `after the stop: progress ${take.progress}, button ${take.button}`);
     const names = take.files.map((f) => f[0]);
     for (const f of ['meta.json', 'mic.f32', 'back.f32', 'engine.json', 'follower.json', 'control.json', 'controller.json', 'cues.json', 'score.json', 'follower-state.bin']) {
       check(names.includes(f), `take file ${f} missing (${names.join(', ')})`);
@@ -313,7 +340,9 @@ export default async ({ page, baseURL, log }) => {
 
     await step('Results card: the row, Show (detail and plot), Replay through the UI', async () => {
       const sel = `#results-rows tr[data-take="${take.takeId}"]`;
-      await page.click(`${sel} button[data-action="show"]`);
+      const group = await page.evaluate((s) => document.querySelector(`${s} wa-button-group`)?.label, sel);
+      check(group === `Take ${take.takeId}`, `the row's actions are named by the take: ${group}`);
+      await page.click(`${sel} wa-button[data-action="show"]`);
       await until(() => document.querySelectorAll('#result-detail dt').length > 5, null, 20000, 'the result detail');
       const r = await page.evaluate((s) => {
         const row = document.querySelector(s);
@@ -331,7 +360,7 @@ export default async ({ page, baseURL, log }) => {
       check(/ms$/.test(r.median) && r.song === 'basic', `row ${JSON.stringify(r)}`);
       check(r.detail.includes('Median error') && r.detail.includes('Ladder'), `detail ${r.detail.join(', ')}`);
       check(r.plot.w > 0 && r.plot.painted > 100, `plot ${JSON.stringify(r.plot)}`);
-      await page.click(`${sel} button[data-action="replay"]`);
+      await page.click(`${sel} wa-button[data-action="replay"]`);
       await until(() => [...document.querySelectorAll('#result-detail dt')].some((d) => d.textContent === 'Replay'), null, 30000, 'the replay detail');
       const rep = await page.evaluate(() => {
         const dts = [...document.querySelectorAll('#result-detail dt')];
@@ -343,6 +372,39 @@ export default async ({ page, baseURL, log }) => {
       await shot('02-results');
     });
   }
+
+  // ---- 3b. a running take is cancelled (decision 5: leaving the tab calls takes.cancel) -----------------------------
+  await step('cancel a running take: discarded with no files, announced, the form unlocked', async () => {
+    await setValue(page, '#take-mode', 'fixed');
+    await page.evaluate((x0) => window.__session.services.session.seek(x0, { quantize: 'none' }), X0);
+    const before = await page.evaluate(async () => (await window.__session.services.takes.list()).map((t) => t.takeId));
+    await enabled(page, '#take-record');
+    await page.click('#take-record');
+    await until(() => window.__session.services.takes.status.recording, null, 30000, 'the take to record');
+    await sleep(1000);
+    const r = await page.evaluate(async () => {
+      const S = window.__session;
+      const takeId = S.services.takes.status.takeId;
+      const cancelled = await S.services.takes.cancel();
+      const announced = document.getElementById('announcer').textContent;
+      const again = await S.services.takes.cancel();
+      S.services.session.pause();
+      const { list } = await import('/js/storage/opfs.js');
+      const dirs = (await list(['takes'])).map((e) => e.name);
+      return { takeId, cancelled, again, announced, status: S.services.takes.status, dirs, listed: (await S.services.takes.list()).map((t) => t.takeId) };
+    });
+    metric('cancel', { cancelled: r.cancelled, again: r.again, announced: r.announced, status: r.status });
+    check(r.cancelled === true && r.again === false, `cancel resolves true once, then false: ${JSON.stringify(r)}`);
+    check(!r.status.recording && !r.status.busy, `not recording after the cancel: ${JSON.stringify(r.status)}`);
+    check(r.announced === 'Take cancelled.', `announced: ${r.announced}`);
+    check(!r.dirs.includes(r.takeId) && !r.listed.includes(r.takeId), `the cancelled take ${r.takeId} left files: ${JSON.stringify(r.dirs)}`);
+    check(JSON.stringify(r.listed) === JSON.stringify(before), `takes listed before ${JSON.stringify(before)}, after ${JSON.stringify(r.listed)}`);
+    await until(() => {
+      const b = document.getElementById('take-record');
+      return b.textContent === 'Record take' && !b.disabled && !b.loading && !document.getElementById('take-song').disabled;
+    }, null, 10000, 'the take form to unlock after the cancel');
+    await until((id) => !document.querySelector(`#results-rows tr[data-take="${id}"]`), r.takeId, 10000, 'no Results row for the cancelled take');
+  });
 
   // ---- 5. fix round 4: a 3-minute follow-mode take, its control log and its replay ------------------------------
   let followTake = null;
@@ -464,7 +526,9 @@ export default async ({ page, baseURL, log }) => {
       const ui = () => ({
         enabled: S.store.get('follow').enabled, available: S.store.get('follow').available, code: S.store.get('follow').code,
         warning: document.getElementById('follow-warning').hidden ? null : document.getElementById('follow-warning-text').textContent,
-        toggleDisabled: document.getElementById('follow-toggle').disabled, describedBy: document.getElementById('follow-toggle').getAttribute('aria-describedby'),
+        // The warning reaches the wa-switch's inner input as aria-description (an id reference cannot cross the shadow root).
+        toggleDisabled: document.getElementById('follow-toggle').disabled,
+        description: document.getElementById('follow-toggle').shadowRoot?.querySelector('input')?.getAttribute('aria-description') ?? null,
         key: S.services.calibration.key, rttFrames: S.services.calibration.current?.rttFrames ?? null,
       });
       const waitFor = async (fn, ms = 8000) => { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(50); } return true; };
@@ -542,7 +606,7 @@ export default async ({ page, baseURL, log }) => {
     // A: keyed per output.
     check(r.a0.on === true && Math.abs(r.a0.rtEffS - RT_FRAMES / 44100) < 1e-6, `before the change: ${JSON.stringify(r.a0)}`);
     check(r.a1.enabled === false && r.a1.notice === T.sink && r.a1.acSinkId === 'test-output-2', `after choosing another output: ${JSON.stringify(r.a1)}`);
-    check(r.a1.available === false && r.a1.code === 'no-calibration' && r.a1.warning === T.none && r.a1.toggleDisabled && r.a1.describedBy === 'follow-warning-text' && r.a1.refused === false,
+    check(r.a1.available === false && r.a1.code === 'no-calibration' && r.a1.warning === T.none && r.a1.toggleDisabled && r.a1.description === T.none && r.a1.refused === false,
       `no calibration for the new output: ${JSON.stringify(r.a1)}`);
     check(r.a2.on === true && r.a2.rttFrames === 4410 && Math.abs(r.a2.rtEffS - 0.1) < 1e-6, `the new output's calibration is used: ${JSON.stringify(r.a2)}`);
     check(r.a3.on === true && r.a3.rttFrames === RT_FRAMES && Math.abs(r.a3.rtEffS - RT_FRAMES / 44100) < 1e-6, `back on the first output: ${JSON.stringify(r.a3)}`);
@@ -550,7 +614,7 @@ export default async ({ page, baseURL, log }) => {
     check(r.b0.on === true, `B before: ${JSON.stringify(r.b0)}`);
     check(r.b1.enabled === false && r.b1.notice === T.changed && r.b1.available === false && r.b1.code === 'output-changed' && r.b1.refused === false,
       `another default output by name: ${JSON.stringify(r.b1)}`);
-    check(r.b1.warning === T.changed && r.b1.toggleDisabled && r.b1.describedBy === 'follow-warning-text', `B warning shown: ${JSON.stringify(r.b1)}`);
+    check(r.b1.warning === T.changed && r.b1.toggleDisabled && r.b1.description === T.changed, `B warning shown: ${JSON.stringify(r.b1)}`);
     check(r.b2.available === true, `B back on the calibrated output: ${JSON.stringify(r.b2)}`);
     // C: the same name, a longer output delay.
     check(r.c0.on === true, `C before: ${JSON.stringify(r.c0)}`);
@@ -560,16 +624,44 @@ export default async ({ page, baseURL, log }) => {
   });
 
   // ---- 4. Self-tests card: istft and a one-row benchmark ------------------------------------------------------
-  await step('Self-tests: istft (button) and a one-row benchmark', async () => {
-    await page.click('#selftests button[data-selftest="istft"]');
+  await step('Self-tests: istft (button, spinner, a refused second click) and a one-row benchmark', async () => {
+    const BTN = '#selftests wa-button[data-selftest="istft"]';
+    await page.click(BTN);
+    const running = await page.evaluate((b) => document.querySelectorAll(`${b} > wa-spinner[slot="end"]`).length, BTN);
+    // A second click while it runs must still arrive (no `loading` on these buttons) and give a "Refused" row.
+    await page.click(BTN);
+    await until(() => [...document.querySelectorAll('#selftest-rows tr')].some((tr) => tr.dataset.selftest === 'iSTFT exactness' && tr.dataset.status === 'Refused'), null, 10000, 'the refused row');
+    const refused = await page.evaluate((b) => {
+      const tr = [...document.querySelectorAll('#selftest-rows tr')].find((x) => x.dataset.selftest === 'iSTFT exactness' && x.dataset.status === 'Refused');
+      const badge = tr.querySelector('[data-field="status"] wa-badge');
+      return {
+        detail: tr.querySelector('[data-field="detail"]').textContent, badge: badge ? { text: badge.textContent, variant: badge.getAttribute('variant') } : null,
+        spinners: document.querySelectorAll(`${b} > wa-spinner`).length, announced: document.getElementById('announcer').textContent,
+      };
+    }, BTN);
+    metric('selftest.refused', { running, ...refused });
+    check(running === 1, `one spinner on the running self-test's button, got ${running}`);
+    // While istft runs, it is the busy self-test (or, through the import queue, the running job).
+    check(/Another self-test is running|An import is running/.test(refused.detail), `refused detail: ${refused.detail}`);
+    check(refused.badge?.text === 'Refused' && refused.badge.variant === 'warning', `refused badge ${JSON.stringify(refused.badge)}`);
+    check(refused.spinners === 1, `the refused click leaves the running spinner alone: ${refused.spinners} spinners`);
+    // VERIFY in Z5: the announcer still holds the refusal when read (nothing else is announced in between).
+    check(refused.announced.startsWith('iSTFT exactness: '), `refusal announced: ${refused.announced}`);
     await until(() => [...document.querySelectorAll('#selftest-rows tr')].some((tr) => tr.dataset.selftest === 'iSTFT exactness' && ['Passed', 'Failed'].includes(tr.dataset.status)), null, 180000, 'the istft row');
-    const ist = await page.evaluate(() => {
-      const tr = [...document.querySelectorAll('#selftest-rows tr')].find((x) => x.dataset.selftest === 'iSTFT exactness');
+    const ist = await page.evaluate((b) => {
+      const tr = [...document.querySelectorAll('#selftest-rows tr')].find((x) => x.dataset.selftest === 'iSTFT exactness' && ['Passed', 'Failed'].includes(x.dataset.status));
       const f = (k) => tr.querySelector(`[data-field="${k}"]`).textContent;
-      return { status: f('status'), result: f('result'), detail: f('detail') };
-    });
+      const badge = tr.querySelector('[data-field="status"] wa-badge');
+      return {
+        status: f('status'), result: f('result'), detail: f('detail'), variant: badge?.getAttribute('variant') ?? null, attention: badge?.getAttribute('attention') ?? null,
+        spinners: document.querySelectorAll(`${b} > wa-spinner`).length,
+      };
+    }, BTN);
     metric('selftest.istft', ist);
     check(ist.status === 'Passed', `istft ${JSON.stringify(ist)}`);
+    check(ist.variant === 'success' && ist.attention === 'none', `istft badge ${JSON.stringify(ist)}`);
+    // The spinner is removed in a finally after the row is written: wait a moment for it.
+    await until((b) => !document.querySelector(`${b} > wa-spinner`), BTN, 5000, 'the spinner to go when the self-test settles');
     const bench = await page.evaluate(async () => {
       const { runSelftest } = await import('/js/ui/bench-view.js');
       const r = await runSelftest(window.__session, 'benchmark', { plan: { threads: [4], models: ['htdemucs6s'], backends: ['webgpu'], segments: 1 } });
@@ -587,7 +679,7 @@ export default async ({ page, baseURL, log }) => {
 
   await step('no alerts and no error events', async () => {
     const r = await page.evaluate(() => ({
-      alerts: [...document.querySelectorAll('#alerts article')].map((a) => a.textContent.trim().slice(0, 200)),
+      alerts: [...document.querySelectorAll('#alerts > wa-callout[role="alert"]')].map((a) => a.textContent.trim().slice(0, 200)),
       errors: window.__ev.filter((e) => e.type === 'error').map((e) => e.message),
     }));
     check(r.alerts.length === 0, `alerts: ${JSON.stringify(r.alerts)}`);

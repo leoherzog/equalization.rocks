@@ -787,6 +787,25 @@ export function createTakesService(ctx, deps = {}) {
   }
 
   /**
+   * Cancel the take being recorded: recording stops and the unfinished take is discarded, with no score and no
+   * files kept (the same teardown as a start that failed). Leaving the Session Musician tab calls it, so a take
+   * never keeps the microphone open behind another tab. A take that is starting or already stopping is left alone:
+   * its own record() or stop() finishes it.
+   * @returns {Promise<boolean>} true when a recording take was cancelled
+   */
+  async function cancel() {
+    const r = rec;
+    if (!r || !r.recording || r.stopping) return false;
+    // Released first, so stop(), the end timer and live() see no take while the teardown awaits the worker.
+    rec = null;
+    await teardown(r, { aborted: true });
+    r.recording = false;
+    changed();
+    ctx.announce?.('Take cancelled.');
+    return true;
+  }
+
+  /**
    * Stored takes, newest first: `{takeId, songId, title, instrument, createdAt, mode, rate0, durationS, complete,
    * score}`. `instrument` is the id of the instrument the take ran with (its meta's settings: a stored 'piano' is
    * 'keys'; 'guitar' for takes from before the setting existed or an unknown value), like every other `instrument`;
@@ -821,6 +840,7 @@ export function createTakesService(ctx, deps = {}) {
   const svc = {
     record,
     stop,
+    cancel,
     list,
     /** Every JSON part of a take: `{meta, engine, follower, control, controller, cues, score}`. @param {string} takeId */
     load: (takeId) => readTake(takeId, opfs),

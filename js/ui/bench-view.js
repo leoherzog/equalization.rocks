@@ -27,6 +27,7 @@ import { monoMean } from '../dsp/resample.js';
 import { tokenColor, onThemeChange } from './token-color.js';
 import { fmtTime, fmtPct } from './format.js';
 import { onViewChange } from './router.js';
+import { setOptions, setProgress, readoutRow, setText } from './wa.js';
 import { replayTake } from '../bench/replay.js';
 import { TakeError, takeText, partOfSession } from '../bench/takes.js';
 import { formEquivalence } from '../bench/ground-truth.js';
@@ -76,6 +77,27 @@ const parseDetail = (t) => {
   }
 };
 
+/** The badge look of each self-test status: what the row's Status cell shows. */
+const STATUS_VARIANT = Object.freeze({
+  Passed: 'success', Failed: 'danger', 'Running…': 'neutral', Refused: 'warning', Measured: 'brand',
+});
+
+/**
+ * Show a self-test status as a wa-badge in its cell (one badge per cell, reused as the status changes). A running
+ * test pulses, so the row reads as live while the table is not a live region (the announcer speaks the outcome).
+ * @param {HTMLElement} cell @param {string} status
+ */
+function showStatus(cell, status) {
+  let badge = /** @type {any} */ (cell.querySelector('wa-badge'));
+  if (!badge) {
+    badge = cell.ownerDocument.createElement('wa-badge');
+    cell.replaceChildren(badge);
+  }
+  badge.setAttribute('variant', /** @type {any} */ (STATUS_VARIANT)[status] ?? 'neutral');
+  badge.setAttribute('attention', status === 'Running…' ? 'pulse' : 'none');
+  setText(badge, status);
+}
+
 /** Self-test rows of this page (the module is shared by the app and scripted runs). @type {HTMLElement|null} */
 let rowsEl = null;
 /** @type {HTMLTemplateElement|null} */
@@ -98,7 +120,7 @@ function addRow(name) {
   field('name').textContent = name;
   rowsEl.append(tr);
   return ({ status, result, detail }) => {
-    if (status !== undefined) { field('status').textContent = status; tr.dataset.status = status; }
+    if (status !== undefined) { showStatus(field('status'), status); tr.dataset.status = status; }
     if (result !== undefined) field('result').textContent = result;
     if (detail !== undefined) field('detail').textContent = detail;
   };
@@ -320,9 +342,9 @@ function drawPlot(canvas, plot) {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, cssW, cssH);
   const scope = canvas.parentElement ?? document.body;
-  const fg = tokenColor(scope, '--femto-color');
-  const muted = tokenColor(scope, '--femto-muted-border-color');
-  const accent = tokenColor(scope, '--femto-primary');
+  const fg = tokenColor(scope, '--wa-color-text-normal');
+  const muted = tokenColor(scope, '--wa-color-surface-border');
+  const accent = tokenColor(scope, '--wa-color-brand-fill-loud');
   if (!plot || !plot.t.length) return;
   const t0 = plot.t[0];
   const t1 = plot.t[plot.t.length - 1];
@@ -344,7 +366,8 @@ function drawPlot(canvas, plot) {
   g.fillStyle = accent;
   for (let i = 0; i < plot.t.length; i++) g.fillRect(x(plot.t[i]) - 1, y(plot.e[i] * 1000) - 1, 2, 2);
   g.fillStyle = fg;
-  g.font = '11px system-ui, sans-serif';
+  // The canvas carries the page's small text size class, so the label is set in the page's own font.
+  g.font = getComputedStyle(canvas).font || '11px sans-serif';
   g.fillText(`±${Math.round(limMs)} ms`, pad + 2, 12);
 }
 
@@ -365,8 +388,6 @@ export function mount(ctx) {
   rowsEl = $('selftest-rows');
   rowTpl = $('tpl-selftest-row');
 
-  /** Write text only when it changes. @param {any} el @param {string} t */
-  const setText = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
   /** A non-fatal error alert. @param {string} message @param {unknown} [detail] */
   const fail = (message, detail) => emit(bus, EV.ERROR, { message, detail: detail instanceof Error ? detail : detail === undefined ? undefined : String(detail), fatal: false });
 
@@ -374,11 +395,15 @@ export function mount(ctx) {
   if (selftests) {
     selftests.hidden = false;
     selftests.addEventListener('click', (/** @type {MouseEvent} */ e) => {
-      const b = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest?.('button[data-selftest]'));
+      const b = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest?.('wa-button[data-selftest]'));
       if (!b) return;
       const name = /** @type {string} */ (b.dataset.selftest);
-      b.setAttribute('aria-busy', 'true');
-      runSelftest(ctx, name).catch((err) => fail(`Self-test ${name} could not run: ${messageOf(err)}`, err)).finally(() => b.removeAttribute('aria-busy'));
+      // A spinner, not `loading`: a loading button swallows clicks, and a second click must still reach runSelftest
+      // to give its "Refused" row. Each click owns its spinner, so a refused click leaves the running one in place.
+      const spinner = document.createElement('wa-spinner');
+      spinner.slot = 'end';
+      b.append(spinner);
+      runSelftest(ctx, name).catch((err) => fail(`Self-test ${name} could not run: ${messageOf(err)}`, err)).finally(() => spinner.remove());
     });
   }
 
@@ -389,35 +414,38 @@ export function mount(ctx) {
   // ---- record a take
   const form = $('take-form');
   const songSel = $('take-song');
+  const modeGroup = $('take-mode');
   const rateSel = $('take-rate');
   const recordBtn = $('take-record');
   const progress = $('take-progress');
   const readout = $('take-readout');
 
-  function fillSongs() {
+  /** Fill the song list: the kept choice, else the open song, else the first; one disabled hint with none. */
+  async function fillSongs() {
     const lib = (store.get('library') ?? []).filter((/** @type {any} */ s) => s.status === 'ready' || s.songId === store.get('song')?.songId);
     const open = store.get('song')?.songId ?? '';
     const keep = songSel.value || open;
-    const opts = lib.map((/** @type {any} */ s) => [s.songId, s.title || s.songId.slice(0, 12)]);
-    const same = songSel.options.length === opts.length && opts.every(([id, t], i) => songSel.options[i].value === id && songSel.options[i].textContent === t);
-    if (!same) {
-      songSel.replaceChildren(...opts.map(([id, t]) => new Option(t, id)));
-      if (!opts.length) songSel.append(new Option('Import a song first', ''));
-    }
-    songSel.value = opts.some(([id]) => id === keep) ? keep : (opts.some(([id]) => id === open) ? open : (opts[0]?.[0] ?? ''));
+    const items = lib.map((/** @type {any} */ s) => ({ value: s.songId, label: s.title || s.songId.slice(0, 12) }));
+    if (!items.length) items.push({ value: '', label: 'Import a song first', disabled: true });
+    const has = (/** @type {string} */ id) => items.some((i) => i.value === id);
+    await setOptions(songSel, items, has(keep) ? keep : (has(open) ? open : items[0].value));
   }
-  const mode = () => /** @type {'fixed'|'follow'} */ (form.querySelector('input[name="mode"]:checked')?.value ?? 'fixed');
+  const refill = () => {
+    fillSongs().then(syncForm, (e) => console.warn('bench: the song list could not be filled', e));
+  };
+  const mode = () => /** @type {'fixed'|'follow'} */ (modeGroup.value || 'fixed');
   function syncForm() {
     const st = takes.status;
     rateSel.disabled = mode() !== 'fixed' || st.recording;
-    for (const el of form.querySelectorAll('input, select')) if (el !== rateSel) el.disabled = st.recording || st.busy;
-    recordBtn.textContent = st.recording ? 'Stop take' : 'Record take';
+    for (const el of form.querySelectorAll('wa-select, wa-radio-group, wa-button')) if (el !== rateSel) el.disabled = st.recording || st.busy;
+    setText(recordBtn, st.recording ? 'Stop take' : 'Record take');
+    // After the blanket line: the record button stays usable while recording, to stop the take.
     recordBtn.disabled = st.busy || (!st.recording && !songSel.value);
-    recordBtn.setAttribute('aria-busy', st.busy ? 'true' : 'false');
+    recordBtn.loading = st.busy;
   }
-  fillSongs();
-  store.subscribe('library', () => { fillSongs(); syncForm(); });
-  store.subscribe('song', () => { fillSongs(); syncForm(); });
+  refill();
+  store.subscribe('library', refill);
+  store.subscribe('song', refill);
   form.addEventListener('change', () => syncForm());
   songSel.addEventListener('change', () => syncForm());
 
@@ -428,7 +456,7 @@ export function mount(ctx) {
         const res = await takes.stop();
         const a = res.score?.alignment;
         setText(readout, a ? `Saved. Median error ${msText(a.median)}, ${pctText(a.pct100)} within 100 ms, over ${res.score.frames} frames.` : `Saved. ${res.score?.error ?? ''}`);
-        progress.value = 1;
+        setProgress(progress, 1);
         await renderResults(res.takeId);
       } else {
         setText(readout, 'Starting…');
@@ -457,7 +485,7 @@ export function mount(ctx) {
     const state = u ? { TRACK: 'locked on', SETTLE: 'listening', SILENT: 'waiting for you', LOST: 'lost', IDLE: 'idle' }[/** @type {string} */ (u.state)] ?? u.state : 'listening';
     const err = lv.errS === null ? '' : ` · error ${msText(lv.errS)}`;
     setText(readout, `Recording ${fmtTime(lv.elapsedS, 0)} · song ${fmtTime(lv.x, 0)} · follower ${state}${err}`);
-    progress.value = lv.durationS ? Math.max(0, Math.min(1, lv.x / lv.durationS)) : 0;
+    setProgress(progress, lv.durationS ? lv.x / lv.durationS : 0);
     raf = requestAnimationFrame(frame);
   }
   const kick = () => { if (raf === null && takes.status.recording && !view.hidden) raf = requestAnimationFrame(frame); };
@@ -476,15 +504,7 @@ export function mount(ctx) {
 
   /** @param {Record<string, string>} entries */
   function showDetail(entries) {
-    const items = [];
-    for (const [k, v] of Object.entries(entries)) {
-      const dt = document.createElement('dt');
-      dt.textContent = k;
-      const dd = document.createElement('dd');
-      dd.textContent = v;
-      items.push(dt, dd);
-    }
-    detail.replaceChildren(...items);
+    detail.replaceChildren(...Object.entries(entries).map(([k, v]) => readoutRow(document, k, v)));
   }
 
   /** @param {any} score */
@@ -548,10 +568,11 @@ export function mount(ctx) {
       f('worst').textContent = a ? msText(a.max) : '—';
       f('lost').textContent = a ? fmtPct(a.lostRate, 1) : '—';
       f('tempo').textContent = t.score?.tempo ? pctText(t.score.tempo.medianPct, 2) : '—';
-      for (const b of tr.querySelectorAll('button[data-action]')) {
+      // The group names the take once ("Take <id>, Show"); each button keeps its short visible name.
+      /** @type {any} */ (tr.querySelector('wa-button-group')).label = `Take ${t.takeId}`;
+      for (const b of tr.querySelectorAll('wa-button[data-action]')) {
         /** @type {HTMLElement} */ (b).dataset.take = t.takeId;
-        b.setAttribute('aria-label', `${/** @type {HTMLElement} */ (b).textContent} take ${t.takeId}`);
-        /** @type {HTMLButtonElement} */ (b).disabled = !t.complete;
+        /** @type {any} */ (b).disabled = !t.complete;
       }
       return tr;
     });
@@ -560,28 +581,21 @@ export function mount(ctx) {
   }
 
   rows.addEventListener('click', async (/** @type {MouseEvent} */ e) => {
-    const b = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest?.('button[data-action]'));
+    const b = /** @type {any} */ (/** @type {HTMLElement} */ (e.target).closest?.('wa-button[data-action]'));
     if (!b?.dataset.take) return;
     const takeId = b.dataset.take;
-    b.setAttribute('aria-busy', 'true');
+    // `loading` swallows further clicks on this button until the action settles, which is wanted here.
+    b.loading = true;
     try {
       if (b.dataset.action === 'show') await show(takeId);
       else if (b.dataset.action === 'replay') {
         const r = await replayTake(takeId);
         const a = r.metrics?.alignment;
         await show(takeId);
-        const extra = document.createDocumentFragment();
-        for (const [k, v] of Object.entries({
-          Replay: r.identical ? `identical to the recording (${r.compared} updates, ${Math.round(r.ms)} ms)` : `differs from the recording at update ${r.firstDiff?.index} (${r.compared} compared)`,
-          'Replay median error': a ? `${msText(a.median, 1)}, ${pctText(a.pct100, 1)} within 100 ms` : '—',
-        })) {
-          const dt = document.createElement('dt');
-          dt.textContent = k;
-          const dd = document.createElement('dd');
-          dd.textContent = v;
-          extra.append(dt, dd);
-        }
-        detail.append(extra);
+        detail.append(
+          readoutRow(document, 'Replay', r.identical ? `identical to the recording (${r.compared} updates, ${Math.round(r.ms)} ms)` : `differs from the recording at update ${r.firstDiff?.index} (${r.compared} compared)`),
+          readoutRow(document, 'Replay median error', a ? `${msText(a.median, 1)}, ${pctText(a.pct100, 1)} within 100 ms` : '—'),
+        );
         ctx.announce?.(r.identical ? 'Replay identical to the recording.' : 'Replay differs from the recording.');
       } else if (b.dataset.action === 'export') {
         const { name, text } = await takes.exportJson(takeId);
@@ -598,7 +612,7 @@ export function mount(ctx) {
     } catch (err) {
       fail(`The take action failed: ${messageOf(err)}`, err);
     } finally {
-      b.removeAttribute('aria-busy');
+      b.loading = false;
     }
   });
   takes.onChange((/** @type {any} */ s) => { if (!s.recording && !s.busy) renderResults().catch(() => {}); });
