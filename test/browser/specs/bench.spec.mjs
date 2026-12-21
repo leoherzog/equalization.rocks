@@ -360,6 +360,31 @@ export default async ({ page, baseURL, log }) => {
       check(/ms$/.test(r.median) && r.song === 'basic', `row ${JSON.stringify(r)}`);
       check(r.detail.includes('Median error') && r.detail.includes('Ladder'), `detail ${r.detail.join(', ')}`);
       check(r.plot.w > 0 && r.plot.painted > 100, `plot ${JSON.stringify(r.plot)}`);
+      // The plot draws in both themes: the view redraws it 300 ms after wa-dark changes, with the theme's tokens.
+      const plotPixels = () => page.evaluate(() => {
+        const c = document.getElementById('error-plot');
+        const g = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let painted = 0;
+        const colours = new Set();
+        for (let i = 0; i < g.length; i += 4) if (g[i + 3] > 200) { painted++; colours.add(`${g[i]},${g[i + 1]},${g[i + 2]}`); }
+        return { painted, colours: [...colours].sort().join(';') };
+      });
+      const startDark = await page.evaluate(() => document.documentElement.classList.contains('wa-dark'));
+      const themed = {};
+      for (const dark of [false, true]) {
+        await page.evaluate((d) => document.documentElement.classList.toggle('wa-dark', d), dark);
+        await sleep(900); // the kit's colour transitions, then the view's 300 ms redraw delay
+        themed[dark ? 'dark' : 'light'] = await plotPixels();
+        if (scratch) {
+          fs.mkdirSync(path.join(scratch, 'shots'), { recursive: true });
+          await page.locator('#error-plot').screenshot({ path: path.join(scratch, 'shots', `z5-plot-${dark ? 'dark' : 'light'}.png`) }).catch(() => {});
+        }
+      }
+      await page.evaluate((d) => document.documentElement.classList.toggle('wa-dark', d), startDark);
+      await sleep(900);
+      metric('results.plotThemes', { light: themed.light.painted, dark: themed.dark.painted });
+      check(themed.light.painted > 100 && themed.dark.painted > 100, `plot painted in light ${themed.light.painted}, dark ${themed.dark.painted}`);
+      check(themed.light.colours !== themed.dark.colours, 'the plot kept the same colours after the theme changed');
       await page.click(`${sel} wa-button[data-action="replay"]`);
       await until(() => [...document.querySelectorAll('#result-detail dt')].some((d) => d.textContent === 'Replay'), null, 30000, 'the replay detail');
       const rep = await page.evaluate(() => {
@@ -645,7 +670,7 @@ export default async ({ page, baseURL, log }) => {
     check(/Another self-test is running|An import is running/.test(refused.detail), `refused detail: ${refused.detail}`);
     check(refused.badge?.text === 'Refused' && refused.badge.variant === 'warning', `refused badge ${JSON.stringify(refused.badge)}`);
     check(refused.spinners === 1, `the refused click leaves the running spinner alone: ${refused.spinners} spinners`);
-    // VERIFY in Z5: the announcer still holds the refusal when read (nothing else is announced in between).
+    // Settled in Z5: the announcer still holds the refusal when read (nothing else is announced in between).
     check(refused.announced.startsWith('iSTFT exactness: '), `refusal announced: ${refused.announced}`);
     await until(() => [...document.querySelectorAll('#selftest-rows tr')].some((tr) => tr.dataset.selftest === 'iSTFT exactness' && ['Passed', 'Failed'].includes(tr.dataset.status)), null, 180000, 'the istft row');
     const ist = await page.evaluate((b) => {

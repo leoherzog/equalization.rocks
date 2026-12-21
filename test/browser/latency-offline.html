@@ -312,7 +312,7 @@
       document.getElementById('card-host').append(card);
       // Until the kit has defined every wa-* element of the card, .disabled, .value and .checked are plain
       // properties and a click toggles nothing, so the assertions below would pass or fail for the wrong reason.
-      // VERIFY in Z2: the kit serves this page's origin (the runner's host) and defines the card's tags in time.
+      // Settled in Z5: the kit serves the runner's origin and defines the card's tags in time.
       const undefinedEnd = performance.now() + 20000;
       while (card.matches(':not(:defined)') || card.querySelector(':not(:defined)')) {
         if (performance.now() > undefinedEnd) throw new Error(`Web Awesome did not define ${card.querySelector(':not(:defined)')?.localName ?? card.localName}`);

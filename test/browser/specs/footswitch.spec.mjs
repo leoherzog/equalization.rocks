@@ -57,6 +57,15 @@ export default async ({ page, context, baseURL, log }) => {
     await p.evaluate((v) => { location.hash = `#session/${v}`; }, view);
     await p.waitForFunction((v) => !document.getElementById(v).hidden, view, { timeout: 5000 });
   };
+  /** The element that really has focus, through open shadow roots (for failure messages). */
+  const deepFocus = (p = page) => p.evaluate(() => {
+    let a = document.activeElement;
+    const chain = [];
+    while (a) { chain.push(a.localName + (a.id ? `#${a.id}` : '') + (a.getAttribute('role') ? `[role=${a.getAttribute('role')}]` : '')); a = a.shadowRoot?.activeElement ?? null; }
+    return chain.join(' > ');
+  });
+  /** Focus a component through its own focus() method (Playwright's page.focus() uses the native one). */
+  const focusHost = (sel, p = page) => p.evaluate((sl) => document.querySelector(sl).focus(), sel);
   const blurAll = (p = page) => p.evaluate(() => { document.activeElement?.blur?.(); });
   const learnBtn = (cue) => `#mapping-rows wa-button[data-learn="${cue}"]`;
   const clearBtn = (cue) => `#mapping-rows wa-button[data-clear="${cue}"]`;
@@ -182,7 +191,12 @@ export default async ({ page, context, baseURL, log }) => {
   await step('bound keys are left to focused controls that use them', async () => {
     await resetCues();
     // A text-like field (#hold-ms, a number input): every key belongs to it.
-    await page.focus('#hold-ms');
+    // page.focus() calls the native HTMLElement focus(), which a delegatesFocus host hands to its first
+    // focusable node (here the tabindex=-1 decrement button). The component's own focus() reaches the input, as a
+    // click or Tab does.
+    await focusHost('#hold-ms');
+    metrics.focusHoldMs = await deepFocus();
+    check(/> input(#\w+)?$/.test(metrics.focusHoldMs), `focus on #hold-ms landed on ${metrics.focusHoldMs}`);
     await page.keyboard.press('PageDown');
     await page.keyboard.press('KeyV');
     // A range input: PageDown/Home/End move it.
@@ -195,8 +209,11 @@ export default async ({ page, context, baseURL, log }) => {
     await page.keyboard.press('End');
     const range = await page.evaluate(() => document.getElementById('n1-test-range').value);
     // A wa-select (focus goes to its inner combobox): every key belongs to it.
-    // VERIFY in Z2: page.focus on the wa-select host moves focus inside (the component has a focus() method).
-    await page.focus('#fs-action-out');
+    // Settled in Z5: page.focus() on the wa-select host moves no focus (native focus() on the host); the
+    // component's focus() does.
+    await focusHost('#fs-action-out');
+    metrics.focusSelect = await deepFocus();
+    check(metrics.focusSelect.startsWith('wa-select#fs-action-out > '), `focus on #fs-action-out landed on ${metrics.focusSelect}`);
     await page.keyboard.press('KeyT');
     await page.waitForTimeout(100);
     const c = await cues();
@@ -456,7 +473,7 @@ export default async ({ page, context, baseURL, log }) => {
     await page.keyboard.up('KeyV');
     await page.waitForTimeout(80);
     check((await cues()).length === 0, `bound keys on the Mixer tab gave cues ${JSON.stringify(await cues())}`);
-    // VERIFY in Z2: that the host Mixer leaves PageDown, N and V unprevented (the keyboard source is inactive).
+    // Settled in Z5: the host Mixer leaves PageDown, N and V unprevented (the keyboard source is inactive).
     const keys = await page.evaluate(() => window.__keys);
     check(keys.length > 0 && keys.every((k) => !k.prevented), `keys on the Mixer tab were prevented: ${JSON.stringify(keys)}`);
     check(JSON.stringify(await bindings()) === before, 'the bindings changed');
@@ -477,8 +494,10 @@ export default async ({ page, context, baseURL, log }) => {
     const savedBars = await valueOf(page, vampBars);
     const otherBars = String(savedBars) === '4' ? '1' : '4';
     await setValue(page, vampBars, otherBars);
-    // VERIFY in Z2: a wa-radio host takes focus from page.focus (the group gives it tabindex 0 when checked).
+    // Settled in Z5: a wa-radio host takes focus from page.focus (the group gives it tabindex 0 when checked).
     await page.focus(`${vampBars} wa-radio[value="${otherBars}"]`);
+    const radioFocus = await deepFocus();
+    check(radioFocus.includes(`wa-radio`), `focus on the vamp radio landed on ${radioFocus}`);
     const keys0 = await page.evaluate(() => window.__keys.length);
     await page.keyboard.press('PageDown');
     await page.keyboard.press('KeyT');
@@ -642,9 +661,10 @@ export default async ({ page, context, baseURL, log }) => {
     check(row[0] === 'FS-1 Test' && row[1] === 'MIDI' && row[2] === 'Connected', `MIDI device row ${row}`);
     const badge = await midiPage.$eval(midiRow, (tr) => {
       const b = tr.querySelector('[data-field="status"] wa-badge');
-      return { variant: b?.getAttribute('variant'), attention: b?.getAttribute('attention') ?? null, status: tr.dataset.status };
+      // The component reflects its default attention ('none') once removed, so read the property.
+      return { variant: b?.variant, attention: b?.attention ?? null, status: tr.dataset.status };
     });
-    check(badge.variant === 'success' && badge.attention === null && badge.status === 'Connected', `MIDI status badge ${JSON.stringify(badge)}`);
+    check(badge.variant === 'success' && badge.attention === 'none' && badge.status === 'Connected', `MIDI status badge ${JSON.stringify(badge)}`);
     const disconnectDesc = await innerAttr(midiPage, `${midiRow} wa-button[data-action="disconnect"]`, 'aria-description');
     check(disconnectDesc === 'FS-1 Test', `Disconnect is described as ${JSON.stringify(disconnectDesc)}`);
     check(await midiPage.evaluate(() => window.__fakeMidi.requests === 1), 'MIDI not restored exactly once on load');
