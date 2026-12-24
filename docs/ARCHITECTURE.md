@@ -2000,7 +2000,7 @@ The DBN reports beats on the 20 ms frame grid, so medians of its intervals would
 
 #### A3.1 Model and licence
 
-LinkSeg 7-class: M. Buisson, B. McFee, S. Essid, *Using Pairwise Link Prediction and Graph Attention Networks for Music Structure Analysis*, ISMIR 2024 (upstream `morgan76/LinkSeg`). The ONNX port's card states CC-BY-4.0 for architecture and weights and requires that attribution; the claim comes from the porter (elicwhite), so the README and `VENDOR.md` carry the attribution and the prototype stays non-commercial. JS port source: LinkSeg-web @ `694d273` (MIT).
+LinkSeg 7-class: M. Buisson, B. McFee, S. Essid, *Using Pairwise Link Prediction and Graph Attention Networks for Music Structure Analysis*, ISMIR 2024 (upstream `morgan76/LinkSeg`). The ONNX port's card states CC-BY-4.0 for architecture and weights and requires that attribution; the claim comes from the porter (elicwhite), so the README and `VENDOR.md` carry the attribution. JS port source: LinkSeg-web @ `694d273` (MIT).
 
 #### A3.2 Inputs (LinkSeg-web `windows.ts`, `mel.ts`)
 
