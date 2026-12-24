@@ -240,32 +240,38 @@ function createConnector() {
 function createSourceCard() {
   const card = document.createElement('wa-card');
   card.innerHTML = `
-    <div slot="header" class="wa-cluster wa-gap-xs">
-      <wa-icon name="music"></wa-icon>
-      <span>Source</span>
+    <h2 slot="header" class="wa-heading-m wa-cluster wa-gap-xs"><wa-icon name="music"></wa-icon>Source</h2>
+    <div class="wa-stack">
+      <wa-file-input class="source-file-input" size="s" accept="audio/*"></wa-file-input>
+      <audio class="source-player" aria-label="Source audio" controls hidden></audio>
     </div>
-    <wa-file-input class="source-file-input" accept="audio/*"></wa-file-input>
-    <audio class="source-player" controls style="display:none;width:100%"></audio>
   `;
   const fileInput = card.querySelector('.source-file-input');
   const player = card.querySelector('.source-player');
 
   fileInput.addEventListener('change', () => {
+    card.querySelector('wa-callout')?.remove();
+    if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
     const file = fileInput.files[0];
+    player.hidden = !file;
     if (!file) {
       player.pause();
-      if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
       player.removeAttribute('src');
-      player.style.display = 'none';
-      fileInput.style.display = '';
       return;
     }
     initAudio();
-    if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
     player.src = URL.createObjectURL(file);
     player.volume = 1;
-    player.style.display = '';
-    fileInput.style.display = 'none';
+  });
+
+  player.addEventListener('error', () => {
+    if (!player.hasAttribute('src')) return;
+    player.hidden = true;
+    player.insertAdjacentHTML('afterend', `
+      <wa-callout variant="danger" size="s" role="alert">
+        <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+        This browser cannot play this file’s format.
+      </wa-callout>`);
   });
 
   player.addEventListener('play', () => {

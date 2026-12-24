@@ -366,7 +366,7 @@ export default async ({ page, baseURL, log }) => {
     // The Signal Chain source player keeps its own Space.
     const loaded = await page.evaluate(async () => {
       const p = document.querySelector('.source-player');
-      p.style.display = '';
+      p.hidden = false;
       p.src = '/_testsongs/basic/mix.wav';
       await new Promise((resolve) => {
         p.addEventListener('canplay', resolve, { once: true });
@@ -383,7 +383,7 @@ export default async ({ page, baseURL, log }) => {
       p.pause();
       p.removeAttribute('src');
       p.load();
-      p.style.display = 'none';
+      p.hidden = true;
       return r;
     });
     metrics.player = { ...loaded, ...player };

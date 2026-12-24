@@ -44,6 +44,15 @@ wa-page > header h1 {
   font-size: var(--wa-font-size-s);
 }
 
+/* The kit gives a heading that has a following sibling a bottom margin, which would push a card title off center. */
+wa-card > h2[slot="header"] {
+  margin: 0;
+}
+
+.source-player {
+  width: 100%;
+}
+
 .source-player::-webkit-media-controls-volume-control-container,
 .source-player::-webkit-media-controls-mute-button {
   display: none;
