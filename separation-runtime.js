@@ -1,7 +1,8 @@
 // ONNX Runtime Web for the separation worker: the WebGPU probe, loading the vendored ORT entry with its WASM binary
 // from a CDN under Subresource Integrity, session creation, and the GPUDevice that ORT ends up using. Importing it
 // touches no browser global; only its functions do.
-// Ported from the session project's js/separation/backend.js, without its cross-origin-isolation requirement.
+// The probe, the ORT setup and the session options match js/separation/backend.js, except that this file must work
+// without cross-origin isolation, on one thread; change both together.
 
 /**
  * Adapter and device minimum of `maxStorageBufferBindingSize` and `maxBufferSize`, against WebGPU's default binding of

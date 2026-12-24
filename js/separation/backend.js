@@ -3,6 +3,8 @@
 //
 // Not pure: it imports ORT and reads `navigator.gpu`, but only inside functions, so importing this
 // module touches no browser global. Used only in a dedicated worker.
+// The probe, the ORT setup and the session options match the Mixer's separation-runtime.js, which runs
+// without cross-origin isolation, on one thread; change both together.
 
 import { importOrt } from '../util/ort.js';
 import { MIN_GPU_BUFFER, ORT_THREADS } from './policy.js';
