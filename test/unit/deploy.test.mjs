@@ -50,7 +50,7 @@ function rootEntries() {
 describe('tools/build-site.mjs', () => {
   test('the site, Pages config and not-published lists', () => {
     assert.deepEqual([...SITE], [
-      'index.html', 'styles.css', 'app.js', 'tabs.js', 'signalchain.js', 'mixer.js', 'effects.js',
+      'index.html', '404.html', 'styles.css', 'app.js', 'tabs.js', 'signalchain.js', 'mixer.js', 'effects.js',
       'mixer-worker.js', 'mixer-worklet.js', 'separation-model.js',
       'separation-runtime.js', 'separation-worker.js',
       'js', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
@@ -92,6 +92,15 @@ describe('tools/build-site.mjs', () => {
   test('copies every file byte for byte', () => {
     for (const rel of site.files) {
       assert.ok(readFileSync(path.join(site.out, rel)).equals(readFileSync(path.join(ROOT, rel))), rel);
+    }
+  });
+
+  test('404.html loads and links by root-absolute URLs, since Pages serves it at any path depth', () => {
+    const urls = [...read('404.html').matchAll(/\b(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(urls.includes('/'), 'a link home');
+    for (const url of urls) {
+      assert.match(url, /^\/(?!\/)/, url);
+      if (url !== '/') assert.ok(site.files.includes(url.slice(1)), url);
     }
   });
 
