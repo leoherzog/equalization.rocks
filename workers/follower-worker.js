@@ -396,7 +396,7 @@ async function replay({ paths, control = [], options = {} }, { signal }) {
     for (const u of f.push(firstFrame + at, mic.subarray(at, at + n), back.subarray(at, at + n))) updates.push(u);
     if ((at / chunk) % 32 === 31) {
       await new Promise((r) => setTimeout(r, 0)); // let the live drain run
-      if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+      signal.throwIfAborted();
     }
   }
   return { updates, relocations: f.relocations, edgeLog: f.edgeLog };

@@ -107,7 +107,7 @@ export async function runChordMini(session, F, frames, ort, { signal, onProgress
   const runFrames = batch * seqLen;
   const logits = new Float32Array(windows * seqLen * classes);
   for (let r = 0; r < runs; r++) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    signal?.throwIfAborted();
     const f0 = r * runFrames;
     const n = Math.min(runFrames, frames - f0);
     const input = new Float32Array(runFrames * bins);

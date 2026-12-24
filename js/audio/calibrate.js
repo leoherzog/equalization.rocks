@@ -358,7 +358,7 @@ export async function measureRoundTrip(ctx, monoInput, {
     while (accepted.length + rejected.length < runs) {
       if (attempts >= runs + extraAttempts) break;
       attempts++;
-      if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+      signal?.throwIfAborted();
       onProgress?.({ via, run: accepted.length + rejected.length + 1, runs });
       const lead = (stretch ? stretch.leadS : 0) + MEASURE.leadS + Math.random() * MEASURE.leadRandS;
       const S = Math.ceil((ctx.currentTime + lead) * sr);

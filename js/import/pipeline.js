@@ -126,10 +126,6 @@ const isAbort = (e) => /** @type {any} */ (e)?.name === 'AbortError';
 const messageOf = (e) => (e instanceof Error ? e.message : String(e ?? 'Unknown error'));
 /** @param {string} message */
 const abortError = (message = 'Cancelled') => new DOMException(message, 'AbortError');
-/** @param {AbortSignal} signal */
-function throwIfAborted(signal) {
-  if (signal.aborted) throw signal.reason instanceof Error || signal.reason instanceof DOMException ? signal.reason : abortError();
-}
 /** @param {string} name */
 const titleOf = (name) => String(name ?? '').replace(/\.[^./\\]*$/, '') || String(name ?? '');
 /** @param {number} s */
@@ -829,9 +825,9 @@ export class ImportPipeline extends EventTarget {
     if (job.file) {
       this.#stage(job, 'hash', { state: 'running', value: null, label: 'Reading the file' });
       bytes = await job.file.arrayBuffer();
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       const id = await sha256Hex(bytes);
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       if (job.songId && id !== job.songId) throw new FileMismatchError(job.file.name, job.fileName);
       job.songId = id;
       this.#stage(job, 'hash', { state: 'done', label: fmtBytes(job.file.size) });
@@ -863,7 +859,7 @@ export class ImportPipeline extends EventTarget {
     if (manifest && await this.#mixOk(manifest)) {
       this.#stage(job, 'decode', { state: 'running', value: null, label: 'Reading the saved mix' });
       const buf = await this.#opfs.readFile(paths.mix);
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       frames = manifest.frames;
       pcm = pcmFromS16(buf, frames);
       this.#stage(job, 'decode', { state: 'done', label: 'From this computer' });
@@ -873,7 +869,7 @@ export class ImportPipeline extends EventTarget {
       const file = job.file;
       const d = await decodeFile(file, { bytes: /** @type {ArrayBuffer} */ (bytes), signal });
       bytes = null;
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       // Stems and analysis that belong to an earlier, lost mix are not trusted with a newly decoded one.
       await this.#opfs.remove([...paths.dir, 'stems'], { recursive: true }).catch(() => {});
       await this.#opfs.remove([...paths.dir, 'analysis'], { recursive: true }).catch(() => {});
@@ -893,7 +889,7 @@ export class ImportPipeline extends EventTarget {
       }
       this.#stage(job, 'decode', { state: 'done', label: `${Math.round(d.durationS)} s · ${d.sourceRate / 1000} kHz` });
       this.refreshLibrary(); // the row appears, marked as importing
-      throwIfAborted(signal);
+      signal.throwIfAborted();
     }
     manifest = /** @type {SongManifest} */ (manifest);
 
@@ -915,7 +911,7 @@ export class ImportPipeline extends EventTarget {
           this.#stage(job, 'model', { state: 'running', value: d.loaded, max: d.total || 1, label: `${fmtBytes(d.loaded)} of ${fmtBytes(d.total)}` }, { throttle: true });
         },
       });
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       const name = /** @type {any} */ (MODEL_NAMES)[init.modelId] ?? init.modelId;
       this.#stage(job, 'model', {
         state: 'done',
@@ -934,7 +930,7 @@ export class ImportPipeline extends EventTarget {
     }
     job.an = this.#workers.freshWorker('analysis');
     await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: init?.backend === 'wasm' ? 2 : 4 }, { signal });
-    throwIfAborted(signal);
+    signal.throwIfAborted();
 
     // 4. separate ∥ analyze-a. Only the two tasks hold the decoded mix from here on, so it is released
     // as soon as both have finished (§5.1 step 6), before stage B.
@@ -944,7 +940,7 @@ export class ImportPipeline extends EventTarget {
     ]);
     pcm = null;
     const [sr, ar] = await parallel;
-    throwIfAborted(signal);
+    signal.throwIfAborted();
     for (const r of [sr, ar]) if (r.status === 'rejected') throw r.reason;
     const sepRes = needSep ? /** @type {PromiseFulfilledResult<any>} */ (sr).value : null;
 
@@ -1234,7 +1230,7 @@ export class ImportPipeline extends EventTarget {
     for (const s of ['hash', 'decode', 'model', 'separate']) this.#stage(job, s, { state: 'skipped', label: 'Not needed' });
     job.an = this.#workers.freshWorker('analysis');
     await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: 4 }, { signal });
-    throwIfAborted(signal);
+    signal.throwIfAborted();
     return m;
   }
 
@@ -1250,7 +1246,7 @@ export class ImportPipeline extends EventTarget {
     if (!a) {
       if (!(await this.#mixOk(m))) throw new NeedsFileError(songId, m.fileName);
       const pcm = pcmFromS16(await this.#opfs.readFile(paths.mix), m.frames);
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       a = await this.#stageA(job, m, pcm, m.frames);
       ran.push('stage-a');
       m = /** @type {SongManifest} */ (await this.#songs.get(songId));
@@ -1295,7 +1291,7 @@ export class ImportPipeline extends EventTarget {
     if (await this.#opfs.fileSize(paths.beatLogits) === null) {
       // No cached logits (stage A never finished): a full stage A with the user's grid edits, then stage B.
       const pcm = pcmFromS16(await this.#opfs.readFile(paths.mix), m.frames);
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       const a = await this.#stageA(job, m, pcm, m.frames);
       const b = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(songId)));
       this.#stage(job, 'save', { state: 'done', label: '' });

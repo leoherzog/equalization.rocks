@@ -286,11 +286,6 @@ export function pcmFromS16(buf, frames, channels = 2) {
 // decodeFile (main thread)
 // ---------------------------------------------------------------------------------------------
 
-/** @param {AbortSignal|undefined} signal */
-function throwIfAborted(signal) {
-  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError');
-}
-
 /**
  * Down-mix an AudioBuffer with more than two channels to stereo with the Web Audio speaker rules.
  * @param {AudioBuffer} buf
@@ -318,9 +313,9 @@ async function downmixToStereo(buf) {
  */
 export async function decodeFile(file, { bytes, signal } = {}) {
   const t0 = performance.now();
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   const data = bytes ?? await file.arrayBuffer();
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   const sniff = sniffSource(data); // synchronous, before decodeAudioData detaches `data`
   let buf;
   try {
@@ -329,14 +324,14 @@ export async function decodeFile(file, { bytes, signal } = {}) {
     const name = /** @type {any} */ (e)?.name;
     throw new DecodeError(`“${file.name ?? 'This file'}” could not be decoded as audio${name === 'EncodingError' ? '' : ` (${name ?? 'error'})`}.`, e);
   }
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   if (!buf.length) throw new DecodeError(`“${file.name ?? 'This file'}” holds no audio.`);
   const durationS = buf.length / SAMPLE_RATE;
   if (durationS > MAX_SONG_SECONDS) throw new SongTooLongError(durationS, file.name);
   const sourceChannels = buf.numberOfChannels;
   if (sourceChannels > 2) {
     buf = await downmixToStereo(buf);
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
   }
   const frames = buf.length;
   const pcm = createPcm(frames, 2, SAMPLE_RATE);

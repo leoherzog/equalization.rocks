@@ -239,7 +239,7 @@ export function viterbi(model, dens, frames, { signal } = {}) {
   let prev = new Float64Array(stateCount).fill(Math.log(1 / stateCount));
   let cur = new Float64Array(stateCount);
   for (let f = 0; f < frames; f++) {
-    if (signal?.aborted && (f & 1023) === 0) throw abortError();
+    if ((f & 1023) === 0) signal?.throwIfAborted();
     const d0 = dens[3 * f];
     const d1 = dens[3 * f + 1];
     const d2 = dens[3 * f + 2];
@@ -285,12 +285,6 @@ export function viterbi(model, dens, frames, { signal } = {}) {
     state = slot < 0 ? state - 1 : back[f * slots + slot];
   }
   return { path, logProb };
-}
-
-function abortError() {
-  const e = new Error('Aborted');
-  e.name = 'AbortError';
-  return e;
 }
 
 /**

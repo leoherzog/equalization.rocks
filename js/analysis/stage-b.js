@@ -70,11 +70,6 @@ const VOCAL_HOP = SAMPLE_RATE / JUMP.vocalFps;
  * @property {number} [sr] follower reference sample rate (`an/follower-ref`; only 44,100)
  */
 
-/** @param {AbortSignal|undefined} signal */
-function checkAbort(signal) {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-}
-
 /**
  * The instrument stem of a stage-B job: `env.stem`, or the legacy stem when it is absent (old callers and
  * tests). Throws RangeError when the model has no such stem (an instrument id such as 'keys' is not a stem).
@@ -153,7 +148,7 @@ export async function reduceStems({ modelId, stem, stemPaths, frames, readStem, 
   /** @type {Partial<Record<StemName, number[]>>} */
   const barDb = {};
   for (let i = 0; i < names.length; i++) {
-    checkAbort(signal);
+    signal?.throwIfAborted();
     const name = names[i];
     const ch = await readStem(name);
     if (!Array.isArray(ch) || ch.length < 1 || ch.some((c) => c.length < frames)) {
@@ -231,7 +226,7 @@ export async function runStageB(env) {
   lap('stems');
   if (!red.names.length) throw new Error(`stage B: no stem files given for ${modelId}`);
 
-  checkAbort(signal);
+  signal?.throwIfAborted();
   if (!env.getModelBytes || !env.getSession) throw new Error('runStageB: getModelBytes and getSession are required');
   const plan = loadCqtPlan(await env.getModelBytes('cqtplan'));
   const cq = cqt(plan, red.harm22k, { signal });
@@ -247,7 +242,7 @@ export async function runStageB(env) {
   lap('decode');
   progress(AN_STAGE.CHORDS, 1, 1);
 
-  checkAbort(signal);
+  signal?.throwIfAborted();
   progress(AN_STAGE.JUMP, 0, 1);
   const features = beatFeatures(red.backing22k, { ...cq, hop: plan.config.hopLength, sampleRate: plan.config.sampleRate, binsPerOctave: plan.config.binsPerOctave }, grid, analysisA.beatConf);
   const det = jumpDetails({
@@ -274,7 +269,7 @@ export async function runStageB(env) {
   };
   progress(AN_STAGE.INTENSITY, 1, 1);
 
-  checkAbort(signal);
+  signal?.throwIfAborted();
   /** @type {FollowerRef|null} */
   let followerRef = null;
   if (red.instrument44k) {
@@ -326,7 +321,7 @@ export async function runFollowerRef(env) {
   const analysis = env.analysisA ?? (await (env.readJson ?? opfsReadJson)(inDir(dir, 'analysis.json')));
   if (!analysis) throw new Error('an/follower-ref: analysis.json is missing (run an/stage-a first)');
   if (!stemPaths?.[inst]) throw new Error(`an/follower-ref: no stem file for the instrument stem ${inst}`);
-  checkAbort(signal);
+  signal?.throwIfAborted();
   const ch = await env.readStem(inst);
   if (!Array.isArray(ch) || ch.some((c) => c.length < frames)) throw new RangeError(`an/follower-ref: stem ${inst} is shorter than ${frames} frames`);
   const mono = monoMean(ch.map((c) => (c.length === frames ? c : c.subarray(0, frames))));

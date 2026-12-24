@@ -164,7 +164,7 @@ export async function runBeatThis(session, S, T, ort, { signal, onProgress } = {
   /** @type {{ s: number, beat: Float32Array, down: Float32Array }[]} */
   const parts = [];
   for (let i = 0; i < starts.length; i++) {
-    if (signal?.aborted) throw abortError();
+    signal?.throwIfAborted();
     const s = starts[i];
     const a = Math.max(s, 0);
     const b = Math.min(s + BT_CHUNK, T);
@@ -261,10 +261,4 @@ export function minimalPeaks(beatL, downL, fps = BT_FPS) {
   }
   const uniq = [...new Set(downs)].sort((a, b) => a - b);
   return { beats, downbeats: Float64Array.from(uniq) };
-}
-
-function abortError() {
-  const e = new Error('Aborted');
-  e.name = 'AbortError';
-  return e;
 }

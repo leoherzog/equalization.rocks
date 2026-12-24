@@ -293,7 +293,7 @@ export function cqt(plan, x, { signal } = {}) {
   /** @type {(Float32Array|ArrayLike<number>)[]} */
   const levels = [x];
   for (let k = 1; k <= maxLevel; k++) {
-    if (signal?.aborted) throw abortError();
+    signal?.throwIfAborted();
     levels.push(cqtDownsample(levels[k - 1], plan.downsample));
   }
   const log = plan.config.output === 'logMagnitude';
@@ -301,7 +301,7 @@ export function cqt(plan, x, { signal } = {}) {
   /** @type {Map<number, {fft: RealFFT, frame: Float64Array, re: Float64Array, im: Float64Array}>} */
   const scratch = new Map();
   for (const o of plan.octaves) {
-    if (signal?.aborted) throw abortError();
+    signal?.throwIfAborted();
     const s = levels[plan.earlyDownsampleCount + o.index];
     const N = o.fftSize;
     const half = N >> 1;
@@ -342,8 +342,4 @@ export function cqt(plan, x, { signal } = {}) {
     }
   }
   return { F, frames, nBins };
-}
-
-function abortError() {
-  return new DOMException('Aborted', 'AbortError');
 }

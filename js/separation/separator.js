@@ -352,17 +352,6 @@ export function progressMatches(p, plan) {
     && Number.isInteger(p.finalizedUntil) && p.finalizedUntil >= 0 && p.finalizedUntil <= plan.total;
 }
 
-/** @param {AbortSignal|undefined} signal */
-function throwIfAborted(signal) {
-  if (signal?.aborted) {
-    const r = signal.reason;
-    if (r instanceof Error) throw r;
-    const e = new Error('Aborted');
-    e.name = 'AbortError';
-    throw e;
-  }
-}
-
 /**
  * @typedef {{ writeRange(frame0: number, chans: ArrayLike<number>[], n: number): void, flush?(): void }} StemWriter
  *  an S16Writer, or any object with the same writeRange
@@ -455,10 +444,10 @@ export async function separate({
       const tSeg = performance.now();
       const out = await pending;
       pending = null;
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       if (k + 1 < nSeg) {
         await waitIfPaused();
-        throwIfAborted(signal);
+        signal?.throwIfAborted();
         pending = runner.run(k + 1);
       }
       const stems = await runner.decodeAsync(out, k, true);
@@ -489,10 +478,10 @@ export async function separate({
 
   let spotCheckDb = null;
   if (spotCheck) {
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     onProgress({ phase: 'spot-check', segment: kStart, segments: nSeg });
     const again = runner.decode(await runner.run(kStart), kStart);
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     const floor = stemFloor(runner.inputEnergy(kStart, cmpLen));
     spotCheckDb = Infinity;
     for (let s = 0; s < plan.S; s++) spotCheckDb = Math.min(spotCheckDb, stemSnrDb(/** @type {any} */ (firstPass)[s], again[s], cmpLen, floor));
@@ -555,18 +544,18 @@ export async function runParity({
   let wasmPhase = false;
   try {
     for (let i = 0; i < order.length; i++) {
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       await waitIfPaused();
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       onProgress({ phase: 'parity', segment: i, segments: total });
       const r = await gpu.once(order[i]);
       msGpu.push(r.msRun);
       if (i === PARITY_GPU_RUNS) continue; // the segment-1 run only interleaves another input
       runs.push(r.stems);
     }
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     await waitIfPaused();
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     onProgress({ phase: 'parity', segment: order.length, segments: total });
     wasmPhase = true;
     const wasm = await createWasmSession();
