@@ -16,7 +16,7 @@
 }
 
 /* The kit gives a heading that has a following sibling a bottom margin, which would push a card title off center. */
-wa-card > h2[slot="header"] {
+wa-card > :is(h2, h3)[slot="header"] {
   margin: 0;
 }
 
@@ -162,12 +162,7 @@ wa-page > main {
   padding: 0;
 }
 
-/* The kit gives a slotted heading a bottom margin, which pushes a card title off its header's center line. */
-wa-card > h3[slot="header"] {
-  margin: 0;
-}
-
-/* Play: Stems and Follow me form a fixed right column that drops below Transport when Transport would get less than 55%. */
+/* Play: Stems and Follow mode form a fixed right column that drops below Transport when Transport would get less than 55%. */
 #play-main {
   --flank-size: 26rem;
   --content-percentage: 55%;
