@@ -10,7 +10,7 @@
   <h1>Separation</h1>
   <p>Runs the separation worker on the synthetic song <code>short</code> (from <code>/_testsongs</code>) with
     the models from <code>/_models</code>: ORT thread rules, GPU parity, a full separation on the auto backend,
-    cancel and resume, the throttle, and the benchmark at 4 and 6 threads (ARCHITECTURE.md §12 S3).
+    cancel and resume, the throttle, and the benchmark at 4 and 6 threads (ARCHITECTURE.md §2.7, §5.2).
     Run it with <code>node tools/run-browser-tests.mjs separation</code>; the result is in
     <code>window.__testResult</code>. It also pauses the first-use parity check with the throttle and
     injects faults (in a test-only worker wrapper) to drive the worker's error paths: a parity failure inside

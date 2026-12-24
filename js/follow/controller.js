@@ -49,7 +49,7 @@ export const CONTROL = Object.freeze({
   arrivalS: 2048 / 44100 + 882 / 44100,
   /**
    * κ_meas window [tCap − kappaWinS, tCap − kappaLagS], with ≥ kappaMinS of points (at updateHz) from TRACK/SETTLE
-   * updates with c ≥ kappaMinConf. §8.5 item 2 has c ≥ 0.5; the follower's c sits near 0 for 10–20 s in choruses
+   * updates with c ≥ kappaMinConf. GF's c ≥ 0.5 does not fit: the follower's c sits near 0 for 10–20 s in choruses
    * while its position is accurate, which froze κ̂ exactly where the tempo moved, so the gate is the
    * state alone. Position jumps restart the regression (kappaJumpS), and so does the end of "band leads".
    */
@@ -190,7 +190,7 @@ export function lsSlope(xs, ys, n) {
 /**
  * κ_meas (§8.5 item 2): the least-squares slope of (tCap, arrSec − remapSec) over the updates of the current run
  * in [tCap − 4 s, tCap − 0.5 s] that are TRACK or SETTLE with c ≥ CONTROL.kappaMinConf (0:
- * any c; §8.5 item 2 has 0.5), given ≥ 2 s of such points.
+ * any c), given ≥ 2 s of such points.
  */
 export class KappaMeter {
   /** @param {{ capacity?: number }} [o] */
