@@ -8,8 +8,8 @@
   <meta name="author" content="Leo Herzog">
   <link rel="author" href="https://herzog.tech/">
   <link rel="canonical" href="https://equalization.rocks/">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#111217" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Equalization Rocks!">
@@ -46,6 +46,20 @@
   }
   </script>
 
+  <!-- Inline and before the kit, so the theme is set before the first paint. app.js calls applyColorScheme() on every change. -->
+  <script>
+    function applyColorScheme(mode) {
+      const dark = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.classList.toggle('wa-dark', dark);
+      document.querySelector('meta[name="color-scheme"]').content = dark ? 'dark' : 'light';
+      document.querySelector('meta[name="theme-color"]').content = dark ? '#111217' : '#ffffff';
+    }
+    try {
+      applyColorScheme(localStorage.getItem('colorScheme'));
+    } catch {
+      applyColorScheme('auto'); // site storage is blocked
+    }
+  </script>
   <script src="https://kit.webawesome.com/c091c003930a4b78.js" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -57,15 +71,15 @@
         <wa-button slot="trigger" appearance="plain">
           <wa-icon id="theme-icon" name="circle-half-stroke" label="Color theme"></wa-icon>
         </wa-button>
-        <wa-dropdown-item value="auto">
+        <wa-dropdown-item type="checkbox" value="auto">
           <wa-icon slot="icon" name="circle-half-stroke"></wa-icon>
           Auto
         </wa-dropdown-item>
-        <wa-dropdown-item value="light">
+        <wa-dropdown-item type="checkbox" value="light">
           <wa-icon slot="icon" name="sun-bright"></wa-icon>
           Light
         </wa-dropdown-item>
-        <wa-dropdown-item value="dark">
+        <wa-dropdown-item type="checkbox" value="dark">
           <wa-icon slot="icon" name="moon"></wa-icon>
           Dark
         </wa-dropdown-item>

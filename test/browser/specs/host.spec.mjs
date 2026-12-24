@@ -526,6 +526,42 @@ export default async ({ page, baseURL, log }) => {
     if (await dropdownOpen()) await page.click(`#theme-dropdown > wa-dropdown-item[value="${pick}"]`);
     await page.waitForFunction(() => document.getElementById('theme-dropdown').open === false, null, { timeout: 5000 });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await step('theme before first paint', async () => {
+    const look = () => page.evaluate(() => ({
+      dark: document.documentElement.classList.contains('wa-dark'),
+      scheme: document.querySelector('meta[name="color-scheme"]').content,
+      bar: document.querySelector('meta[name="theme-color"]').content,
+    }));
+    const checked = () => page.evaluate(() => [...document.querySelectorAll('#theme-dropdown > wa-dropdown-item')].filter((i) => i.checked).map((i) => i.value));
+    await page.emulateMedia({ colorScheme: 'light' });
+    await open('/#mixer');
+    await page.evaluate(() => localStorage.setItem('colorScheme', 'dark'));
+    // Without the entry module only the head script can have set the theme.
+    await page.route('**/app.js', (r) => r.fulfill({ contentType: 'text/javascript', body: '' }));
+    await page.reload();
+    const early = await look();
+    check(early.dark && early.scheme === 'dark' && early.bar === '#111217', `before app.js the stored dark theme gives ${JSON.stringify(early)}`);
+    await page.unroute('**/app.js');
+    await open('/#mixer');
+    check(JSON.stringify(await checked()) === '["dark"]', `the theme menu marks ${await checked()}`);
+
+    // Picking the current theme again keeps it checked, and Auto follows the system.
+    for (const [value, want] of [['dark', '#111217'], ['light', '#ffffff'], ['auto', '#ffffff']]) {
+      await page.click('#theme-dropdown > wa-button[slot="trigger"]');
+      await page.click(`#theme-dropdown > wa-dropdown-item[value="${value}"]`);
+      await page.waitForFunction(() => document.getElementById('theme-dropdown').open === false, null, { timeout: 5000 });
+      check(JSON.stringify(await checked()) === `["${value}"]`, `after picking ${value} the menu marks ${await checked()}`);
+      const now = await look();
+      check(now.bar === want && now.dark === (value === 'dark'), `after picking ${value}: ${JSON.stringify(now)}`);
+    }
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForFunction(() => document.documentElement.classList.contains('wa-dark'), null, { timeout: 5000 })
+      .catch(() => check(false, 'Auto does not follow the system'));
+    check((await look()).bar === '#111217', 'the theme color does not follow the system');
+    await page.emulateMedia({ colorScheme: null });
+    await page.evaluate(() => localStorage.removeItem('colorScheme'));
+  });
+
     const after = await page.evaluate(() => ({
       dark: document.documentElement.classList.contains('wa-dark'),
       calls: window.__themeCalls,
