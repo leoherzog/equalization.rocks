@@ -22,6 +22,7 @@ import { fmtBpm, barBeat, fmtDb } from './format.js';
 import { onViewChange } from './router.js';
 import { setOptions, setInnerAria, applyInnerAria, readControl, setText } from './wa.js';
 import { STATE_TEXT } from '../follow/follow-service.js';
+import { inputOptions } from '../audio/input-service.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 
@@ -125,24 +126,16 @@ export function mount(ctx) {
   async function fillDevices() {
     if (!device || !input) return;
     const seq = ++fillSeq;
-    const st = store.get('input') ?? {};
-    /** @type {{ value: string, label: string }[]} */
-    let opts = [];
-    if (st.test) opts = [{ value: st.deviceId, label: st.label || 'Test source' }];
-    else if (st.granted) {
-      try {
-        const list = await input.list();
-        opts = list.map((d, i) => ({ value: d.deviceId, label: d.label || `Input ${i + 1}` }));
-      } catch (e) {
-        console.warn('follow-view: could not list the audio inputs', e);
-      }
-      if (seq !== fillSeq) return;
-      // With permission but no device listed, the browser's default input is still a real choice.
-      if (!opts.length) opts = [{ value: '', label: 'Default input' }];
+    let list = [];
+    try {
+      list = await input.list();
+    } catch (e) {
+      console.warn('follow-view: could not list the audio inputs', e);
     }
-    // Without permission there is nothing to choose: no options, and the select's placeholder says why.
+    if (seq !== fillSeq) return;
+    const st = store.get('input') ?? {};
     device.disabled = !st.granted || Boolean(st.test);
-    await setOptions(device, opts, st.deviceId);
+    await setOptions(device, inputOptions(st, list), st.deviceId);
   }
 
   function syncInput() {
@@ -168,7 +161,10 @@ export function mount(ctx) {
   device?.addEventListener('change', () => {
     const deviceId = readControl(device);
     if (typeof deviceId !== 'string') return; // nothing selected: the select has no options
-    input?.select({ deviceId }).catch((/** @type {any} */ e) => ctx.announce(`That input could not be opened: ${e?.message ?? e}`));
+    input?.select({ deviceId }).catch((/** @type {any} */ e) => {
+      fillDevices(); // the previous input stays selected: show it again
+      ctx.announce(`That input could not be opened: ${e?.message ?? e}`);
+    });
   });
   channel?.addEventListener('change', () => {
     const picked = readControl(channel);

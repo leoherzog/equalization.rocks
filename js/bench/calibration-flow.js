@@ -41,7 +41,8 @@ import { STEM_LABELS, instrumentStem } from '../contracts/stems.js';
 import { peekSharedContext } from '../audio/context.js';
 import { createCapture } from '../follow/capture.js';
 import { getWorker } from '../util/worker-pool.js';
-import { setOptions, setText } from '../ui/wa.js';
+import { inputOptions } from '../audio/input-service.js';
+import { readControl, setOptions, setText } from '../ui/wa.js';
 
 /** @typedef {import('../contracts/types.js').Calibration} Calibration */
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -706,30 +707,24 @@ function bindLatencyCard(ctx, svc, doc) {
     if (allowBtn) allowBtn.hidden = !input || ctx.store?.get('input')?.granted === true;
   }
 
-  /**
-   * Fill the device wa-select from the input service. Before permission it has no option at all (its placeholder
-   * asks for input first) and is disabled; with permission but no named device it offers "Default input" (value '').
-   */
+  /** Counts device-list refreshes: a slow list() must not overwrite a newer one. */
+  let fillSeq = 0;
+
+  /** Fill the device wa-select from the input service (inputOptions). */
   async function fillDevices() {
     if (!deviceSel) return;
-    const st = ctx.store?.get('input') ?? {};
-    /** @type {{ value: string, label: string }[]} */
-    const opts = [];
-    if (st.test) opts.push({ value: st.deviceId, label: st.label || 'Test source' });
+    const seq = ++fillSeq;
+    /** @type {MediaDeviceInfo[]} */
     let devices = [];
     try {
       devices = input ? await input.list() : [];
     } catch (err) {
       console.warn('calibration: could not list the audio inputs', err);
     }
-    const labelled = devices.filter((d) => d.label);
-    if (!st.test) {
-      if (labelled.length) labelled.forEach((d, i) => opts.push({ value: d.deviceId, label: d.label || `Audio input ${i + 1}` }));
-      if (st.deviceId && !opts.some((o) => o.value === st.deviceId)) opts.unshift({ value: st.deviceId, label: st.label || 'Selected input' });
-    }
-    deviceSel.disabled = !opts.length || st.test === true;
-    const items = opts.length ? opts : st.granted ? [{ value: '', label: 'Default input' }] : [];
-    await setOptions(deviceSel, items, st.deviceId ?? '');
+    if (seq !== fillSeq) return;
+    const st = ctx.store?.get('input') ?? {};
+    deviceSel.disabled = !st.granted || st.test === true;
+    await setOptions(deviceSel, inputOptions(st, devices), st.deviceId ?? '');
   }
 
   /**
@@ -771,8 +766,10 @@ function bindLatencyCard(ctx, svc, doc) {
   });
 
   deviceSel?.addEventListener('change', () => {
-    if (!input || !deviceSel.value) return;
-    input.select({ deviceId: deviceSel.value }).catch((err) => {
+    const deviceId = readControl(deviceSel);
+    if (!input || typeof deviceId !== 'string') return; // nothing selected: the select has no options
+    input.select({ deviceId }).catch((err) => {
+      fillDevices(); // the previous input stays selected: show it again
       if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: `Could not open that input: ${err?.message ?? err}`, detail: err instanceof Error ? err : String(err), fatal: false });
     });
   });
