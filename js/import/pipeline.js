@@ -746,12 +746,6 @@ export class ImportPipeline extends EventTarget {
 
   // ---- checks (§4.7) ------------------------------------------------------------------------------------
 
-  /** Modules the test runner lists (so the analysis worker decides without a 404 request); null in the app. */
-  #modules() {
-    const m = /** @type {any} */ (globalThis).__SESSION_TEST_ENV__?.modules;
-    return Array.isArray(m) ? [...m] : null;
-  }
-
   /** @param {SongManifest} m */
   async #mixOk(m) {
     try {
@@ -905,10 +899,7 @@ export class ImportPipeline extends EventTarget {
       this.#stage(job, 'model', { state: 'skipped', label: 'Not needed' });
     }
     job.an = this.#workers.freshWorker('analysis');
-    const modules = this.#modules();
-    await job.an.call(OP.AN_INIT, {
-      modelSource: modelSource(), numThreads: init?.backend === 'wasm' ? 2 : 4, ...(modules ? { modules } : {}),
-    }, { signal });
+    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: init?.backend === 'wasm' ? 2 : 4 }, { signal });
     throwIfAborted(signal);
 
     // 4. separate ∥ analyze-a. Only the two tasks hold the decoded mix from here on, so it is released
@@ -1166,14 +1157,6 @@ export class ImportPipeline extends EventTarget {
       const r = await /** @type {RpcClient} */ (job.an).call(OP.AN_STAGE_B, {
         songId, modelId, stem, stemPaths: paths.stems(modelId), frames: m.frames, dir: paths.analysisDir,
       }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, 'analyze-b') });
-      if (r?.skipped) {
-        // Stage B is not available here. Results that analysis.json already holds for these stems stay valid.
-        const a = await this.#songs.loadAnalysis(songId);
-        const kept = a?.stageB === 'done' && a?.inputs?.stemsModelId === modelId;
-        await this.#songs.patch(songId, { analysis: { status: 'done', stageB: kept ? 'done' : 'skipped', error: undefined } });
-        this.#stage(job, 'analyze-b', { state: 'skipped', label: kept ? 'Already done' : 'Not available in this version' });
-        return { stageB: kept ? 'done' : 'skipped', followerRef: null };
-      }
       await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({
         analysis: { status: 'done', stageB: 'done', error: undefined },
         followerRefs: mergeFollowerRefs(cur.followerRefs, r?.followerRef ?? null),
@@ -1216,8 +1199,7 @@ export class ImportPipeline extends EventTarget {
     if (m.separation.status !== 'done' || !m.separation.modelId) throw new Error('the song is not separated yet; resume its import first');
     for (const s of ['hash', 'decode', 'model', 'separate']) this.#stage(job, s, { state: 'skipped', label: 'Not needed' });
     job.an = this.#workers.freshWorker('analysis');
-    const modules = this.#modules();
-    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: 4, ...(modules ? { modules } : {}) }, { signal });
+    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: 4 }, { signal });
     throwIfAborted(signal);
     return m;
   }
@@ -1259,12 +1241,10 @@ export class ImportPipeline extends EventTarget {
       const r = await /** @type {RpcClient} */ (job.an).call(OP.AN_FOLLOWER_REF, {
         songId, modelId, stem, stemPaths: paths.stems(modelId), frames: m.frames, sr: SAMPLE_RATE, dir: paths.analysisDir,
       }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, 'analyze-b') });
-      if (r && !r.skipped && r.followerRef) {
-        await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({ followerRefs: mergeFollowerRefs(cur.followerRefs, r.followerRef) }));
-        b.followerRef = r.followerRef;
-        ran.push('follower-ref');
-      }
-      this.#stage(job, 'analyze-b', { state: 'done', label: r?.skipped ? 'Follow mode is not available in this version' : '' });
+      await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({ followerRefs: mergeFollowerRefs(cur.followerRefs, r.followerRef) }));
+      b.followerRef = r.followerRef;
+      ran.push('follower-ref');
+      this.#stage(job, 'analyze-b', { state: 'done', label: '' });
     }
     this.#stage(job, 'save', { state: 'done', label: '' });
     return { songId, stageB: b.stageB, followerRef: b.followerRef, ran };
@@ -1308,7 +1288,7 @@ export class ImportPipeline extends EventTarget {
       followerRefs: mergeFollowerRefs(cur.followerRefs, r.followerRef ?? null),
     }));
     this.#stage(job, 'analyze-a', { state: 'done', label: `${r.beats?.length ?? 0} beats` });
-    this.#stage(job, 'analyze-b', stageB === 'done' ? { state: 'done', label: '' } : { state: 'skipped', label: 'Not available in this version' });
+    this.#stage(job, 'analyze-b', { state: 'done', label: '' });
     this.#stage(job, 'save', { state: 'done', label: '' });
     return { songId, stageB, followerRef: r.followerRef ?? null, beats: r.beats?.length ?? 0 };
   }

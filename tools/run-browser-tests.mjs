@@ -14,9 +14,9 @@
 //   (`export default async ({page, context, baseURL, startServer, launch, log, withFull}) => result`,
 //   optional `export const timeout = seconds`).
 // - Every page gets localStorage['session.dev.modelSource'] = 'local' and
-//   globalThis.__SESSION_TEST_ENV__ = {withFull, modelSource, modules} through an init script.
+//   globalThis.__SESSION_TEST_ENV__ = {withFull, modelSource} through an init script.
 // - Console messages of error level ('error' and failed 'assert') fail the test, except
-//   "Failed to load resource … 404" for /favicon.ico or for a module listed in js/features.js.
+//   "Failed to load resource … 404" for /favicon.ico.
 //   Uncaught page errors and crashes fail it too.
 // - SESSION_STEPS (comma-separated substrings) runs only the matching steps of each spec (test/browser/wa.mjs); a spec
 //   none of whose steps match fails with "0 steps ran", and the summary line names the filter.
@@ -44,7 +44,6 @@ export const DEFAULT_TIMEOUT_S = 120;
 const browserDirOf = (root) => path.join(root, 'test', 'browser');
 const specsDirOf = (root) => path.join(root, 'test', 'browser', 'specs');
 const realsongsDirOf = (root) => path.join(root, 'test', 'realsongs');
-const featuresFileOf = (root) => path.join(root, 'js', 'features.js');
 const FAILED_404 = /^Failed to load resource: the server responded with a status of 404\b/;
 const FAILED_LOAD = /^Failed to load resource\b/;
 /** The icon host of the Web Awesome kit. It serves only the hosts on the kit's allowlist, which has `localhost`. */
@@ -109,18 +108,6 @@ export function profileName({ filter = null, profile = null, chromeBeta = false 
   return chromeBeta ? `beta-${name}` : name;
 }
 
-/**
- * URL paths ('/js/storage/song-store.js') of feature modules. Entries may be given as in
- * js/features.js ('./storage/song-store.js', relative to js/app.js) or as absolute URL paths.
- * @param {Iterable<string>} features
- * @returns {Set<string>}
- */
-export function featurePathsFrom(features) {
-  const out = new Set();
-  for (const f of features ?? []) out.add(new URL(String(f), 'http://test.invalid/js/app.js').pathname);
-  return out;
-}
-
 /** @param {any} msg @param {string} key */
 function field(msg, key) {
   const v = msg?.[key];
@@ -131,16 +118,15 @@ function field(msg, key) {
  * Classify a console message (a Playwright ConsoleMessage or a plain object
  * `{type, text, url}` / `{type, text, location: {url}}`).
  * - 'ok': not error level (log, info, debug, warning, …)
- * - 'ignored': "Failed to load resource … 404" for /favicon.ico or for a FEATURES module; and a failed request
+ * - 'ignored': "Failed to load resource … 404" for /favicon.ico; and a failed request
  *   to the kit's icon host when the page is not on `localhost` (the kit refuses other hosts, so a page opened
  *   on a LAN name to test the gate has no icons)
  * - 'fail': every other 'error' or failed 'assert' message
  * @param {any} msg
- * @param {{featurePaths?: Iterable<string>, pageHost?: string|null}} [opts] FEATURES entries or URL paths; the
- *   host name of the page that logged the message, when known
+ * @param {{pageHost?: string|null}} [opts] the host name of the page that logged the message, when known
  * @returns {'ok'|'ignored'|'fail'}
  */
-export function classifyConsole(msg, { featurePaths = [], pageHost = null } = {}) {
+export function classifyConsole(msg, { pageHost = null } = {}) {
   const type = String(field(msg, 'type') ?? '');
   if (!ERROR_TYPES.has(type)) return 'ok';
   const text = String(field(msg, 'text') ?? '');
@@ -158,10 +144,7 @@ export function classifyConsole(msg, { featurePaths = [], pageHost = null } = {}
     try {
       pathname = new URL(url).pathname;
     } catch { /* no usable URL: not whitelisted */ }
-    if (pathname !== null) {
-      const allowed = featurePathsFrom(featurePaths);
-      if (pathname === '/favicon.ico' || allowed.has(pathname)) return 'ignored';
-    }
+    if (pathname === '/favicon.ico') return 'ignored';
   }
   return 'fail';
 }
@@ -201,30 +184,6 @@ export function discoverTests(filter, { root = REPO_ROOT, browserDir = browserDi
   return [...pages, ...specs].map((t) => ({ ...t, rel: path.relative(root, t.file).split(path.sep).join('/') }));
 }
 
-/** Repo-relative paths of every module under js/, workers/ and worklets/ (for __SESSION_TEST_ENV__). */
-export function listModules(root = REPO_ROOT) {
-  const out = [];
-  const walk = (rel) => {
-    const abs = path.join(root, rel);
-    if (!fs.existsSync(abs)) return;
-    for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
-      const r = `${rel}/${e.name}`;
-      if (e.isDirectory()) walk(r);
-      else if (e.isFile() && /\.(m?js|json)$/.test(e.name)) out.push(r);
-    }
-  };
-  for (const top of ['js', 'workers', 'worklets']) walk(top);
-  return out.sort();
-}
-
-/** FEATURES URL paths from js/features.js, or an empty set while the file does not exist. */
-export async function loadFeaturePaths(file = featuresFileOf(REPO_ROOT)) {
-  if (!fs.existsSync(file)) return new Set();
-  const mod = await import(pathToFileURL(file).href);
-  if (!Array.isArray(mod.FEATURES)) throw new Error(`${file} does not export a FEATURES array`);
-  return featurePathsFrom(mod.FEATURES);
-}
-
 /** Scratch root: $S, else the parent of $SESSION_PW. Never inside the repository. */
 function scratchRoot() {
   const s = process.env.S || (process.env.SESSION_PW && path.dirname(path.resolve(process.env.SESSION_PW)));
@@ -255,8 +214,7 @@ const clip = (s, n = 2000) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** Collects console messages and page errors of every attached context into the current bucket. */
 class Sink {
-  constructor(featurePaths) {
-    this.featurePaths = featurePaths;
+  constructor() {
     this.bucket = null;
     this.stray = [];
   }
@@ -278,7 +236,7 @@ class Sink {
       try {
         pageHost = new URL(msg.page?.()?.url() ?? '').hostname;
       } catch { /* a worker's message, or a page with no URL yet: host unknown */ }
-      const verdict = classifyConsole(msg, { featurePaths: this.featurePaths, pageHost });
+      const verdict = classifyConsole(msg, { pageHost });
       if (verdict === 'ok' && !/^(warning|error|assert)$/.test(msg.type())) return;
       const loc = msg.location?.() ?? {};
       const entry = {
@@ -425,7 +383,6 @@ export async function main(argv) {
   let scratch;
   let profile;
   let tests;
-  let featurePaths;
   const root = opts.root ? path.resolve(opts.root) : REPO_ROOT;
   try {
     if (!fs.existsSync(browserDirOf(root))) throw new Error(`no test/browser directory in ${root}`);
@@ -433,7 +390,6 @@ export async function main(argv) {
     scratch = scratchRoot();
     profile = profileName(opts);
     tests = discoverTests(opts.filter, { root, ...(opts.realsongs ? { realsongsDir: realsongsDirOf(root) } : {}) });
-    featurePaths = await loadFeaturePaths(featuresFileOf(root));
   } catch (e) {
     process.stderr.write(`error: ${e.message}\n`);
     return 1;
@@ -476,11 +432,9 @@ export async function main(argv) {
     }
   }
 
-  const env = {
-    withFull: opts.withFull, modelSource: 'local', modules: listModules(root),
-  };
+  const env = { withFull: opts.withFull, modelSource: 'local' };
   const initScript = { fn: initScriptFn, arg: { key: LS.modelSource, env } };
-  const sink = new Sink(featurePaths);
+  const sink = new Sink();
   let server = null;
   let context = null;
   let cleaned = false;

@@ -560,9 +560,9 @@ describe('instruments (instruments round)', () => {
       const wb = fs.readFileSync(file);
       assert.deepEqual(new Float32Array(wb.buffer.slice(wb.byteOffset, wb.byteOffset + wb.byteLength)), env.readStem('bass')[1].subarray(0, 4));
 
-      // a stem file shorter than the manifest says is refused, and a skipped build is an error
+      // a stem file shorter than the manifest says is refused, and a build that writes nothing is an error
       await assert.rejects(instrumentReference(fake, { importDir, analysis, manifest: { ...manifest, frames: frames + 11 }, stem: 'bass', outDir }), /frames, the manifest says/);
-      await assert.rejects(instrumentReference({ ...mod, async runFollowerRef() { return { skipped: true }; } }, { importDir, analysis, manifest, stem: 'bass', outDir }), /built no follower reference/);
+      await assert.rejects(instrumentReference({ ...mod, async runFollowerRef() { return {}; } }, { importDir, analysis, manifest, stem: 'bass', outDir }), /built no follower reference/);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -114,7 +114,7 @@ export async function instrumentReference(mod, { importDir, analysis, manifest, 
       written = file;
     },
   });
-  if (res?.skipped || !written) throw new Error(`the tree's stage B built no follower reference of the ${stem} stem (no js/follow/reference.js?)`);
+  if (!written) throw new Error(`the tree's stage B built no follower reference of the ${stem} stem`);
   return written;
 }
 
