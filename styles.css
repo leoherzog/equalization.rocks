@@ -43,21 +43,6 @@ wa-card > h2[slot="header"] {
   min-width: 50px;
 }
 
-.fab {
-  position: fixed;
-  bottom: var(--wa-space-l);
-  right: var(--wa-space-l);
-  z-index: 10;
-}
-
-.fab wa-button::part(button) {
-  box-shadow: var(--wa-shadow-l);
-}
-
-.fab wa-button::part(label) {
-  font-size: var(--wa-font-size-xl);
-}
-
 /* --- Mixer --- */
 
 /* The seek bar's label sits inline, so the buttons, track and timecode share one center line. */
@@ -68,7 +53,6 @@ wa-card > h2[slot="header"] {
 }
 
 #mx-seek::part(label) {
-/* Condensed control labels and the 7rem faders below let whole strips fit in a 900px-tall window. */
   margin: 0;
 }
 
@@ -84,6 +68,7 @@ wa-card > h2[slot="header"] {
   --content-percentage: calc(2 * 10rem + var(--wa-space-s));
 }
 
+/* Condensed control labels and the 7rem faders below let whole strips fit in a 900px-tall window. */
 .strip {
   flex: none;
   width: 10rem;

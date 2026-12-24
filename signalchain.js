@@ -1,7 +1,7 @@
 // Signal Chain tab: one audio file played through a reorderable chain of effect cards, built on Web Audio.
-// Owns the floating Add button, which only shows while this tab is active.
 
 import { EFFECTS, makeImpulseResponse, makeDistortionCurve } from './effects.js';
+import { onRoute } from './tabs.js';
 
 const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 8000, 16000];
 const EQ_BAND_KEYS = ['sub', 'low', 'lowMid', 'mid', 'highMid', 'presence', 'high', 'brilliance', 'air'];
@@ -424,8 +424,9 @@ function createControls(effect) {
   return container;
 }
 
-function actionButton(action, icon, label, attrs = '') {
-  return `<wa-button size="xs" appearance="plain" data-action="${action}" ${attrs}><wa-icon name="${icon}" label="${label}"></wa-icon></wa-button>`;
+/** The kit draws `plus` and `xmark` wholly in the faint duotone layer, so those icons take `swap-opacity`. */
+function actionButton(action, icon, label, attrs = '', iconAttrs = '') {
+  return `<wa-button size="xs" appearance="plain" data-action="${action}" ${attrs}><wa-icon name="${icon}" label="${label}" ${iconAttrs}></wa-icon></wa-button>`;
 }
 
 function createEffectCard(effect, index, total) {
@@ -444,7 +445,7 @@ function createEffectCard(effect, index, total) {
       ${effect.type === 'equalization' ? actionButton('reset', 'arrow-rotate-left', `Reset ${meta.label}`) : ''}
       ${actionButton('move-up', 'arrow-up', `Move ${meta.label} up`, index === 0 ? 'disabled' : '')}
       ${actionButton('move-down', 'arrow-down', `Move ${meta.label} down`, index === total - 1 ? 'disabled' : '')}
-      ${actionButton('delete', 'xmark', `Remove ${meta.label}`, 'variant="danger"')}
+      ${actionButton('delete', 'xmark', `Remove ${meta.label}`, 'variant="danger"', 'swap-opacity')}
     </div>
     <wa-tooltip for="${titleId}">${meta.description}</wa-tooltip>
   `;
@@ -472,17 +473,14 @@ function render() {
 const container = document.getElementById('chain');
 
 sourceCard = createSourceCard();
-container.appendChild(sourceCard);
-
 const effectsContainer = document.createElement('div');
 effectsContainer.id = 'effects-container';
 effectsContainer.className = 'wa-stack wa-gap-0';
-container.appendChild(effectsContainer);
-
-container.appendChild(createConnector());
+// The Add button is in the markup, between these two groups.
+container.prepend(sourceCard, effectsContainer, createConnector());
 
 outputCard = createOutputCard();
-container.appendChild(outputCard);
+container.append(createConnector(), outputCard);
 
 // --- Events ---
 
@@ -516,23 +514,8 @@ container.addEventListener('click', (e) => {
   focusAction(action, action === 'delete' ? index : chain.findIndex(effect => effect.id === id));
 });
 
-// --- Tab visibility ---
+// --- Tabs ---
 
-import { activeTab } from './tabs.js';
-
-const tabs = document.getElementById('tabs');
-const fab = document.querySelector('.fab');
-
-function syncFab(panel) {
-  fab.hidden = panel !== 'signal-chain';
-}
-
-syncFab(activeTab());
-
-tabs.addEventListener('wa-tab-show', (e) => {
-  if (e.target === tabs) syncFab(e.detail.name);
-});
-
-tabs.addEventListener('wa-tab-hide', (e) => {
-  if (e.target === tabs && e.detail.name === 'signal-chain') sourceCard.querySelector('.source-player').pause();
+onRoute((route) => {
+  if (route.tab !== 'signal-chain') sourceCard.querySelector('.source-player').pause();
 });

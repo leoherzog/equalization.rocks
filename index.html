@@ -108,7 +108,45 @@
         </wa-tab-panel>
 
         <wa-tab-panel name="signal-chain">
-          <div id="chain" class="wa-stack wa-gap-0"></div>
+          <!-- signalchain.js adds the Source and effect cards above the Add button and the Output card below it. -->
+          <div id="chain" class="wa-stack wa-gap-0">
+            <div class="wa-cluster wa-justify-content-center">
+              <wa-dropdown id="add-dropdown">
+                <wa-button slot="trigger" variant="brand">
+                  <wa-icon slot="start" name="plus" swap-opacity></wa-icon>
+                  Add effect
+                </wa-button>
+                <wa-dropdown-item value="equalization">
+                  <wa-icon slot="icon" name="sliders"></wa-icon>
+                  Equalization
+                </wa-dropdown-item>
+                <wa-dropdown-item value="compressor">
+                  <wa-icon slot="icon" name="compress"></wa-icon>
+                  Compressor
+                </wa-dropdown-item>
+                <wa-dropdown-item value="delay">
+                  <wa-icon slot="icon" name="clock"></wa-icon>
+                  Delay
+                </wa-dropdown-item>
+                <wa-dropdown-item value="reverb">
+                  <wa-icon slot="icon" name="church"></wa-icon>
+                  Reverb
+                </wa-dropdown-item>
+                <wa-dropdown-item value="distortion">
+                  <wa-icon slot="icon" name="bolt"></wa-icon>
+                  Distortion
+                </wa-dropdown-item>
+                <wa-dropdown-item value="gate">
+                  <wa-icon slot="icon" name="door-closed"></wa-icon>
+                  Noise Gate
+                </wa-dropdown-item>
+                <wa-dropdown-item value="panner">
+                  <wa-icon slot="icon" name="arrows-left-right"></wa-icon>
+                  Stereo Panner
+                </wa-dropdown-item>
+              </wa-dropdown>
+            </div>
+          </div>
         </wa-tab-panel>
 
         <wa-tab-panel name="mixer">
@@ -117,42 +155,6 @@
       </wa-tab-group>
     </main>
   </wa-page>
-
-  <div class="fab" hidden>
-  <wa-dropdown id="add-dropdown" placement="top-end" distance="8">
-    <wa-button slot="trigger" variant="brand" size="l" pill>
-      <wa-icon name="plus" label="Add effect"></wa-icon>
-    </wa-button>
-    <wa-dropdown-item value="equalization">
-      <wa-icon slot="icon" name="sliders"></wa-icon>
-      Equalization
-    </wa-dropdown-item>
-    <wa-dropdown-item value="compressor">
-      <wa-icon slot="icon" name="compress"></wa-icon>
-      Compressor
-    </wa-dropdown-item>
-    <wa-dropdown-item value="delay">
-      <wa-icon slot="icon" name="clock"></wa-icon>
-      Delay
-    </wa-dropdown-item>
-    <wa-dropdown-item value="reverb">
-      <wa-icon slot="icon" name="church"></wa-icon>
-      Reverb
-    </wa-dropdown-item>
-    <wa-dropdown-item value="distortion">
-      <wa-icon slot="icon" name="bolt"></wa-icon>
-      Distortion
-    </wa-dropdown-item>
-    <wa-dropdown-item value="gate">
-      <wa-icon slot="icon" name="door-closed"></wa-icon>
-      Noise Gate
-    </wa-dropdown-item>
-    <wa-dropdown-item value="panner">
-      <wa-icon slot="icon" name="arrows-left-right"></wa-icon>
-      Stereo Panner
-    </wa-dropdown-item>
-  </wa-dropdown>
-  </div>
 
   <!-- Session Musician's page-level live region and dialogs live outside #tabs: an inactive panel is display:none and aria-hidden. -->
   <div id="session-overlays"><output id="announcer" class="wa-visually-hidden"></output></div>

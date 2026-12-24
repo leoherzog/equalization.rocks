@@ -4,6 +4,7 @@
 // instead takes one finished song, which separation-worker.js splits into six stems on the GPU while they play.
 
 import { EFFECTS, makeImpulseResponse, makeDistortionCurve } from './effects.js';
+import { onRoute } from './tabs.js';
 
 const FLOOR_DB = -60;
 const GATE_OFF = -80;
@@ -1414,11 +1415,9 @@ function dropMeters(m) {
 
 // --- Tabs ---
 
-const tabs = document.getElementById('tabs');
-
 // Stopping here also keeps the meter loop off while the Mixer panel is hidden.
-tabs.addEventListener('wa-tab-hide', (e) => {
-  if (e.target !== tabs || e.detail.name !== 'mixer') return;
+onRoute((route, previous) => {
+  if (previous?.tab !== 'mixer' || route.tab === 'mixer') return;
   stopMeters();
   if (!mix) return;
   stop(mix);

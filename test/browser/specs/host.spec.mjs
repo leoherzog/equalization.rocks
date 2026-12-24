@@ -20,6 +20,16 @@ const STATIC_TITLE = `${SITE} · Session Musician, Signal Chain and Mixer`;
 const scratch = process.env.S ?? null;
 const SHOTS = scratch ? path.join(scratch, 'shots') : null;
 
+/** Silence as a 16-bit mono 8 kHz WAV. */
+const silentWav = (seconds) => {
+  const bytes = 16000 * seconds;
+  const wav = Buffer.alloc(44 + bytes);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + bytes, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(bytes, 40);
+  return wav;
+};
+
 export default async ({ page, baseURL, log }) => {
   const failures = [];
   const metrics = {};
@@ -59,8 +69,7 @@ export default async ({ page, baseURL, log }) => {
     title: document.title,
     tab: document.getElementById('tabs').active,
     panels: [...document.querySelectorAll('#tabs > wa-tab-panel')].filter((p) => p.checkVisibility()).map((p) => p.name),
-    fabHidden: document.querySelector('.fab').hidden,
-    fabShown: document.querySelector('.fab').checkVisibility(),
+    addShown: document.querySelector('#add-dropdown > wa-button').checkVisibility(),
     session: typeof window.__session,
     locks: (await navigator.locks.query()).held.map((l) => l.name),
     shown: ['library', 'play', 'footswitch', 'bench'].filter((id) => document.getElementById(id) && !document.getElementById(id).hidden),
@@ -114,7 +123,7 @@ export default async ({ page, baseURL, log }) => {
     check(s.tab === 'mixer' && JSON.stringify(s.panels) === '["mixer"]', `tab ${s.tab}, visible panels ${s.panels}`);
     check(s.hash === '#mixer', `hash ${s.hash}`);
     check(s.title === `Mixer · ${SITE}`, `title ${s.title}`);
-    check(s.fabHidden && !s.fabShown, 'the Add button shows on the Mixer tab');
+    check(!s.addShown, 'the Add button shows on the Mixer tab');
     check(s.session === 'undefined', 'window.__session exists: Session started on the Mixer tab');
     check(!s.locks.includes('session-app'), `the session-app lock is held: ${s.locks}`);
     check(s.loading === 'Starting Session Musician…', `the Session panel changed: ${s.loading}`);
@@ -139,19 +148,18 @@ export default async ({ page, baseURL, log }) => {
   await step('signal-chain restores', async () => {
     await open('/#signal-chain');
     await page.waitForFunction(() => document.getElementById('tabs').active === 'signal-chain');
-    await page.waitForFunction(() => !document.querySelector('.fab').hidden, null, { timeout: 5000 }).catch(() => {});
     const s = await state();
     check(s.tab === 'signal-chain' && JSON.stringify(s.panels) === '["signal-chain"]', `tab ${s.tab}, visible panels ${s.panels}`);
     check(s.hash === '#signal-chain', `hash ${s.hash}`);
     check(s.title === `Signal Chain · ${SITE}`, `title ${s.title}`);
-    check(!s.fabHidden && s.fabShown, 'the Add button is hidden on the Signal Chain tab');
+    check(s.addShown, 'the Add button is hidden on the Signal Chain tab');
     check(s.session === 'undefined' && !s.locks.includes('session-app'), 'Session started on the Signal Chain tab');
     check(sessionRequests().length === 0, `Session code was requested: ${sessionRequests().slice(0, 5)}`);
     // The tab strip still works both ways, and the Add button follows it.
     await selectTab(page, 'mixer');
-    check((await state()).fabHidden, 'the Add button stays after leaving Signal Chain');
+    check(!(await state()).addShown, 'the Add button stays after leaving Signal Chain');
     await selectTab(page, 'signal-chain');
-    check(!(await state()).fabHidden, 'the Add button does not come back on Signal Chain');
+    check((await state()).addShown, 'the Add button does not come back on Signal Chain');
     check((await state()).session === 'undefined', 'Session started without its tab being chosen');
   });
 
@@ -182,18 +190,10 @@ export default async ({ page, baseURL, log }) => {
   });
 
   await step('default tab', async () => {
-    await page.goto('about:blank');
-    // What the first paint has: read before any module runs.
-    await page.addInitScript(() => {
-      document.addEventListener('DOMContentLoaded', () => {
-        window.__fabAtParse = document.querySelector('.fab')?.hasAttribute('hidden');
-      });
-    });
     await open('/');
     const first = await state();
-    check(await page.evaluate(() => window.__fabAtParse === true), 'the Add button is not hidden in the markup');
     check(first.tab === 'session' && JSON.stringify(first.panels) === '["session"]', `tab ${first.tab}, visible panels ${first.panels}`);
-    check(first.fabHidden && !first.fabShown, 'the Add button shows on the default tab');
+    check(!first.addShown, 'the Add button shows on the default tab');
     await page.waitForFunction(() => document.getElementById('app') && !document.getElementById('app').hidden);
     await ready();
     metrics.preloadDefined = await page.evaluate(() => Object.fromEntries(
@@ -207,7 +207,7 @@ export default async ({ page, baseURL, log }) => {
     check(s.session === 'object' && s.locks.includes('session-app'), `Session did not start: ${s.session}, locks ${s.locks}`);
     check(JSON.stringify(s.shown) === '["library"]' && s.view === 'library', `views shown ${s.shown}, nested tab ${s.view}`);
     check(s.focus === 'body', `focus moved on load: ${s.focus}`);
-    check(s.fabHidden, 'the Add button shows once Session runs');
+    check(!s.addShown, 'the Add button shows once Session runs');
     const dom = await page.evaluate(() => ({
       appIn: document.getElementById('app').parentElement.id,
       dialogsIn: document.getElementById('session-dialogs').parentElement.id,
@@ -230,7 +230,7 @@ export default async ({ page, baseURL, log }) => {
     check(dom.alerts === 0, `${dom.alerts} alert(s) after start`);
     check(dom.placeholders === 0, `${dom.placeholders} view placeholder(s) left`);
     check(dom.mainPadding === '0px', `main padding ${dom.mainPadding}`);
-    check(dom.nestedWidth > 1000, `the nested panel is ${dom.nestedWidth}px wide: it inherited the 600px column`);
+    check(dom.nestedWidth > 1000, `the nested panel is ${dom.nestedWidth}px wide: it is in the 600px column`);
     metrics.header = { brand: dom.brand, height: dom.header, h1Margin: dom.h1Margin };
     await page.waitForTimeout(1000); // icons
     await shot('f2-header-after', { x: 0, y: 0, width: 1280, height: 140 });
@@ -251,13 +251,13 @@ export default async ({ page, baseURL, log }) => {
     check(s.focus === 'wa-tab', `focus after choosing a host tab: ${s.focus}`);
     await selectTab(page, 'signal-chain');
     const c = await state();
-    check(c.hash === '#signal-chain' && c.title === `Signal Chain · ${SITE}` && !c.fabHidden, `signal chain: ${JSON.stringify(c)}`);
+    check(c.hash === '#signal-chain' && c.title === `Signal Chain · ${SITE}` && c.addShown, `signal chain: ${JSON.stringify(c)}`);
     await selectTab(page, 'session');
     await page.waitForFunction(() => document.activeElement?.id === 'library-title', null, { timeout: 5000 }).catch(() => {});
     const b = await state();
     check(b.hash === '#session', `hash ${b.hash}`);
     check(b.title === `Songs · Session Musician · ${SITE}`, `title ${b.title}`);
-    check(JSON.stringify(b.shown) === '["library"]' && b.fabHidden, `back on Session: ${JSON.stringify(b)}`);
+    check(JSON.stringify(b.shown) === '["library"]' && !b.addShown, `back on Session: ${JSON.stringify(b)}`);
     check(b.focus === 'library-title', `focus after choosing Session Musician: ${b.focus}`);
     check(b.history === before.history, `history grew: ${before.history} → ${b.history}`);
   });
@@ -424,13 +424,9 @@ export default async ({ page, baseURL, log }) => {
     const bad = await source();
     check(bad.hidden && /cannot play/.test(bad.callout ?? ''), `an unreadable file showed ${JSON.stringify(bad)}`);
 
-    // One second of silence as a 16-bit mono WAV; picking it also proves the picker is still there.
-    const wav = Buffer.alloc(44 + 16000);
-    wav.write('RIFF', 0); wav.writeUInt32LE(36 + 16000, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
-    wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28);
-    wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(16000, 40);
+    // Picking a second file also proves the picker is still there.
     check(await page.locator('.source-file-input').isVisible(), 'the file picker disappeared after a pick');
-    await input.setInputFiles({ name: 'good.wav', mimeType: 'audio/wav', buffer: wav });
+    await input.setInputFiles({ name: 'good.wav', mimeType: 'audio/wav', buffer: silentWav(1) });
     await page.waitForFunction(() => document.querySelector('.source-player').readyState > 0, null, { timeout: 5000 }).catch(() => {});
     const good = await source();
     check(!good.hidden && good.ready > 0 && good.callout === null, `a second file showed ${JSON.stringify(good)}`);
@@ -447,13 +443,43 @@ export default async ({ page, baseURL, log }) => {
     const press = async (name, label) => {
       await page.getByRole('button', { name, exact: true }).focus();
       await page.keyboard.press('Enter');
-      await page.waitForFunction((want) => document.activeElement?.querySelector('wa-icon')?.label === want, label, { timeout: 3000 })
+      await page.waitForFunction((want) => {
+        const el = document.activeElement;
+        return (el?.querySelector('wa-icon')?.label || el?.textContent.trim()) === want;
+      }, label, { timeout: 3000 })
         .catch(() => check(false, `focus did not move to "${label}" after "${name}"`));
     };
+    // The volume thumb starts at the end of its track; on a phone nothing may cover it.
+    await page.setViewportSize({ width: 390, height: 844 });
+    check(await page.evaluate(async () => {
+      scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const slider = [...document.querySelectorAll('#chain wa-slider')].at(-1);
+      const thumb = slider.shadowRoot.querySelector('[part~="thumb"]').getBoundingClientRect();
+      return document.elementFromPoint(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2) === slider;
+    }), 'something covers the Output volume thumb on a phone');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     await press('Reset Equalization', 'Reset Equalization');
     await press('Move Equalization down', 'Move Equalization up');
     await press('Remove Compressor', 'Remove Equalization');
     await press('Remove Equalization', 'Add effect');
+  });
+
+  await step('leaving a host tab stops its audio', async () => {
+    await open('/#signal-chain');
+    await page.locator('.source-file-input input[type=file]').setInputFiles({ name: 'long.wav', mimeType: 'audio/wav', buffer: silentWav(60) });
+    await page.waitForFunction(() => document.querySelector('.source-player').readyState > 0, null, { timeout: 5000 });
+    await page.evaluate(() => document.querySelector('.source-player').play());
+    await selectTab(page, 'mixer');
+    check(await page.evaluate(() => document.querySelector('.source-player').paused), 'the Signal Chain player kept playing');
+
+    await page.locator('#mx-load input[type=file]').setInputFiles(['a', 'b'].map((n) => ({ name: `${n}.wav`, mimeType: 'audio/wav', buffer: silentWav(60) })));
+    await page.waitForFunction(() => !document.getElementById('mx-start').disabled, null, { timeout: 20000 });
+    await page.click('#mx-start');
+    await page.waitForFunction(() => !document.getElementById('mx-stop').disabled, null, { timeout: 5000 });
+    await selectTab(page, 'signal-chain');
+    check(await page.evaluate(() => document.getElementById('mx-stop').disabled), 'the Mixer kept playing');
   });
 
   await step('host errors stay out of the alerts', async () => {
@@ -500,32 +526,6 @@ export default async ({ page, baseURL, log }) => {
     await selectTab(page, 'session');
   });
 
-  await step('theme menu and cue keys', async () => {
-    await open('/');
-    await ready();
-    await recordBus();
-    const start = await page.evaluate(async () => {
-      const { onThemeChange } = await import('/js/ui/token-color.js');
-      window.__themeCalls = 0;
-      onThemeChange(() => { window.__themeCalls++; });
-      return {
-        dark: document.documentElement.classList.contains('wa-dark'),
-        stored: localStorage.getItem('colorScheme'),
-        bound: window.__session.services.footswitch.manager.isBound('keyboard', 'key:PageDown', 'keyboard'),
-      };
-    });
-    check(start.bound, 'PageDown is not bound to a cue (default bindings expected)');
-    const dropdownOpen = () => page.evaluate(() => document.getElementById('theme-dropdown').open === true);
-    await page.click('#theme-dropdown > wa-button[slot="trigger"]');
-    await page.waitForFunction(() => document.getElementById('theme-dropdown').open === true, null, { timeout: 5000 });
-    await page.keyboard.press('PageDown');
-    await sleep(300);
-    const whileOpen = await page.evaluate(() => ({ cues: window.__cues.slice(), focus: document.activeElement?.localName }));
-    check(whileOpen.cues.length === 0, `a cue key in the open theme menu fired ${JSON.stringify(whileOpen)}`);
-    const pick = start.dark ? 'light' : 'dark';
-    if (await dropdownOpen()) await page.click(`#theme-dropdown > wa-dropdown-item[value="${pick}"]`);
-    await page.waitForFunction(() => document.getElementById('theme-dropdown').open === false, null, { timeout: 5000 });
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await step('theme before first paint', async () => {
     const look = () => page.evaluate(() => ({
       dark: document.documentElement.classList.contains('wa-dark'),
@@ -562,6 +562,32 @@ export default async ({ page, baseURL, log }) => {
     await page.evaluate(() => localStorage.removeItem('colorScheme'));
   });
 
+  await step('theme menu and cue keys', async () => {
+    await open('/');
+    await ready();
+    await recordBus();
+    const start = await page.evaluate(async () => {
+      const { onThemeChange } = await import('/js/ui/token-color.js');
+      window.__themeCalls = 0;
+      onThemeChange(() => { window.__themeCalls++; });
+      return {
+        dark: document.documentElement.classList.contains('wa-dark'),
+        stored: localStorage.getItem('colorScheme'),
+        bound: window.__session.services.footswitch.manager.isBound('keyboard', 'key:PageDown', 'keyboard'),
+      };
+    });
+    check(start.bound, 'PageDown is not bound to a cue (default bindings expected)');
+    const dropdownOpen = () => page.evaluate(() => document.getElementById('theme-dropdown').open === true);
+    await page.click('#theme-dropdown > wa-button[slot="trigger"]');
+    await page.waitForFunction(() => document.getElementById('theme-dropdown').open === true, null, { timeout: 5000 });
+    await page.keyboard.press('PageDown');
+    await sleep(300);
+    const whileOpen = await page.evaluate(() => ({ cues: window.__cues.slice(), focus: document.activeElement?.localName }));
+    check(whileOpen.cues.length === 0, `a cue key in the open theme menu fired ${JSON.stringify(whileOpen)}`);
+    const pick = start.dark ? 'light' : 'dark';
+    if (await dropdownOpen()) await page.click(`#theme-dropdown > wa-dropdown-item[value="${pick}"]`);
+    await page.waitForFunction(() => document.getElementById('theme-dropdown').open === false, null, { timeout: 5000 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const after = await page.evaluate(() => ({
       dark: document.documentElement.classList.contains('wa-dark'),
       calls: window.__themeCalls,

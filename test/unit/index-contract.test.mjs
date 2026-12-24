@@ -169,16 +169,34 @@ describe('index.html: host shell', () => {
     }
   });
 
-  test('the Add button starts hidden: the default tab is not Signal Chain', () => {
-    const fab = els.filter((e) => e.attrs.class === 'fab');
-    assert.equal(fab.length, 1);
-    assert.ok('hidden' in fab[0].attrs);
-    assert.equal(fab[0].parent.tag, 'body');
+  test('the Add button sits in the chain, so it hides with the Signal Chain panel', () => {
+    assert.ok(inside(one('add-dropdown'), one('chain')));
+    assert.equal(one('chain').parent.attrs.name, 'signal-chain');
   });
 
-  test('an icon-only button names itself through its icon label (theme menu, Add button)', () => {
+  test('the theme script runs before the kit and sets the metas, which come before it', () => {
+    const at = (text) => {
+      const i = html.indexOf(text);
+      assert.ok(i >= 0, text);
+      return i;
+    };
+    const script = at('function applyColorScheme(');
+    assert.ok(script < at('kit.webawesome.com/'));
+    assert.ok(at('<meta name="color-scheme"') < script);
+    assert.ok(at('<meta name="theme-color"') < script);
+    assert.equal(html.match(/<meta name="theme-color"/g).length, 1);
+  });
+
+  test('the message for a missing kit is the hidden first element of the body', () => {
+    const p = one('kit-failed');
+    assert.equal(p.parent.tag, 'body');
+    assert.equal(p.parent.children[0], p);
+    assert.ok('hidden' in p.attrs);
+  });
+
+  test('an icon-only button names itself through its icon label (theme menu)', () => {
     const iconOnly = [...html.matchAll(/<wa-button\b[^>]*>\s*(<wa-icon\b[^>]*>)\s*<\/wa-icon>\s*<\/wa-button>/g)];
-    assert.ok(iconOnly.length >= 2);
+    assert.ok(iconOnly.length >= 1);
     for (const [, icon] of iconOnly) assert.match(icon, /\slabel="[^"]+"/, icon);
   });
 
