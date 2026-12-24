@@ -412,6 +412,50 @@ export default async ({ page, baseURL, log }) => {
     check(await page.evaluate(() => window.__cmds.includes('play-pause')), `Space after the first activation emitted ${JSON.stringify(await page.evaluate(() => window.__cmds))}`);
   });
 
+  await step('effect cards and source file', async () => {
+    await open('/#signal-chain');
+    const input = page.locator('.source-file-input input[type=file]');
+    const source = () => page.evaluate(() => {
+      const p = document.querySelector('.source-player');
+      return { hidden: p.hidden, ready: p.readyState, callout: document.querySelector('#chain wa-callout')?.textContent.trim() ?? null };
+    });
+    await input.setInputFiles({ name: 'bad.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('not audio') });
+    await page.waitForSelector('#chain wa-callout', { timeout: 5000 }).catch(() => {});
+    const bad = await source();
+    check(bad.hidden && /cannot play/.test(bad.callout ?? ''), `an unreadable file showed ${JSON.stringify(bad)}`);
+
+    // One second of silence as a 16-bit mono WAV; picking it also proves the picker is still there.
+    const wav = Buffer.alloc(44 + 16000);
+    wav.write('RIFF', 0); wav.writeUInt32LE(36 + 16000, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(16000, 40);
+    check(await page.locator('.source-file-input').isVisible(), 'the file picker disappeared after a pick');
+    await input.setInputFiles({ name: 'good.wav', mimeType: 'audio/wav', buffer: wav });
+    await page.waitForFunction(() => document.querySelector('.source-player').readyState > 0, null, { timeout: 5000 }).catch(() => {});
+    const good = await source();
+    check(!good.hidden && good.ready > 0 && good.callout === null, `a second file showed ${JSON.stringify(good)}`);
+
+    for (const name of ['Equalization', 'Compressor']) {
+      await page.locator('#add-dropdown wa-button').click();
+      await page.locator('#add-dropdown wa-dropdown-item', { hasText: name }).click();
+      await page.getByRole('group', { name, exact: true }).waitFor({ timeout: 5000 });
+    }
+    await page.waitForFunction(() => document.querySelector('#effects-container').lastElementChild.getBoundingClientRect().bottom <= innerHeight + 1, null, { timeout: 5000 })
+      .catch(() => check(false, 'a new effect card did not scroll into view'));
+
+    // render() rebuilds the cards, so each action must hand focus to a control that still exists.
+    const press = async (name, label) => {
+      await page.getByRole('button', { name, exact: true }).focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((want) => document.activeElement?.querySelector('wa-icon')?.label === want, label, { timeout: 3000 })
+        .catch(() => check(false, `focus did not move to "${label}" after "${name}"`));
+    };
+    await press('Reset Equalization', 'Reset Equalization');
+    await press('Move Equalization down', 'Move Equalization up');
+    await press('Remove Compressor', 'Remove Equalization');
+    await press('Remove Equalization', 'Add effect');
+  });
+
   await step('host errors stay out of the alerts', async () => {
     await open('/');
     await ready();
