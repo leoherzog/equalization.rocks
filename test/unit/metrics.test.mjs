@@ -912,7 +912,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
         analysis: { stageB: 'done', ...(levels ? { intensity: intensity(levels, stems) } : {}) },
         manifest: { title: 'basic', separation: { modelId }, followerRefs: refs ?? [entry(modelId)] },
         grid: { toFollowerGrid: () => partGrid(4, 8) },
-        open: async () => {}, setTempo() {},
+        open: async () => {}, setTempo() {}, pause() {},
       };
       const calls = [];
       const client = {

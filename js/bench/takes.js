@@ -750,7 +750,7 @@ export function createTakesService(ctx, deps = {}) {
       r.stopCtx = r.ac.currentTime;
       const statsEnd = playbackStats(r.ac);
       const wantPause = pause ?? r.mode === 'fixed';
-      if (wantPause && (r.engine.state === 'playing' || r.engine.state === 'count-in')) r.session.pause();
+      if (wantPause) r.session.pause(); // cancels a playback start in progress too
       let capDropped = null;
       try { capDropped = r.cap ? r.cap.status().dropped : null; } catch { /* disposed */ }
       r.audio = {

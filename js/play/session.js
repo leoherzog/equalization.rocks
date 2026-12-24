@@ -291,6 +291,8 @@ export class SongSession extends EventTarget {
   /** @type {Peaks|null} */ #peaks = null;
   /** @type {Record<string, StemMix>} */ #mix = {};
   #loaded = false;
+  /** The play() still waiting to start, or null; pause() and stop() clear it. @type {object|null} */
+  #starting = null;
   #gen = 0;
   /**
    * Counts the times the session left the song it held (`#leave`: an open past its checks, `#unpublish`). A job of
@@ -765,7 +767,8 @@ export class SongSession extends EventTarget {
   #unpublish(songId, { silent = false } = {}) {
     const wasLoaded = this.#loaded;
     this.#leave();
-    if (this.#engine && (this.#engine.state === 'playing' || this.#engine.state === 'count-in')) this.#engine.stop();
+    if (this.playing || this.#isStarting) this.#engine?.stop();
+    this.#starting = null;
     this.#loaded = false;
     this.#stopTransportTimer();
     this.#songId = null;
@@ -1066,46 +1069,58 @@ export class SongSession extends EventTarget {
     return this.#loaded && (st === 'playing' || st === 'count-in');
   }
 
+  /** True while a play, or the restart of a seek, is waiting to start. */
+  get #isStarting() {
+    return this.#starting !== null || this.#engine?.starting === true;
+  }
+
   /**
-   * Play from the current position with the effective count-in (§7.6).
+   * Play from the current position with the effective count-in (§7.6). Resolves null when it did not start:
+   * already playing or starting, or paused, stopped or closed first.
    * @param {{ countIn?: boolean | CountIn }} [o]
    */
   async play({ countIn } = {}) {
     const engine = this.#ready();
-    if (!engine || this.playing) return null;
-    const ac = /** @type {AudioContext} */ (engine.context);
-    if (ac.state === 'suspended' && typeof ac.resume === 'function') await ac.resume().catch(() => {});
-    const ci = countIn === undefined ? this.#ctx.store.get('countIn') : countIn;
+    if (!engine || this.playing || this.#isStarting) return null;
+    const start = {};
+    this.#starting = start;
     try {
+      const ac = /** @type {AudioContext} */ (engine.context);
+      if (ac.state === 'suspended' && typeof ac.resume === 'function') await ac.resume().catch(() => {});
+      if (this.#starting !== start || this.#ready() !== engine) return null;
+      const ci = countIn === undefined ? this.#ctx.store.get('countIn') : countIn;
       return await engine.play({ countIn: typeof ci === 'boolean' ? { enabled: ci, bars: this.#ctx.store.get('countIn').bars } : ci });
     } catch (e) {
       this.#error('Could not start playback', e);
       return null;
+    } finally {
+      if (this.#starting === start) this.#starting = null;
     }
   }
 
-  /** Pause (the next play resumes here). */
+  /** Pause (the next play resumes here). A play that is still starting is cancelled. */
   pause() {
-    const engine = this.#ready();
-    if (engine && this.playing) engine.pause();
+    this.#starting = null;
+    this.#ready()?.pause();
   }
 
   /** Stop: the next play starts at the beginning. */
   stop() {
     const engine = this.#ready();
     if (!engine) return;
+    this.#starting = null;
     engine.stop();
     this.#publishTransport(true);
     this.#rememberPosition();
   }
 
-  /** Play or pause. */
+  /** Play or pause; a press while playback is still starting cancels the start. */
   togglePlay() {
     if (!this.#ready()) {
       this.#ctx.announce('No song is open. Choose one under Songs.');
       return Promise.resolve(null);
     }
-    if (this.playing) {
+    if (this.playing || this.#isStarting) {
       this.pause();
       return Promise.resolve(null);
     }

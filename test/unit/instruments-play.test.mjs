@@ -324,6 +324,7 @@ class StandInEngine extends EventTarget {
     super();
     this.context = ac;
     this.state = 'stopped';
+    this.starting = false;
     /** @type {any} */ this.song = null;
     this.tempoPct = 100;
     this.planner = { resumeX: 0, setDefaultXfadeMs() {} };
@@ -346,7 +347,21 @@ class StandInEngine extends EventTarget {
   setClickVolume() {}
   setLoop() {}
   async seek() {}
-  stop() { this.state = 'stopped'; }
+  /** Like the engine's: the start waits for `rig.playGate`, and a pause or stop meanwhile cancels it. */
+  async play() {
+    this.calls.push(['play']);
+    this.starting = true;
+    await this.context.rig.playGate;
+    if (!this.starting) return null;
+    this.starting = false;
+    this.state = 'playing';
+    return { runId: 1, x0: 0, tStart: 0 };
+  }
+  pause() {
+    this.starting = false;
+    if (this.state === 'playing') this.state = 'paused';
+  }
+  stop() { this.starting = false; this.state = 'stopped'; }
   audibleState() { return { x: 0, a: 0, t: 0, bar: 0, beat: 0, section: 0, rate: 1, state: this.state }; }
 }
 /** @type {any} */ (globalThis).__SESSION_TEST_ENGINE__ = StandInEngine;
@@ -477,6 +492,9 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
     lib, songs, repairs, store, settings, said, errors,
     /** @type {((stem: string) => Promise<void>|undefined)|null} */ engineGate: null,
     /** @type {any} */ session: null,
+    acState: 'running',
+    /** Hold the context's resume() and the engine's start until these settle. */
+    resumeGate: Promise.resolve(), playGate: Promise.resolve(),
     get engine() { return rig.session.engine; },
     /** @param {string} id */ manifest: (id) => lib.get(id)?.m,
     /** @param {string} id */ analysis: (id) => lib.get(id)?.a,
@@ -514,7 +532,7 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
   };
   const ctx = {
     bus, store, settings, services: /** @type {any} */ ({ songs, importer }), announce: (/** @type {string} */ text) => said.push(text),
-    alert: () => {}, getAudioContext: async () => ({ sampleRate: SAMPLE_RATE, state: 'running', rig }),
+    alert: () => {}, getAudioContext: async () => ({ sampleRate: SAMPLE_RATE, state: rig.acState, resume: () => rig.resumeGate, rig }),
   };
   rig.session = new SongSession(ctx);
   ctx.services.session = rig.session;
@@ -1283,5 +1301,48 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     assert.deepEqual(rep.session.analysis.intensity.instrumentOnsetRate, rates('bass').onsetRate, 'the session holds the bass rates');
     assert.deepEqual(rep.said, ['Your part is now Bass.', 'Follow mode is ready for your bass part.']);
     assert.deepEqual([rep.session.status, rep.session.busy, loadedAs(rep, 'bass')], ['', false, true]);
+  });
+});
+
+describe('Play, Pause and Stop while playback is still starting', () => {
+  /** A session whose next play waits at `at`; `go()` lets it start. */
+  async function startingRig(/** @type {any} */ t, /** @type {'resumeGate'|'playGate'} */ at) {
+    const rig = sessionRig(t);
+    rig.acState = 'suspended';
+    rig.addSong('s');
+    await rig.session.open('s');
+    await settle(rig);
+    /** @type {() => void} */ let go = () => {};
+    rig[at] = new Promise((r) => { go = () => r(undefined); });
+    return { rig, go, plays: () => rig.engine.calls.filter((/** @type {any[]} */ c) => c[0] === 'play').length };
+  }
+
+  for (const at of /** @type {const} */ (['resumeGate', 'playGate'])) {
+    for (const how of /** @type {const} */ (['pause', 'stop', 'togglePlay'])) {
+      test(`${how} cancels a play held at ${at}; the next press plays`, HARNESS_TEST, async (t) => {
+        const { rig, go } = await startingRig(t, at);
+        const pressed = rig.session.togglePlay();
+        await tick();
+        await rig.session[how]();
+        go();
+        assert.equal(await pressed, null);
+        assert.notEqual(rig.engine.state, 'playing');
+        assert.deepEqual(rig.errors, []);
+        await rig.session.togglePlay();
+        assert.equal(rig.engine.state, 'playing');
+      });
+    }
+  }
+
+  test('a second play() call does not start twice, and closing the song cancels the start', HARNESS_TEST, async (t) => {
+    const { rig, go, plays } = await startingRig(t, 'resumeGate');
+    const first = rig.session.play();
+    assert.equal(await rig.session.play(), null);
+    const engine = rig.engine;
+    await rig.session.close();
+    go();
+    assert.equal(await first, null);
+    assert.equal(plays(), 0);
+    assert.equal(engine.state, 'stopped');
   });
 });

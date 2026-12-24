@@ -459,8 +459,11 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       let tStart = a.currentTime;
       if (engine.state !== 'playing' && engine.state !== 'count-in') {
         const run = await engine.play({ countIn: false });
-        started = true;
+        started = run !== null;
         if (run) tStart = run.tStart;
+        else if (engine.state !== 'playing' && engine.state !== 'count-in') {
+          throw new DOMException('The bleed test was cancelled: playback stopped before it started', 'AbortError');
+        }
       }
       // Listen once the backing has made the round trip to the input.
       await sleepUntil(a, tStart + cal.rttFrames / cal.sampleRate + 0.1, sig);
