@@ -8,9 +8,9 @@
 
 ### Session Musician
 
-- Pick a song file (WAV, MP3, FLAC, AAC/M4A or anything else Chrome decodes, up to 10 minutes) and it is split into drums, bass, guitar, keys, vocals and everything else, with HTDemucs on your graphics processor (or SCNet, four stems, on the CPU)
+- Pick a song file (WAV, MP3, FLAC, AAC/M4A or anything else Chrome decodes, up to 10 minutes) and it is split into drums, bass, guitar, keys, vocals and everything else, with HTDemucs, on your graphics processor when the browser offers WebGPU and on the CPU otherwise. Settings also offers SCNet, a smaller model with four stems
 - The beats, bars, sections, chords and key are found and stored with the stems, so a song opens at once the next time
-- Your instrument (guitar, bass, keys, vocals or drums) is muted and marked "your part"; mix the other stems, loop a section, start with a count-in, and change the tempo from 50 % to 150 % without changing the pitch
+- Your instrument (guitar, bass, keys, vocals or drums) is muted and marked "your part"; mix the other stems, loop a section, start with a count-in, and change the tempo from 50% to 150% without changing the pitch
 - Follow mode: the band listens to you through an audio input and follows your tempo and position, after a one-time latency measurement on the Test bench
 - Cues from the keyboard, the screen or a footswitch (keyboard-style, USB MIDI, Bluetooth MIDI, HID or USB pedals): Again, Next, Vamp and Out move the band at the next bar line
 - Let the band improvise: it can stretch a solo you play strongly, or wait for you when you drop out, and it can play softer or dig in with your intensity
@@ -25,7 +25,7 @@ The first import downloads the separation model (about 216 MB) and the analysis 
 | `Space` | Play / pause |
 | `Home` | Back to the start |
 | `L` | Loop the current section on or off |
-| `[` / `]` | Tempo −1 % / +1 % (with `Shift`: ±5 %) |
+| `[` / `]` | Tempo −1% / +1% (with `Shift`: ±5%) |
 | `C` | Count-in on or off |
 | `M` | Mute or unmute your part |
 | `F` | Follow mode on or off |
@@ -34,7 +34,9 @@ The first import downloads the separation model (about 216 MB) and the analysis 
 | `T` | Tap tempo |
 | `Esc` | Cancel a learn, close a dialog |
 
-The keys work only while the Session Musician tab is selected, and do nothing while a slider, field, checkbox or button that uses them has the focus. Every cue also has an on-screen button. To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style pedals need nothing; MIDI, Bluetooth MIDI, HID and USB pedals use the matching Connect button), pick **Tap** or **Long press** for a cue, click **Learn** and press the pedal. Bindings are saved in your browser.
+The keys work only while the Session Musician tab is selected, and do nothing while a slider, field, checkbox or button that uses them has the focus. The cue keys (`PageUp`, `PageDown`, `End`, `V` and `T`) also need an open song, or the Footswitch view showing. `L`, `C`, `M`, `F`, `[` and `]` can be switched off in Settings under Keyboard. Again, Next, Vamp and Out also have on-screen buttons.
+
+To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style pedals need nothing; MIDI, Bluetooth MIDI, HID and USB pedals use the matching Connect button), click **Learn** beside a cue and press the pedal. Under **Pedal action**, pick **Press** or **Long press**; Vamp offers **Hold to loop** or **Press on, press off**. Bindings are saved in your browser.
 
 ### Signal Chain
 
@@ -103,7 +105,7 @@ Libraries, vendored in `vendor/`:
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 1.3.2, © Signalsmith Audio, MIT License, with five local patches, in `vendor/signalsmith-stretch/`
 - [fft.js](https://github.com/indutny/fft.js) 4.0.4, © Fedor Indutny, MIT License, in `vendor/fft.js/`
 
-Session Musician also ports code from LinkSeg-web, musetric's CQT and chord smoothing, openmirlab's Beat This! inference, msaf's Foote segmentation and ideas from InfiniteJukeboxAlgorithm, all MIT; `vendor/VENDOR.md` lists them with commits. Its follower restates parameters of the GPL-2 MATCH Vamp plugin but copies none of its code.
+Session Musician also ports MIT code from LinkSeg-web, musetric (constant-Q transform, chord smoothing and downbeat tracker) and openmirlab's Beat This! inference; the downbeat tracker descends from madmom (BSD-2-Clause). `vendor/VENDOR.md` lists the commits and carries the license notices. The Foote segmentation follows msaf's design, and the jump graph takes ideas from InfiniteJukeboxAlgorithm (both MIT). Its follower restates parameters of the GPL-2 MATCH Vamp plugin but copies none of its code.
 
 ## License
 
