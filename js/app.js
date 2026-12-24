@@ -14,6 +14,7 @@ import { installLeave } from './ui/leave.js';
 import { startRouter } from './ui/router.js';
 import { installSettingsView } from './ui/settings-view.js';
 import { installShortcuts } from './ui/shortcuts.js';
+import { installWakeLock } from './ui/wake-lock.js';
 
 /**
  * @typedef {import('./contracts/types.js').AppContext} AppContext
@@ -165,6 +166,7 @@ function start() {
   installSettingsView(ctx);
   installShortcuts(ctx, { active: sessionActive });
   startRouter(ctx);
+  installWakeLock(ctx);
 
   ctx.ready = (async () => {
     const loaded = await Promise.all(FEATURES.map((path) => loadFeature(path)));
