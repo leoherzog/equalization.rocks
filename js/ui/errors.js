@@ -10,6 +10,8 @@ import { sessionActive } from './host-tab.js';
 import { setInnerAria } from './wa.js';
 
 const MAX_ALERTS = 5;
+/** A repeated alert stops collecting details at this length. */
+const MAX_DETAIL_CHARS = 10000;
 
 /**
  * Normalise an EV.ERROR detail.
@@ -73,6 +75,9 @@ export function installErrors(ctx) {
           count.textContent = `×${n}`;
           count.hidden = false;
         }
+        const pre = existing.querySelector('pre[data-field="detail"]');
+        const known = pre?.textContent ?? '';
+        if (pre && detail && !known.includes(detail) && known.length < MAX_DETAIL_CHARS) pre.textContent = `${known}\n\n${detail}`;
         return;
       }
     }

@@ -1,4 +1,4 @@
-// The "Follow me" card (ARCHITECTURE.md §2.11, §8.6, §11.2; [UI §3e]).
+// The "Follow mode" card (ARCHITECTURE.md §2.11, §8.6, §11.2; [UI §3e]).
 //
 // - `#follow-toggle` (a wa-switch) turns follow mode on and off through `ctx.services.follow`. While follow mode is
 //   unavailable it is disabled and `#follow-warning` (a wa-callout) says why; the

@@ -119,7 +119,7 @@ describe('the mixer note per instrument and model (§2.10 as built, D31)', () =>
     htdemucs6s_full: { guitar: HT_GUITAR, bass: bass('HTDemucs'), keys: PIANO, vocals: vocals('HTDemucs'), drums: drums('HTDemucs') },
     scnet4: { guitar: SC_GUITAR, bass: bass('SCNet'), keys: SC_KEYS, vocals: vocals('SCNet'), drums: drums('SCNet') },
   };
-  const empty = (label, pct) => `This song’s ${label} stem is almost silent (your part reaches it in only ${pct} % of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
+  const empty = (label, pct) => `This song’s ${label} stem is almost silent (your part reaches it in only ${pct}% of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
 
   test('every model × instrument: the exact text for the stem the instrument maps to', () => {
     for (const [model, byInst] of Object.entries(WANT)) {
@@ -202,10 +202,10 @@ describe('the Settings select (index.html)', () => {
     assert.equal((select[2].match(/<wa-option/g) ?? []).length, 5);
   });
 
-  test('the help texts name the keys caveat and what a change does; the Follow card footer is instrument-neutral', () => {
+  test('the help texts say what a 4-stem model and a change of instrument do; the Follow card footer is instrument-neutral', () => {
     // The help texts are the components' hints: attribute text, so the control inside is described by them.
     assert.match(html, /<wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"\s+hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem\.">/);
-    assert.match(select[1], /\shint="Changing it while a song is open reopens the song \(playback stops\) and prepares Follow mode for that part\. On a 4-stem \(SCNet\) song, Guitar and Keys share the Other stem, so switching between them only renames the part\. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other\."$/);
+    assert.match(select[1], /\shint="Changing it reopens the current song\."$/);
     assert.match(html, /<p slot="footer" class="wa-caption-s">Hear yourself through your amp, the room or your interface&rsquo;s direct monitoring\. Session Musician never plays your input back\.<\/p>/);
     assert.doesNotMatch(html, /Hear your guitar/);
   });

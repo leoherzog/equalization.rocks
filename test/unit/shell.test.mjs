@@ -718,7 +718,8 @@ describe('shortcuts helpers', () => {
     const cmds = [];
     on(bus, EV.COMMAND, (d) => cmds.push(d.command));
     let active = false;
-    const off = installShortcuts({ bus }, { active: () => active });
+    const settings = createSettings({ storage: memoryStorage() });
+    const off = installShortcuts({ bus, settings }, { active: () => active });
     const press = (type, code) => {
       const e = new Event(type, { cancelable: true });
       Object.assign(e, { code, repeat: false, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false });
@@ -732,7 +733,6 @@ describe('shortcuts helpers', () => {
     assert.equal(press('keydown', 'Space'), true);
     assert.equal(press('keyup', 'Space'), true, 'the keyup of a handled Space is swallowed');
     assert.deepEqual(cmds, ['play-pause']);
-    off();
     cmds.length = 0;
     settings.set('letterShortcuts', false);
     for (const code of ['KeyL', 'KeyC', 'KeyM', 'KeyF', 'BracketLeft', 'BracketRight']) assert.equal(press('keydown', code), false, code);
@@ -743,6 +743,7 @@ describe('shortcuts helpers', () => {
     settings.set('letterShortcuts', true);
     assert.equal(press('keydown', 'KeyL'), true);
     assert.equal(cmds.at(-1), 'loop-section');
+    off();
   });
 });
 

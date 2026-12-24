@@ -68,7 +68,7 @@ export function partNote(modelId, stem, instrument = 'guitar', { present = true,
   const legacy = spec?.kind === 'separation' ? legacyRefStem(/** @type {any} */ (modelId)) : null;
   if (present === false && legacy !== null && stem !== legacy) {
     const pct = Math.round((Number.isFinite(share) ? Number(share) : 0) * 100);
-    return `This song’s ${label} stem is almost silent (your part reaches it in only ${pct} % of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
+    return `This song’s ${label} stem is almost silent (your part reaches it in only ${pct}% of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
   }
   const keys = instrument === 'keys' || instrument === 'piano';
   if (stem === 'other') {

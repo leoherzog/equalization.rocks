@@ -310,7 +310,7 @@
       // Session's markup is a template in the host page; the card sits in its content fragment.
       const markup = dom.getElementById('tpl-session').content;
       const card = document.importNode(markup.getElementById('latency-card'), true);
-      // The headphones switch sits on the Follow me card, and the calibration flow binds it by id.
+      // The headphones switch sits on the Follow mode card, and the calibration flow binds it by id.
       card.append(document.importNode(markup.getElementById('headphones'), true));
       document.getElementById('card-host').append(card);
       // Until the kit has defined every wa-* element of the card, .disabled, .value and .checked are plain

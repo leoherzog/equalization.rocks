@@ -1209,7 +1209,7 @@ export class ImportPipeline extends EventTarget {
         .catch((/** @type {unknown} */ err) => console.warn('import: could not record the stage-B state', err));
       this.#stage(job, 'analyze-b', { state: 'failed', label: `Failed: ${messageOf(e)}` });
       emit(this.#ctx.bus, EV.ERROR, {
-        message: `Chords, key and jump points could not be found for “${job.title}”. The song plays; Session tries again when you open it.`,
+        message: `Chords, key and jump points could not be found for “${job.title}”. The song plays; Session Musician tries again when you open it.`,
         detail: e instanceof Error ? e : String(e),
         fatal: false,
       });

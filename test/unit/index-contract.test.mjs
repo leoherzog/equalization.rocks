@@ -258,7 +258,7 @@ describe('index.html: Session Musician templates', () => {
 
   test('in-content links name real routes', () => {
     assert.match(html, /<a href="#session\/library">Songs<\/a>/);
-    assert.match(html, /<a href="#session\/bench">Open the test bench<\/a>/);
+    assert.match(html, /<a href="#session\/bench">Open the Test bench<\/a>/);
     const fragments = els.filter((e) => e.tag === 'a' && (e.attrs.href ?? '').startsWith('#')).map((e) => e.attrs.href);
     assert.deepEqual(fragments.sort(), ['#mixer', '#session/bench', '#session/library', '#signal-chain']);
   });

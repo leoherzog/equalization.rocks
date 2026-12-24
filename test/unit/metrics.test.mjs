@@ -633,13 +633,13 @@ describe('the bench per instrument (instruments round, D35)', () => {
   const OLD_TAKE_TEXT = {
     busy: 'A take is already recording.',
     'no-song': 'Choose a song first.',
-    'no-session': 'Playback is not available in this version of Session.',
+    'no-session': 'Playback is not available in this version of Session Musician.',
     'no-reference': 'This song’s guitar reference is not ready yet. Open the song and wait until it has finished preparing.',
     'no-input': 'Allow audio input first: a take records your instrument.',
     'no-calibration': 'Measure the latency first: a take needs the round trip of this input and output.',
-    'follow-on': 'Switch Follow mode off for a fixed-rate take, or choose Follow me.',
+    'follow-on': 'Switch Follow mode off for a fixed-rate take, or choose the Follow mode take.',
     'follow-off': 'Follow mode could not start, so this take cannot follow you.',
-    'no-follow': 'Follow mode is not available in this version of Session.',
+    'no-follow': 'Follow mode is not available in this version of Session Musician.',
     'not-recording': 'No take is recording.',
   };
 

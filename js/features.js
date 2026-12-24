@@ -18,7 +18,7 @@ export const FEATURES = Object.freeze([
   './ui/play-view.js',              // S8  mount: Transport card
   './ui/mixer-view.js',             // S8  mount: Mixer card
   './ui/grid-tools.js',             // S8  mount: grid tools
-  './ui/follow-view.js',            // R3  mount: Follow me card
+  './ui/follow-view.js',            // R3  mount: Follow mode card
   './ui/cues-view.js',              // N2  mount: Cues card
   './ui/footswitch-view.js',        // N1  mount: Footswitch view
   './ui/bench-view.js',             // B2  mount: Test bench view

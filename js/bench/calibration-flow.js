@@ -23,7 +23,7 @@
 // follow-service's `outputMismatch`).
 //
 // mount(ctx) binds `#latency-card` (Web Awesome controls): Allow input, the device and loopback-channel wa-selects
-// (through `ctx.services.input`), method, Measure, the readouts, the Follow me card's `#headphones` ↔ settings.headphones
+// (through `ctx.services.input`), method, Measure latency, the readouts, the Follow mode card's `#headphones` ↔ settings.headphones
 // (the single source the mixer and follow mode read), the `#latency-offset` wa-number-input ↔ settings.feelOffsetMs,
 // the bleed test, "use the estimate" and `#calibration-status`.
 //
@@ -382,7 +382,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   async function measureEngineOffset({ runs, signal, onProgress } = {}) {
     const cal = refresh();
     if (!cal || cal.method === 'estimate' || cal.loopChannel === null) {
-      throw new Error('Measure the round trip with a loopback first: the engine offset is measured against it.');
+      throw new Error('Measure the latency with a loopback first: the engine offset is measured against it.');
     }
     const sig = claim('engine-offset', signal);
     try {
@@ -422,11 +422,11 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     const id = normalizeInstrument(instrument);
     if (!id) throw new TypeError(`calibration.estimateBleed: not an instrument: ${String(instrument)}`);
     const cal = refresh();
-    if (!cal) throw new Error('Measure the round trip first: the bleed test needs it.');
+    if (!cal) throw new Error('Measure the latency first: the bleed test needs it.');
     // §10.1 step 2: the bleed test runs only when "I use headphones" is off (the card's button enforces
     // this too; programmatic callers such as R3 and B2 get the same rule here).
     if (headphones()) throw new Error('The bleed test is for speakers: switch off “I use headphones” on Play first.');
-    if (ctx.store?.get('follow')?.enabled) throw new Error('Switch follow mode off first: the bleed test uses the follower’s capture.');
+    if (ctx.store?.get('follow')?.enabled) throw new Error('Switch Follow mode off first: the bleed test uses the follower’s capture.');
     const engine = /** @type {any} */ (ctx.services?.session)?.engine;
     if (!engine?.song) throw new Error('Open a song first: the bleed test plays its backing.');
     const inst = engine.mixer?.instrumentStem ?? null;
@@ -705,7 +705,7 @@ function bindLatencyCard(ctx, svc, doc) {
     // The spinner is safe here: Measure is disabled while any job runs, so `loading` swallows no click.
     if (measureBtn) measureBtn.loading = svc.busy === 'measure';
     if (bleedBtn) bleedBtn.disabled = isBusy || hp || !cal;
-    const why = hp ? 'Not needed with headphones. To measure it, switch off “I use headphones” on Play.' : cal ? '' : 'Measure the round trip first.';
+    const why = hp ? 'Not needed with headphones. To measure it, switch off “I use headphones” on Play.' : cal ? '' : 'Measure the latency first.';
     write(bleedWhy, why);
     if (bleedBtn && why !== describedWhy) {
       describedWhy = why;

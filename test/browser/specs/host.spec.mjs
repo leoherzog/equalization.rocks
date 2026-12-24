@@ -509,7 +509,7 @@ export default async ({ page, baseURL, log }) => {
   });
 
   /** Open Session on `view` with `basic` seeded and loaded, a test instrument as input, a calibration for it and
-   *  Follow me available (no import, no model). Used by both leave steps, so each can run on its own. */
+   *  Follow mode available (no import, no model). Used by both leave steps, so each can run on its own. */
   const seedAndCalibrate = async (view) => {
     await openSession(page, baseURL, view);
     // Seed `basic` with its truth stems straight into storage (as bench.spec and follow.spec do): no import, no model.
@@ -547,7 +547,7 @@ export default async ({ page, baseURL, log }) => {
         analysis: { status: 'done', stageB: 'skipped' },
       });
       await songs.refreshLibrary?.();
-      // Stage B builds the follower reference that Follow me needs.
+      // Stage B builds the follower reference that Follow mode needs.
       await S.services.importer.repair(id);
       const m = await songs.get(id);
       return { id, followerRefs: m.followerRefs.length, stageB: m.analysis.stageB };
@@ -583,7 +583,7 @@ export default async ({ page, baseURL, log }) => {
       const warning = await page.evaluate(() => document.getElementById('follow-warning-text').textContent);
       const desc = await axDescription('switch', 'Follow my tempo and position');
       metrics.followDescription = desc;
-      check(Boolean(warning) && desc === warning, `the Follow me switch's description: ${JSON.stringify({ desc, warning })}`);
+      check(Boolean(warning) && desc === warning, `the Follow mode switch's description: ${JSON.stringify({ desc, warning })}`);
     }
     await page.evaluate(async () => {
       const S = window.__session;
@@ -598,7 +598,7 @@ export default async ({ page, baseURL, log }) => {
       saveCalibration(c);
       return S.services.calibration.refresh();
     });
-    await until(() => window.__session.store.get('follow')?.available === true, null, 10000, 'Follow me to become available');
+    await until(() => window.__session.store.get('follow')?.available === true, null, 10000, 'Follow mode to become available');
 
     return seeded;
   };
@@ -606,7 +606,7 @@ export default async ({ page, baseURL, log }) => {
   await step('leaving pauses and suspends', async () => {
     await seedAndCalibrate('play');
     const enabled = await page.evaluate(() => window.__session.services.follow.enable());
-    check(enabled === true && await page.evaluate(() => window.__session.services.follow.enabled), `Follow me did not switch on: ${enabled}`);
+    check(enabled === true && await page.evaluate(() => window.__session.services.follow.enabled), `Follow mode did not switch on: ${enabled}`);
     // Play (through the session service, not the view), feed the live take, and start a footswitch learn.
     await page.evaluate(async () => {
       const S = window.__session;
@@ -652,7 +652,7 @@ export default async ({ page, baseURL, log }) => {
     metrics.leave = { before, left };
     check(!left.playing && left.state !== 'stopped', `leaving did not pause: ${JSON.stringify(left)}`);
     check(left.x1 > 1 && left.x1 === left.x2 && Math.abs(left.x1 - before.x) < 2, `the position was not kept: ${JSON.stringify({ before: before.x, ...left })}`);
-    check(left.follow === false, 'Follow me is still on after leaving');
+    check(left.follow === false, 'Follow mode is still on after leaving');
     check(left.learn === 'AbortError' && left.learnState === null, `the learn was not cancelled: ${left.learn} ${JSON.stringify(left.learnState)}`);
     check(left.ctx === 'running', `the context was suspended at once: ${left.ctx}`);
     // A cue arriving through the manager, as a pedal's does, is dropped on another tab.

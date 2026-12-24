@@ -1294,7 +1294,7 @@ export class SongSession extends EventTarget {
     }
     const mute = !(this.#mix[inst]?.mute ?? true);
     this.setStem(inst, { mute });
-    this.#ctx.announce(mute ? `${label} muted` : `${label} guide on`);
+    this.#ctx.announce(mute ? `${label} muted` : `${label} unmuted`);
   }
 
   /** Apply or lift the forced guide mute (§8.6) when Follow mode or the headphones setting changes. */

@@ -83,7 +83,7 @@ export function applyOutputSetting(ctx, { peek = peekSharedContext, switchTo = s
       try {
         await switchTo(want, { bus: ctx.bus });
       } catch (err) {
-        emit(ctx.bus, EV.ERROR, { message: 'That audio output could not be opened; Session keeps playing through the previous one.', detail: err, fatal: false });
+        emit(ctx.bus, EV.ERROR, { message: 'That audio output could not be opened; Session Musician keeps playing through the previous one.', detail: err, fatal: false });
         if (now !== null && ctx.settings.get('sinkId') === want) ctx.settings.set('sinkId', now);
       }
     });
@@ -181,7 +181,7 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
         ctx.settings.set(/** @type {any} */ (key), value);
         changed.push(key);
       } catch (err) {
-        emit(ctx.bus, EV.ERROR, { message: `Could not save the setting "${key}".`, detail: err, fatal: false });
+        emit(ctx.bus, EV.ERROR, { message: 'A setting could not be saved.', detail: err, fatal: false });
       }
     }
     updateReload();

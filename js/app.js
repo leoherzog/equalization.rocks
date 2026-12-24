@@ -74,8 +74,8 @@ function testHooksEnabled() {
 function reportBroken(ctx, path, phase, err) {
   console.error(`Session: feature ${path} failed (${phase})`, err);
   emit(ctx.bus, EV.ERROR, {
-    message: `Part of Session failed to start (${path.replace(/^\.\//, 'js/')}, ${phase}).`,
-    detail: err instanceof Error ? err : String(err),
+    message: 'Part of Session Musician failed to start.',
+    detail: `${path.replace(/^\.\//, 'js/')} (${phase})\n${err instanceof Error ? err.stack || err.message : String(err)}`,
     fatal: false,
   });
 }

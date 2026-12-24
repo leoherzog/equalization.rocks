@@ -259,7 +259,7 @@ const OPTIONS = [
   ['#latency-channel', [['0', 'Input 1'], ['1', 'Input 2']]],
   ['#latency-method', [['cable', 'Cable from an output to an input'], ['acoustic', 'Microphone near a speaker']]],
   ['#meter-select', [['auto', 'As detected'], ['3', '3/4'], ['4', '4/4']]],
-  ['#take-rate', [['0.9', '90 %'], ['1', '100 %'], ['1.1', '110 %']]],
+  ['#take-rate', [['0.9', '90%'], ['1', '100%'], ['1.1', '110%']]],
   // Instruments round (D26): the five instruments, none disabled (checked below).
   ['#instrument', [['guitar', 'Guitar'], ['bass', 'Bass'], ['keys', 'Keys'], ['vocals', 'Vocals'], ['drums', 'Drums']]],
   ['#default-count-in-bars', [['1', '1 bar'], ['2', '2 bars']]],
@@ -506,7 +506,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(JSON.stringify(r.rangeEnds) === '["Leads","Follows"]', `range ends: ${r.rangeEnds}`);
     check(JSON.stringify(r.mainChildren) === '["play-left","play-right"]', `#play-main children: ${r.mainChildren}`);
     check(r.followFooter?.endsWith('Session Musician never plays your input back.'), `Follow card footer: ${r.followFooter}`);
-    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Tempo, count-in and loop', 'Stems', 'Follow me',
+    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Tempo, count-in and loop', 'Stems', 'Follow mode',
       'Connect a pedal', 'Devices', 'Pedal mapping', 'Latency calibration', 'Record a take', 'Results',
       'Self-tests']), `card titles: ${r.cardTitles}`);
     check(JSON.stringify(r.leftCards) === '["transport","cues","practice"]', `#play-left cards: ${r.leftCards}`);
@@ -1101,8 +1101,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       return Boolean(window.__session.services.footswitch?.manager?.isBound('keyboard', 'key:PageDown', 'keyboard'));
     });
     if (check(cueProbe, 'PageDown is not bound to a cue (default bindings expected)')) {
-      await page.click('#theme-dropdown > wa-button[slot="trigger"]');
       await go('footswitch'); // with no song open, cue keys are claimed on this view only
+      await page.click('#theme-dropdown > wa-button[slot="trigger"]');
       await page.waitForFunction(() => document.getElementById('theme-dropdown').open === true, null, { timeout: 5000 });
       await page.keyboard.press('PageDown');
       await page.keyboard.press('KeyL');
@@ -1116,8 +1116,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       await sleep(300);
       const afterMenu = await page.evaluate(() => window.__cues.splice(0));
       check(afterMenu.length > 0, 'PageDown after the theme menu closed fired no cue (the check above proves nothing)');
-    }
       await go('library');
+    }
     await cmds();
 
     // Space on <body>: one play-pause, no scroll. A tall spacer makes the page scrollable.
@@ -1396,6 +1396,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       order: window.__order,
       probe: window.__session.services.specProbe === true,
       alerts: [...document.querySelectorAll('#alerts > wa-callout[role="alert"]')].map((a) => a.querySelector('[data-field="message"]').textContent),
+      count: document.querySelector('#alerts [data-field="count"]')?.textContent,
+      detail: document.querySelector('#alerts [data-field="detail"]')?.textContent ?? '',
     }));
     const want = {
       './bench/takes.js': 'broken', './nav/improviser.js': 'broken', './ui/bench-view.js': 'broken',
@@ -1403,9 +1405,9 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     };
     for (const [f, st] of Object.entries(want)) check(r.status[f] === st, `${f}: ${r.status[f]} (expected ${st})`);
     check(JSON.stringify(r.order) === '["install","mount"]' && r.probe, `good module: order ${JSON.stringify(r.order)}, probe ${r.probe}`);
-    const phases = ['takes.js, install', 'improviser.js, import', 'bench-view.js, import', 'grid-tools.js, import', 'cues-view.js, mount'];
-    for (const ph of phases) check(r.alerts.some((a) => a.includes(ph)), `no EV.ERROR alert for ${ph}: ${JSON.stringify(r.alerts)}`);
-    check(r.alerts.length === 5, `alerts: ${JSON.stringify(r.alerts)}`);
+    const phases = ['js/bench/takes.js (install)', 'js/nav/improviser.js (import)', 'js/ui/bench-view.js (import)', 'js/ui/grid-tools.js (import)', 'js/ui/cues-view.js (mount)'];
+    for (const ph of phases) check(r.detail.includes(ph), `the technical details do not name ${ph}: ${JSON.stringify(r.detail)}`);
+    check(JSON.stringify(r.alerts) === '["Part of Session Musician failed to start."]' && r.count === '×5', `alerts: ${JSON.stringify([r.alerts, r.count])}`);
     const { FEATURES } = await import(pathToFileURL(path.join(repoRoot, 'js/features.js')).href);
     const featurePaths = new Set(FEATURES.map((f) => new URL(f, 'http://x/js/app.js').pathname));
     const allowed = (e) => {
@@ -1437,9 +1439,9 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const s = await gateState(p);
     expectGate('brand', s, GATE.brand, urls.includes('/js/app.js'));
     check(s.reason.includes('Chrome and Edge'), `brand: reason ${s.reason}`);
+    check(JSON.stringify(s.otherTabs) === '["#signal-chain","#mixer"]', `brand: links to the other tabs ${JSON.stringify(s.otherTabs)}`);
     log(`brand gate: requests ${JSON.stringify(urls)}; missing list ${JSON.stringify(s.missing)}`);
     await otherTabsWork('brand', p);
-    check(JSON.stringify(s.otherTabs) === '["#signal-chain","#mixer"]', `brand: links to the other tabs ${JSON.stringify(s.otherTabs)}`);
     await p.close();
 
     // The brand rule itself, without the automation exception (navigator.webdriver overridden to false).

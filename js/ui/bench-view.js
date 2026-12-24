@@ -53,7 +53,7 @@ const TITLES = Object.freeze({
 /** @param {number} s seconds @param {number} [d] */
 const msText = (s, d = 0) => (Number.isFinite(s) ? `${(s * 1000).toFixed(d)} ms` : '—');
 /** @param {number} p percent @param {number} [d] */
-const pctText = (p, d = 0) => (Number.isFinite(p) ? `${p.toFixed(d)} %` : '—');
+const pctText = (p, d = 0) => (Number.isFinite(p) ? `${p.toFixed(d)}%` : '—');
 /** @param {unknown} e */
 const messageOf = (e) => (e instanceof Error ? e.message : String(e));
 

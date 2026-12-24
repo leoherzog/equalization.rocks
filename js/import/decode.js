@@ -26,7 +26,7 @@ export class SongTooLongError extends Error {
   /** @param {number} seconds @param {string} [fileName] */
   constructor(seconds, fileName = '') {
     const m = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-    super(`${fileName ? `“${fileName}” is` : 'This song is'} ${m(seconds)} long; Session takes songs of up to ${m(MAX_SONG_SECONDS)}.`);
+    super(`${fileName ? `“${fileName}” is` : 'This song is'} ${m(seconds)} long; songs can be up to ${m(MAX_SONG_SECONDS)}.`);
     this.name = 'SongTooLongError';
     this.seconds = seconds;
   }

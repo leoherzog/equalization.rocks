@@ -55,7 +55,7 @@ export function installLeave(ctx) {
       // the microphone, which it would otherwise do after the pause below.
       ['cancel the take', () => s.takes?.cancel?.()],
       ['pause the song', () => s.session?.pause()],
-      ['switch Follow me off', async () => {
+      ['switch Follow mode off', async () => {
         if (s.follow?.enabled) await s.follow.disable();
       }],
       ['cancel the footswitch learn', () => {
