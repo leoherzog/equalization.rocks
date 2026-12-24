@@ -131,6 +131,10 @@ const hintAttr = (key) => `hint="${escapeHtml(TIPS[key])}"`;
 const calloutHtml = (variant, size, message, icon = 'triangle-exclamation') =>
   `<wa-callout variant="${variant}" size="${size}"><wa-icon slot="icon" name="${icon}"></wa-icon>${escapeHtml(message)}</wa-callout>`;
 
+/** A file picker's dropzone content. The picker's label does not name its button, so the text does, out of sight. */
+const dropzoneHtml = (label, text) => `<wa-icon slot="dropzone" name="upload" class="wa-font-size-2xl"></wa-icon>
+        <span slot="dropzone" class="wa-font-weight-semibold"><span class="wa-visually-hidden">${label}: </span>${text}</span>`;
+
 /** Soft-clip curve over ±DRIVE_HEADROOM with the drive's makeup gain built in, so one curve swap changes both. */
 function driveCurve(drive) {
   const curve = makeDistortionCurve(drive, DRIVE_HEADROOM);
@@ -150,8 +154,13 @@ root.innerHTML = `
         Mixing balances those tracks into one finished song. If you only have the finished song,
         the Mixer can split it into instrument stems for you. Your files stay on this computer.
       </p>
-      <wa-file-input id="mx-load" label="Load a session" hint="A .zip of WAV files, or several audio files." multiple accept="${ACCEPT}"></wa-file-input>
-      <wa-file-input id="mx-split" label="Split a song into stems" hint="${escapeHtml(HAS_WEBGPU ? 'One finished song, split on this computer into drums, bass, guitar, piano, vocals, and everything else. The first split downloads a 216 MB model from Hugging Face; your song is never uploaded.' : NO_WEBGPU)}" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}></wa-file-input>
+      <wa-file-input id="mx-load" label="Load a session" hint="A .zip of WAV or AIFF files, or several audio files." multiple accept="${ACCEPT}">
+        ${dropzoneHtml('Load a session', 'Drop files here or click to browse')}
+      </wa-file-input>
+      <wa-file-input id="mx-split" label="Split a song into stems" hint="${escapeHtml(HAS_WEBGPU ? 'One finished song, split on this computer into drums, bass, guitar, piano, vocals, and everything else. The first split downloads a 216 MB model from Hugging Face; your song is never uploaded.' : NO_WEBGPU)}" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}>
+        ${dropzoneHtml('Split a song into stems', 'Drop a file here or click to browse')}
+      </wa-file-input>
+      <div id="mx-empty-notices" aria-live="polite"></div>
     </div>
   </div>
   <div id="mx-session" hidden>
@@ -334,7 +343,8 @@ function sessionRate(tracks) {
 async function onTracks(m, tracks) {
   if (!tracks.length) {
     unpackEl.hidden = true;
-    notice('warning', 'No audio files were found. Choose a .zip of WAV files, or several audio files.');
+    announce('');
+    notice('warning', 'No audio files were found. Choose a .zip of WAV or AIFF files, or several audio files.');
     return;
   }
   // Stems come out at the model's rate, and a streaming track needs the context at exactly that rate.

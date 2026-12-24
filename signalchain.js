@@ -247,7 +247,10 @@ function createSourceCard() {
   card.innerHTML = `
     <h2 slot="header" class="wa-heading-m wa-cluster wa-gap-xs"><wa-icon name="music"></wa-icon>Source</h2>
     <div class="wa-stack">
-      <wa-file-input class="source-file-input" size="s" accept="audio/*"></wa-file-input>
+      <wa-file-input class="source-file-input" size="s" accept="audio/*">
+        <wa-icon slot="dropzone" name="upload" class="wa-font-size-2xl"></wa-icon>
+        <span slot="dropzone" class="wa-font-weight-semibold">Drop an audio file here or click to browse</span>
+      </wa-file-input>
       <audio class="source-player" aria-label="Source audio" controls hidden></audio>
     </div>
   `;
