@@ -3,6 +3,7 @@
 // every feature module in js/features.js: all `install(ctx)` in order, then all `mount(ctx)` in order.
 // boot.js imports this module only after the browser gate has passed.
 
+import { testHooksEnabled } from './contracts/constants.js';
 import { EV, emit } from './contracts/events.js';
 import { FEATURES } from './features.js';
 import { createStore } from './state/store.js';
@@ -60,11 +61,6 @@ function initialState(settings) {
     improv: { enabled: false, intensity: 0, lastDecision: '' },
     footswitch: { devices: [], learning: null },
   };
-}
-
-/** True only for automation on localhost: test hooks are exposed then and only then (§12). */
-function testHooksEnabled() {
-  return navigator.webdriver === true && ['localhost', '127.0.0.1'].includes(location.hostname);
 }
 
 /**

@@ -26,7 +26,7 @@
 
 import { EV, ENGINE_EV, emit, on } from '../contracts/events.js';
 import { OP, EVT } from '../contracts/messages.js';
-import { SAMPLE_RATE } from '../contracts/constants.js';
+import { SAMPLE_RATE, testHooksEnabled } from '../contracts/constants.js';
 import {
   INSTRUMENT_LABELS, MIC_INSTRUMENTS, PART_NOUNS, findFollowerRef, normalizeInstrument, partMissing,
 } from '../contracts/instruments.js';
@@ -34,7 +34,6 @@ import { getWorker } from '../util/worker-pool.js';
 import { createCapture } from './capture.js';
 import { outputLooksBluetooth } from '../audio/context.js';
 import { followConfigureArgs, partCalibration } from '../audio/calibrate.js';
-import { testHooksEnabled } from '../audio/input-service.js';
 import { TempoController, CONTROL, knobParams } from './controller.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */

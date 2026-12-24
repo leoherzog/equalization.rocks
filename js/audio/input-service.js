@@ -22,7 +22,7 @@
 //
 // Browser only; nothing runs at import time.
 
-import { LS } from '../contracts/constants.js';
+import { LS, testHooksEnabled } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 import { isInputChannel, listInputs as listAudioInputs, makeInputChain, openInstrumentInput } from './input.js';
 
@@ -55,15 +55,6 @@ export const TEST_DEVICE_ID = 'test-source';
  *             openChain(audioCtx: BaseAudioContext, opts?: { channel?: InputChannel }): Promise<InputChainHandle>,
  *             setTestSource?: (node: AudioNode|null) => void }} InputService
  */
-
-/**
- * Are test hooks allowed here (`navigator.webdriver === true` on localhost, §12)?
- * @returns {boolean}
- */
-export function testHooksEnabled() {
-  const host = globalThis.location?.hostname;
-  return globalThis.navigator?.webdriver === true && (host === 'localhost' || host === '127.0.0.1' || host === '[::1]');
-}
 
 /**
  * The options of an input-device select: the test source alone while one is set, else the listed devices, the

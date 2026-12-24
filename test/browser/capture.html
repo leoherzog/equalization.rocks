@@ -18,9 +18,9 @@
     import { test, assert, approx, metric, log, finish } from './harness.js';
     import { createCapture } from '../../js/follow/capture.js';
     import { makeInputChain } from '../../js/audio/input.js';
-    import { install, createInputService, testHooksEnabled, INPUT_STORAGE_KEY, TEST_DEVICE_ID } from '../../js/audio/input-service.js';
+    import { install, createInputService, INPUT_STORAGE_KEY, TEST_DEVICE_ID } from '../../js/audio/input-service.js';
     import { SlotRingReader } from '../../js/contracts/sab-layouts.js';
-    import { SAMPLE_RATE } from '../../js/contracts/constants.js';
+    import { SAMPLE_RATE, testHooksEnabled } from '../../js/contracts/constants.js';
 
     const SR = SAMPLE_RATE;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

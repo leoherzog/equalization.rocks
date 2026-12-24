@@ -32,7 +32,7 @@
 //
 // Pure module except `install()`: no window, document, navigator or Web Audio at import time.
 
-import { DEFAULT_SETTINGS } from '../contracts/constants.js';
+import { settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, NAV_CUES, NAV_EDGE_KINDS, emit, on } from '../contracts/events.js';
 import { BarGraph, XFADE_S, xfadeFor } from './bar-graph.js';
 
@@ -76,18 +76,6 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const nameOf = (cue) => /** @type {Record<string, string>} */ (CUE_NAMES)[cue] ?? cue;
 /** @param {JumpEdge} e */
 const edgeName = (e) => /** @type {Record<string, string>} */ (CUE_NAMES)[e.kind] ?? /** @type {Record<string, string>} */ (EDGE_NAMES)[e.kind] ?? 'another jump';
-
-/**
- * @param {any} settings a Settings service (`get(key)`), a plain values object, or undefined
- * @param {string} key
- */
-function settingOf(settings, key) {
-  if (settings && typeof settings.get === 'function') {
-    const v = settings.get(key);
-    if (v !== undefined) return v;
-  } else if (settings && key in settings) return settings[key];
-  return /** @type {any} */ (DEFAULT_SETTINGS)[key];
-}
 
 /**
  * Plan an `again`, `next`, `previous` or `out` cue (pure).

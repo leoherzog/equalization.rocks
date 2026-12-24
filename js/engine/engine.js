@@ -7,7 +7,7 @@
 // `load()` a song. The engine ticks itself from a worker-timed Scheduler; tests on an
 // OfflineAudioContext pass `{autoTick: false, now: () => virtualTime}` and call `tick(now)` directly.
 
-import { DEFAULT_SETTINGS, SAMPLE_RATE } from '../contracts/constants.js';
+import { SAMPLE_RATE, settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, emit } from '../contracts/events.js';
 import { pcmViews } from '../contracts/sab-layouts.js';
 import { STEMS_6 } from '../contracts/stems.js';
@@ -32,18 +32,6 @@ import { Scheduler } from './scheduler.js';
 export const LOG_CAP = 20000;
 /** History sent with each `timemap` event (recent past, for the follower's re-seed). */
 const TIMEMAP_PAST_S = 5;
-
-/**
- * @param {any} settings a Settings service (`get(key)`), a plain values object, or undefined
- * @param {string} key
- */
-function settingOf(settings, key) {
-  if (settings && typeof settings.get === 'function') {
-    const v = settings.get(key);
-    if (v !== undefined) return v;
-  } else if (settings && key in settings) return settings[key];
-  return /** @type {any} */ (DEFAULT_SETTINGS)[key];
-}
 
 export class PlaybackEngine extends EventTarget {
   /** @type {BaseAudioContext} */ #ctx;

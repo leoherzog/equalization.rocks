@@ -92,6 +92,19 @@ export const DEFAULT_SETTINGS = Object.freeze({
   debugOverlay: false,
 });
 
+/**
+ * A setting's value, or its default when `settings` does not hold it.
+ * @param {any} settings a Settings service (`get(key)`), a plain values object, or undefined
+ * @param {string} key
+ */
+export function settingOf(settings, key) {
+  if (settings && typeof settings.get === 'function') {
+    const v = settings.get(key);
+    if (v !== undefined) return v;
+  } else if (settings && typeof settings === 'object' && key in settings) return settings[key];
+  return /** @type {any} */ (DEFAULT_SETTINGS)[key];
+}
+
 /** ONNX Runtime Web folder, repo-root relative (resolve with `appUrl`). */
 export const ORT_DIR = 'vendor/onnxruntime-web/1.31.1/';
 /** Patched Signalsmith Stretch module, repo-root relative. */
@@ -108,4 +121,12 @@ const APP_ROOT = new URL('../../', import.meta.url);
  */
 export function appUrl(path) {
   return new URL(path, APP_ROOT).href;
+}
+
+/**
+ * Are test hooks allowed here (`navigator.webdriver === true` on localhost, §12)?
+ * @returns {boolean}
+ */
+export function testHooksEnabled() {
+  return globalThis.navigator?.webdriver === true && ['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname);
 }
