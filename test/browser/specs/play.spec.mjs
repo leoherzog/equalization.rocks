@@ -325,7 +325,8 @@ export default async ({ page, baseURL, log }) => {
       };
     });
     metric('partNote.htdemucs', note);
-    check(/^htdemucs6s/.test(note.modelId) && note.text === note.want && /^(HTDemucs’s guitar stem can also carry some keys and other instruments in the same range|This song’s Guitar stem is almost silent)/.test(note.text ?? ''),
+    // `short`’s separated guitar stem reaches 20 % of its bars (over PART_PRESENCE.minShare): never the empty-part note.
+    check(/^htdemucs6s/.test(note.modelId) && note.text === note.want && /^HTDemucs’s guitar stem can also carry some keys and other instruments in the same range/.test(note.text ?? ''),
       `mixer note for ${note.modelId}: ${JSON.stringify(note)}`);
     // The note is a wa-tooltip on the "your part" badge; the mute box carries it as its
     // description (markup from mixer-view.js, seen in Z3).
