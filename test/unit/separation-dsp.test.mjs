@@ -840,7 +840,7 @@ describe('separator.js with deterministic fake models', () => {
     const sess = fakeHtSession({ nanAt: 2 });
     const r = await runSep({ modelId: 'htdemucs6s', track, N, session: sess });
     assert.ok(r.error instanceof SeparationNaNError, String(r.error));
-    assert.match(r.error.message, /WASM/);
+    assert.match(r.error.message, /^The stem splitter returned invalid audio.*Choose SCNet under Settings, Stem separation/);
     assert.equal(sess.fl.inFlight, 0);
     assert.throws(() => assertFinite(Float32Array.from([0, Infinity]), 'x'), SeparationNaNError);
   });

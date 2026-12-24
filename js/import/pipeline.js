@@ -891,7 +891,7 @@ export class ImportPipeline extends EventTarget {
       const name = /** @type {any} */ (MODEL_NAMES)[init.modelId] ?? init.modelId;
       this.#stage(job, 'model', {
         state: 'done',
-        label: `${downloaded ? 'Downloaded' : 'Ready'}: ${name} on ${init.backend === 'webgpu' ? 'the graphics card' : 'the CPU'}`,
+        label: `${downloaded ? 'Downloaded' : 'Ready'}: ${name} on ${init.backend === 'webgpu' ? 'the graphics processor' : 'the CPU'}`,
       });
       const prior = manifest.separation;
       manifest = await songs.patch(songId, {
@@ -968,9 +968,9 @@ export class ImportPipeline extends EventTarget {
         res = await /** @type {RpcClient} */ (job.sep).call(OP.SEP_SEPARATE, args(modelId, true), { signal, onEvent });
       } catch (e) {
         if (!(/** @type {any} */ (e)?.name === 'GpuMismatchError' || /** @type {any} */ (e)?.reason === 'gpu-mismatch')) throw e;
-        console.warn('import: the graphics card gave a different result on the check run; separating again on the CPU', e);
+        console.warn('import: the graphics processor gave a different result on the check run; separating again on the CPU', e);
         await this.#songs.patch(songId, { separation: { status: 'failed', error: 'gpu-mismatch' } });
-        this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'The graphics card gave inconsistent results; separating again on the CPU' });
+        this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'The graphics processor gave inconsistent results; separating again on the CPU' });
         job.sep = this.#workers.freshWorker('separation');
         const init2 = await job.sep.call(OP.SEP_INIT, { policy, modelSource: modelSource(), backend: 'wasm' }, { signal, onEvent });
         modelId = init2.modelId;
@@ -1018,7 +1018,7 @@ export class ImportPipeline extends EventTarget {
         this.#stage(job, 'separate', { state: 'running', value: d.loaded, max: d.total || 1, label: `Downloading the model: ${fmtBytes(d.loaded)} of ${fmtBytes(d.total)}` }, { throttle: true, phase: d.phase });
         break;
       case 'parity':
-        this.#stage(job, 'separate', { state: 'running', value: d.segment, max: d.segments || 1, label: 'Checking the graphics card (first use only)' }, { phase: d.phase });
+        this.#stage(job, 'separate', { state: 'running', value: d.segment, max: d.segments || 1, label: 'Checking the graphics processor (first use only)' }, { phase: d.phase });
         break;
       case 'prepare':
         job.segTotal = d.segments ?? job.segTotal;

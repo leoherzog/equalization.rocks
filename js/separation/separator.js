@@ -32,9 +32,9 @@ export class GpuMismatchError extends Error {
 
 /** Thrown when a model output contains NaN or ±Infinity (§5.3 "Output check"). */
 export class SeparationNaNError extends Error {
-  /** @param {string} message */
-  constructor(message) {
-    super(message);
+  constructor() {
+    super('The stem splitter returned invalid audio, so separation stopped. Choose SCNet under Settings, Stem separation, '
+      + 'and import the song again.');
     this.name = 'SeparationNaNError';
     this.reason = 'nan';
   }
@@ -82,8 +82,8 @@ export function assertFinite(data, what) {
   for (let i = 0; i < data.length; i++) {
     const v = data[i];
     if (!(v - v === 0)) {
-      throw new SeparationNaNError(`${what} contains ${Number.isNaN(v) ? 'NaN' : v} at index ${i}. `
-        + 'The GPU path produced invalid output; choose the WASM path (Settings → model) and import again.');
+      console.warn(`separation: ${what} contains ${Number.isNaN(v) ? 'NaN' : v} at index ${i}`);
+      throw new SeparationNaNError();
     }
   }
 }
