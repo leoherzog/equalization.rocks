@@ -349,7 +349,6 @@ function createEqControls(effect) {
   const scroller = document.createElement('wa-scroller');
   const container = document.createElement('div');
   container.className = 'eq-sliders wa-split wa-flex-nowrap wa-gap-xs';
-  const dbFormatter = v => `${v > 0 ? '+' : ''}${v} dB`;
   for (const band of bands) {
     const slider = makeSlider({
       label: band.label, hint: band.tooltip,
