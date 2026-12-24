@@ -115,7 +115,7 @@ The app downloads these at run time from `https://huggingface.co/<repo>/resolve/
 
 Credits and licence notes [SEP §8, ANA §0, §A3.1]:
 
-- **HTDemucs 6-stem** (Hybrid Transformer Demucs, from Meta's `demucs`, MIT code). Both ONNX repositories are tagged MIT and cite demucs. Meta's README states no licence for the weights, and the repository has been archived since 2025-01-01. audiojs calls the HTDemucs weights "research only"; StemSplit calls them MIT. **The weights' licence is unresolved.** Session downloads them from Hugging Face at run time and does not redistribute them; settle their status before relying on them beyond personal, non-commercial use.
+- **HTDemucs 6-stem** (Hybrid Transformer Demucs, from Meta's `demucs`, MIT code). Both ONNX repositories are tagged MIT and cite demucs. Meta's README states no licence for the weights, and the repository has been archived since 2025-01-01. audiojs calls the HTDemucs weights "research only"; StemSplit calls them MIT. The weights' licence is not stated upstream; this site downloads them from Hugging Face at run time and does not redistribute them.
 - **SCNet** (int8 ONNX by audiojs): MIT. The weights' author confirmed MIT for ONNX redistribution (starrytong/SCNet#35, 2026-07-17). The model was trained on MUSDB18-HQ, an educational-use dataset; whether that restriction reaches the weights is unsettled.
 - **Beat This!** `small0` (Institute of Computational Perception, JKU Linz; upstream `b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c`), ONNX export by openmirlab: MIT.
 - **ChordMini** ChordNet 2E1D and its CQT plan, ONNX by musetric: MIT.
@@ -123,21 +123,76 @@ Credits and licence notes [SEP §8, ANA §0, §A3.1]:
 
   > This application uses the LinkSeg 7-class music structure model by M. Buisson, B. McFee and S. Essid, from "Using Pairwise Link Prediction and Graph Attention Networks for Music Structure Analysis", ISMIR 2024 (https://github.com/morgan76/LinkSeg), in the ONNX conversion `elicwhite/linkseg-7c-onnx` (https://huggingface.co/elicwhite/linkseg-7c-onnx, revision `b15f9d9f5f68409cbd2cc0e78beb208df497c6f5`). The model is licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). It is used unmodified, downloaded at run time and not redistributed.
 
-  The CC BY 4.0 claim comes from the porter's model card. The README carries the same attribution, and the prototype stays non-commercial.
+  The CC BY 4.0 claim comes from the porter's model card. The README carries the same attribution.
 
 ## 3. Ported code (not vendored)
 
-Every Session file that ports code or recipes starts with a comment naming the source, commit and licence (ARCHITECTURE.md §0.2). Where this table has no pinned commit, the commit is recorded in the porting file's attribution header.
+Every Session file that ports code or recipes starts with a comment naming the source, commit and licence (ARCHITECTURE.md §0.2). The licence notices of the ported code are at the end of this section.
 
-| Source | Version / commit | Licence | Ported into (package: file) | Use |
+| Source | Version / commit | Licence | Ported into | Use |
 |---|---|---|---|---|
-| LinkSeg-web (`github.com/elicwhite/LinkSeg-web`): `windows.ts`, `mel.ts`, `decode.ts`, `mel-fb.json` | `694d27356082712dc82a3e06dbf9c7d543c9e399` | MIT | S4: `js/analysis/linkseg.js` | port |
-| musetric `packages/cqt` (`planDecode.es.ts`, CQT transform; `github.com/musetric/musetric`) | `594472c277ebdb5bb5bce3f19a9c53b3eb744eec` | MIT | S5: `js/analysis/cqt.js` | port |
-| musetric `packages/ai` (`rhythm/downbeatTracker.ts`; `runtime/chords/smoothArgmax.wgsl.ts`, `chords/chordSegments.ts`) | `594472c277ebdb5bb5bce3f19a9c53b3eb744eec` | MIT | S4: `js/analysis/dbn.js`; S5: `js/analysis/chords.js` (smoothing) | port |
-| openmirlab beat-this-infer (front end, peak picking, `bar_tracking`) | `d8bc726b8778a4d0d7082085495db0e015a54311` | MIT | S4: `js/analysis/beatthis.js`, `js/analysis/dbn.js` (cross-check) | port |
-| InfiniteJukeboxAlgorithm (`github.com/rigdern/InfiniteJukeboxAlgorithm`, itself derived from EternalJukebox, MIT) | commit recorded in the porting file's attribution header | MIT | S5: `js/analysis/jumpgraph.js` | jump-graph ideas; attribution header if code is adapted |
-| msaf `foote.py` (`github.com/urinieto/msaf`) | `ddc57156cb14ec0ca23438322e0aedfc449fb178` | MIT | S4: `js/analysis/foote.js` | design reference for the Foote fallback (§A3.5) |
-| Matchmaker (`github.com/pymatchmaker/matchmaker`, v0.5.2) | `6e6f271` | Apache-2.0 | R2: `js/follow/*` | only if code is adapted; that file then keeps the Apache-2.0 notice and states its changes |
-| MATCH Vamp plugin (`github.com/c4dm/match-vamp`) | — | GPL-2.0 | R2: `js/follow/features.js` | **parameters only, no code**: values and algorithm descriptions restated [GF §12.10] |
-| signalsmith-stretch `web/release/SignalsmithStretch.mjs` | `222093b4cc13ddb4d07c826bc3c1559326091731` (= npm 1.3.2) | MIT | F2: `tools/patch-stretch.py` | quotes the five patched passages |
-| Session's own Python prototype (`docs/research/guitar-follower-proto/*.py`) | in this repository | project-internal | F5, R2, R3 | port (not third-party) |
+| LinkSeg-web (`github.com/elicwhite/LinkSeg-web`): `windows.ts`, `mel.ts`, `decode.ts`, `mel-fb.json` | `694d27356082712dc82a3e06dbf9c7d543c9e399` | MIT | `js/analysis/linkseg.js` | port |
+| musetric `packages/cqt` (`planDecode.es.ts`, CQT transform; `github.com/musetric/musetric`) | `594472c277ebdb5bb5bce3f19a9c53b3eb744eec` | MIT | `js/analysis/cqt.js` | port |
+| musetric `packages/ai` (`rhythm/downbeatTracker.ts`; `runtime/chords/smoothArgmax.wgsl.ts`, `chords/chordSegments.ts`) | `594472c277ebdb5bb5bce3f19a9c53b3eb744eec` | MIT | `js/analysis/dbn.js`; `js/analysis/chords.js` (smoothing) | port |
+| openmirlab beat-this-infer (front end, peak picking, `bar_tracking`) | `d8bc726b8778a4d0d7082085495db0e015a54311` | MIT | `js/analysis/beatthis.js`, `js/analysis/dbn.js` (cross-check) | port |
+| InfiniteJukeboxAlgorithm (`github.com/rigdern/InfiniteJukeboxAlgorithm`, itself derived from EternalJukebox, MIT) | — | MIT | `js/analysis/jumpgraph.js` | jump-graph ideas only, no code |
+| msaf `foote.py` (`github.com/urinieto/msaf`) | `ddc57156cb14ec0ca23438322e0aedfc449fb178` | MIT | `js/analysis/foote.js` | design reference for the Foote fallback (§A3.5) |
+| MATCH Vamp plugin (`github.com/c4dm/match-vamp`) | — | GPL-2.0 | `js/follow/features.js` | **parameters only, no code**: values and algorithm descriptions restated [GF §12.10] |
+| signalsmith-stretch `web/release/SignalsmithStretch.mjs` | `222093b4cc13ddb4d07c826bc3c1559326091731` (= npm 1.3.2) | MIT | `tools/patch-stretch.py` | quotes the five patched passages |
+| Session's own Python prototype (`docs/research/guitar-follower-proto/*.py`) | in this repository | project-internal | `js/follow/`, `test/fixtures/ks-guitar.mjs`, `tools/make-test-song.py` | port (not third-party) |
+
+### Licence notices of the ported code
+
+MIT copyright lines, copied from each project's licence file at its pinned commit, and the permission notice they share:
+
+- **LinkSeg-web** (`js/analysis/linkseg.js`): Copyright (c) 2026 LinkSeg-web contributors
+- **musetric** (`js/analysis/cqt.js`, `js/analysis/dbn.js`, `js/analysis/chords.js`): Copyright (c) 2020-2026 Vladlen Popelenkov
+- **beat-this-infer** (`js/analysis/beatthis.js`, `js/analysis/dbn.js`):
+  Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria (original model, training code and pretrained weights);
+  Copyright (c) 2026 Paul (openmirlab) -- inference-only repackaging modifications
+- **beat_this** (`js/analysis/beatthis.js`, through beat-this-infer; `github.com/CPJKU/beat_this` at `b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c`): Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+The downbeat tracker in `js/analysis/dbn.js` reaches this repository through musetric and beat-this-infer, which port it from **madmom** (`github.com/CPJKU/madmom`, BSD-2-Clause for its source code). musetric's `thirdPartyNotices.md` at the pinned commit carries this notice:
+
+> Copyright (c) 2012-2014 Department of Computational Perception,
+> Johannes Kepler University, Linz, Austria and Austrian Research Institute for
+> Artificial Intelligence (OFAI), Vienna, Austria.
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions are met:
+>
+> 1. Redistributions of source code must retain the above copyright notice, this
+>    list of conditions and the following disclaimer.
+> 2. Redistributions in binary form must reproduce the above copyright notice,
+>    this list of conditions and the following disclaimer in the documentation
+>    and/or other materials provided with the distribution.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+> ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+> WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+> DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+> ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+> (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+> LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+> ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+> (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+> SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

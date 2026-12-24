@@ -223,9 +223,15 @@ test('VENDOR.md has the three tables, the LinkSeg CC-BY attribution and the port
     assert.ok(md.includes(s), `LinkSeg attribution lacks "${s}"`);
   }
   for (const s of ['LinkSeg-web', '694d273', 'packages/cqt', 'packages/ai', 'beat-this-infer', 'd8bc726',
-    'InfiniteJukeboxAlgorithm', 'Matchmaker', 'Apache-2.0', 'match-vamp', 'GPL-2.0', 'parameters only, no code',
-    "commit recorded in the porting file's attribution header"]) {
+    'InfiniteJukeboxAlgorithm', 'ideas only, no code', 'match-vamp', 'GPL-2.0', 'parameters only, no code']) {
     assert.ok(md.includes(s), `ported-code table lacks "${s}"`);
+  }
+  const notices = md.slice(md.indexOf('### Licence notices of the ported code')).replace(/\n> ?/g, ' ');
+  for (const s of ['Copyright (c) 2026 LinkSeg-web contributors', 'Copyright (c) 2020-2026 Vladlen Popelenkov',
+    'Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria', 'Copyright (c) 2026 Paul (openmirlab)',
+    'Permission is hereby granted, free of charge', 'The above copyright notice and this permission notice shall be included',
+    'Copyright (c) 2012-2014 Department of Computational Perception', 'Redistributions in binary form must reproduce']) {
+    assert.ok(notices.includes(s), `licence notices lack "${s}"`);
   }
   assert.ok(md.includes('ringbuf.js'), 'VENDOR.md should say ringbuf.js is not vendored (D5)');
 });

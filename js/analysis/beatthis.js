@@ -1,6 +1,7 @@
 // Beat This! small0: front end, chunked inference and the 'minimal' peak picker [ANA §2.2–2.4a].
 //
-// Port of openmirlab beat-this-infer @ d8bc726b8778a4d0d7082085495db0e015a54311 (MIT), which vendors
+// Port of openmirlab beat-this-infer @ d8bc726b8778a4d0d7082085495db0e015a54311 (MIT,
+// Copyright (c) 2026 Paul (openmirlab)), which vendors
 // CPJKU beat_this @ b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c (MIT, Copyright (c) 2024 Institute of
 // Computational Perception, JKU Linz): preprocessing.py `LogMelSpect` (torchaudio MelSpectrogram
 // 22,050 Hz, n_fft 1024, hop 441, 30–11,000 Hz, 128 slaney mels, normalized='frame_length', power 1,
