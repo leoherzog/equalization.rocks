@@ -2,12 +2,12 @@
 // §8.3 recipe (causal 600 ms smoothing, ×15 decimation at phase 14, onset and chroma parts normalised
 // separately) and amendments (acts only when LOST, equivalence check, the shortest jump among near-best
 // candidates, relocations turned into logged suggestions while `suppress` holds).
-// Fix round 4 (T3): besides the section starts, every reference low-res frame can be a candidate start
+// Besides the section starts, every reference low-res frame can be a candidate start
 // (`denseStep`), with a stricter margin and more confirmations; live low-res frames whose window was mostly
 // gate-closed are left out of every cost (silence in a single part must not "match" silence elsewhere); the
 // equivalence check compares the two reference passages with the candidate's own cost; `strict` (inside an
 // `inst` section) asks dense-level evidence of every candidate. Costs read a cache of distance rows.
-// Instruments round (the bass follower profile, profile.js): with `incMinActive`, a candidate is treated as
+// Per instrument (the bass follower profile, profile.js): with `incMinActive`, a candidate is treated as
 // equivalent (no relocation) while the incumbent's own reference passage is mostly inactive: its cost then says
 // nothing about a mismatch (a separation dropout in the reference), only about a hole.
 // After Arzt & Widmer 2010 as GF restates it, and the project's prototype (proto_jump.py).
@@ -20,11 +20,11 @@ import { hann } from '../dsp/window.js';
 export const LOWRES = Object.freeze({ hop: 15, win: 30, phase: 14, onsetWeight: 0.5, chromaWeight: 1.0 });
 
 /**
- * Coarse-tier decision constants (fix round 4, T3).
+ * Coarse-tier decision constants.
  * - `minActive`: a live low-res frame takes part in a cost when at least this share of its 30-frame window was
  *   gate-open; `minActiveFrames`: a cost needs this share of its k frames active (else it is not evaluated).
  * - `denseStep`: every `denseStep`-th reference low-res frame is a candidate start besides the section starts
- *   (0 = section starts only, R2's behaviour).
+ *   (0 = section starts only).
  * - `denseRel`, `denseNeed`: a candidate that is not a section start relocates only below this cost ratio
  *   after this many consistent evaluations. On the real-song single part with correct tracking, the best wrong
  *   dense candidate never went below rel 0.754 (activity-masked); after an uncued jump the right one is at
@@ -378,8 +378,8 @@ export class CoarseTier {
 
   /**
    * Score the candidates against the incumbent [GF §6.2]. Call after `push` returned true.
-   * Candidates are the section starts (R2: margin 0.05 and 2 confirmations when acting) and, with `denseStep`,
-   * every dense start (COARSE.denseRel/denseNeed); `strict` (inside an `inst` section, fix round 4) asks the
+   * Candidates are the section starts (margin 0.05 and 2 confirmations when acting) and, with `denseStep`,
+   * every dense start (COARSE.denseRel/denseNeed); `strict` (inside an `inst` section) asks the
    * dense bar of every candidate instead of suppressing relocations there.
    * @param {{state: string, cur: number, kappa: number, barFrames: number, beatFrames?: number,
    *          suppress: boolean, strict?: boolean, framesSinceSeed: number, mode?: 'lost-only'|'monitor'|'off'}} o
@@ -442,8 +442,7 @@ export class CoarseTier {
       return res;
     }
     // Among candidates within 5 % of the best, take the shortest jump from cur (Arzt's "shortest
-    // jump" strategy; §8.3 asks for the next linear occurrence, which loses the uncued-jump fixture:
-    // see the R2 handback).
+    // jump" strategy; §8.3 asks for the next linear occurrence, which loses the uncued-jump fixture).
     let pick = -1;
     let pickDist = Infinity;
     for (let c = 0; c < bestRel.length; c++) {
@@ -475,7 +474,7 @@ export class CoarseTier {
       const implied = Math.trunc(start + k * H * kap);
       // The equivalence check: the candidate's reference passage against the incumbent's. They are
       // indistinguishable when they lie closer to each other than the live frames lie to the candidate
-      // (R2 compared with the incumbent's cost, which by the triangle inequality rejected every strong
+      // (Comparing with the incumbent's cost instead would, by the triangle inequality, reject every strong
       // candidate: d(cand, inc) ≥ (1 − rel)·ci).
       let iBest = Infinity;
       for (let dl = -2; dl <= 2; dl++) {

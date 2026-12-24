@@ -1,5 +1,5 @@
 // BarGraph: bar-line jump qualities and cue targets over an Analysis (ARCHITECTURE.md §2.13, §9.1–9.2;
-// the jump graph itself is [ANA §5.3–5.5], built by S5).
+// the jump graph itself is [ANA §5.3–5.5]).
 //
 // - `quality(cutBar, landBar)` is q = Dseam/τ × factor of the seam that cuts at the bar line `cutBar` (the start
 //   of that bar; nBars = the song end) and lands on the bar line `landBar`:
@@ -8,8 +8,8 @@
 //     · a hard rule the graph shows directly (fewer than 2 bars apart, different beat counts) gives Infinity;
 //     · any other pair is "unlisted": the graph keeps only seams with q ≤ 1 (and at most the best few per cut
 //       bar), so an unlisted seam is either above 1 or lost to that cap; its q is unknown either way. It gets
-//       Q_UNLISTED, which puts it in the explicit-cue tier (120 ms, drums ducked), and automatic moves (N3,
-//       which needs q ≤ 1) never use it.
+//       Q_UNLISTED, which puts it in the explicit-cue tier (120 ms, drums ducked), and automatic moves
+//       (the improviser's, which need q ≤ 1) never use it.
 // - `xfadeFor(q)` is the §9.2 policy: ≤ 0.5 → 30 ms, all stems crossfade; ≤ 1 → 60 ms; above 1 (Infinity
 //   included: explicit cues are always allowed) → 120 ms with `drums: 'duck'`. Stems that the policy does not
 //   name crossfade (`stemPolicy` is a Partial record).
@@ -91,7 +91,7 @@ export class BarGraph {
       this.#edges.set(`${e.from}>${e.to}`, qOf(e.q));
     }
     // Outro target [ANA §5.4]: the last section labelled outro, else the last section that is not silence
-    // (fix round 4, the rule of jumpgraph.js `outroSectionIndex`, so outQ and this target agree), else the
+    // (the rule of jumpgraph.js `outroSectionIndex`, so outQ and this target agree), else the
     // last section, else the last 2 bars.
     for (let i = this.#sections.length - 1; i >= 0; i--) {
       if (this.#sections[i].label === 'outro') { this.#outro = i; break; }

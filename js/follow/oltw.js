@@ -2,7 +2,7 @@
 // matchmaker's OnlineTimeWarpingArztFrame describes it (all step weights 1, L1 distance, argmin of the
 // path-length-normalised cost, output clamped to [cur, cur + 3]) with the prototype's two changes:
 // the path length is carried per cell, and at most `maxRunV` consecutive reference-only steps.
-// One amendment (R2): each cell keeps the predecessor with the lowest normalised cost D/Lp when the
+// One amendment: each cell keeps the predecessor with the lowest normalised cost D/Lp when the
 // candidates' path lengths differ (GF: the lowest D). The lengths differ only between routes from
 // different cells of a seed column; for routes from one origin they are equal and the choice is GF's.
 // Without it, routes from the cells above the true position (which skip reference frames and so carry
@@ -10,7 +10,7 @@
 // in repetitive strummed material (one bar ahead after a ±2 s seed).
 // A clean implementation from the GF spec and the project's own prototype (proto_follow.py /
 // proto_jump.py); no matchmaker code is copied.
-// Instruments round (the drums follower profile, profile.js): with `deadReckonOnsetMax`, a "flat" frame — gated,
+// Per instrument (the drums follower profile, profile.js): with `deadReckonOnsetMax`, a "flat" frame — gated,
 // or open with a live onset sum below it outside SETTLE — moves at the follower's expected tempo instead of
 // holding (GF) or following a column with nothing to align: a kit's frames between hits carry no timing.
 //

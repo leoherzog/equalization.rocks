@@ -9,7 +9,7 @@
 //   analysis…") and the analysis is re-read when it resolves; playback continues meanwhile. An analysis that is
 //   outdated or lacks the song's grid edits is updated by a regrid instead. A song with no usable analysis at all
 //   is repaired before it can play.
-// - Your instrument (instruments round D26-D32): the song is opened with the normalized `settings.instrument`
+// - Your instrument (D26-D32): the song is opened with the normalized `settings.instrument`
 //   (`instrument`, also `store.song.instrument`) and its stem (`instrumentStem`). Changing the setting reopens the
 //   song (the Pcm is reused, also after two quick changes; the overview is recomputed without the new part) unless
 //   the stem stays the same (SCNet guitar ↔ keys: both are "Other") or a newer open or close is already queued
@@ -69,7 +69,7 @@ export const TEMPO_WARN_PCT = 75;
 const TAP_RESET_MS = 2000;
 /** store.transport refresh period (≤ 10 Hz, §2.3). */
 const TRANSPORT_MS = 100;
-/** Debounce of manifest writes (each patch rewrites the manifest, S1). */
+/** Debounce of manifest writes (each patch rewrites the manifest). */
 const PERSIST_MS = 400;
 /** Stage B states that a repair on open can fix (§4.7). */
 const REPAIRABLE_STAGE_B = new Set(['pending', 'skipped', 'failed']);
@@ -101,9 +101,9 @@ function defaultStemMix(stem, instrument) {
 
 /**
  * The song's mix: the saved `user.mix` entry of each stem, else its default. A mix saved for another part
- * (`savedPart`, instruments round D32) keeps every row except the old and the new part's, which take their
+ * (`savedPart`, D32) keeps every row except the old and the new part's, which take their
  * defaults: your new part starts muted as a guide and the old one plays like any backing stem. With the same part
- * every saved row applies, as before.
+ * every saved row applies.
  * @param {readonly StemName[]} stems
  * @param {StemName|null} instrument
  * @param {Partial<Record<StemName, Partial<StemMix>>> | null | undefined} saved
@@ -127,8 +127,8 @@ export function songMix(stems, instrument, saved, savedPart = instrument) {
 }
 
 /**
- * The part a song's saved mix belongs to (D32): `user.mixPart`, absent = the legacy stem (every mix saved before
- * the instruments round, and every guitar mix since); without a saved mix, `instrument` (nothing to swap). A
+ * The part a song's saved mix belongs to (D32): `user.mixPart`, absent = the legacy stem (guitar mixes
+ * never write it); without a saved mix, `instrument` (nothing to swap). A
  * mixPart the current model lacks (the song was separated again) is kept: it differs from every part of the model,
  * so the swap still gives your part its default.
  * @param {{ mix?: object|null, mixPart?: StemName } | null | undefined} user manifest.user
@@ -177,8 +177,8 @@ export function tapTempoPct(tapsMs, localBpm, currentPct = 100) {
 const fromTruth = (analysis) => analysis.sectionsSource === 'truth' || analysis.inputs?.models?.beatthis === 'truth';
 
 /**
- * Whether an analysis was written by the app's own models before the current `ANALYSIS_REVISION` (§4.7,
- * integration round 4). Analyses built from a song's truth (test songs) never are.
+ * Whether an analysis was written by the app's own models before the current `ANALYSIS_REVISION` (§4.7).
+ * Analyses built from a song's truth (test songs) never are.
  * @param {Analysis|null} analysis
  */
 export function analysisOutdated(analysis) {
@@ -865,7 +865,7 @@ export class SongSession extends EventTarget {
         }
         if (current() && !this.#regridding) this.#setStatus('');
         // Reopened with another part while this ran: that part may still need its reference. The same part again
-        // needs nothing new (and a failed repair is not retried, as before).
+        // needs nothing new (and a failed repair is not retried).
         if (this.#recheck === songId) {
           this.#recheck = null;
           if (current() && this.#instrument !== stem) {
@@ -1306,8 +1306,8 @@ export class SongSession extends EventTarget {
 
   /**
    * Grid tools (§2.10): patch `manifest.user` (meter, tempoScale, downbeatShift), run the importer's regrid job,
-   * then reload the session with the new grid. On failure the user fields are restored. `auto` (integration
-   * round 4): the re-analysis of an outdated analysis on open (§4.7), with an empty patch and its own wording.
+   * then reload the session with the new grid. On failure the user fields are restored. `auto`:
+   * the re-analysis of an outdated analysis on open (§4.7), with an empty patch and its own wording.
    * @param {{ meter?: 3|4|null, tempoScale?: 1|2|0.5, downbeatShift?: number }} patch
    * @param {{ auto?: boolean }} [opts]
    */
@@ -1339,7 +1339,7 @@ export class SongSession extends EventTarget {
       }
       if (!current()) return r;
       // The automatic re-analysis never stops the music: loading the new grid stops the engine, so it waits until
-      // the player pauses or stops (integration round 4), and gives up the load if they play again before it.
+      // the player pauses or stops, and gives up the load if they play again before it.
       // open() and close() wake the wait so it checks again; it ends when the session leaves the song (#leave). A
       // request that failed at its checks left the song playing, so the wait goes on.
       const playing = () => this.#engine?.state === 'playing' || this.#engine?.state === 'count-in';
@@ -1388,7 +1388,7 @@ export class SongSession extends EventTarget {
       case 'tempo-down-5': this.nudgeTempo(-5); break;
       case 'count-in-toggle': this.toggleCountIn(); break;
       case 'guide-toggle': this.toggleGuide(); break;
-      default: break; // follow-toggle belongs to R3
+      default: break; // follow-toggle belongs to follow-service.js
     }
   }
 

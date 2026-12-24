@@ -2,7 +2,7 @@
 // IDLE/SEED/TRACK/SETTLE/SILENT/LOST over the fine tier (OLTW) and the coarse tier [GF §4.3, §5, §6]
 // with the ARCHITECTURE.md §8.3 edge rules and the §8.4 arrangement mapping.
 //
-// Fix round 4 (T3, "relock"): an expected position, the least-squares line through the fine tier's recent
+// Relock: an expected position, the least-squares line through the fine tier's recent
 // healthy positions, carries the follower through stretches where the live part stops resembling the
 // reference (a single part in a break, its own gaps): LOST(b) fires when the fine tier drags (advances at
 // under 0.6 of the expected tempo), in LOST the fine tier is re-seeded at the expected position every second
@@ -11,7 +11,7 @@
 // relocating real jumps (dense candidates, see coarse.js); inside `inst` sections it needs stronger evidence
 // instead of being switched off. A run's onset history is pre-seeded with the reference's own causal history.
 //
-// Instruments round: the reference header carries the follower profile of its stem (profile.js). The Follower
+// Per instrument: the reference header carries the follower profile of its stem (profile.js). The Follower
 // applies it to the persistent live front end with setters only (no rebuild: the gate energies keep 2048 points,
 // D stays 89), so a reference loaded after another one resets the front end to its own profile; the fine tier
 // gets the profile's dead reckoning and the coarse tier its incumbent-hole guard. Snapshots record the profile.
@@ -81,7 +81,7 @@ export const FOLLOW = Object.freeze({
   failsafeBeats: 0.5,
   levelEvery: 5,
   onsetRateS: 2,
-  // Fix round 4 (T3). LOST(b): over the last `stallS` (after the last seed) the fine tier advanced less than
+  // LOST(b): over the last `stallS` (after the last seed) the fine tier advanced less than
   // max(stallMinS·stallS, dragFrac × the expected tempo × stallS). Correct tracking advanced at 0.80–1.17× the
   // true rate over 1 s windows on every take measured (real song whole stem and one part, `parts`); a part the
   // reference no longer resembles drags at 0.44–0.76×.
@@ -335,7 +335,7 @@ export class Follower {
     this.lastConf = 0;
     /** The start seed is waiting for the first frame of the run. */
     this.startPending = false;
-    /** Expected position (fix round 4): the last healthy TRACK position and the fallback tempo. */
+    /** Expected position: the last healthy TRACK position and the fallback tempo. */
     this.anchorT = 0;
     this.anchorX = 0;
     this.anchorK = NaN;
@@ -356,7 +356,7 @@ export class Follower {
     this.xcheckRun = 0;
   }
 
-  // ---- expected position (fix round 4) -----------------------------------------------------------
+  // ---- expected position -----------------------------------------------------------
 
   /** LS line through the healthy positions of the last anchorWinS, or null with less than anchorMinS of them. */
   #anchorFit() {
@@ -835,9 +835,9 @@ export class Follower {
   /**
    * Pre-seed the live onset-scale history at a run start [§8.3]. With a reference that has an onset-scale floor
    * (`meta.onsetScaleFloor`), the history is exactly the reference's own at `jp`: its onsetRaw over the up to
-   * 500 frames before `jp`, none padded or borrowed from later (fix round 4). R2 extended the window forward
-   * when fewer than 500 frames precede `jp`, which near a song start handed the live side the scale of strums
-   * the reference had not reached yet: after `parts`' 4-bar intro at 180 BPM the live onsets were scaled ×1.7
+   * 500 frames before `jp`, none padded or borrowed from later. Extending the window forward
+   * when fewer than 500 frames precede `jp` would, near a song start, hand the live side the scale of strums
+   * the reference has not reached yet: after `parts`' 4-bar intro at 180 BPM the live onsets were scaled ×1.7
    * smaller than the reference's (floor-limited) ones and the fine tier locked one bar ahead for ≈ 5 s. A
    * reference without a floor keeps the forward extension (with an empty history its scale would be SCALE_MIN).
    * A reference with onset compression (`onsetRawF`) seeds F's compressed history over the same window.
@@ -892,8 +892,8 @@ export class Follower {
 
   /**
    * Re-entry seed (§8.3): the position the band was heard at, `frames(x_engine(tCap − RT))`, from the
-   * timemap; without one, the expected position (fix round 4; R2 extrapolated the last open position at
-   * κ̂ or the silence ratio, which a stall just before the silence biases).
+   * timemap; without one, the expected position (extrapolating the last open position at
+   * κ̂ or the silence ratio is biased by a stall just before the silence).
    * @param {FrontEndFrame} r
    */
   #reentryPosition(r) {
@@ -917,7 +917,7 @@ export class Follower {
   }
 
   /**
-   * LOST (a) and (b) [GF §5.4] with the fix-round-4 drag rule: over the last stallS after the last seed the fine
+   * LOST (a) and (b) [GF §5.4] with the drag rule: over the last stallS after the last seed the fine
    * tier advanced less than max(stallMinS, dragFrac × the expected tempo) per second. LOST clears after
    * lostClearS without a conflict, with the fine tier advancing within a beat of the expected position.
    * @param {boolean} g
@@ -964,9 +964,9 @@ export class Follower {
   }
 
   /**
-   * Inside an `inst` section a relocation needs the dense bar of evidence (COARSE.strictRel, strictNeed). Fix
-   * round 4: R2 suppressed relocations there altogether, so a wrong lock inside a long span the section
-   * analysis labels `inst` (the real song's 60 s outro) could never be corrected.
+   * Inside an `inst` section a relocation needs the dense bar of evidence (COARSE.strictRel, strictNeed).
+   * Suppressing relocations there altogether would leave a wrong lock inside a long span the section
+   * analysis labels `inst` (the real song's 60 s outro) uncorrected.
    */
   #strict() {
     const si = this.grid.sectionAt(this.tracker.cur / FPS);
@@ -1076,7 +1076,7 @@ export class Follower {
    */
   #update(r, lcost) {
     const tr = this.tracker;
-    // In LOST the update reports the expected position (fix round 4), not the fine tier's stalled one.
+    // In LOST the update reports the expected position, not the fine tier's stalled one.
     const refFrame = Math.max(0, Math.min(this.N - 1, this.state === 'LOST' ? frames(this.expectedX(r.tCap)) : tr.cur));
     const refSec = (refFrame * this.hop) / this.sr;
     const arrSec = this.mapA + refSec - this.mapX;

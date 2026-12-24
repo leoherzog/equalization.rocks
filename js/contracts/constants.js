@@ -10,16 +10,16 @@ export const MANIFEST_SCHEMA = 1;
 /** `Analysis.version` and the `analysis/a<N>` directory (§4.2). */
 export const ANALYSIS_VERSION = 1;
 /**
- * `Analysis.revision` (§4.7, integration round 4): the analysis code's results changed without a format change.
- * Stage A and `an/regrid` write it. An analysis by the app's own models with an older revision (or none, = 1:
- * everything before fix round 4) is re-run on open with `an/regrid` from the cached Beat This! logits (grid,
+ * `Analysis.revision` (§4.7): the analysis code's results changed without a format change.
+ * Stage A and `an/regrid` write it. An analysis by the app's own models with an older revision (or none, = 1)
+ * is re-run on open with `an/regrid` from the cached Beat This! logits (grid,
  * sub-frame beats, LinkSeg sections, then stage B and the follower reference; never separation), so songs
- * imported before a revision get its beats and sections. 2: fix round 4 (T1 refined beats, T2 step 3b).
+ * imported before a revision get its beats and sections. 2: sub-frame beats and the merge of weak same-label boundaries (§A3.4 step 3b).
  */
 export const ANALYSIS_REVISION = 2;
 /**
  * Follower reference feature version (§4.4); any change to the gate, low-res recipe or features bumps it.
- * 2 (fix round 4): every reference carries the onset-scale floor (integration round 3); version-1 files may
+ * 2: every reference carries the onset-scale floor; version-1 files may
  * lack it, so songs whose reference is version 1 get it rebuilt on open (the repair path, §4.7).
  */
 export const FEATURE_VERSION = 2;
@@ -30,12 +30,12 @@ export const MAX_SONG_SECONDS = 600;
 
 /**
  * localStorage keys (§4.6). The colour scheme belongs to the host page.
- * - `settings`: Settings values merged over DEFAULT_SETTINGS (F4)
- * - `footswitch`: `{version: 1, holdMs, bindings}` (N1)
- * - `footswitchLastBle`: last BLE device name (N1)
- * - `latency`: `Record<calibrationKey, Calibration>` (B1)
+ * - `settings`: Settings values merged over DEFAULT_SETTINGS
+ * - `footswitch`: `{version: 1, holdMs, bindings}`
+ * - `footswitchLastBle`: last BLE device name
+ * - `latency`: `Record<calibrationKey, Calibration>`
  * - `modelSource`: 'local' to fetch models from `/_models/` (dev and tests)
- * - `input`: `{deviceId, label, channel}`, the persisted Follow input selection (R1)
+ * - `input`: `{deviceId, label, channel}`, the persisted Follow input selection
  */
 export const LS = Object.freeze({
   settings: 'session.settings.v1',

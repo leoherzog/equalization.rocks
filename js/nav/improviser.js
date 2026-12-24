@@ -23,7 +23,7 @@
 //   section's next phrase start closest to its end); prefer section and phrase starts; only q ≤ 1 seams, so never inside
 //   a vocal phrase (the graph's hard rule); no automatic move without a jump graph |
 //
-// As built (N3), where §9.4 leaves room (all in the N3 handback):
+// Where §9.4 leaves room:
 // - An R2 vamp (all its passes) is one decision for R4; R4 compares a new decision's edge with the previous one.
 // - R1 counts extensions per occurrence of the section (reset when the played bar leaves it); "intensity ≥ 0.7 in its last
 //   bar" is I at the decision (I is an EMA with a 1-bar time constant).
@@ -33,13 +33,13 @@
 //   holds what the player played to the band output at tCap − RT (§8.3's failsafe uses the same mapping).
 // - Each decision cuts at the bar line whose `bar-ahead` event made it. The planner commits an edge as soon as its clip
 //   entry is inside its 0.6 s horizon, i.e. on the next tick, so an improviser edge is cancellable (by a cue, a release,
-//   Improvise off) for about 25 ms; after that a cue plans from its landing (N2). The lead also limits the rate: a 30 ms
+//   Improvise off) for about 25 ms; after that a cue plans from its landing. The lead also limits the rate: a 30 ms
 //   seam needs 0.23 + 0.20/rate s and bar-ahead gives 0.575–0.6 s, so below rate ≈ 0.58 (60 ms seam: ≈ 0.67) the
 //   engine refuses `too-late` and the refusal is logged; no late variant is tried.
 // - R3 follows its own switch (`intensityFollow`, in the Mixer card) whether or not Improvise is on, and needs follow
 //   mode running (the levels come from it); otherwise the gains go back to 0 dB at the next bar line.
 //
-// Instruments round (D29, D34): the session hands nav `analysisForPart`, so the reference activity and onset rates
+// Per instrument (D29, D34): the session hands nav `analysisForPart`, so the reference activity and onset rates
 // above are the player's part's (null when the part has no rates or is absent from its stem: R1 by label only, R2
 // off). R1 also depends on the player's stem (`R1_POLICY`): off for drums (a drummer's fill is the cue to move on,
 // not to repeat), `inst` sections only for vocals (no rate branch, so a singer is never made to repeat lyrics), as

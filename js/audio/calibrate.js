@@ -10,8 +10,8 @@
 // Calibrations live in `localStorage[LS.latency]` as `Record<calibrationKey, Calibration>`; the key is
 // input label + output sink + render size [IN §9 step 7].
 //
-// The speaker bleed, its noise floor and the learned bias belong to the player's instrument (instruments round
-// D33): guitar keeps the top-level fields (so guitar records stay byte-identical), every other instrument has a
+// The speaker bleed, its noise floor and the learned bias belong to the player's instrument
+// (D33): guitar keeps the top-level fields (so guitar records stay byte-identical), every other instrument has a
 // `parts[instrument]` slot whose bleed applies only on the input channel it was measured on. The key has no
 // channel, so a DI guitar on input 1 and a vocal mic on input 2 would otherwise share one estimate, and a guitar
 // bias would suppress a singer's warm start. partCalibration, partPatch and followConfigureArgs are the one
@@ -583,7 +583,7 @@ export function makeCalibration(m, prev = null) {
 }
 
 // =============================================================================================
-// Per-instrument bleed and bias (instruments round D33)
+// Per-instrument bleed and bias (D33)
 // =============================================================================================
 
 /**
@@ -601,7 +601,7 @@ function slotOf(instrument) {
 
 /**
  * The bleed, noise floor and learned bias that apply to `instrument` on input `channel`. Guitar reads the
- * top-level fields, measured on any channel as before this round. Every other instrument reads
+ * top-level fields, measured on any channel. Every other instrument reads
  * `cal.parts[instrument]` ({null, null, 0} when it has none); its bleed and noise floor are null when the slot
  * records a channel other than `channel`. The bias never depends on the channel.
  * @param {Calibration|null|undefined} cal
@@ -650,7 +650,7 @@ export function partPatch(cal, instrument, patch) {
 /**
  * `fol/configure` arguments (§8.6) for the player's instrument: the round trip, then the bleed and noise floor
  * that apply to `instrument` on `channel` (partCalibration). With headphones there is no speaker bleed to
- * subtract and no adaptation. For guitar this is exactly the arguments Follow mode sent before this round.
+ * subtract and no adaptation.
  * @param {Calibration|null|undefined} cal
  * @param {boolean} headphones settings.headphones
  * @param {{ instrument?: Instrument|'piano'|null, channel?: 0|1|'sum'|null }} [o] the instrument as for partCalibration

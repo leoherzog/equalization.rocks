@@ -1,4 +1,4 @@
-// The transport's timeline canvas (ARCHITECTURE.md §2.10, [UI §3d], [UI §6.4]).
+// The transport's timeline canvas (ARCHITECTURE.md §2.10).
 //
 // `TimelineCanvas` draws, from back to front: section blocks (one Web Awesome colour token per section group), the
 // waveform overview of the backing (min/max bins), bar ticks (taller at section starts), section names, the
@@ -6,10 +6,10 @@
 // layer that is redrawn only when the song, size, theme, loop or markers change, so a frame is one drawImage plus
 // a line. Clicking or dragging on the canvas seeks (a pointer shortcut only: the canvas is aria-hidden and the
 // `#position` range carries the same information for everyone).
-// Chord lane (added after integration round 4, §2.10 "As built: chord lane and key"): when `setSong` gets a lane
+// Chord lane (§2.10): when `setSong` gets a lane
 // with at least one named chord (`chordLane()` in chord-names.js), a 16 px strip under the waveform (which shrinks
 // to make room, so the canvas never changes size) shows a tick at every chord change and the chord names that fit,
-// one abbreviation level per chord across the lane (`fitChordCaptions`, the section names' rule, now shared as
+// one abbreviation level per chord across the lane (`fitChordCaptions`, the section names' rule, shared as
 // `fitCaptionLevels`); section start lines stop at the lane so they never cross a name. Without chords the strip
 // is absent. The hover title adds the chord under the pointer.
 // No DOM access at import time.
@@ -46,7 +46,7 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 /**
  * Deliberate short forms of the section names (js/analysis/structure.js `SECTION_NAMES`), longest first:
  * the canvas draws the longest form that fits (one level per label across the strip, `fitSectionCaptions`)
- * and nothing at all when none does, never a cut-off stub such as "Ve…" (fix round 4). The one-letter
+ * and nothing at all when none does, never a cut-off stub such as "Ve…". The one-letter
  * forms are the lead-sheet ones (V, C, B). `silence` has no short form: the flat waveform shows it.
  */
 export const SECTION_SHORT_FORMS = Object.freeze({
@@ -87,7 +87,7 @@ export function sectionCaptions(s) {
 /**
  * Captions for every section of one strip, with one abbreviation level per label: each label uses the
  * shortest level any of its captioned sections needs, so the strip reads "C1 … C2 … C3" rather than
- * "C1 … Ch2 … Chorus 3" (fix round 4). A section with no room even for its shortest form gets '' and does
+ * "C1 … Ch2 … Chorus 3". A section with no room even for its shortest form gets '' and does
  * not shorten the others.
  * @param {{ name: string, label?: string, group?: string }[]} sections
  * @param {number[]} rooms  the room of each section (same units as `measure`)
@@ -180,7 +180,7 @@ export class TimelineCanvas {
       const h = box ? box.blockSize : Math.round((css?.blockSize ?? canvas.clientHeight) * (globalThis.devicePixelRatio || 1));
       // Bitmap pixels per CSS pixel, from the bitmap itself: text and line sizes then match the CSS size
       // even where devicePixelContentBoxSize and devicePixelRatio disagree (an emulated device scale
-      // factor reports 2 but a 1:1 box, which drew 22 px captions that hid "Ch2"; fix round 4).
+      // factor reports 2 but a 1:1 box, which drew 22 px captions that hid "Ch2").
       const dpr = cssW > 0 && w > 0 ? w / cssW : globalThis.devicePixelRatio || 1;
       if (w !== canvas.width || h !== canvas.height || dpr !== this.#dpr) {
         this.#dpr = dpr;
@@ -198,7 +198,7 @@ export class TimelineCanvas {
     this.#cleanup.push(() => ro.disconnect());
 
     // Theme switches: the colours are read one frame after the switch, and again a little later in case the
-    // theme animates its colour change ([UI §2.3]).
+    // theme animates its colour change.
     /** @type {any} */ let timer = null;
     const offTheme = onThemeChange(() => {
       this.#readColors();

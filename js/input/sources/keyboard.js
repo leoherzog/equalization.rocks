@@ -23,7 +23,7 @@
 //    'raw' only and never prevented.
 //  - Window blur and a hidden page release every held key (no stuck vamp).
 //  - Session Musician is one tab of the host page: nothing is claimed, learned or monitored unless `active()`
-//    says its tab is the selected one (DESIGN E.2). A key claimed before the tab was left still releases.
+//    says its tab is the selected one. A key claimed before the tab was left still releases.
 //  - Every test looks at the element that really has focus (innerTarget: the inner control of a Web Awesome
 //    host), and a bound key pressed inside an open popup (the header theme menu, a wa-select) is left to it.
 

@@ -15,9 +15,9 @@
 //      the value persisted as Calibration.biasMs (follow-service) is its settled-ticks-only twin `storedBiasS`;
 //   6. a spiral guard: |mean e'| over the last 20 s of TRACK above a threshold while κ̂ moves the way that
 //      sign would drive it freezes κ̂ for 10 s, halves f for the rest of the run and raises a warning.
-// Fix round 4 (T3): a run that resumes following mid-run (`newRun({resume: true})`) may close the band's lag with
+// A run that resumes following mid-run (`newRun({resume: true})`) may close the band's lag with
 // one catch-up seek inside its first lock's probation (CONTROL.resumeSeekAfterS, resumeSeekMinS).
-// Fix round 4 (T4): a latency guard for the configuration the spiral guard leaves unarmed (a measured round trip with
+// A latency guard for the configuration the spiral guard leaves unarmed (a measured round trip with
 // the bias estimator on): when the learned bias has had to hold an implausibly large offset (|b| ≥ 45 ms) for 30 s
 // while the phase error still pushes the same way and κ̂ keeps running away, the round trip no longer matches the
 // calibration (a different output device, Bluetooth after a wired calibration). The guard then takes the offset into
@@ -32,7 +32,7 @@
 
 /**
  * Controller constants. Values named in GF §7.2 / §8.5 keep their names there; the spiral guard's numbers
- * were tuned on the controller simulation (test/unit/controller-sim.test.mjs, R3 handback).
+ * were tuned on the controller simulation (test/unit/controller-sim.test.mjs).
  */
 export const CONTROL = Object.freeze({
   /** Default knob f ("Who keeps time", UI "The band": 0 leads … 1 follows). */
@@ -50,7 +50,7 @@ export const CONTROL = Object.freeze({
   /**
    * κ_meas window [tCap − kappaWinS, tCap − kappaLagS], with ≥ kappaMinS of points (at updateHz) from TRACK/SETTLE
    * updates with c ≥ kappaMinConf. §8.5 item 2 has c ≥ 0.5; the follower's c sits near 0 for 10–20 s in choruses
-   * while its position is accurate (R3 handback), which froze κ̂ exactly where the tempo moved, so the gate is the
+   * while its position is accurate, which froze κ̂ exactly where the tempo moved, so the gate is the
    * state alone. Position jumps restart the regression (kappaJumpS), and so does the end of "band leads".
    */
   kappaWinS: 4,
@@ -60,9 +60,9 @@ export const CONTROL = Object.freeze({
   updateHz: 50,
   /**
    * Confidence used for the phase correction and the κ̂ update in TRACK: max(c, trackConfFloor). GF weights both
-   * by c; the follower's c (R2, GF §5.3) is a relative-cost surprise measure that sits near 0 for 10–20 s at a
-   * time in choruses while the position is accurate, which took the band's authority away exactly there (R3
-   * handback). TRACK itself, the probation and "band leads" guard against wrong positions; c still gates seeks,
+   * by c; the follower's c (GF §5.3) is a relative-cost surprise measure that sits near 0 for 10–20 s at a
+   * time in choruses while the position is accurate, which took the band's authority away exactly there.
+   * TRACK itself, the probation and "band leads" guard against wrong positions; c still gates seeks,
    * κ_meas and the bias.
    */
   trackConfFloor: 1,
@@ -87,8 +87,8 @@ export const CONTROL = Object.freeze({
   seekRateDev: 0.15,
   seekRateDevHoldBeats: 1,
   /**
-   * Resumed run (follow switched back on mid-run, the follower seeded at the player's extrapolated position; fix
-   * round 4, T3): one catch-up seek once the run's first lock has held this long in TRACK with c ≥ seekMinConf …
+   * Resumed run (follow switched back on mid-run, the follower seeded at the player's extrapolated
+   * position): one catch-up seek once the run's first lock has held this long in TRACK with c ≥ seekMinConf …
    */
   resumeSeekAfterS: 1,
   /** … when |e − b| is at least this (and at most a beat: the probation holds larger errors). */
@@ -119,7 +119,7 @@ export const CONTROL = Object.freeze({
    * tempo (an open-loop take: ≈ 55 ms in the follow spec), which must not become the next session's start value.
    */
   storedBiasMinS: 20,
-  /** Spiral guard (§8.5 item 6; numbers tuned on the simulation, see the R3 handback). */
+  /** Spiral guard (§8.5 item 6; numbers tuned on the simulation). */
   spiralMeanMs: 25,
   spiralWindowS: 20,
   spiralSlopeWindowS: 60,
@@ -127,13 +127,13 @@ export const CONTROL = Object.freeze({
   spiralSlopePerMin: 0.025,
   spiralFreezeS: 10,
   /**
-   * Latency guard (fix round 4, T4), armed with a measured round trip and the bias estimator on, where the spiral
+   * Latency guard, armed with a measured round trip and the bias estimator on, where the spiral
    * guard is not: a bias of at least latencyBiasMs held for latencyBiasHoldS of TRACK ticks, a mean e' over the last
    * spiralWindowS beyond spiralMeanMs with the sign of b, and κ̂'s least-squares slope over the last
    * latencySlopeWindowS (≥ latencySlopeMinS of history) beyond spiralSlopePerMin the same way, all holding together
-   * for latencyHoldS. Tuned on the simulation (T4 handback): +120 ms fires at 48.65–49.15 s on every seed; no exact-RT,
-   * drift, open-loop or seek case of controller-sim shows the evidence at all; follow-spec takes before integration
-   * round 3's onset-scale floor (b pinned at 60 ms on an accelerating take) showed it for 11.5 s at most.
+   * for latencyHoldS. Tuned on the simulation: +120 ms fires at 48.65–49.15 s on every seed; no exact-RT,
+   * drift, open-loop or seek case of controller-sim shows the evidence at all; follow-spec takes without
+   * an onset-scale floor (b pinned at 60 ms on an accelerating take) showed it for 11.5 s at most.
    */
   latencyBiasMs: 45,
   latencyBiasHoldS: 30,
@@ -189,7 +189,7 @@ export function lsSlope(xs, ys, n) {
 
 /**
  * κ_meas (§8.5 item 2): the least-squares slope of (tCap, arrSec − remapSec) over the updates of the current run
- * in [tCap − 4 s, tCap − 0.5 s] that are TRACK or SETTLE with c ≥ CONTROL.kappaMinConf (0 as built, deviation 2:
+ * in [tCap − 4 s, tCap − 0.5 s] that are TRACK or SETTLE with c ≥ CONTROL.kappaMinConf (0:
  * any c; §8.5 item 2 has 0.5), given ≥ 2 s of such points.
  */
 export class KappaMeter {
@@ -215,7 +215,7 @@ export class KappaMeter {
    * Add one update and recompute κ_meas.
    * @param {number} tCap
    * @param {number} y arrSec − remapSec
-   * @param {boolean} ok TRACK/SETTLE with c ≥ CONTROL.kappaMinConf (0 as built)
+   * @param {boolean} ok TRACK/SETTLE with c ≥ CONTROL.kappaMinConf (0: any c)
    * @returns {number|null}
    */
   push(tCap, y, ok) {
@@ -329,7 +329,7 @@ class TimeRing {
  * @property {boolean} lockout
  * @property {boolean} bandLeads
  * @property {boolean} spiral the spiral guard (or the latency guard) fired on this tick
- * @property {boolean} [latency] the latency guard fired on this tick (fix round 4: the round trip looks wrong)
+ * @property {boolean} [latency] the latency guard fired on this tick (the round trip looks wrong)
  * @property {number} knob the effective knob f
  */
 
@@ -373,7 +373,7 @@ export class TempoController {
     /** Times the spiral guard fired in this run. */
     this.spiralCount = 0;
     /**
-     * The latency guard fired in this follow session (fix round 4): b may then hold up to ±latencyWideMs, and the
+     * The latency guard fired in this follow session: b may then hold up to ±latencyWideMs, and the
      * learned bias is not offered for saving. Cleared by reset() and by a changed round trip (setLatency).
      */
     this.latencyAlarm = false;
@@ -411,9 +411,9 @@ export class TempoController {
     this.lockout = null;
     this.spiralWarned = false;
     this.knobEff = this.knob;
-    /** A resumed run whose catch-up seek is still allowed (newRun({resume: true}), fix round 4). */
+    /** A resumed run whose catch-up seek is still allowed (newRun({resume: true})). */
     this.resume = false;
-    /** Latency guard evidence (fix round 4): since when |b| ≥ latencyBiasMs, and since when all of it holds. */
+    /** Latency guard evidence: since when |b| ≥ latencyBiasMs, and since when all of it holds. */
     this.bigBiasSince = /** @type {number|null} */ (null);
     this.latencySince = /** @type {number|null} */ (null);
   }
@@ -481,7 +481,7 @@ export class TempoController {
     this.#clearRun();
   }
 
-  /** Back to the normal bias range (fix round 4). */
+  /** Back to the normal bias range. */
   #clearLatencyAlarm() {
     this.latencyAlarm = false;
     this.biasLimS = this.biasMaxS;
@@ -492,7 +492,7 @@ export class TempoController {
    * A new engine run (play after a pause or stop): the follower's run histories end and κ̂ starts again from
    * `kappa` (κ_ref: the player's tempo at a restart is not the tempo the last run ended on; the follower measures
    * it again within seconds). The learned bias and a halved knob stay.
-   * `resume: true` (fix round 4): follow was switched back on mid-run and the follower seeded at the player's
+   * `resume: true`: follow was switched back on mid-run and the follower seeded at the player's
    * extrapolated position (follow-service's synthetic start after a recent lock). The band played at κ_ref while
    * follow was off, so the error the first lock shows is the band's, not the follower's: once that lock has held
    * CONTROL.resumeSeekAfterS the controller may close it with one seek inside the probation.
@@ -760,7 +760,7 @@ export class TempoController {
       this.eRing.push(now, eB);
       const armed = !this.biasEnabled || (!this.latencyMeasured && Math.abs(this.biasS) >= this.biasMaxS - 1e-4);
       if (armed) this.#spiralCheck(now, diag);
-      // Fix round 4: with a measured round trip and the estimator on, the latency guard is the backstop.
+      // With a measured round trip and the estimator on, the latency guard is the backstop.
       else if (this.biasEnabled && this.latencyMeasured && !this.latencyAlarm) this.#latencyCheck(now, diag);
     }
 
@@ -773,7 +773,7 @@ export class TempoController {
     const trigger = ae >= beatLen
       || (this.halfBeatSince !== null && now - this.halfBeatSince >= CONTROL.seekHalfBeatHoldBeats * beatS)
       || (this.rateDevSince !== null && now - this.rateDevSince >= CONTROL.seekRateDevHoldBeats * beatS);
-    // A resumed run's catch-up (newRun({resume: true}), fix round 4): one seek in the probation of its first lock,
+    // A resumed run's catch-up (newRun({resume: true})): one seek in the probation of its first lock,
     // after the lock held CONTROL.resumeSeekAfterS. The probation's guards ran above (more than a beat off is held,
     // more than half a bar is "band leads"), so this only closes the band's own lag. The chance ends with that
     // probation: later locks are ordinary ones.
@@ -795,7 +795,7 @@ export class TempoController {
   }
 
   /**
-   * Latency guard (fix round 4, T4): with a measured round trip and the bias estimator on, a round trip that no longer
+   * Latency guard: with a measured round trip and the bias estimator on, a round trip that no longer
    * matches the calibration shows as an offset the estimator has to hold at an implausible size (|b| ≥ latencyBiasMs,
    * beyond any player's anticipation) while e' still pushes the same way and κ̂ keeps running away, all held together
    * for latencyHoldS. A player who accelerates on their own moves κ̂ too, but the estimator does not learn their lag

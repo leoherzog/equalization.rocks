@@ -1,4 +1,4 @@
-// JSDoc type definitions shared by every package (ARCHITECTURE.md §2.3, §3, §4, [IN §7], [GF §4.5]).
+// JSDoc type definitions shared by every module (ARCHITECTURE.md §2.3, §3, §4, [IN §7], [GF §4.5]).
 // This module exports nothing at runtime. Reference a type with
 //   /** @typedef {import('../contracts/types.js').JumpEdge} JumpEdge */
 // Units (§0.2): seconds unless a name ends in Ms or Frames; t = context time, x = song time,
@@ -57,7 +57,7 @@
  */
 
 /**
- * Dot-path observable store (js/state/store.js, F4).
+ * Dot-path observable store (js/state/store.js).
  * @typedef {{ get(path: string): any, set(path: string, value: any): void,
  *             update(path: string, fn: (old: any) => any): void,
  *             subscribe(path: string, fn: (value: any, path: string) => void): () => void }} Store
@@ -75,7 +75,7 @@
  */
 
 /**
- * Settings service (js/state/settings.js, F4).
+ * Settings service (js/state/settings.js).
  * @typedef {{ get<K extends keyof SettingsValues>(key: K): SettingsValues[K],
  *             set<K extends keyof SettingsValues>(key: K, value: SettingsValues[K]): void,
  *             snapshot(): SettingsValues,
@@ -91,7 +91,7 @@
 
 // ---- store paths (§2.3), each with one writer ----
 
-/** @typedef {'ready'|'importing'|'failed'|'cancelled'|'incomplete'} SongStatus  library row status (S7 decides the exact set) */
+/** @typedef {'ready'|'importing'|'failed'|'cancelled'|'incomplete'} SongStatus  library row status (the importer decides the exact set) */
 /** @typedef {{ songId: string, title: string, durationS: number, bpm: number|null, modelId: SeparationModelId|null, bytes: number, status: string }} SongSummary  `store.library` entry */
 /** @typedef {{ fileName: string, stage: string, value: number, max: number, label: string, error?: string }} ImportJobState  `store.imports[jobId]` */
 /** @typedef {{ songId: string, title: string, modelId: SeparationModelId, instrument: Instrument, instrumentStem: StemName, stems: StemName[], stageB: string } | null} SongState  `store.song`; instrument = the normalized setting the song was opened with */
@@ -121,7 +121,7 @@
  */
 
 /** @typedef {{ i: number, start: number, end: number, firstBeat: number, beatCount: number }} Bar  end = next bar's start; the last bar's end = durationS */
-/** @typedef {{ songBpm: number, localBpm: number[] }} Tempo  localBpm per beat; derived from beats and beatConf by `tempoOf` (grid.js, fix round 4) */
+/** @typedef {{ songBpm: number, localBpm: number[] }} Tempo  localBpm per beat; derived from beats and beatConf by `tempoOf` (grid.js) */
 /** @typedef {{ meter: 3|4|null, tempoScale: 1|2|0.5, downbeatShift: number }} GridUser  user grid overrides */
 /** @typedef {{ uncertain: boolean, fMeasure: number, nearBound: boolean, user: GridUser }} GridFlags */
 
@@ -156,15 +156,15 @@
  *             parts?: Partial<Record<StemName, PartRates>> }} Intensity
  *  barDb[k][bar] = RMS dB of stems[k] in that bar (finite; silence floored by the writer);
  *  instrumentOnsetRate (onsets/s) and instrumentActiveFrac (0–1) per bar, from the legacy stem's follower
- *  reference (instrumentStem(modelId, 'guitar')); parts (optional, instruments round D29) holds the same rates
+ *  reference (instrumentStem(modelId, 'guitar')); parts (optional, D29) holds the same rates
  *  for any other stem whose reference was built, never for the legacy stem.
  */
 
 /** @typedef {{ stemsModelId: SeparationModelId|'truth'|null, models: { beatthis: string, linkseg: string|null, chordmini: string|null } }} AnalysisInputs  model SHA-256s, or 'truth' in synthetic fixtures */
 
 /**
- * `analysis.json` (§4.5), validated by `validateAnalysis`. `revision` (optional, integration round 4): the
- * `ANALYSIS_REVISION` of the code that wrote it; absent = 1 (before fix round 4), re-run on open (§4.7).
+ * `analysis.json` (§4.5), validated by `validateAnalysis`. `revision` (optional): the
+ * `ANALYSIS_REVISION` of the code that wrote it; absent = 1, re-run on open (§4.7).
  * @typedef {{ schema: 1, version: number, revision?: number, songId: string, durationS: number, inputs: AnalysisInputs,
  *             beats: number[], beatInBar: number[], beatConf: number[], meter: 3|4, pickupBeats: number,
  *             bars: Bar[], tempo: Tempo, gridFlags: GridFlags,
@@ -179,7 +179,7 @@
 /**
  * @typedef {{ sr: number, featureVersion: number, modelId: SeparationModelId, file: string, stem?: StemName }} FollowerRef
  *  manifest `followerRefs` entry; file relative to the song dir; stem absent = the legacy stem,
- *  instrumentStem(modelId, 'guitar') (instruments round D27)
+ *  instrumentStem(modelId, 'guitar') (D27)
  */
 
 // ============================================================================================
@@ -197,7 +197,7 @@
  *             mix: Partial<Record<StemName, StemMix>>|null, lastX: number, countIn: CountIn|null,
  *             mixPart?: StemName }} SongUserPrefs
  *  countIn null = use the Settings defaults; mixPart = the player's stem when `mix` was saved, written only
- *  for a non-legacy stem (absent = the legacy stem, instruments round D32). Like the `mix` keys it may name a
+ *  for a non-legacy stem (absent = the legacy stem, D32). Like the `mix` keys it may name a
  *  stem the current model lacks (the song was separated again with another model since, and `user` was
  *  kept); it still names the part the mix was saved for, so it differs from the current part's stem and the
  *  mix is read as saved for another part (songMix: that part's and the current part's rows take defaults).
@@ -312,7 +312,7 @@
  *             nRef: number, nLR: number, D: number,
  *             meta: { profile?: Record<string, number|string|null>, onsetScaleFloorF?: number, onsetRawF?: boolean, [k: string]: any },
  *             instrumentOnsetRate?: number[], instrumentActiveFrac?: number[] }} RefFeatures
- *  Instruments round D30: meta.profile = the resolved FollowProfile (js/follow/profile.js), written only for a
+ *  D30: meta.profile = the resolved FollowProfile (js/follow/profile.js), written only for a
  *  non-default profile; meta.onsetScaleFloorF and meta.onsetRawF (true) only when that profile compresses F,
  *  and then onsetRawF holds the per-frame compressed onset sum that pre-seeds the live history.
  */
@@ -322,7 +322,7 @@
 // ============================================================================================
 
 /**
- * One non-guitar instrument's calibration slot (instruments round D33).
+ * One non-guitar instrument's calibration slot (D33).
  * @typedef {{ bleedG: number[]|null, noiseFloorDb: number|null, channel: 0|1|'sum'|null, biasMs: number }} PartCalibration
  *  channel = the input channel the bleed was measured on (the bleed applies only there); biasMs as in Calibration
  */
@@ -336,8 +336,8 @@
  *              outputLabel?: string, parts?: Partial<Record<'bass'|'keys'|'vocals'|'drums', PartCalibration>> }} Calibration
  *  biasMs = the controller's learned player/algorithm offset (§8.5), 0 until learned; loopChannel = input channel
  *  that carried the loopback sweep (§10.1); outputLabel = the output device's name when it was measured ('' when
- *  unknown; additive, fix round 4 T4: follow-service compares it with the output in use, §8.6). The top-level
- *  bleedG, noiseFloorDb and biasMs are guitar's; parts (optional, instruments round D33) holds every other
+ *  unknown; additive: follow-service compares it with the output in use, §8.6). The top-level
+ *  bleedG, noiseFloorDb and biasMs are guitar's; parts (optional, D33) holds every other
  *  instrument's, keyed by instrument.
  */
 
@@ -347,12 +347,12 @@
  *             calibration: Calibration|null, sampleRate: number, firstFrame: number, frames: number,
  *             gaps: [number, number][], settings: SettingsValues, appVersion: string, refStem?: StemName }} TakeMeta
  *  refStem = the stem of the follower reference the take was recorded against, written only for a non-legacy
- *  stem (absent = the legacy stem of the meta's refModelId, instruments round D35)
+ *  stem (absent = the legacy stem of the meta's refModelId, D35)
  */
 
 /** Per-beat features of the jump graph (js/analysis/jumpgraph.js, [ANA §5.1]). @typedef {{ timbre: Float32Array, chroma: Float32Array, loud: Float32Array, conf: Float32Array, nBeats: number }} BeatFeatures */
 
-/** Parsed `cqt-plan.bin` (js/analysis/cqt.js, [ANA §4.2]); the shape is owned by S5. @typedef {object} Plan */
+/** Parsed `cqt-plan.bin` (js/analysis/cqt.js, [ANA §4.2]), which owns the shape. @typedef {object} Plan */
 
 // ============================================================================================
 // Worker RPC (§3.2) and op payloads (§3.3, §3.4)
@@ -404,7 +404,7 @@
 
 // ---- follower-worker ----
 /** @typedef {{ ring: SlotRingSabs, sampleRate: number }} FolInitArgs */
-/** @typedef {{ beats: number[], beatInBar: number[], meter: 3|4, bars: Bar[], sections: Section[], duration: number, beatConf?: number[] }} FolGrid  `Grid.toFollowerGrid()`; beatConf (fix round 4) weights the Grid's tempo regression */
+/** @typedef {{ beats: number[], beatInBar: number[], meter: 3|4, bars: Bar[], sections: Section[], duration: number, beatConf?: number[] }} FolGrid  `Grid.toFollowerGrid()`; beatConf weights the Grid's tempo regression */
 /** @typedef {{ refPath: string[], grid: FolGrid }} FolLoadArgs */
 /** @typedef {{ nRef: number, D: number, profile?: string }} FolLoadResult  profile = the follow profile id of the reference header ('default' when it has none) */
 /** @typedef {{ rtFrames: number, bleedG: number[]|null, noiseFloorDb: number|null, coarse: 'lost-only'|'monitor'|'off', tempoAdapt: boolean, adaptBleed: boolean }} FolConfigureArgs */

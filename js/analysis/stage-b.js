@@ -19,7 +19,7 @@
 // the legacy stem keeps follower-<sr>-f<FEATURE_VERSION>-<modelId>.bin and a manifest entry without
 // `stem`, any other stem gets …-<modelId>-<stem>.bin and an entry ending with `stem` (js/contracts/instruments.js). Its per-bar onset
 // rate and activity are merged into the intensity table with mergePartRates: the legacy stem's into the
-// instrumentOnsetRate / instrumentActiveFrac pair as before, any other stem's into intensity.parts[stem]
+// instrumentOnsetRate / instrumentActiveFrac pair, any other stem's into intensity.parts[stem]
 // (the pair stays null). Stage B rebuilds the table, so it holds only this stem's part; `an/follower-ref`
 // adds a part to the table on disk and keeps the others (mergeFollowerRefResult, workers/analysis-worker.js).
 //
@@ -49,7 +49,7 @@ const VOCAL_HOP = SAMPLE_RATE / JUMP.vocalFps;
 /** @typedef {import('../contracts/types.js').Intensity} Intensity */
 
 /**
- * What the analysis worker passes in (S4's `stageBEnv`), plus optional test hooks.
+ * What the analysis worker passes in (its `stageBEnv`), plus optional test hooks.
  * @typedef {object} StageBEnv
  * @property {string} songId
  * @property {string} modelId separation model of the stems
@@ -332,7 +332,7 @@ export async function runFollowerRef(env) {
 /**
  * The intensity table `an/follower-ref` writes into analysis.json for runFollowerRef's result. The worker
  * and the Node tests both call this, so the merge they check is the one the worker runs. The legacy stem's
- * rates replace the pair exactly as the worker did before this round; any other stem's go into
+ * rates replace the pair; any other stem's go into
  * intensity.parts and the other parts stay (mergePartRates).
  * @param {Intensity|null|undefined} intensity the table in analysis.json
  * @param {{ stem: StemName, instrumentOnsetRate: number[]|null, instrumentActiveFrac: number[]|null }} res

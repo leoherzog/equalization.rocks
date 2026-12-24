@@ -216,8 +216,8 @@ export class TimeMap {
    * Drop segments that ended at or before `beforeT` (the segment in effect at beforeT is kept) and
    * clips no remaining segment references, except the clips in `keep`: the clips of edges that are
    * requested or ready (no segment references a clip before its edge commits) or committed. Without
-   * `keep`, a prune between an edge's request and its commit removed its clip and the planner cancelled
-   * the edge (integration round 3: queued cues were cancelled while follow mode made a segment per tick).
+   * `keep`, a prune between an edge's request and its commit removes its clip and the planner cancels
+   * the edge (follow mode makes a segment per tick, so queued cues would be cancelled).
    * @param {number} beforeT
    * @param {Set<string>|null} [keep] clip ids to keep although no segment references them
    * @returns {number} segments removed

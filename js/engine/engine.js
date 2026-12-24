@@ -415,7 +415,7 @@ export class PlaybackEngine extends EventTarget {
   }
 
   /**
-   * Follow-mode rate source (Phase 2): `(tickCtx) => {rate, seek?}`, called synchronously every tick;
+   * Follow-mode rate source: `(tickCtx) => {rate, seek?}`, called synchronously every tick;
    * null slews back to κ_ref.
    * @param {import('./planner.js').RateSource|null} fn
    */
@@ -425,7 +425,7 @@ export class PlaybackEngine extends EventTarget {
   }
 
   /**
-   * Phase 1 section loop.
+   * Section loop.
    * @param {{ fromBar: number, toBar: number } | null} range
    */
   setLoop(range) {

@@ -1,7 +1,7 @@
-// Tunable separation decisions (ARCHITECTURE.md §2.7, §5.2), owned here so that the S3 benchmark can
+// Tunable separation decisions (ARCHITECTURE.md §2.7, §5.2), owned here so that a benchmark can
 // flip them in one place. Pure data plus two pure helpers.
 //
-// S3 benchmark (Chrome for Testing 159, Apple M2 Pro with 6 performance + 4 efficiency cores,
+// Benchmark (Chrome for Testing 159, Apple M2 Pro with 6 performance + 4 efficiency cores,
 // ORT-web 1.31.1; median ms per segment including the JS DSP, each thread count in a fresh worker):
 // - HTDemucs-6s on WebGPU ≈ 850 ms per 5.85 s hop (RTF ≈ 0.15; the pipelined loop reaches ≈ 0.12–0.15).
 // - HTDemucs-6s on WASM ≈ 2,550–2,650 ms at 4 threads (RTF ≈ 0.44) and 2,150–3,800 ms at 6: about 15 %
@@ -10,7 +10,7 @@
 // - SCNet on WASM ≈ 3,070 ms at 4 threads (RTF ≈ 0.56) and ≈ 2,300 ms at 6 (RTF ≈ 0.42).
 // So AUTO.wasm keeps the 6-stem model (RTF ≈ 0.44 is far below the limit of 2, and it keeps the
 // guitar stem), and ORT_THREADS stays 4: 4 separation threads plus the 2-thread analysis worker fit the
-// six performance cores, and 4 is the faster count in that setting. Full tables in the S3 handback.
+// six performance cores, and 4 is the faster count in that setting.
 
 /** @typedef {import('../contracts/types.js').SeparationModelId} SeparationModelId */
 /** @typedef {import('../contracts/types.js').Backend} Backend */
@@ -22,7 +22,7 @@
  */
 export const AUTO = Object.freeze({ webgpu: 'htdemucs6s', wasm: 'htdemucs6s' });
 
-/** ORT WASM threads per separation worker (RT §1.8; confirmed by the S3 benchmark at 4 vs 6). */
+/** ORT WASM threads per separation worker (RT §1.8; confirmed by the benchmark at 4 vs 6). */
 export const ORT_THREADS = 4;
 
 /** Minimum adapter and device `maxStorageBufferBindingSize` and `maxBufferSize` for WebGPU (§5.2 step 1). */
@@ -50,7 +50,7 @@ export const PARITY_GPU_RUNS = 3;
  * With those nodes rewritten, WASM still reaches only 40 dB on vocals. So the reference of §5.2 step 2
  * is itself the noisier side, and a plain per-stem 40 dB cannot hold even for an exact GPU result. With
  * the floor, a stem fails when its error exceeds −50 dB re the mix, which the ORT 1.30 Softmax fault
- * (≈ 36 dB from CPU) still does. Not in ARCHITECTURE.md §2.7 yet: S3 deviation 1, for the architect.
+ * (≈ 36 dB from CPU) still does.
  */
 export const STEM_SNR_FLOOR_DB = 10;
 

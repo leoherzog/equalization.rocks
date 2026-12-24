@@ -1,4 +1,4 @@
-// What leaving and returning to the Session Musician tab does (DESIGN decision 5, E.3).
+// What leaving and returning to the Session Musician tab does.
 // Only one tab of the page should sound at a time, and nothing Session started should keep listening or
 // learning while the user works on Signal Chain or the Mixer. Leaving pauses (the position is kept, as the
 // host Mixer's own stop on tab hide does), switches Follow off (the microphone is released), cancels a footswitch
@@ -79,7 +79,7 @@ export function installLeave(ctx) {
     timer = setTimeout(() => {
       timer = null;
       if (sessionActive()) return;
-      // A failed suspend is harmless (the context keeps running, as before), so it is not reported.
+      // A failed suspend is harmless (the context keeps running), so it is not reported.
       peekSharedContext()?.suspend().catch(() => {});
     }, SUSPEND_AFTER_MS);
   };

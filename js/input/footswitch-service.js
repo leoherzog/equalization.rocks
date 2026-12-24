@@ -14,7 +14,7 @@
 // - Learn: learn(cue, {mode}) also starts a byte/bit learn on every open HID/USB decoder, so a HID or USB
 //   pedal can be learned like any other; HID/USB decoders get their controls from the bindings.
 //
-// - Session Musician is one tab of the host page (DESIGN E.2): the keyboard source acts only while its tab is the
+// - Session Musician is one tab of the host page: the keyboard source acts only while its tab is the
 //   selected one, and every cue (MIDI, HID, USB and Bluetooth pedals included) is dropped while another tab shows,
 //   so a pedal pressed on the Mixer tab does not move Session's song. releaseKeys() lets go of held keys when the
 //   tab is left.

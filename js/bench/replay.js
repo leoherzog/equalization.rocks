@@ -3,7 +3,7 @@
 // every control.json entry (unpacked) at its logged frame, so a replay with the same code reproduces the take's
 // follower.json exactly and two replays are always identical. The replayed updates are then scored with the
 // take's own ground truth. The reference is the one the take ran against (`refStemOf`: the take's `refStem`, or
-// the legacy stem for every take recorded before the instruments round).
+// the legacy stem for a take without one).
 //
 // Browser only at run time (the follower worker, OPFS); importing it touches no browser global.
 

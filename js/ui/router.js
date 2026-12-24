@@ -1,4 +1,4 @@
-// Routing between the four views ([UI §6.1], ARCHITECTURE.md §2.4), on top of the host's tab and hash owner.
+// Routing between the four views (ARCHITECTURE.md §2.4), on top of the host's tab and hash owner.
 // The host's tabs.js owns the selected tab, the URL hash (`#session/<view>`) and the document title; this module
 // turns its route into the showing view. The views are `<section id="library|play|footswitch|bench">` inside the
 // panels of the nested tab group `#session-views`. A section is shown only while the Session Musician tab is

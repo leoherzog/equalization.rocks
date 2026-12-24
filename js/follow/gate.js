@@ -3,9 +3,9 @@
 // 3 of 4 open frames, an absolute floor at noise + 6 dB, slow bleed-gain adaptation from
 // reference-inactive loud-backing frames; plus the offline reference gate (`refActivity`) and the
 // calibration-time bleed-gain estimate.
-// Instruments round: the open/close levels, the live level floor and a close hold come from the follower
+// Per instrument: the open/close levels, the live level floor and a close hold come from the follower
 // profile (profile.js; `setProfile`, refActivity's options). The hold keeps the gate open between drum hits:
-// it closes only after more than holdS below its closing level. holdS 0 is the gate as before.
+// it closes only after more than holdS below its closing level. holdS 0 is the gate without a hold.
 //
 // Pure module: no window, document, navigator or Web Audio at import time.
 
@@ -256,7 +256,7 @@ function meanDb(G) {
  * profile's openDb/closeDb); no SIL_HOLD, no CONFIRM; and a song-relative floor: a frame is active only if the
  * hysteresis is open and levelDb > p95(levelDb over the whole stem) − 35 dB. With `holdS` (the drums profile)
  * both the hysteresis and the floor act only after more than holdS below their level, as the live gate's hold:
- * a separated kit's 36–50 dB gaps between hits no longer zero the reference. holdS 0 is the gate as before.
+ * a separated kit's 36–50 dB gaps between hits then do not zero the reference. holdS 0 is the gate without a hold.
  * @param {ArrayLike<number>} levelDb per frame
  * @param {{fps?: number, openDb?: number, closeDb?: number, holdS?: number}} [opts]
  * @returns {{active: Uint8Array, p95Db: number}}

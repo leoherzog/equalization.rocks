@@ -400,7 +400,7 @@ export function barLevelsFromBeats(features, grid) {
 /**
  * Index of the section that `out` targets [ANA §5.4]: the last section labelled `outro`; without one, the
  * last section that is not `silence` (a silent tail after the music is not an outro: jumping there would
- * just stop the band; fix round 4); else the last section; −1 without sections. `BarGraph` (js/nav) uses
+ * just stop the band); else the last section; −1 without sections. `BarGraph` (js/nav) uses
  * the same rule, so `outQ` and the cue targets agree.
  * @param {{ label?: string }[]} sections
  */

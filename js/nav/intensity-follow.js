@@ -1,16 +1,16 @@
 // IntensityFollower: how hard the player is playing → per-bar stem gain targets for the band
 // (ARCHITECTURE.md §9.4 rule R3, §9.5, §2.13).
 //
-// Inputs (10 Hz, `FollowLevel` from `ctx.services.follow.onLevel`, R2/R3): the bleed-subtracted level `gateDb`
+// Inputs (10 Hz, `FollowLevel` from `ctx.services.follow.onLevel`): the bleed-subtracted level `gateDb`
 // (§9.5 ✱: the level is `FollowLevel.gateDb`; `FollowLevel.levelDb`, the raw input level, is used only when
-// `gateDb` is missing), `onsetRate` (onsets per second over the last 2 s, picked on gate-open frames only, R2's
-// shared `OnsetPicker`) and `gateOpen`. The caller adds where the player is: `x` (the song second the player heard at
+// `gateDb` is missing), `onsetRate` (onsets per second over the last 2 s, picked on gate-open frames only, by the
+// follower's shared `OnsetPicker`) and `gateOpen`. The caller adds where the player is: `x` (the song second the player heard at
 // the sample's capture time) or `bar`, and optionally `barS` (the bar's length in context seconds) and `rate`.
 // The reference rate is `analysis.intensity.instrumentOnsetRate`, computed by the same picker on the reference
 // (§8.2).
 //
 //   loud  = smoothstep(−9 dB, +9 dB, recent − contour − usual)           0.5 = as loud as usual
-//   dense = clamp((onsetRate / refShape) / liveScale, 0, 2) / 2                   live-relative (§9.5 ✱, R2)
+//   dense = clamp((onsetRate / refShape) / liveScale, 0, 2) / 2                   live-relative (§9.5 ✱)
 //           refShape = refRate / refMed over the live window; liveScale = the player's rate per unit of refShape
 //   I_raw = 0.6·loud + 0.4·dense            only while the gate is open; held otherwise
 //   I     = EMA with a span of 2 bars (time constant 1 bar)
@@ -19,8 +19,8 @@
 //           mid → 0; high → drums +1, bass +1; never below the floors (drums −9 dB, every other stem −4 dB);
 //           the instrument stem is never touched
 //
-// As built (N3); each point is in the N3 handback with its measurements:
-// - `loud` does not use the running peak `lp` (§9.5 wrote smoothstep(lp − 18, lp − 3, level)). Measured on R2's
+// Where this differs from §9.5's first formulas:
+// - `loud` does not use the running peak `lp` (§9.5 wrote smoothstep(lp − 18, lp − 3, level)). Measured on the
 //   Karplus-Strong fixture through the real LiveFrontEnd: gate-open samples sit within about 0.6 dB of `lp` while
 //   strumming, so that term is ≈ 1 for any steady playing (I ≈ 0.8, "high" from the second bar), and a −9 dB passage
 //   moved it for only about 2 bars because `lp` releases at 1 dB/s. Instead:
@@ -37,7 +37,7 @@
 //     through its whole solo, where the recording itself is 6 dB quieter. 0 where barDb is missing or the
 //     reference does not play.
 // - `dense` is live-relative, as §9.5 ✱ prescribes, but the player's norm is measured against the reference shape
-//   of the same bars (N3 fix round 1): liveScale = the median over the last 8 gate-open bars of each bar's
+//   of the same bars: liveScale = the median over the last 8 gate-open bars of each bar's
 //   Σ onsetRate / Σ refShape over its gate-open samples (a bar counts when ≥ 50 % of its samples had the gate
 //   open), i.e. the player's onset rate in a bar of the song's median density. §9.5's liveMed (the median of the
 //   raw live rate) mixed a running live norm with a song-wide reference norm, so for a player who follows the
@@ -103,7 +103,7 @@ export const INTENSITY = Object.freeze({
   barOpenFrac: 0.5,
   /** … and it has at least this many samples */
   barMinSamples: 3,
-  /** the live onset rate covers this many seconds (R2 `FOLLOW.onsetRateS`) */
+  /** the live onset rate covers this many seconds (`FOLLOW.onsetRateS`) */
   liveWindowS: 2,
   /** a reference bar plays when instrumentActiveFrac ≥ this */
   refActiveFrac: 0.5,

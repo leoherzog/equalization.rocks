@@ -25,7 +25,7 @@ const SEPARATION_STATUS = Object.freeze(['none', 'running', 'done', 'failed', 'c
 const ANALYSIS_STATUS = Object.freeze(['none', 'running', 'stage-a', 'done', 'failed']);
 const MANIFEST_STAGE_B = Object.freeze(['pending', 'running', 'done', 'failed', 'skipped']);
 const CALIBRATION_METHODS = Object.freeze(['cable', 'acoustic', 'estimate']);
-// Calibration slots per instrument (instruments round D33): guitar keeps the top-level fields.
+// Calibration slots per instrument (D33): guitar keeps the top-level fields.
 const CALIBRATION_PARTS = Object.freeze(INSTRUMENTS.filter((i) => i !== 'guitar'));
 const INPUT_CHANNELS = Object.freeze([0, 1, 'sum', null]);
 
@@ -183,7 +183,7 @@ export function validateAnalysis(o) {
 
   c.oneOf('schema', a.schema, [1]);
   c.oneOf('version', a.version, [ANALYSIS_VERSION]);
-  if (a.revision !== undefined) c.num('revision', a.revision, { int: true, min: 1 }); // optional (integration round 4)
+  if (a.revision !== undefined) c.num('revision', a.revision, { int: true, min: 1 }); // optional
   c.str('songId', a.songId, { nonEmpty: true });
   const durOk = c.num('durationS', a.durationS, { gt: 0 });
   const dur = durOk ? a.durationS : NaN;
@@ -445,7 +445,7 @@ function checkIntensity(c, t, nBars, nBeats, perBar) {
   if (t.instrumentActiveFrac != null && c.arr('intensity.instrumentActiveFrac', t.instrumentActiveFrac, perBar)) {
     c.each('intensity.instrumentActiveFrac', t.instrumentActiveFrac, (p, v) => c.num(p, v, { min: 0, max: 1 }));
   }
-  // optional (instruments round D29): the same per-bar rates for stems other than the legacy one
+  // optional (D29): the same per-bar rates for stems other than the legacy one
   if (t.parts !== undefined && c.obj('intensity.parts', t.parts)) {
     for (const [stem, part] of Object.entries(t.parts)) {
       const p = `intensity.parts.${stem}`;
@@ -546,7 +546,7 @@ export function validateManifest(o) {
       c.num(`${p}.featureVersion`, r.featureVersion, { int: true, min: 1 });
       const modelOk = c.oneOf(`${p}.modelId`, r.modelId, SEPARATION_MODEL_IDS);
       c.str(`${p}.file`, r.file, { nonEmpty: true });
-      // optional (instruments round D27): absent = the legacy stem
+      // optional (D27): absent = the legacy stem
       if (r.stem !== undefined) c.oneOf(`${p}.stem`, r.stem, modelOk ? stemsForModel(r.modelId) : STEMS_6);
     });
   }
@@ -571,7 +571,7 @@ export function validateManifest(o) {
       c.bool('user.countIn.enabled', u.countIn.enabled);
       c.oneOf('user.countIn.bars', u.countIn.bars, [1, 2]);
     }
-    // optional (instruments round D32): the player's stem when the mix was saved; absent = the legacy stem.
+    // optional (D32): the player's stem when the mix was saved; absent = the legacy stem.
     // Any stem name, like the user.mix keys, not only the current model's: a re-import may separate the song
     // again with another model and keeps `user`, and that separation patch must still validate.
     if (u.mixPart !== undefined) c.oneOf('user.mixPart', u.mixPart, STEMS_6);
@@ -675,8 +675,8 @@ export function validateCalibration(o) {
   c.str('sinkId', k.sinkId);
   c.isoDate('date', k.date);
   c.oneOf('method', k.method, CALIBRATION_METHODS);
-  if (k.outputLabel !== undefined) c.str('outputLabel', k.outputLabel); // optional (fix round 4, T4)
-  // optional (instruments round D33): the other instruments' bleed, noise floor, bleed channel and bias
+  if (k.outputLabel !== undefined) c.str('outputLabel', k.outputLabel); // optional
+  // optional (D33): the other instruments' bleed, noise floor, bleed channel and bias
   if (k.parts !== undefined && c.obj('parts', k.parts)) {
     for (const [inst, v] of Object.entries(k.parts)) {
       const p = `parts.${inst}`;

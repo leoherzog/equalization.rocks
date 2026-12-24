@@ -217,7 +217,7 @@ export class Mixer {
   }
 
   /**
-   * Intensity targets (Phase 3): per-stem gain changes in dB relative to the user's mix, ramped over
+   * Intensity targets: per-stem gain changes in dB relative to the user's mix, ramped over
    * `rampS` from `atT` (a bar line).
    * @param {Partial<Record<StemName, number>>} targetsDb
    * @param {number} atT

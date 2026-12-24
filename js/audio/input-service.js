@@ -1,6 +1,6 @@
 // The shared instrument-input service, `ctx.services.input` (ARCHITECTURE.md §2.11, §8.6, §10.1).
 //
-// The single owner of the instrument input. Follow mode (R3) and the latency bench (B1) both get
+// The single owner of the instrument input. Follow mode and the latency bench both get
 // their audio through openChain(): every chain has a stable one-channel `mono` GainNode, fed from
 // the one shared MediaStream through `makeInputChain` ([IN §8.1]). A chain follows the selected
 // channel unless it was opened with its own `channel` (the bench opens one on the loopback channel

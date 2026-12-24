@@ -1,8 +1,8 @@
-// App keyboard shortcuts (ARCHITECTURE.md §2.4, §11.4). They emit EV.COMMAND {command}; S8 and R3 act.
+// App keyboard shortcuts (ARCHITECTURE.md §2.4, §11.4). They emit EV.COMMAND {command}; SongSession and Follow mode act.
 //
 // - Listens on `window` keydown in the bubble phase and matches `e.code`, so Shift+[ still works. Session Musician
 //   is one tab of the host page: the listeners do nothing (and prevent nothing) unless `active()` says its tab is
-//   the selected one, so Space on Signal Chain's player or on a Mixer button stays theirs (DESIGN E.2).
+//   the selected one, so Space on Signal Chain's player or on a Mixer button stays theirs.
 // - The tests look at the element that really has focus (innerTarget: inside a Web Awesome control that is
 //   the inner <input>, <button> or role element of its shadow root, not the host the window sees).
 // - Ignores: events already defaultPrevented (the footswitch keyboard source claims bound cue keys in
@@ -15,7 +15,7 @@
 // - `settings.letterShortcuts` off leaves the single-character keys alone (WCAG 2.1.4); Space and Home stay.
 // - Every handled key is preventDefault()ed; the keyup of a handled Space is swallowed too, otherwise a
 //   button that gained focus meanwhile would "click" on keyup.
-// The helpers are pure (no browser globals at import) so other modules (N1's keyboard source) can share
+// The helpers are pure (no browser globals at import) so other modules (the footswitch's keyboard source) can share
 // the same rules.
 
 import { COMMANDS, EV, emit } from '../contracts/events.js';

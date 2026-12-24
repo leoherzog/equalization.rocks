@@ -34,7 +34,7 @@ let fbCache = null;
 function sparseFilterbank() {
   if (fbCache) return fbCache;
   const nF = LS_N_FFT / 2 + 1;
-  // fma: true reproduces LinkSeg-web's mel-fb.json bit for bit (S2 handback).
+  // fma: true reproduces LinkSeg-web's mel-fb.json bit for bit.
   const fb = melFilterbank({ nFreqs: nF, fMin: 0, fMax: 11025, nMels: LS_N_MELS, sampleRate: LS_SR, scale: 'htk', fma: true });
   const lo = new Int32Array(LS_N_MELS);
   const hi = new Int32Array(LS_N_MELS);
@@ -325,7 +325,7 @@ export function psame(apred, N) {
 /**
  * Probability that beats i and j lie in the same segment: softmax(apred[i, j])[2] (LinkSeg's link class
  * "same segment", the `SSM_segment` part of its training target). `toSections` uses it to tell a weak
- * boundary inside one passage from a real one between two sections with the same label (fix round 4).
+ * boundary inside one passage from a real one between two sections with the same label.
  * @param {ArrayLike<number>} apred  N·N·3 logits
  * @param {number} N
  * @returns {Float32Array}  N × N, row-major

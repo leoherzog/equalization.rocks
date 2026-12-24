@@ -6,7 +6,7 @@
 // - Bar i spans [bars[i].start, bars[i].end); the last bar ends at `duration`. `barStart(nBars)` and
 //   `barEnd(nBars)` are `duration` (the song-end line).
 // - Fractions and phases are clamped to [0, 1].
-// - Tempo (fix round 4): beat lengths, `tempo.localBpm` and `tempo.songBpm` all come from the
+// - Tempo: beat lengths, `tempo.localBpm` and `tempo.songBpm` all come from the
 //   estimator below (`localBeatLengths`, `songBeatLength`, `tempoOf`), never from medians of
 //   inter-beat intervals, which snap to the analysis frame grid (20 ms: 180 BPM read as 176.5).
 // Pure module: no browser globals.
@@ -42,7 +42,7 @@ function median(values) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Tempo from beat times (fix round 4).
+// Tempo from beat times.
 //
 // The local beat length at beat j is the slope of a weighted least-squares line through
 // (beat number, beat time) over a window around j. A slope has no frame quantisation: beats on a
@@ -70,7 +70,7 @@ function median(values) {
 // runs of steady beats (one intercept per run; a run ends at an interval more than splitFrac off its
 // beat-number step × the median, e.g. at an extra beat), which is exact to ≪ 0.1 % on a quantised click.
 
-/** Constants of the tempo estimator (ARCHITECTURE.md §2.2, As built (fix round 4)). */
+/** Constants of the tempo estimator (ARCHITECTURE.md §2.2). */
 export const TEMPO_EST = Object.freeze({
   spanS: 3,
   minHalfBeats: 4,
@@ -304,7 +304,7 @@ export function songBeatLength(beats, beatConf = null, lens = null) {
 /**
  * The `tempo` block of an Analysis (§4.5) from its beats: `songBpm` and `localBpm[j]` = 60 / the
  * beat lengths above, rounded to 1e-4 BPM. Derived data: song-store recomputes it on every load, so
- * analyses written before fix round 4 show the corrected tempo without re-analysis.
+ * analyses stored with an older estimate show the corrected tempo without re-analysis.
  * @param {ArrayLike<number>} beats
  * @param {ArrayLike<number>|null} [beatConf]
  * @returns {{ songBpm: number, localBpm: number[] }}
@@ -358,7 +358,7 @@ export class Grid {
     this.#barBeatCount = Int32Array.from(bars, (b) => b.beatCount);
     this.#pickupBeats = analysis.pickupBeats ?? bars[0].firstBeat;
 
-    // Local beat length: the weighted local regression slope (as tempo.localBpm, fix round 4), from the
+    // Local beat length: the weighted local regression slope (as tempo.localBpm), from the
     // beats and, when present, their confidences.
     const conf = Array.isArray(analysis.beatConf) && analysis.beatConf.length === n ? analysis.beatConf : null;
     this.#beatConf = conf ? Float64Array.from(conf) : null;
@@ -480,7 +480,7 @@ export class Grid {
 
   /**
    * Local beat length at x (seconds per beat at the beat at or before x): the confidence-weighted local
-   * least-squares slope of `localBeatLengths` (fix round 4), so `60 / beatLenAt(x)` equals
+   * least-squares slope of `localBeatLengths`, so `60 / beatLenAt(x)` equals
    * `tempo.localBpm` of that beat up to its 1e-4 BPM rounding.
    * @param {number} x
    */
@@ -601,7 +601,7 @@ export class Grid {
       bars: this.#bars.map((b) => ({ ...b })),
       sections: this.#sections.map((s) => ({ ...s })),
       duration: this.#duration,
-      // Fix round 4: the follower's Grid weights its tempo regression like this one (optional field).
+      // The follower's Grid weights its tempo regression like this one (optional field).
       ...(this.#beatConf ? { beatConf: Array.from(this.#beatConf) } : {}),
     };
   }

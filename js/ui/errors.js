@@ -138,7 +138,7 @@ export function installErrors(ctx) {
     dialog.label = title;
     const bodyEl = document.getElementById('error-body');
     if (bodyEl) bodyEl.textContent = message;
-    void setInnerAria(dialog, { 'aria-description': message }); // read with the title (DESIGN F.0 rule 7)
+    void setInnerAria(dialog, { 'aria-description': message }); // read with the title
     const slot = dialog.querySelector('[data-field="detail"]');
     if (slot) slot.replaceChildren(...(detail ? [detailsBlock(detail)] : []));
     openModal(dialog).then((choice) => {

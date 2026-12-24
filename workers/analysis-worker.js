@@ -9,7 +9,7 @@
 //   an/follower-ref {songId, modelId, stem?, stemPaths, frames, sr, dir} → {followerRef, stem, …}
 //
 // `stem` is the player's instrument stem, resolved by the caller (D28); absent means the legacy stem
-// (guitar on 6-stem models, other on 4-stem), so old callers behave as before. Stage B validates it
+// (guitar on 6-stem models, other on 4-stem). Stage B validates it
 // against the model's stems and builds that stem's follower reference and part rates (js/analysis/stage-b.js).
 // Stage B and regrid rewrite the intensity table, so it keeps only that stem's rates; an/follower-ref
 // merges one stem's rates into analysis.json and keeps the other stems' parts.
@@ -72,7 +72,7 @@ async function init(args = {}, ctx = {}) {
   let honoured = false;
   if (!st.ort) {
     const ort = await importOrt({ source: st.modelSource });
-    // ORT's native warnings arrive as console.error; keep errors only (F3 gotcha 1).
+    // ORT's native warnings arrive as console.error; keep errors only.
     ort.env.logLevel = 'error';
     ort.env.wasm.numThreads = requested;
     st.ort = ort;
@@ -282,7 +282,7 @@ async function followerRef(args, ctx) {
   const analysis = await readJson(inDir(dir, 'analysis.json'));
   if (analysis?.intensity) {
     // One stem's rates (runFollowerRef validated the stem against the model): the legacy stem's replace the
-    // pair exactly as before this round, any other stem's go into intensity.parts and the other parts stay.
+    // pair, any other stem's go into intensity.parts and the other parts stay.
     // The merge lives in stage-b.js, so the Node tests run this very function.
     analysis.intensity = mergeFollowerRefResult(analysis.intensity, res, args);
     await writeJson(inDir(dir, 'analysis.json'), analysis);

@@ -1,5 +1,5 @@
-// "Your instrument" and the song data keyed by its stem (ARCHITECTURE.md §2.2, §4.4, §4.5; instruments
-// round D26, D27, D29, D31). Each instrument maps to a stem through instrumentStem(); follower references,
+// "Your instrument" and the song data keyed by its stem (ARCHITECTURE.md §2.2, §4.4, §4.5;
+// D26, D27, D29, D31). Each instrument maps to a stem through instrumentStem(); follower references,
 // per-bar part rates and part presence are keyed by that stem. The legacy stem, instrumentStem(modelId,
 // 'guitar') (guitar on 6-stem models, other on 4-stem), keeps today's reference file name, its stem-less
 // manifest entry and the instrumentOnsetRate/instrumentActiveFrac pair, so guitar songs stay byte-identical.
@@ -53,7 +53,7 @@ export function normalizeInstrument(v) {
 }
 
 /**
- * The stem every follower reference was built from before this round: guitar on 6-stem models, other on
+ * The legacy stem, the one a stem-less follower reference was built from: guitar on 6-stem models, other on
  * 4-stem models. It keeps the unsuffixed file name, the stem-less entry and the legacy rate pair.
  * @param {SeparationModelId} modelId
  * @returns {StemName}
@@ -114,7 +114,7 @@ export function followerRefFile(sr, modelId, stem) {
 }
 
 /**
- * A manifest `followerRefs` entry. The legacy stem's entry has no `stem` key, exactly as before this round
+ * A manifest `followerRefs` entry. The legacy stem's entry has no `stem` key
  * (test/browser/analysis-b.html pins its JSON); any other stem's entry ends with `stem`.
  * @param {number} sr
  * @param {SeparationModelId} modelId
@@ -160,7 +160,7 @@ export function findFollowerRef(refs, modelId, stem, { sr = SAMPLE_RATE, feature
 /**
  * `followerRefs` with `ref` replacing any entry of the same (sr, featureVersion, modelId, stem): the other
  * entries in order, then `ref`. A ref whose stem cannot be resolved (stem-less, without a separation model)
- * replaces every entry of its (sr, featureVersion, modelId), as the model-only merge before this round did.
+ * replaces every entry of its (sr, featureVersion, modelId).
  * A null ref returns a copy of the list.
  * @param {readonly any[]|null|undefined} list
  * @param {FollowerRef|null|undefined} ref
@@ -196,7 +196,7 @@ export function partRates(intensity, stem, modelId) {
 
 /**
  * The intensity table with one stem's rates merged in, keeping the other stems' parts (`an/follower-ref`).
- * For the legacy stem it writes the pair exactly as before this round (`{...intensity, instrumentOnsetRate,
+ * For the legacy stem it writes the pair (`{...intensity, instrumentOnsetRate,
  * instrumentActiveFrac}`, missing rates as null) and never a `parts` entry. For any other stem it writes
  * `parts[stem]` when both arrays are given, otherwise returns the intensity unchanged. Null intensity → null.
  * @param {Intensity|null|undefined} intensity
@@ -274,8 +274,8 @@ export function partMissing(intensity, stem, modelId) {
 /**
  * True when a stem's follower reference has to be (re)built (§4.7 repair): the manifest has no entry for it
  * at today's sample rate and FEATURE_VERSION, or stage B is done with an intensity table that lacks the
- * stem's per-bar rates (rates cannot be rebuilt from the `.bin`). For a song imported before this round and
- * its legacy stem this is exactly the old model-only check.
+ * stem's per-bar rates (rates cannot be rebuilt from the `.bin`). An entry without a
+ * `stem` counts as the legacy stem's.
  * @param {SongManifest} manifest
  * @param {Analysis|null|undefined} analysis
  * @param {StemName|null|undefined} stem undefined or null = the legacy stem

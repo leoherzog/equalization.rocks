@@ -1,4 +1,4 @@
-// The Cues card on the Play view (ARCHITECTURE.md §2.13, §9.1, §11.2, [UI §3f]).
+// The Cues card on the Play view (ARCHITECTURE.md §2.13, §9.1, §11.2).
 //
 // - Shows `#cues` while a song is open (like the Transport and Mixer cards).
 // - `#cue-status` shows `store.cues.status` ("Next: Chorus 2, lands at bar 13"), written by the cue router
@@ -7,8 +7,8 @@
 // - The Vamp button is the one toggle: its pressed state follows `store.cues.vamping` through `setPressed`, which
 //   puts the look on the wa-button host and `aria-pressed` on the button inside its shadow root.
 // - The buttons' events belong to the on-screen footswitch source (js/input/sources/screen.js).
-// - `#improvise` (the switch inside the card) is N3's. While nothing cue-related is shown and the improviser is
-//   on, `#cue-status` shows N3's `store.improv.lastDecision` ("Band: repeating the solo section", §9.4).
+// - `#improvise` (the switch inside the card) is the improviser's. While nothing cue-related is shown and the improviser is
+//   on, `#cue-status` shows its `store.improv.lastDecision` ("Band: repeating the solo section", §9.4).
 // No DOM access at import time.
 
 import { applyInnerAria, setPressed } from './wa.js';

@@ -1,4 +1,4 @@
-// Follow mode wiring (ARCHITECTURE.md §8.1, §8.6; §2.11 R3): `ctx.services.follow`.
+// Follow mode wiring (ARCHITECTURE.md §2.11, §8.1, §8.6): `ctx.services.follow`.
 //
 // Owns the preconditions (§8.6 items 1–5), the enable sequence (input chain → capture worklet → follower worker
 // `fol/init` → `fol/load` → `fol/configure` → TempoController → `engine.setRateSource`), the forwarding of
@@ -7,7 +7,7 @@
 // the engine's position plus the current time map), and the way back (rate source removed, learned bias saved
 // as Calibration.biasMs, input released).
 //
-// Instruments round (§8.6, D27, D31, D33): Follow mode follows the player's instrument, the one the open song was
+// Per instrument (§8.6, D27, D31, D33): Follow mode follows the player's instrument, the one the open song was
 // opened with (`session.instrument`, else the setting). The reference is the one of the session's instrument stem
 // (`findFollowerRef`, `followerRef(sr, modelId, stem)`); a non-legacy stem that holds almost none of the part
 // blocks it ('part-missing'). The bleed, noise floor and learned bias are the instrument's own calibration slot
@@ -16,7 +16,7 @@
 //
 // It writes `store.follow` (≤ 10 Hz while running, at once on state changes) and emits EV.FOLLOW_STATE. Follower
 // updates (50 Hz) and levels (10 Hz) never go on the bus: `onUpdate`, `onLevel` and `latest()` serve them to the
-// view, the improviser (N3) and the bench (B2); `onControl` gives every controller tick (B2's controller.json).
+// view, the improviser and the bench; `onControl` gives every controller tick (a take's controller.json).
 //
 // The guide-track force-mute (§8.6 item 5) is applied by the session and the mixer view from
 // `store.follow.enabled` and `settings.headphones`: this service only writes `enabled` (first, before any audio is
@@ -127,12 +127,12 @@ const messageOf = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
  * The output's reported delay may move this much from the calibration's before the calibration is taken to belong to
- * another output (fix round 4). Wired outputs differ by a few ms; Bluetooth adds 150–250 ms [GF §8].
+ * another output. Wired outputs differ by a few ms; Bluetooth adds 150–250 ms [GF §8].
  */
 export const OUTPUT_LATENCY_TOL_S = 0.03;
 
 /**
- * Does the calibration still describe the output in use (fix round 4, T4)? The calibration key holds the chosen
+ * Does the calibration still describe the output in use? The calibration key holds the chosen
  * output (`sinkId`), but "System default" stays '' when the system's default output changes (wired → Bluetooth), so
  * the calibration of the old device would be used silently. The calibration records the output's reported delay
  * (`outputLatency`) and, when measured by this version, the output's name (`outputLabel`); either one differing from
@@ -158,7 +158,7 @@ export function outputMismatch(cal, { outputLatency = null, label = null } = {})
 const PIECE_EPS_S = 1e-9;
 
 /**
- * Forward only the part of the engine's time map that changed (fix round 4, T4). The engine publishes its map
+ * Forward only the part of the engine's time map that changed. The engine publishes its map
  * from now − 5 s on after every schedule (§7.4), and in follow mode the rate changes on most ticks, so each
  * `timemap` message repeated about 200 pieces of the one before; the follower worker logs every control message
  * of a take, which grew by about 34 MB per minute. The follower merges a message by replacing its pieces from the
@@ -294,7 +294,7 @@ export function createFollowService(ctx, deps = {}) {
   let notice = /** @type {keyof typeof FOLLOW_TEXT|null} */ (null);
   /** Bluetooth verdict for the current output: null (unknown yet), true or false. */
   let bluetooth = /** @type {boolean|null} */ (null);
-  /** The calibration does not describe the output in use (fix round 4, `outputMismatch`), or null. */
+  /** The calibration does not describe the output in use (`outputMismatch`), or null. */
   let outputChanged = /** @type {ReturnType<typeof outputMismatch>} */ (null);
   let btTimer = /** @type {any} */ (null);
   let btTries = 0;
@@ -310,7 +310,7 @@ export function createFollowService(ctx, deps = {}) {
    *   calKey: string, headphones: boolean, instrument: Instrument, rtS: number }} */
   let rt = null;
 
-  /** Only the changed part of each time map goes to the follower (fix round 4: bounds the take's control log). */
+  /** Only the changed part of each time map goes to the follower (it bounds the take's control log). */
   const trimmer = new TimemapTrimmer();
   /** @param {any} r @param {number} runId @param {any[]} segs */
   function sendTimemap(r, runId, segs) {
@@ -369,7 +369,7 @@ export function createFollowService(ctx, deps = {}) {
     const stem = s.instrumentStem ?? null;
     // D31: a stem other than the legacy one that holds almost none of the part gives the follower nothing to lock
     // on (it relocates falsely instead), whether or not its reference exists. partMissing exempts the legacy
-    // stem, so guitar (and keys on a 4-stem model) behave as before.
+    // stem, so guitar (and keys on a 4-stem model) are never refused for it.
     if (partMissing(s.analysis?.intensity, stem, modelId)) return no('part-missing');
     if (!findFollowerRef(m?.followerRefs, modelId, stem)) return no(s.busy ? 'no-analysis' : 'no-reference');
     if (!services.input) return no('no-input-service');
@@ -390,7 +390,7 @@ export function createFollowService(ctx, deps = {}) {
   }
 
   /**
-   * The `#follow-warning` text and the FOLLOW_TEXT codes it is made of. A notice hides the availability warning, as before this round, except the
+   * The `#follow-warning` text and the FOLLOW_TEXT codes it is made of. A notice hides the availability warning, except the
    * instrument change's: it is about the part just left, so the new part's own warnings follow it (a singer or a
    * drummer on speakers sees the 'bleed-unmeasured' advice before switching Follow mode on again).
    * @returns {{ warning: string|null, warningCodes: string[] }}
@@ -495,7 +495,7 @@ export function createFollowService(ctx, deps = {}) {
   }
 
   /**
-   * Fix round 4: is the calibration still the one of this output (`outputMismatch`)? Runs with the Bluetooth check
+   * Is the calibration still the one of this output (`outputMismatch`)? Runs with the Bluetooth check
    * (at every `playing`, after EV.SINK_CHANGED, after a `devicechange` and when the calibration changes), once the
    * output's delay can be trusted. A mismatch makes follow mode unavailable, and switches it off while it runs.
    * @param {any} ac
@@ -534,7 +534,7 @@ export function createFollowService(ctx, deps = {}) {
     const out = controller.command(r?.grid ? { ...tc, meter: r.grid.meter } : tc);
     lastDiag = out.diag;
     if (out.seek && r) r.pendingSeek = { deltaS: out.seek.deltaS, t: tc.now };
-    // The latency guard (fix round 4) fires with `spiral` set too; its warning is the more specific one and stays.
+    // The latency guard fires with `spiral` set too; its warning is the more specific one and stays.
     const warn = out.diag.latency ? 'latency' : out.diag.spiral && notice !== 'latency' ? 'spiral' : null;
     if (warn && notice !== warn) {
       notice = warn;
@@ -593,7 +593,7 @@ export function createFollowService(ctx, deps = {}) {
    * @param {any} r @param {{runId: number, x0: number, a0: number, tStart: number}} d
    * @param {number} [kappa] κ̂'s start value
    * @param {boolean} [synthetic] follow switched on while playing
-   * @param {boolean} [resume] the seed is the player's extrapolated position after a recent lock (fix round 4: the
+   * @param {boolean} [resume] the seed is the player's extrapolated position after a recent lock (the
    *   controller may close the band's lag with one catch-up seek, `TempoController.newRun({resume})`)
    */
   function startRun(r, d, kappa = kappaRef(r.engine), synthetic = false, resume = false) {
@@ -610,9 +610,9 @@ export function createFollowService(ctx, deps = {}) {
    * Where a synthetic start (follow switched on while playing) seeds the follower. Normally the band's position
    * (§8.6). When follow mode ran in this same run until less than LOCK_KEEP_S ago and no jump has happened since,
    * the player's own position is better: the band played at κ_ref meanwhile while the player kept their tempo, and
-   * a seed more than about 0.1 s off locks behind or ahead in strummed material (R2 handback). The player's
+   * a seed more than about 0.1 s off locks behind or ahead in strummed material. The player's
    * position then is the last locked one extrapolated at the player's tempo then (κ_meas when defined and within
-   * Δκmax of κ̂, else κ̂), which also becomes κ̂'s start value, and the run is a resumed one (`resume`, fix round 4).
+   * Δκmax of κ̂, else κ̂), which also becomes κ̂'s start value, and the run is a resumed one (`resume`).
    * @param {any} r @param {any} engine @param {any} run @param {number} t
    * @returns {{ x0: number, a0: number, tStart: number, kappa: number, resume: boolean }}
    */
@@ -720,8 +720,8 @@ export function createFollowService(ctx, deps = {}) {
       publish(true);
       return false;
     }
-    // A fixed-rate take owns the follower worker while it records (B2): fol/init would be refused, and the
-    // teardown's fol/stop would stop the take's follower (integration round 3).
+    // A fixed-rate take owns the follower worker while it records: fol/init would be refused, and the
+    // teardown's fol/stop would stop the take's follower.
     if (services.takes?.status?.recording) {
       ctx.announce(FOLLOW_TEXT.takeRecording);
       publish(true);
@@ -864,7 +864,7 @@ export function createFollowService(ctx, deps = {}) {
   function forceOff(why) {
     if (!enabled) return;
     // The first reason wins: an output change also re-keys the calibration, whose disappearance would otherwise
-    // overwrite "the output changed" with "the input changed" before the switch-off has run (fix round 4).
+    // overwrite "the output changed" with "the input changed" before the switch-off has run.
     if (forcing) return;
     forcing = why;
     if (why !== 'song') notice = why;
@@ -894,7 +894,7 @@ export function createFollowService(ctx, deps = {}) {
       applyLatency(cal);
       r.client.call(OP.FOL_CONFIGURE, configureArgs(cal, Boolean(settings.get('headphones')), r.instrument)).catch(() => {});
     }
-    // A new calibration (re-measured, or another output's) is compared with the output again (fix round 4).
+    // A new calibration (re-measured, or another output's) is compared with the output again.
     outputChanged = null;
     refresh();
     scheduleBluetoothCheck();
@@ -925,7 +925,7 @@ export function createFollowService(ctx, deps = {}) {
       scheduleBluetoothCheck();
     });
     on(bus, EV.TRANSPORT, (d) => { if (/** @type {any} */ (d)?.state === 'playing') scheduleBluetoothCheck(); });
-    // Fix round 4: the system's default output can change under "System default" (sinkId '' stays the same), e.g.
+    // The system's default output can change under "System default" (sinkId '' stays the same), e.g.
     // Bluetooth headphones connecting: check the output again, at once and once its delay has settled.
     globalThis.navigator?.mediaDevices?.addEventListener?.('devicechange', () => {
       bluetooth = null;
@@ -1010,7 +1010,7 @@ export function createFollowService(ctx, deps = {}) {
     get lastStart() { return lastStart; },
   };
   // Test hook (only when `navigator.webdriver === true` on localhost, like input's setTestSource): put store.follow
-  // in the "following" state without audio, input or calibration, for specs of packages that react to it (the
+  // in the "following" state without audio, input or calibration, for specs of modules that react to it (the
   // guide-track force-mute, tap tempo). Nothing is captured and no rate source is set; enable()/disable() and the
   // reasons that switch follow off still apply to a real run only. Other code must not write store.follow (§2.3).
   if (deps.testHooks ?? testHooksEnabled()) {

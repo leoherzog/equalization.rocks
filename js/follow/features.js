@@ -26,7 +26,7 @@ export const ONSET_HISTORY = 500;
 export const SCALE_MIN = 1e-3;
 /**
  * The reference's onset-scale floor as a fraction of the p95 of its onsetRaw over reference-active
- * frames (integration round 3). After a long tacet the running p95 over filled entries is that of
+ * frames. After a long tacet the running p95 over filled entries is that of
  * silence, so without a floor the first strums saturate every band (scale 1e−3) and the live and
  * reference features of that bar cannot match: the fine tier then locked one bar ahead for ≈ 6 s after
  * `basic`'s 4-bar intro. The floor is stored in the reference header (`meta.onsetScaleFloor`) and the
@@ -333,7 +333,7 @@ export class FeatureExtractor {
 
   /**
    * Set the onset-scale floor (the reference's `meta.onsetScaleFloor`); a missing or bad value means
-   * SCALE_MIN, as before the floor existed (references written without it).
+   * SCALE_MIN (references written without a floor).
    * @param {number|null|undefined} v
    */
   setScaleFloor(v) {

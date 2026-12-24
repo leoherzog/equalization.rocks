@@ -1,4 +1,4 @@
-// The Play view's header and Transport card (ARCHITECTURE.md §2.10, §7.7, §11.1–11.2, [UI §3d]).
+// The Play view's header and Transport card (ARCHITECTURE.md §2.10, §7.7, §11.1–11.2).
 //
 // - Shows `#play-empty` while no song is open; otherwise `#transport` and `#practice` (tempo, count-in,
 //   loop, beat grid, keys) with the song title in `#play-song-title` and the session's status ("Loading…",
@@ -11,7 +11,7 @@
 //   the bar range as a tooltip and a description); tempo (50–150 %, a warning under 75 % in the slider's
 //   hint); the song's count-in override; the section loop.
 // - `#debug-overlay` shows engine timing while Settings → `debugOverlay` is on.
-// - Chords and key (added after integration round 4, §2.10 "As built: chord lane and key"): `renderSong` builds the
+// - Chords and key (§2.10): `renderSong` builds the
 //   chord lane from `analysis.chords` and `analysis.key` (`chordLane`, chord-names.js) and hands it to the timeline,
 //   so it appears, changes or goes with every 'loaded' and 'analysis' event (stage B after a repair, a regrid). The
 //   chord at the position is the canvas's accessible equivalent: appended to `#position-readout` ("Bar 14.3 · 0:27.1
@@ -295,7 +295,7 @@ class PlayView {
       const btn = /** @type {any} */ (li.querySelector('wa-button'));
       btn.id = `section-${i}`;
       btn.dataset.section = String(i);
-      // The full name, never shortened here (the timeline canvas abbreviates; fix round 4).
+      // The full name, never shortened here (the timeline canvas abbreviates).
       btn.textContent = sec.name;
       const tip = /** @type {HTMLElement} */ (li.querySelector('wa-tooltip'));
       tip.setAttribute('for', btn.id);

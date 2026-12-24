@@ -294,7 +294,7 @@ export function runOneSegment({ ort, session, modelId, x, frames, k, stats }) {
 
 /**
  * The Progress record of a plan after `segmentsDone` segments with output final below `finalizedUntil`
- * (schedule coordinates). `padded` is written as 0/1, the `number` that F1's `Progress` declares.
+ * (schedule coordinates). `padded` is written as 0/1, the `number` that `Progress` (js/contracts/types.js) declares.
  * @param {Plan} plan
  * @param {{mu: number, sigma: number}} stats
  * @param {number} segmentsDone

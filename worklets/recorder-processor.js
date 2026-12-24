@@ -14,7 +14,7 @@
 // The frame clock. Chrome 159 refreshes the worklet scope's `currentFrame` only when the rendering
 // thread wins a try-lock on the graph lock; while the main thread holds it (creating, connecting or
 // disconnecting nodes), `currentFrame` repeats the previous call's value and then jumps two quanta
-// ahead (R1 handback; about a third of the quanta under heavy graph churn). A stale quantum would
+// ahead (about a third of the quanta under heavy graph churn). A stale quantum would
 // misplace 128 samples (2.9 ms of round trip). So, as in worklets/capture-processor.js, the processor
 // keeps its own counter `next` (the frame of the next quantum; process() runs once per rendered
 // quantum, the node being pulled through a zero-gain sink) and reads `currentFrame` like this:

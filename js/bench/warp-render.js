@@ -321,7 +321,7 @@ export async function renderWarped({
 }
 
 /**
- * The stretcher's emission offset in a rate-1 pass (GF §10.2), measured as B1 measures `engineOffsetMs`: B1's
+ * The stretcher's emission offset in a rate-1 pass (GF §10.2), measured as the calibration measures `engineOffsetMs`: its
  * sweep in silence through a Signalsmith node scheduled at rate 1 (DEFAULT_CONFIG), its output cross-correlated
  * (GCC-PHAT, findDelay) with the dry sweep. A sweep rather than the stem: the guitar's 6-string strums (12–18 ms
  * stagger) put correlation sidelobes within a few milliseconds of the peak. Positive = the stretcher emits late.
@@ -359,7 +359,7 @@ export async function measureStretchOffset({ sr = SAMPLE_RATE } = {}) {
 
 /**
  * Bleed gain and noise floor from the first `seconds` of a Tier B take [GF §3.1], as `fol/estimate-bleed` computes
- * them (band energies of the mic and of the backing tap, R2's estimateBleedGain/residualFloorDb).
+ * them (band energies of the mic and of the backing tap, the follower's estimateBleedGain/residualFloorDb).
  * @param {Float32Array} live @param {Float32Array} bleed @param {{ seconds?: number, rtFrames?: number, sr?: number }} [o]
  * @returns {{ bleedG: number[], noiseFloorDb: number }}
  */

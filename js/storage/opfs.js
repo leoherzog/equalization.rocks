@@ -26,7 +26,7 @@ import { STORAGE_ROOT } from '../contracts/constants.js';
  */
 
 /**
- * The OPFS operations ensureModel needs, so unit tests can pass an in-memory fake (§12 S1).
+ * The OPFS operations ensureModel needs, so unit tests can pass an in-memory fake.
  * @typedef {{ readJson(path: OpfsPath): Promise<any>, writeJson(path: OpfsPath, obj: any): Promise<void>,
  *             remove(path: OpfsPath, opts?: { recursive?: boolean }): Promise<boolean>,
  *             fileSize(path: OpfsPath): Promise<number|null>,
@@ -391,7 +391,7 @@ export async function withSync(path, opts, fn) {
 }
 
 /**
- * The real OPFS as the adapter `ensureModel` takes (§12 S1: injectable for unit tests).
+ * The real OPFS as the adapter `ensureModel` takes (injectable for unit tests).
  * @type {OpfsAdapter}
  */
 export const opfsAdapter = Object.freeze({ readJson, writeJson, remove, fileSize, openSync });

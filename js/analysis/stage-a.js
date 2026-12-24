@@ -77,8 +77,8 @@ function isAbort(/** @type {any} */ e) {
 
 /**
  * The beat grid from the beat logits [§6.2 steps 2–3]: DBN (meters 3 and 4, or the user's meter) and
- * minimal peaks for the sanity flags, the DBN beats refined to sub-frame times (`refineBeats`, fix
- * round 4), then `buildGrid` with the user's overrides. Shared by stage A, `an/regrid` and the tests.
+ * minimal peaks for the sanity flags, the DBN beats refined to sub-frame times (`refineBeats`),
+ * then `buildGrid` with the user's overrides. Shared by stage A, `an/regrid` and the tests.
  * @param {{ beatL: Float32Array, downL: Float32Array, duration: number, user?: Partial<GridUser>|null,
  *   signal?: AbortSignal }} p
  * @returns {{ dbn: import('./dbn.js').DbnResult, minimal: { beats: Float64Array, downbeats: Float64Array },

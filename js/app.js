@@ -124,7 +124,7 @@ function start() {
       reporting = false;
     }
   };
-  // Only Session's own errors: the host page and the kit share the window (DESIGN E.1).
+  // Only Session's own errors: the host page and the kit share the window.
   addEventListener('error', (e) => {
     if (/ResizeObserver loop/.test(e.message ?? '')) return;
     if (!isSessionError(e.filename, e.error?.stack)) return;

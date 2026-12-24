@@ -1,4 +1,4 @@
-// Who really receives a key, for Session's window-level key listeners (DESIGN E.2).
+// Who really receives a key, for Session's window-level key listeners.
 // At a window listener an event that started inside a shadow root is retargeted to the custom-element host
 // (a wa-button, wa-switch, wa-slider…), so the "is this a text field / a button" tests must look at the inner
 // element instead. Web Awesome's shadow roots are open, so composedPath() reaches it during dispatch.

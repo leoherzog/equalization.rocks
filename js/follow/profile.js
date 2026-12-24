@@ -1,4 +1,4 @@
-// Follower profiles per instrument stem (instruments round, ARCHITECTURE.md D30): the few follower settings that
+// Follower profiles per instrument stem (ARCHITECTURE.md D30): the few follower settings that
 // differ between parts, as overrides of the default (today's guitar constants).
 //
 // - Profiles are keyed by the reference's stem, not by the instrument: keys (the `piano` stem) uses the default,
@@ -11,7 +11,7 @@
 // - A change to a named profile needs a bump only to rebuild the existing references of that stem: each header
 //   carries the numbers it was built with.
 //
-// Measured on separated stems with drift takes (ARCHITECTURE.md §8.3 as built, D30):
+// Measured on separated stems with drift takes (ARCHITECTURE.md §8.3, D30):
 // - bass: onset compression c_b = o_b^0.15 on F only (its own p95 history and floor; the onset picker stays
 //   uncompressed) against the re-entry onsets of a stem the separation gates between notes, plus the coarse
 //   "incumbent hole" guard (no relocation while the follower's own reference passage is mostly inactive);
@@ -73,8 +73,7 @@ export function followProfile(stem) {
 }
 
 /**
- * The profile a reference was built with (its header's `profile`; a header without one is the default, as every
- * reference written before the instruments round).
+ * The profile a reference was built with (its header's `profile`; a header without one is the default).
  * @param {any} meta  the decoded header (`ref.meta`)
  * @returns {Readonly<FollowProfile>}
  */

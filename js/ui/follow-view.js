@@ -1,10 +1,10 @@
-// The "Follow mode" card (ARCHITECTURE.md §2.11, §8.6, §11.2; [UI §3e]).
+// The "Follow mode" card (ARCHITECTURE.md §2.11, §8.6, §11.2).
 //
 // - `#follow-toggle` (a wa-switch) turns follow mode on and off through `ctx.services.follow`. While follow mode is
 //   unavailable it is disabled and `#follow-warning` (a wa-callout) says why; the
 //   warning text is then copied into the `aria-description` of the switch's inner control (an id reference on the
 //   host cannot reach the control inside its shadow root). Warnings raised while running (the spiral guard, an
-//   output that turned out to be Bluetooth, an output or input change) stay there as well, and so do fix round 4's:
+//   output that turned out to be Bluetooth, an output or input change) stay there as well, and so do
 //   the latency guard (`FOLLOW_TEXT.latency`: the round trip no longer matches its measurement) and the output
 //   check (`FOLLOW_TEXT['output-changed']`: "System default" became another device), which stay after follow mode
 //   is off (the output warning until the calibrated output is back or follow mode is switched on again).

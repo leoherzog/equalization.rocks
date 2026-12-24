@@ -74,7 +74,7 @@ const loads = new Map();
 
 /**
  * Import the vendored ORT entry and fetch its binary in parallel, then give ORT the binary. The caller sets
- * `env.wasm.numThreads`, `proxy` and `logLevel` before the first session, as before. A second call in the same
+ * `env.wasm.numThreads`, `proxy` and `logLevel` before the first session. A second call in the same
  * realm returns the same module without fetching again; a failed load is forgotten, so a later call retries.
  * @param {{ source?: 'hf'|'local' }} [opts]
  * @returns {Promise<any>} the ORT module namespace

@@ -1,6 +1,6 @@
 // Mel filterbanks: a JS restatement of torchaudio `functional.melscale_fbanks`, `_hz_to_mel`,
-// `_mel_to_hz` and `_create_triangular_filterbank` (torchaudio, BSD-2-Clause; read from the analysis
-// scout's copy of torchaudio/functional/functional.py, SHA-256 dc462a67270b2250…, torchaudio 2.11.0),
+// `_mel_to_hz` and `_create_triangular_filterbank` (torchaudio, BSD-2-Clause; from
+// torchaudio/functional/functional.py, SHA-256 dc462a67270b2250…, torchaudio 2.11.0),
 // with its float32 arithmetic emulated step by step; ARCHITECTURE.md §2.6 [ANA §2.2, §3.2].
 // Pure module: no window, document, navigator or Web Audio at import time.
 //

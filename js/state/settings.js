@@ -1,7 +1,7 @@
 // Persisted user settings (ARCHITECTURE.md §2.4, §4.6).
 // Pure at import time: storage is injected (or looked up lazily), so Node tests can create settings with a
 // Map-backed storage. The colour scheme is not a Session setting: the host page's header theme
-// menu is the one control (DESIGN H).
+// menu is the one control.
 
 import { DEFAULT_SETTINGS, LS } from '../contracts/constants.js';
 import { normalizeInstrument } from '../contracts/instruments.js';

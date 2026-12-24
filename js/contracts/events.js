@@ -3,26 +3,26 @@
 
 /** Bus events on `ctx.bus` (§3.6). High-rate data never goes on the bus. */
 export const EV = Object.freeze({
-  SONG_OPENED: 'song-opened',          // {songId}                               S8
-  SONG_CLOSED: 'song-closed',          // {songId}                               S8
-  IMPORT_PROGRESS: 'import-progress',  // {jobId, songId?, stage, value, max, label}  S7
-  IMPORT_DONE: 'import-done',          // {jobId, songId}                        S7
-  IMPORT_FAILED: 'import-failed',      // {jobId, error}                         S7
-  TRANSPORT: 'transport',              // {state, x, t}                          S8
-  SECTION: 'section',                  // {index, section}                       S8
-  EDGE_COMMITTED: 'edge-committed',    // {edge}                                 S8
-  EDGE_PASSED: 'edge-passed',          // {edge}                                 S8
-  EDGE_CANCELLED: 'edge-cancelled',    // {edge} (edge.reason: too-late | superseded | budget)  S8
-  SINK_CHANGED: 'sink-changed',        // {sinkId}                               S6 context.js
-  COMMAND: 'command',                  // {command: Command}                     F4
-  CUE: 'cue',                          // CueEvent                               N1
-  CUE_QUEUED: 'cue-queued',            // {cue, edgeId, label, atBar}            N2
-  CUE_REJECTED: 'cue-rejected',        // {cue, reason}                          N2
-  FOLLOW_STATE: 'follow-state',        // {state, conf, enabled}                 R3
-  ERROR: 'error',                      // {message, detail?, fatal}              anyone
+  SONG_OPENED: 'song-opened',          // {songId}
+  SONG_CLOSED: 'song-closed',          // {songId}
+  IMPORT_PROGRESS: 'import-progress',  // {jobId, songId?, stage, value, max, label}
+  IMPORT_DONE: 'import-done',          // {jobId, songId}
+  IMPORT_FAILED: 'import-failed',      // {jobId, error}
+  TRANSPORT: 'transport',              // {state, x, t}
+  SECTION: 'section',                  // {index, section}
+  EDGE_COMMITTED: 'edge-committed',    // {edge}
+  EDGE_PASSED: 'edge-passed',          // {edge}
+  EDGE_CANCELLED: 'edge-cancelled',    // {edge} (edge.reason: too-late | superseded | budget)
+  SINK_CHANGED: 'sink-changed',        // {sinkId}
+  COMMAND: 'command',                  // {command: Command}
+  CUE: 'cue',                          // CueEvent
+  CUE_QUEUED: 'cue-queued',            // {cue, edgeId, label, atBar}
+  CUE_REJECTED: 'cue-rejected',        // {cue, reason}
+  FOLLOW_STATE: 'follow-state',        // {state, conf, enabled}
+  ERROR: 'error',                      // {message, detail?, fatal}
 });
 
-/** Events of `PlaybackEngine` (an EventTarget of its own, §7.8); S8 re-emits some on the bus. */
+/** Events of `PlaybackEngine` (an EventTarget of its own, §7.8); SongSession re-emits some on the bus. */
 export const ENGINE_EV = Object.freeze({
   RUN_START: 'run-start',              // {runId, x0, a0, tStart}
   TRANSPORT: 'transport',              // {state}
@@ -36,9 +36,9 @@ export const ENGINE_EV = Object.freeze({
 
 /** Cue vocabulary [IN §7], §9.1. */
 export const CUES = Object.freeze(['again', 'next', 'previous', 'vamp', 'out', 'start-stop', 'tap-tempo', 'count-in']);
-/** Navigation cues handled by the cue router (N2). */
+/** Navigation cues handled by the cue router. */
 export const NAV_CUES = Object.freeze(['again', 'next', 'previous', 'vamp', 'out']);
-/** Transport cues owned by SongSession (S8) in every state. */
+/** Transport cues owned by SongSession in every state. */
 export const TRANSPORT_CUES = Object.freeze(['start-stop', 'tap-tempo', 'count-in']);
 
 /** Keyboard-shortcut commands (§11.4), the `detail.command` of `EV.COMMAND`. */
@@ -55,7 +55,7 @@ export const NAV_EDGE_KINDS = Object.freeze(['again', 'next', 'previous', 'vamp'
 export const EDGE_STATUS = Object.freeze(['requested', 'ready', 'committed', 'passed', 'cancelled']);
 /**
  * Reasons for cancelled or refused edges (§3.6, §7.3, §7.4). The last four are the engine planner's own
- * cancel reasons (S6 `CANCEL_REASON`): pause/stop/song load, the section loop switched off or changed,
+ * cancel reasons (`CANCEL_REASON`): pause/stop/song load, the section loop switched off or changed,
  * `cancelEdges()` without a reason, and a seek landing outside the song.
  */
 export const EDGE_REASON = Object.freeze({

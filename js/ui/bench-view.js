@@ -1,9 +1,9 @@
-// Test bench view (ARCHITECTURE.md §2.14, §10, §11.1–11.2; [UI §3g]): the "Record a take" card, the Results card
-// (table, error plot, replay and export) and the Self-tests card. The latency card is B1's (calibration-flow.js).
+// Test bench view (ARCHITECTURE.md §2.14, §10, §11.1–11.2): the "Record a take" card, the Results card
+// (table, error plot, replay and export) and the Self-tests card. The latency card is calibration-flow.js's.
 //
 // Self-tests run one at a time through the import queue (`importer.exclusive`), so they never overlap an import;
 // while an import runs they are refused with a reason. Separation self-tests and the benchmark use a fresh
-// separation worker per job and per benchmark thread count (S3's per-thread-count benchmark: `sep/init
+// separation worker per job and per benchmark thread count (`sep/init
 // {numThreads}` then `sep/benchmark` in that worker, terminated afterwards). `runSelftest(ctx, name, opts)` is
 // exported for scripted runs (a one-row benchmark: `{plan: {threads: [4], models: ['htdemucs6s'],
 // backends: ['webgpu'], segments: 1}}`).
@@ -32,7 +32,7 @@ import { replayTake } from '../bench/replay.js';
 import { TakeError, takeText, partOfSession } from '../bench/takes.js';
 import { formEquivalence } from '../bench/ground-truth.js';
 
-/** S3's benchmark matrix (§12 S3 acceptance 1): each thread count in a fresh worker. */
+/** The benchmark matrix: each thread count in a fresh worker. */
 const BENCHMARK_PLAN = Object.freeze({
   threads: Object.freeze([ORT_THREADS, 6]),
   rows: Object.freeze([
@@ -59,7 +59,7 @@ const messageOf = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
  * The Results table's song cell for a `takes.list()` row: the song, and the player's part's label in brackets for
- * every take but a guitar one (a guitar take's cell, and an old take's, reads as before the instruments round).
+ * every take but a guitar one (a guitar take's cell, and an old take's, is the song alone).
  * The row holds the instrument id, so renaming a label changes the text only, never which takes are named.
  * @param {{ title?: string|null, songId?: string|null, instrument?: string|null }} t its `instrument` is an
  *   Instrument id (normalizeInstrument: 'piano' is keys; a missing or unknown value is guitar)

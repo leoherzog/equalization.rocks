@@ -9,10 +9,10 @@
 // - renderSize is read once when the AudioContext is created, so a change applies after a reload: the
 //   field's help text says so, the "Reload now" button shows while a reload is pending, and saving such a
 //   change offers to reload. The whole page reloads, so the other tabs start empty again.
-// - Fix round 4 (T4): a new output device (`settings.sinkId`, from this dialog or anywhere else) is applied to the
+// - A new output device (`settings.sinkId`, from this dialog or anywhere else) is applied to the
 //   running AudioContext (`setSink`, which emits EV.SINK_CHANGED: follow mode switches off and the latency
-//   calibration is looked up for the new output, §8.6). Before, the setting only re-keyed the calibration while the
-//   audio kept playing through the old device. A device that cannot be opened is reported and the setting goes back.
+//   calibration is looked up for the new output, §8.6).
+//   A device that cannot be opened is reported and the setting goes back.
 // No DOM access at import time.
 
 import { DEFAULT_SETTINGS } from '../contracts/constants.js';
@@ -64,7 +64,7 @@ function writeField(form, key, value) {
 }
 
 /**
- * Play through `settings.sinkId` (fix round 4): switch the running context's output when the setting changes. The
+ * Play through `settings.sinkId`: switch the running context's output when the setting changes. The
  * context is created with the saved device (`getSharedContext`), so nothing happens before it exists. A device that
  * cannot be opened leaves the context where it was and the setting goes back to the device in use.
  * @param {import('../contracts/types.js').AppContext} ctx
@@ -222,7 +222,7 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
     }
     try {
       await /** @type {any} */ (ctx.services).importer?.cancelAll?.();
-      // SongStore.clearAll resolves {ok: false, reason: 'busy'|'locked'} instead of throwing (S1).
+      // SongStore.clearAll resolves {ok: false, reason: 'busy'|'locked'} instead of throwing.
       const res = await songs.clearAll();
       if (res && res.ok === false) {
         const why = res.reason === 'locked'

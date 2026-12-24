@@ -5,7 +5,7 @@
 // 3. Phrase prior: a boundary within ±1 bar of a multiple of 4 bars from the previous boundary moves
 //    onto it, if the boundary activation there is at least 0.8 × the original peak. (Step 2 runs again
 //    afterwards, because a moved boundary can leave a 1-bar section.)
-// 3b. Weak same-label boundaries (fix round 4): two neighbouring sections with the same label merge when
+// 3b. Weak same-label boundaries: two neighbouring sections with the same label merge when
 //    the boundary between them is weak, i.e. LinkSeg's link head puts both sides in one segment (mean
 //    P(same segment) across the boundary ≥ 0.5), or its boundary activation is below 0.1 and the link head
 //    does not clearly separate the sides (P(same segment) ≥ 0.4). The weakest boundary goes first, and the
@@ -51,8 +51,8 @@ export const WEAK_BOUNDARY_ACT = 0.1;
 export const SAME_SEGMENT_P = 0.5;
 /**
  * Step 3b: a low activation (< `WEAK_BOUNDARY_ACT`) makes a boundary weak only when P(same segment) across
- * it is at least this, so a weak peak between two sides the link head clearly separates stays (fix round 4,
- * verification round 1). Measured on same-label boundaries: real separations 0.23–0.43, the wobble the
+ * it is at least this, so a weak peak between two sides the link head clearly separates stays.
+ * Measured on same-label boundaries: real separations 0.23–0.43, the wobble the
  * activation test merges on the real excerpt 0.454. Without P(same segment) the activation decides alone.
  */
 export const WEAK_ACT_SAME_SEGMENT_P = 0.4;

@@ -1,7 +1,7 @@
 // CueRouter: navigation cues → engine jump edges (ARCHITECTURE.md §2.13, §9.1–9.2, §7.3–7.4).
 //
 // Handles only `again`, `next`, `previous`, `vamp` and `out`; the transport cues (`start-stop`, `count-in`,
-// `tap-tempo`) belong to S8's SongSession and are ignored here (§9.1).
+// `tap-tempo`) belong to SongSession and are ignored here (§9.1).
 //
 // Where a cue cuts and lands:
 // - The press position is the song position the player heard when pressing: `CueEvent.time`
@@ -241,7 +241,7 @@ export class CueRouter extends EventTarget {
   /**
    * @param {{ session?: any, graph?: BarGraph|null, settings?: any, announce?: (msg: string) => void, bus?: EventTarget|null,
    *           timers?: { setTimeout: (fn: () => void, ms: number) => any, clearTimeout: (id: any) => void } | null }} o
-   *   session: `{engine, grid, analysis, loaded}` (S8's SongSession); graph: built from the session's analysis
+   *   session: `{engine, grid, analysis, loaded}` (SongSession); graph: built from the session's analysis
    *   when null or stale; settings: `vampBars`, `nextQuantize`; timers: for clearing messages (default: globalThis)
    */
   constructor({ session = null, graph = null, settings = null, announce = () => {}, bus = null, timers } = {}) {
@@ -277,7 +277,7 @@ export class CueRouter extends EventTarget {
   // ------------------------------------------------------------------ wiring
 
   /**
-   * Follow an engine's edge and transport events (S6 `PlaybackEngine`, §7.8). Idempotent.
+   * Follow an engine's edge and transport events (`PlaybackEngine`, §7.8). Idempotent.
    * @param {EventTarget|null} engine
    */
   attachEngine(engine) {
@@ -405,7 +405,7 @@ export class CueRouter extends EventTarget {
     if (!env.ok) {
       if (e.cue === 'vamp' && e.phase !== 'hold-start' && this.#vamp) return this.#vampOff();
       if (env.reason === 'no-song') {
-        // Like S8's commands without a song: nothing happens and nothing is announced (the Cues card is hidden).
+        // Like the transport commands without a song: nothing happens and nothing is announced (the Cues card is hidden).
         if (this.#bus) emit(this.#bus, EV.CUE_REJECTED, { cue: e.cue, reason: env.reason, message: env.message });
         return { ok: false, reason: env.reason, message: env.message };
       }

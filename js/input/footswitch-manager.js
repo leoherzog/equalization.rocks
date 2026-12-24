@@ -10,8 +10,8 @@
 //  2. A binding with `vamp` as its `hold` cue and no `tap` cue fires `hold-start` on the settled press and
 //     `hold-end` on the release (no 450 ms wait: there is no tap/hold ambiguity). Any other hold cue,
 //     alone or beside a tap cue, fires `hold-start` when the `holdMs` threshold is reached (a "Long press";
-//     released earlier it fires nothing, or the tap cue). Architect decision during N2 (integration round 2
-//     open question): a non-vamp long press must not fire on the press.
+//     released earlier it fires nothing, or the tap cue). A non-vamp
+//     long press must not fire on the press.
 //  3. Latch detection during learn ("no release within 1.5 s → trigger: true") applies only to MIDI CC/PC
 //     (Web MIDI and BLE-MIDI), HID and USB controls, never to keyboard or screen sources.
 // Further rules made explicit here:

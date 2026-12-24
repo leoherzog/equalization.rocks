@@ -9,7 +9,7 @@
 //             is already complete finishes at once; an incomplete one is resumed from what is on disk.
 // - `resume`  (resume): continue a song from `mix.s16` and `progress.json`; the original file is needed
 //             only when `mix.s16` is missing (it is then checked against the song id).
-// - `repair`  (repair): stage B and/or the follower reference of a separated song (S8 calls it on open).
+// - `repair`  (repair): stage B and/or the follower reference of a separated song (SongSession calls it on open).
 // - `regrid`  (regrid): `an/regrid` with the manifest's grid edits.
 // - `task`    (exclusive): any other worker job (self-tests, benchmarks) that must not overlap an import.
 // Stage B, `an/regrid` and `an/follower-ref` build the follower reference and part rates of one stem, the
@@ -59,7 +59,7 @@ const PLAYING = new Set(['count-in', 'playing']);
 /** Display names of the separation models. */
 export const MODEL_NAMES = Object.freeze({ htdemucs6s: 'HTDemucs', htdemucs6s_full: 'HTDemucs', scnet4: 'SCNet' });
 
-/** Stage announcements (stage changes are announced, percentages are not, [UI §3b]). */
+/** Stage announcements (stage changes are announced, percentages are not). */
 const ANNOUNCE = Object.freeze({
   decode: 'Decoding audio.',
   model: 'Preparing the separation model.',
@@ -244,7 +244,7 @@ export class ImportPipeline extends EventTarget {
   }
 
   /**
-   * Queue `an/regrid` with the manifest's `user` grid edits (S8 patches them first). Resolves with the
+   * Queue `an/regrid` with the manifest's `user` grid edits (SongSession patches them first). Resolves with the
    * new stage-B status and follower reference once `analysis.json` has been rewritten. Stage B on the
    * new grid builds the reference and part rates of the job's stem only; other stems' rates are dropped
    * with the old grid and rebuilt by a repair when the player switches to them.
@@ -411,7 +411,7 @@ export class ImportPipeline extends EventTarget {
   // ---- DOM wiring (#import, #song-file) -----------------------------------------------------------
 
   /**
-   * Wire the file input and the drop target of `#import` [UI §3b]. Safe to call once per document.
+   * Wire the file input and the drop target of `#import`. Safe to call once per document.
    * @param {Document} doc
    */
   attach(doc) {

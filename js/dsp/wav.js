@@ -4,7 +4,7 @@
 // encodeWav writes PCM16 (format 1) or IEEE float32 (format 3, with cbSize 0 and a `fact` chunk, as
 // scipy and libsndfile do). decodeWav reads PCM 16/24-bit and float32, plain or WAVE_FORMAT_EXTENSIBLE,
 // skips unknown chunks (with RIFF's even-byte padding), and clamps a bogus data size to the file.
-// PCM16 scaling matches Chrome's decodeAudioData (measured in CfT 159 by F5; Chromium's int16 sample
+// PCM16 scaling matches Chrome's decodeAudioData (measured in CfT 159; Chromium's int16 sample
 // traits): decode v / 32767 for v ≥ 0 and v / 32768 for v < 0, so Node and browser tests read
 // bit-identical samples from the same file. Encoding is the exact inverse, round(s·32767) for s ≥ 0 and
 // round(s·32768) for s < 0, clamped to [−32768, 32767], so encode → decode is within 0.5 / 32767 for

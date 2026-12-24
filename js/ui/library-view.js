@@ -1,4 +1,4 @@
-// The Songs view (ARCHITECTURE.md §2.9, §11.1, §11.2, [UI §3b]).
+// The Songs view (ARCHITECTURE.md §2.9, §11.1, §11.2).
 //
 // - Renders `store.library` into `#library-rows` from `#tpl-library-row`, filtered by `#library-filter`
 //   (title or file name). Play → `ctx.services.session.open(songId)` and `#play`; it is disabled, with
@@ -338,7 +338,7 @@ class LibraryView {
       const id = /** @type {string} */ (li.dataset.stage);
       const st = job.stages?.[id] ?? { state: 'waiting', value: 0, max: 1, label: '' };
       li.dataset.state = st.state;
-      li.hidden = background && st.state === 'skipped'; // the li is class-less, so `hidden` hides it (DESIGN F.0 rule 1)
+      li.hidden = background && st.state === 'skipped'; // the li is class-less, so `hidden` hides it
       const bar = /** @type {any} */ (li.querySelector('wa-progress-bar'));
       const state = /** @type {HTMLElement} */ (li.querySelector('[data-field="state"]'));
       const running = st.state === 'running' && job.status !== 'queued';

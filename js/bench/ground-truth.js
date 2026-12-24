@@ -264,7 +264,7 @@ export function liveFeatures(mono, { sr = 44100, frame0 = 0, profile = FOLLOW_DE
 /**
  * Onset times of a recorded mono signal (closed-loop asynchrony, [GF §9.3]): the follower's onset picker on
  * the follower's features, gate = `refActivity`. A pick at frame i is reported at the centre of its window,
- * `(i·hop + nfft/2)/sr` (the frame whose window centre holds the onset, R2).
+ * `(i·hop + nfft/2)/sr` (the frame whose window centre holds the onset).
  * @param {Float32Array} mono
  * @param {number} [sr]
  * @param {{ frame0?: number, profile?: Readonly<FollowProfile> }} [opts] context frame of mono[0] (times are context

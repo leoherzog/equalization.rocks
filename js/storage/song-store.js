@@ -9,7 +9,7 @@
 // - setBusy(songId, true) marks a song held by an import job; delete() and clearAll() then refuse
 //   with {ok: false, reason: 'busy'} instead of removing files a worker still has open (§5.1).
 // - install(ctx) registers ctx.services.songs and fills store.library once at start; afterwards the
-//   importer (S7, the writer of store.library) refreshes it, for example with refreshLibrary().
+//   importer (the writer of store.library) refreshes it, for example with refreshLibrary().
 //
 // Events on the SongStore itself: 'change' {songId, kind: 'create'|'patch'|'delete', manifest|null}
 // and 'busy' {songId, busy}.
@@ -211,8 +211,8 @@ export function analysisProblems(analysis, manifest = null) {
 }
 
 /**
- * Load-time migration (fix round 4): `tempo.songBpm` and `tempo.localBpm` are derived from `beats` and
- * `beatConf` (`tempoOf`, js/contracts/grid.js). Analyses written before fix round 4 stored medians of
+ * Load-time migration: `tempo.songBpm` and `tempo.localBpm` are derived from `beats` and
+ * `beatConf` (`tempoOf`, js/contracts/grid.js). Older stored analyses hold medians of
  * frame-quantised intervals (180 BPM read as 176.47), so the tempo is recomputed on every load instead
  * of being trusted; for a current analysis this reproduces the stored values exactly. No re-analysis,
  * no re-separation, nothing written. Returns the same object (its `tempo` replaced).
@@ -242,7 +242,7 @@ function derivedSongBpm(a) {
 }
 
 /**
- * The library row status of a manifest (S7 may refine it with its job state).
+ * The library row status of a manifest (the importer may refine it with its job state).
  * @param {SongManifest} m
  * @param {boolean} busy
  * @returns {'ready'|'importing'|'failed'|'cancelled'|'incomplete'}
@@ -539,7 +539,7 @@ export class SongStore extends EventTarget {
   /**
    * The song's analysis, or null when it is missing or not valid for the current registry and stems
    * (`analysisProblems`, §4.7; the problems are logged with console.warn). Its `tempo` is recomputed
-   * from the beats on every load (`withDerivedTempo`, fix round 4).
+   * from the beats on every load (`withDerivedTempo`).
    * @param {string} songId
    * @returns {Promise<Analysis|null>}
    */

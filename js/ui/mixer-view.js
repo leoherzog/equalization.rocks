@@ -1,4 +1,4 @@
-// The Stems card (ARCHITECTURE.md §2.10, §7.5, §8.6, §11.2, [UI §3c]; DESIGN F.6).
+// The Stems card (ARCHITECTURE.md §2.10, §7.5, §8.6, §11.2).
 //
 // - One row per stem of the open song from `#tpl-mixer-row`, in model order with the instrument stem first,
 //   flagged with a "your part" badge. Every control carries its own name: the checkboxes' visually hidden slot
@@ -9,21 +9,21 @@
 //   change to `ctx.services.session.setStem`.
 // - While Follow mode is on without headphones (§8.6) the instrument's mute box is checked and disabled with
 //   the hint "Muted while following without headphones".
-// - Fix round 4 (T4): the instrument row also says what muting "your part" takes away with it, worded per
+// - The instrument row also says what muting "your part" takes away with it, worded per
 //   separation model (`partNote`): SCNet's 4-stem "Other" is the guitar plus the keys and everything else except
 //   drums, bass and vocals; HTDemucs's guitar stem can carry some keys and other instruments in the same range
 //   (on a real multitrack, muting it removed about 29 % of the keys' energy). The note is a wa-tooltip on the
 //   "your part" badge (shown on hover and on focus, so the badge is focusable). The mute box gets the same text as
 //   `aria-description` on its inner input (after the guide hint while the guide is forced): a description by id
 //   cannot reach into the component.
-// - Instruments round (ARCHITECTURE §2.10 as built, D26, D31): the note is worded per instrument from the song's
+// - Per instrument (ARCHITECTURE §2.10, D26, D31): the note is worded per instrument from the song's
 //   own `store.song.instrument` (the setting it was opened with; `songPartNote`), grounded on a real multitrack:
 //   HTDemucs's keys stem is mostly acoustic piano (a Rhodes and vibes went 52–60 % to Guitar), the bass stem takes a
 //   synth bass too, the drums stem the percussion (a tambourine 88–97 %), the vocals stem every voice (harmonies
 //   76–93 %). A part that is almost absent from its stem (`partMissing`) gets the empty-part note instead; the
 //   legacy stem (guitar, or SCNet's "Other") keeps its text.
 // - Level meters read the engine's per-stem analysers in requestAnimationFrame while the Play view shows.
-// The footer's intensity controls belong to N3. No DOM access at import time.
+// The footer's intensity controls belong to the improviser. No DOM access at import time.
 
 import { STEM_LABELS } from '../contracts/stems.js';
 import { MODELS } from '../contracts/models.js';
@@ -46,11 +46,11 @@ export const FORCED_HINT = 'Muted while following without headphones';
 const MODEL_NAMES = Object.freeze({ htdemucs6s: 'HTDemucs', htdemucs6s_full: 'HTDemucs', scnet4: 'SCNet' });
 
 /**
- * What muting "your part" also mutes, for the row's note (fix round 4). A 4-stem model (SCNet) has no guitar or keys
+ * What muting "your part" also mutes, for the row's note. A 4-stem model (SCNet) has no guitar or keys
  * stem: the instrument stem is "Other", which is the instrument together with every instrument that is not drums,
  * bass or vocals. A 6-stem model (HTDemucs) separates the instrument, but its stem can also carry some of the
  * instruments that play in the same range (keys, other guitars, harmonica …). The bass, drums, vocals and keys
- * stems say what else they hold (instruments round); a part almost absent from a stem other than the legacy one
+ * stems say what else they hold; a part almost absent from a stem other than the legacy one
  * (`present` false) gets the empty-part text, with the share of bars where it reaches the stem.
  * @param {string|null|undefined} modelId the song's separation model
  * @param {StemName|null|undefined} stem the instrument stem
@@ -212,7 +212,7 @@ class MixerView {
       mark.setAttribute('variant', 'brand');
       mark.setAttribute('appearance', 'outlined');
       mark.textContent = 'your part';
-      // The row header is named by the stem and the badge only (integration round 4). The tooltip names the badge
+      // The row header is named by the stem and the badge only. The tooltip names the badge
       // by its own id (labelled-by), and the hint and the tooltip sit in this cell too; an explicit name keeps
       // them out of the header that screen readers repeat for every cell of the row.
       th.setAttribute('aria-label', `${label} your part`);
@@ -222,7 +222,7 @@ class MixerView {
       hint.textContent = FORCED_HINT;
       th.append(' ', mark, hint);
       if (noteText) {
-        // A tooltip shows on hover and on focus of its anchor, so the badge takes keyboard focus as the old mark did.
+        // A tooltip shows on hover and on focus of its anchor, so the badge takes keyboard focus.
         mark.tabIndex = 0;
         const tip = document.createElement('wa-tooltip');
         tip.setAttribute('for', mark.id);
@@ -287,7 +287,7 @@ class MixerView {
       r.mute.disabled = lock;
       if (r.hint) r.hint.hidden = !lock;
       if (isInst) {
-        // The hint first, then the note, as the old description by ids read them.
+        // The hint first, then the note.
         const desc = [lock ? FORCED_HINT : '', r.noteText].filter(Boolean).join(' ') || null;
         if (desc !== r.desc) {
           r.desc = desc;

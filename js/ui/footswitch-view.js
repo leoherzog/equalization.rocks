@@ -1,5 +1,5 @@
 // Footswitch view (#footswitch): Connect a pedal, Devices (with the raw input monitor), Pedal mapping
-// (ARCHITECTURE.md §2.12, §9.3, §11.2; [UI §3f], [IN §7]).
+// (ARCHITECTURE.md §2.12, §9.3, §11.2, [IN §7]).
 //
 // - Connect buttons: each click handler makes its request call (requestMIDIAccess, bluetooth/hid/usb
 //   requestDevice) as its FIRST statement, then hands the pending promise to the service. A source that

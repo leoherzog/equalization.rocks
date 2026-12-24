@@ -46,7 +46,7 @@ export const SLEW_PER_S = 0.2;
 export const SEEK_XFADE_S = 0.03;
 /** Duck policy timings (§7.3). */
 export const DUCK = Object.freeze({ minRampS: 0.03, abruptRampS: 0.005, upS: 0.005, marginS: 0.01 });
-/** Every reason the planner uses (equal to F1's EDGE_REASON, which also lists the four below). */
+/** Every reason the planner uses (equal to EDGE_REASON in js/contracts/events.js, which also lists the four below). */
 export const CANCEL_REASON = Object.freeze({
   ...EDGE_REASON,
   STOPPED: 'stopped',       // pause, stop, song load
@@ -227,7 +227,7 @@ export class Planner {
   }
 
   /**
-   * Phase 1 section loop: while the playhead is inside [barStart(fromBar), barStart(toBar)), one
+   * Section loop: while the playhead is inside [barStart(fromBar), barStart(toBar)), one
    * `loop` edge from the loop end back to its start is kept requested.
    * @param {{ fromBar: number, toBar: number } | null} range
    * @returns {JumpEdge[]} loop edges cancelled by the change
@@ -812,7 +812,7 @@ export class Planner {
       if (!lastClosed && Math.abs(xE - st.xEnd) <= X_TOL) continue;
       // Past this stretch's end: skipped only if no later stretch reaches it. A backward jump (loop, vamp,
       // again) replays the song up to and past its cut; a forward jump may land before it.
-      // PATCH(N2): before, any position past a closed stretch's end was "superseded" (§9.1 vamp coexistence).
+      // Being past a closed stretch's end is therefore not "superseded" by itself (§9.1 vamp coexistence).
       if (xE > st.xEnd && !lastClosed && stretches.slice(j + 1).some((s) => xE >= s.xStart - EPS && xE <= s.xEnd + X_TOL)) continue;
       if (xE > st.xEnd) return fail(lastClosed ? 'closed' : 'superseded');
       return fail('blocked');

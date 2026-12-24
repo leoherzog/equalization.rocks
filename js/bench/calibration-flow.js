@@ -15,7 +15,7 @@
 //   current, key, busy, last, getOutput(), refresh().
 // It writes `store.calibration` (the Calibration for the current input label + output + render size, or
 // null) whenever that changes.
-// Fix round 4 (T4): the output in the key is the one the AudioContext really plays to (`ac.sinkId`, once the context
+// The output in the key is the one the AudioContext really plays to (`ac.sinkId`, once the context
 // exists; the Settings value only before that, or when the saved device was not available and the context fell back
 // to the default output), and every new measurement records the output's name as `outputLabel` (additive field), so
 // follow mode can tell when "System default" has become another device (`currentOutputLabel()`,
@@ -120,7 +120,7 @@ function partStems(ctx, instrument) {
  *   its way to `destination` (a test loopback taps it)
  * @property {() => Calibration|null} refresh re-read the current key and publish
  * @property {() => Promise<string>} currentOutputLabel the name of the output in use ('' when the browser does not
- *   tell; fix round 4)
+ *   tell)
  * @property {() => boolean} cancel abort the running job (it rejects with an AbortError and stores nothing); true when
  *   a job was running
  */
@@ -224,7 +224,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   }
 
   /**
-   * The name of the output in use (fix round 4): the `audiooutput` entry of the context's sinkId, or the browser's
+   * The name of the output in use: the `audiooutput` entry of the context's sinkId, or the browser's
    * "default" entry (Chrome names it "Default - <device>") for the default output. Labels need input permission;
    * '' when unknown.
    */
@@ -242,7 +242,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     }
   }
 
-  /** A new record with the output's name (fix round 4). @param {Calibration} cal */
+  /** A new record with the output's name. @param {Calibration} cal */
   async function withOutputLabel(cal) {
     return /** @type {Calibration} */ ({ ...cal, outputLabel: await currentOutputLabel() });
   }
@@ -374,7 +374,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   /**
    * The speaker-bleed gain [GF §3.1]: play the open song's backing (the instrument stem muted) and let
    * the follower worker estimate G[b] over `seconds` of capture on the Follow input. It is stored for the
-   * player's instrument (D33): guitar's in the top-level fields as before, any other's in its `parts` slot
+   * player's instrument (D33): guitar's in the top-level fields, any other's in its `parts` slot
    * together with the Follow input channel it was measured on. The muted stem is always the open song's
    * instrument stem (`engine.mixer.instrumentStem`), so an `instrument` whose stem is another one (a caller's,
    * or the session's while a reopen for another part has already swapped the engine's stem) is refused before
@@ -387,7 +387,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     const cal = refresh();
     if (!cal) throw new Error('Measure the latency first: the bleed test needs it.');
     // §10.1 step 2: the bleed test runs only when "I use headphones" is off (the card's button enforces
-    // this too; programmatic callers such as R3 and B2 get the same rule here).
+    // this too; programmatic callers such as Follow mode and takes get the same rule here).
     if (headphones()) throw new Error('The bleed test is for speakers: switch off “I use headphones” on Play first.');
     if (ctx.store?.get('follow')?.enabled) throw new Error('Switch Follow mode off first: the bleed test uses the follower’s capture.');
     const engine = /** @type {any} */ (ctx.services?.session)?.engine;
@@ -591,8 +591,8 @@ function onInput(channel) {
 }
 
 /**
- * The status line under the card. Guitar's bias and bleed are the top-level fields, worded as before this
- * round; any other instrument's are its own (partCalibration), named with the part and the Follow input.
+ * The status line under the card. Guitar's bias and bleed are the top-level fields;
+ * any other instrument's are its own (partCalibration), named with the part and the Follow input.
  * @param {Calibration|null} cal
  * @param {boolean} hp settings.headphones
  * @param {unknown} [instrument] the player's Instrument ('piano' is keys, anything else guitar)

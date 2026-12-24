@@ -3,7 +3,7 @@
 // A take stores everything needed to re-score it with newer follower code, in `takes/<takeId>/` (§4.2):
 //   mic.f32, back.f32        mono float32 at the context rate, written by the follower worker from the capture
 //                            SlotRing (`fol/record`); gaps are zeros, so sample n is context frame firstFrame + n
-//   follower-state.bin       the follower's state when recording started (R2), so a replay is exact
+//   follower-state.bin       the follower's state when recording started, so a replay is exact
 //   meta.json                TakeMeta (§2.3) plus the follower grid and reference it ran against
 //   engine.json              the engine's segments, edges, clicks, clips and resets during the take (engine.log),
 //                            the XSegments it published (x(t), a(t)) and its run starts
@@ -15,13 +15,13 @@
 //   score.json               the GF §9.3 metrics (js/bench/metrics.js)
 //
 // Modes: `fixed` (follow off, the engine at rate0 × 100 %, the default bench mode, which has exact ground truth
-// g(tCap) = a_engine(tCap − RT)) and `follow` (closed loop through R3's follow mode; scored against the offline
+// g(tCap) = a_engine(tCap − RT)) and `follow` (closed loop through follow mode; scored against the offline
 // "silver" DTW truth). In fixed mode this service runs the follower itself: input chain → capture worklet
 // (instrument, backing tap) → follower worker `fol/init`, `fol/load`, `fol/configure`, `fol/tempo {rate0}`, and
 // forwards the engine's runs, time maps and committed edges like the follow service does, without a controller.
 // In follow mode it records through the follower worker the follow service already runs (no `fol/init`).
 //
-// Instruments round (D35): a take follows the player's part, the session's instrument stem. It refuses a non-legacy
+// Per instrument (D35): a take follows the player's part, the session's instrument stem. It refuses a non-legacy
 // stem that holds almost none of the part ('part-missing', `partMissing`), needs that stem's reference
 // (`findFollowerRef`; both in `partOfSession`, which the in-app Tier B shares) and configures the follower with
 // the instrument's calibration slot (`followConfigureArgs`). The meta's settings name the instrument the take ran
@@ -114,7 +114,7 @@ export function takeText(code, instrument = 'guitar') {
 
 /**
  * The stem of the reference a take ran against: `meta.refStem`, which is written only for a stem other than the
- * legacy one, else the legacy stem of `meta.refModelId` (every take recorded before the instruments round).
+ * legacy one, else the legacy stem of `meta.refModelId`.
  * @param {{ refModelId: any, refStem?: StemName|null }} meta
  * @returns {StemName}
  */
@@ -126,7 +126,7 @@ export function refStemOf(meta) {
  * The player's part in an open song, as a take and the in-app Tier B follow it: the instrument and stem the song
  * was opened with (as Follow mode reads them; the model's legacy stem when the session names none), and why it
  * cannot be followed. 'part-missing': a stem other than the legacy one holds almost none of the part (D31; the
- * legacy stem is exempt, so guitar, and keys on a 4-stem model, behave as before). 'no-reference': the song has no
+ * legacy stem is exempt, so guitar, and keys on a 4-stem model, are never refused for it). 'no-reference': the song has no
  * follower reference for that stem (a reference for another stem of the model does not count).
  * @param {any} session the session service (manifest, instrument, instrumentStem, analysis)
  * @returns {{ instrument: import('../contracts/types.js').Instrument, modelId: any, stem: StemName|undefined,
@@ -537,7 +537,7 @@ export function createTakesService(ctx, deps = {}) {
         if (rec === r) rec = null;
         await teardown(r, { aborted: true });
       } else if (r && rec === r) {
-        // The start of playback failed after recording began: the same teardown as before.
+        // The start of playback failed after recording began: the same teardown as any stop.
         await teardown(r, { aborted: true });
         rec = null;
       }
@@ -549,7 +549,7 @@ export function createTakesService(ctx, deps = {}) {
   }
 
   /**
-   * Send the changed part of a time map to the fixed-mode follower (fix round 4: `TimemapTrimmer`, as the follow
+   * Send the changed part of a time map to the fixed-mode follower (`TimemapTrimmer`, as the follow
    * service does; the take's control log then holds only new pieces).
    * @param {any} r @param {number} runId @param {any[]} segs
    */
@@ -624,7 +624,7 @@ export function createTakesService(ctx, deps = {}) {
         if (!r.recording) return;
         r.controller.push({
           t: d.t, kappaHat: d.kappaHat, e: d.e, b: d.b, r: d.rate, rate: d.rate, rCmd: d.rCmd, c: d.c, mode: d.mode, seek: d.seek ?? null, bandLeads: d.bandLeads,
-          // The ticks on which a guard fired (fix round 4: the latency guard sets both).
+          // The ticks on which a guard fired (the latency guard sets both).
           ...(d.spiral ? { spiral: true } : {}), ...(d.latency ? { latency: true } : {}),
         });
       }));
@@ -655,7 +655,7 @@ export function createTakesService(ctx, deps = {}) {
    * with the part it started with while the setting names the other one, and a Follow take ends there, because
    * Follow mode switches off and the take's `store.follow` subscription calls svc.stop(). Either way the meta
    * written again at the stop names the take's own part. The snapshot is unchanged whenever the two agree, so a
-   * guitar take's settings are as before.
+   * guitar take's settings are the plain snapshot.
    * @param {any} r
    */
   function settingsOf(r) {
@@ -685,7 +685,7 @@ export function createTakesService(ctx, deps = {}) {
       complete: Boolean(res),
       title: r.title,
       refModelId: r.modelId,
-      // Only for a non-legacy stem, so a guitar take's meta is as before (refStemOf reads the legacy stem then).
+      // Only for a non-legacy stem, so a guitar take's meta has no refStem (refStemOf reads the legacy stem then).
       ...(r.instrumentStem !== r.legacyStem ? { refStem: r.instrumentStem } : {}),
       featureVersion: FEATURE_VERSION,
       followerGrid: r.followerGrid,
@@ -772,7 +772,7 @@ export function createTakesService(ctx, deps = {}) {
       await writeTakeJson(r.takeId, TAKE_FILES.engine, engine, opfs);
       await writeTakeJson(r.takeId, TAKE_FILES.follower, r.updates, opfs);
       const packed = packControl(res.control);
-      // What the follower worker held in memory for this take (fix round 4): the unpacked log's JSON size, per minute.
+      // What the follower worker held in memory for this take: the unpacked log's JSON size, per minute.
       const bytes = encodeJson(res.control).length;
       const minutes = meta.frames / (meta.sampleRate || SAMPLE_RATE) / 60;
       const timemapPieces = res.control.reduce((n, /** @type {any} */ c) => n + (c.op === 'timemap' && Array.isArray(c.args?.segs) ? c.args.segs.length : 0), 0);

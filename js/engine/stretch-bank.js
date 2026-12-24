@@ -5,7 +5,7 @@
 //   intervals are out of phase, and never discarded: a Signalsmith node's process() returns true
 //   whatever its connections, so a dropped node would keep running its FFTs and keep its buffers.
 // - Every node is {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2]} (numberOfInputs 0
-//   makes the inactive branch throw, F2 handback) and configured explicitly with splitComputation.
+//   makes the inactive branch throw) and configured explicitly with splitComputation.
 // - Song loads reuse the nodes: inactive, `dropBuffers()` (patched: replies {start: 0, end: 0} for
 //   SharedArrayBuffer chunks), then the song views (zero copy) and one 0.5 s zero guard chunk, so the
 //   song is at v ∈ [0, D) and clips start at D + 0.5 on every node.
@@ -21,9 +21,9 @@ import { GUARD_S } from './splicer.js';
 
 /** Every stem except drums: the `default` preset's sizes, made explicit (§7.2). */
 export const DEFAULT_CONFIG = Object.freeze({ blockMs: 120, intervalMs: 30, splitComputation: true });
-/** Drums: shorter blocks for sharper transients (§7.2). Kept: the S6 offline test measured it aligned. */
+/** Drums: shorter blocks for sharper transients (§7.2); the offline test checks the alignment. */
 export const DRUMS_CONFIG = Object.freeze({ blockMs: 70, intervalMs: 17.5, splitComputation: true });
-/** AudioWorkletNode options for every stretcher (F2: numberOfInputs must stay 1). */
+/** AudioWorkletNode options for every stretcher (numberOfInputs must stay 1). */
 export const NODE_OPTIONS = Object.freeze({ numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
 
 /** @type {WeakMap<BaseAudioContext, Promise<Function>>} */

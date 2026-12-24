@@ -3,10 +3,10 @@
 // - beatInBar comes from the DBN (1 = downbeat); bars start at downbeats; beats before the first
 //   downbeat are the pickup (fewer than `meter` beats).
 // - beatConf[j] = max sigmoid(beat logit) within ±2 frames of beat j.
-// - Tempo (fix round 4): `tempo` = `tempoOf(beats, beatConf)` from js/contracts/grid.js, a
+// - Tempo: `tempo` = `tempoOf(beats, beatConf)` from js/contracts/grid.js, a
 //   confidence-weighted local least-squares slope of beat time against beat index per beat and a
-//   robust song value, the same estimator Grid.beatLenAt uses (before fix round 4: medians of
-//   intervals, which snap to the 20 ms frame grid, so 180 BPM read as 176.5). Stage A first moves the
+//   robust song value, the same estimator Grid.beatLenAt uses (medians of
+//   intervals snap to the 20 ms frame grid, so 180 BPM would read as 176.5). Stage A first moves the
 //   DBN's frame-grid beats to sub-frame times with `refineBeats` (the centroid of the beat activation
 //   around each beat frame).
 // - User overrides: `meter` (the caller re-runs the DBN with only that meter), `tempoScale` 2 inserts the
@@ -61,7 +61,7 @@ export function beatFMeasure(est, ref, window = F_WINDOW_S) {
 }
 
 /**
- * Song tempo in BPM: 60 / `songBeatLength` (js/contracts/grid.js, fix round 4), not rounded; NaN with
+ * Song tempo in BPM: 60 / `songBeatLength` (js/contracts/grid.js), not rounded; NaN with
  * fewer than two beats.
  * @param {ArrayLike<number>} beats
  * @param {ArrayLike<number>|null} [beatConf]
@@ -75,11 +75,11 @@ export function songBpmOf(beats, beatConf = null) {
 export const REFINE_RADIUS = 2;
 
 /**
- * Sub-frame beat times (fix round 4): each beat moves from its frame f = round(t·fps) to the centroid
+ * Sub-frame beat times: each beat moves from its frame f = round(t·fps) to the centroid
  * of sigmoid(beat logit) over frames f − radius … f + radius (narrowed symmetrically at the ends of
  * the logits; a beat outside them keeps its time). The DBN reports beats on the 20 ms frame grid; on a
  * real song with a click track this lowers the median |beat − click| from 9.5 to 7.1 ms with the same
- * beat F-measure (ARCHITECTURE.md §A2.5, As built (fix round 4)). A shift is at most `radius` frames,
+ * beat F-measure (ARCHITECTURE.md §A2.5). A shift is at most `radius` frames,
  * far less than the DBN's shortest beat interval (14 frames), so the order of the beats is kept.
  * @param {ArrayLike<number>} beats beat times in seconds (the DBN's frame / fps)
  * @param {ArrayLike<number>} beatL beat logits, one per frame

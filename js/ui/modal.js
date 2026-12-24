@@ -165,7 +165,7 @@ export async function confirmDialog({ title, body = '', confirmLabel = 'OK', can
   const bodyEl = document.getElementById('confirm-body');
   if (bodyEl) bodyEl.textContent = body;
   // The question's consequence is read with the title: focus lands on a button, and a light-DOM id cannot be
-  // referenced from the <dialog> in the shadow root, so the text is copied (DESIGN F.0 rule 7).
+  // referenced from the <dialog> in the shadow root, so the text is copied.
   void setInnerAria(dialog, { 'aria-description': body || null });
   const ok = dialog.querySelector('wa-button[data-choice="ok"]');
   const cancel = dialog.querySelector('wa-button[data-choice="cancel"]');
