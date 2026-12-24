@@ -259,11 +259,11 @@ export class Follower {
     this.sr = sr;
     this.frontEnd = frontEnd ?? new LiveFrontEnd({ sr });
     if (this.frontEnd.D !== ref.D) throw new RangeError(`Follower: reference D = ${ref.D}, live D = ${this.frontEnd.D} (sample rate mismatch?)`);
-    /** The follower profile the reference was built with (the default for a header without one). */
+    /** The follower profile the reference was built with. */
     this.profile = /** @type {import('./profile.js').FollowProfile} */ (/** @type {any} */ (ref.meta.profile));
     this.frontEnd.applyProfile(this.profile);
-    // The live onsets are scaled with the reference's floor (features.js ONSET_FLOOR_FRAC; SCALE_MIN for
-    // references written without one), so both sides scale alike after a tacet; F's compressed onsets likewise.
+    // The live onsets are scaled with the reference's floor (features.js ONSET_FLOOR_FRAC), so both sides
+    // scale alike after a tacet; F's compressed onsets likewise.
     this.frontEnd.live.setScaleFloor(ref.meta.onsetScaleFloor);
     this.frontEnd.live.setScaleFloorF(/** @type {any} */ (ref.meta)?.onsetScaleFloorF);
     this.fps = FPS;

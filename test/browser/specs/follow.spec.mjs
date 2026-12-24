@@ -23,8 +23,8 @@
 //   3. Run 2: follow off at entry + 20 s (the rate returns to κ_ref), on again 5 s later (back to TRACK within 3 s).
 //      Over the 10 s after that TRACK, mean |follower − player| ≤ 100 ms and
 //      the band's mean |x_engine − x_live| ≤ 150 ms (the resumed run's catch-up seek, §8.5).
-//   4. A follower reference written by older code (header version 1, no onset-scale floor, listed
-//      under featureVersion 1) is detected when the song is reopened and rebuilt at FEATURE_VERSION.
+//   4. A follower reference of another FEATURE_VERSION (header version 1, listed under featureVersion 1) is
+//      detected when the song is reopened and rebuilt at FEATURE_VERSION.
 //   5. Leaving the Session Musician tab switches follow mode off; coming back restarts nothing.
 // The song is seeded straight into storage rather than imported through wa.mjs importSong: the follower needs the
 // truth guitar stem as its reference (see above), which an import cannot give. It is opened from the library row

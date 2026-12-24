@@ -13,7 +13,7 @@
 // - `liveFeatures(mono, {sr, frame0, profile})` and `liveOnsets(mono, sr, {frame0, profile})`: the follower's
 //   features and onsets of a recorded signal (features.js + onsets.js, the same code the follower and the reference
 //   use), with the follower profile of the take's reference (profile.js: its onset compression and gate), so a
-//   bass or drums take is compared like with like. The default profile is the guitar recipe of before.
+//   bass or drums take is compared like with like. The default profile is the one guitar, keys and other use.
 //
 // A ground-truth function returns NaN where there is no truth (before the run, silent engine segments, outside
 // the warp); scorers skip those frames. It carries `field`, the FollowerUpdate field it is compared with:
