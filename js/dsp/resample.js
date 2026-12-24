@@ -49,21 +49,6 @@ export function decimate2Taps() {
 }
 
 /**
- * Magnitude response |H(f)| of the decimation low-pass at `freqHz` for an input rate `sampleRate`
- * (zero-phase, so H is real: h[127] + 2·Σ_{k<127} h[k]·cos(2πf(127 − k)/fs)).
- * @param {number} freqHz
- * @param {number} [sampleRate]
- * @returns {number}
- */
-export function decimate2Response(freqHz, sampleRate = 44100) {
-  const h = decimate2Taps();
-  const w = (2 * Math.PI * freqHz) / sampleRate;
-  let acc = h[HALF];
-  for (let k = 0; k < HALF; k++) acc += 2 * h[k] * Math.cos(w * (HALF - k));
-  return Math.abs(acc);
-}
-
-/**
  * Exact 2:1 decimation (44,100 → 22,050 Hz) with the zero-phase 255-tap low-pass:
  * `y[i] = Σ_k h[k]·x[2i + k − 127]`, samples outside `x` read as 0. Accumulates in float64.
  * @param {ArrayLike<number>} x  input samples (any length, including 0)

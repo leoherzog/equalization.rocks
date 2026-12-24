@@ -1007,8 +1007,6 @@ export function createFollowService(ctx, deps = {}) {
     onControl(fn) { controlFns.add(fn); return () => controlFns.delete(fn); },
     /** The controller (read-only use: κ̂, learned bias, diagnostics). */
     get controller() { return controller; },
-    /** The latest controller tick. */
-    get lastControl() { return lastDiag; },
     /** The last `fol/start` sent (`synthetic`: follow switched on while playing; `resume`: seeded after a recent lock). */
     get lastStart() { return lastStart; },
   };

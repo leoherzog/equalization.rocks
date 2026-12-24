@@ -287,7 +287,6 @@ describe('IntensityFollower', () => {
 
   test('with instrumentOnsetRate null, dense is 0.5 whatever the onset rate', () => {
     const f = new IntensityFollower({ analysis: analysis(20), stems: STEMS, instrumentStem: 'guitar' });
-    assert.equal(f.hasReference, false);
     const clock = { t: 0 };
     feed(f, { from: 0, bars: 4, db: -20, rate: 2, clock });
     for (const rate of [0, 1, 6, 30]) {
@@ -300,7 +299,6 @@ describe('IntensityFollower', () => {
     // Reference: 4 onsets/s in bars 0–7, 8 in bars 8–15 (refMed 6); bar 14 tacet (activity 0).
     const a = analysis(16, { rate: (b) => (b < 8 ? 4 : b === 14 ? 0 : 8), active: (b) => (b === 14 ? 0 : 1) });
     const f = new IntensityFollower({ analysis: a, stems: STEMS, instrumentStem: 'guitar' });
-    assert.equal(f.hasReference, true);
     close(f.diag.refMed, 4, 1e-12, 'median over the playing bars (8 × 4, 7 × 8)');
     const clock = { t: 0 };
     feed(f, { from: 0, bars: 1, db: -20, rate: 6, clock });

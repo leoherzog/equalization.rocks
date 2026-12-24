@@ -8,17 +8,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
-  JUMP, BLOCK, beatFeatures, beatDistance, barDistances, vocalPhrases, jumpDetails, buildJumpGraph, blockReasons,
+  JUMP, BLOCK, beatFeatures, beatDistance, barDistances, vocalPhrases, jumpDetails, blockReasons,
   beatIntervals, fadeOutBars,
 } from '../../js/analysis/jumpgraph.js';
-import { barLevelsDb, drumOnsets, onsetsPerBeat, stemIntensity, spectralFlux, fluxPeaks } from '../../js/analysis/intensity.js';
+import { barLevelsDb, drumOnsets, onsetsPerBeat, spectralFlux, fluxPeaks } from '../../js/analysis/intensity.js';
 import {
-  runStageB, runFollowerRef, reduceStems, followerRefName, songRelative, levelEnvelopeDb, resolveStem, mergeFollowerRefResult,
+  runStageB, runFollowerRef, reduceStems, songRelative, levelEnvelopeDb, resolveStem, mergeFollowerRefResult,
 } from '../../js/analysis/stage-b.js';
 import { monoMean, decimate2 } from '../../js/dsp/resample.js';
 import { validateAnalysis } from '../../js/contracts/schema.js';
 import { FEATURE_VERSION } from '../../js/contracts/constants.js';
-import { followerRefEntry, resolveRefStem, INSTRUMENTS } from '../../js/contracts/instruments.js';
+import { followerRefEntry, followerRefFile, resolveRefStem, INSTRUMENTS } from '../../js/contracts/instruments.js';
 import { decodeRef } from '../../js/follow/reference.js';
 import { OP } from '../../js/contracts/messages.js';
 import { MODELS } from '../../js/contracts/models.js';
@@ -352,7 +352,6 @@ describe('cue tables and JSON', () => {
     assert.ok(det.q(10, 2) <= 0.5, 'verse 2 start → verse 1 start is seamless');
     const out = { ...a, jump: JSON.parse(JSON.stringify(j)) };
     assert.deepEqual(validateAnalysis(out), []);
-    assert.deepEqual(buildJumpGraph({ features, grid, sections: a.sections }), j);
   });
 
   test('outQ falls back to the last section when no section is labelled outro', () => {
@@ -477,16 +476,6 @@ describe('intensity', () => {
     assert.equal(fluxPeaks(new Float32Array(2)).length, 0);
   });
 
-  test('stemIntensity lists stems in model order with one row per stem', () => {
-    const grid = makeGrid([4, 4]);
-    const n = Math.round(grid.durationS * 22050);
-    const r = stemIntensity({ vocals: new Float32Array(n), drums: new Float32Array(n), piano: new Float32Array(n) }, grid);
-    assert.deepEqual(r.stems, ['drums', 'vocals', 'piano']);
-    assert.equal(r.barDb.length, 3);
-    assert.ok(r.barDb.every((row) => row.length === 2 && row.every((v) => v === -100)));
-    assert.deepEqual(r.drumOnsetsPerBeat, new Array(8).fill(0));
-    assert.deepEqual(stemIntensity({ bass: new Float32Array(n) }, grid).drumOnsetsPerBeat, new Array(8).fill(0));
-  });
 });
 
 // ------------------------------------------------------------------------------------- stage B
@@ -616,7 +605,7 @@ describe('stage B', () => {
     assert.equal(r.intensity.instrumentActiveFrac.length, 16);
     assert.ok(r.intensity.instrumentActiveFrac[0] < 0.1 && r.intensity.instrumentActiveFrac[5] > 0.5, JSON.stringify(r.intensity.instrumentActiveFrac));
     assert.ok(r.intensity.instrumentOnsetRate[0] === 0 && r.intensity.instrumentOnsetRate[5] > 2, JSON.stringify(r.intensity.instrumentOnsetRate));
-    const name = followerRefName(44100, 'htdemucs6s');
+    const name = followerRefFile(44100, 'htdemucs6s');
     assert.equal(name, `follower-44100-f${FEATURE_VERSION}-htdemucs6s.bin`);
     assert.deepEqual(r.followerRef, { sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', file: `analysis/a1/${name}` });
     assert.equal(log.writes.length, 1);
@@ -702,7 +691,7 @@ describe('stage B', () => {
   const guitarStageB = () => (guitarRun ??= runStageB(env().e));
   const refName = (modelId, stem) => `follower-44100-f${FEATURE_VERSION}-${modelId}${stem ? `-${stem}` : ''}.bin`;
 
-  test('resolveStem and followerRefName: the legacy stem by default; a stem the model lacks throws', () => {
+  test('resolveStem and followerRefFile: the legacy stem by default; a stem the model lacks throws', () => {
     assert.equal(resolveStem({ modelId: 'htdemucs6s' }), 'guitar');
     assert.equal(resolveStem({ modelId: 'htdemucs6s', stem: null }), 'guitar');
     assert.equal(resolveStem({ modelId: 'htdemucs6s_full' }), 'guitar');
@@ -713,11 +702,11 @@ describe('stage B', () => {
     assert.throws(() => resolveStem({ modelId: 'scnet4', stem: 'guitar' }), RangeError);
     assert.throws(() => resolveStem({ modelId: 'htdemucs6s', stem: 'keys' }), RangeError, 'an instrument id is not a stem');
     assert.throws(() => resolveStem({ modelId: 'beatthis' }), TypeError, 'not a separation model');
-    assert.equal(followerRefName(44100, 'htdemucs6s'), refName('htdemucs6s'));
-    assert.equal(followerRefName(44100, 'htdemucs6s', 'guitar'), refName('htdemucs6s'));
-    assert.equal(followerRefName(44100, 'htdemucs6s', 'bass'), refName('htdemucs6s', 'bass'));
-    assert.equal(followerRefName(44100, 'scnet4', 'other'), refName('scnet4'));
-    assert.equal(followerRefName(44100, 'scnet4', 'vocals'), refName('scnet4', 'vocals'));
+    assert.equal(followerRefFile(44100, 'htdemucs6s'), refName('htdemucs6s'));
+    assert.equal(followerRefFile(44100, 'htdemucs6s', 'guitar'), refName('htdemucs6s'));
+    assert.equal(followerRefFile(44100, 'htdemucs6s', 'bass'), refName('htdemucs6s', 'bass'));
+    assert.equal(followerRefFile(44100, 'scnet4', 'other'), refName('scnet4'));
+    assert.equal(followerRefFile(44100, 'scnet4', 'vocals'), refName('scnet4', 'vocals'));
   });
 
   test('resolveStem is resolveRefStem, with stage B\'s prefix on a RangeError: one rule, so the job stem cannot drift from its file and entry', () => {
@@ -1007,7 +996,7 @@ describe('stage B', () => {
    * A separated htdemucs6s song with the fixture analysis and the given instrument setting.
    * @param {{ stageB?: 'done'|'pending', refs?: any[], instrument?: string }} o
    */
-  async function pipelineSong({ stageB = 'done', refs = [followerRefEntry(44100, 'htdemucs6s', null, `analysis/a1/${followerRefName(44100, 'htdemucs6s')}`)], instrument = 'guitar' } = {}) {
+  async function pipelineSong({ stageB = 'done', refs = [followerRefEntry(44100, 'htdemucs6s', null, `analysis/a1/${followerRefFile(44100, 'htdemucs6s')}`)], instrument = 'guitar' } = {}) {
     const opfs = memoryOpfs();
     const songs = new SongStore({ opfs });
     const modelId = 'htdemucs6s';

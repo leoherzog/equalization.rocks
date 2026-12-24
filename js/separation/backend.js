@@ -51,11 +51,6 @@ export async function loadOrt({ numThreads = ORT_THREADS, source = 'hf' } = {}) 
   }
 }
 
-/** The thread count ORT was loaded with in this worker, or null before `loadOrt`. */
-export function ortThreadCount() {
-  return ortThreads;
-}
-
 /**
  * Probe WebGPU [SEP §6 item 3]: an adapter must exist, must not be a software fallback, and both
  * `maxStorageBufferBindingSize` and `maxBufferSize` must be ≥ MIN_GPU_BUFFER (HTDemucs' attention

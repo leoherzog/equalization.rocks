@@ -85,17 +85,6 @@ export function sectionCaptions(s) {
 }
 
 /**
- * The longest caption that fits `room` (same units as `measure`), or '' when none does.
- * @param {{ name: string, label?: string, group?: string }} s
- * @param {number} room
- * @param {(text: string) => number} measure
- */
-export function fitSectionCaption(s, room, measure) {
-  for (const c of sectionCaptions(s)) if (measure(c) <= room) return c;
-  return '';
-}
-
-/**
  * Captions for every section of one strip, with one abbreviation level per label: each label uses the
  * shortest level any of its captioned sections needs, so the strip reads "C1 … C2 … C3" rather than
  * "C1 … Ch2 … Chorus 3" (fix round 4). A section with no room even for its shortest form gets '' and does
@@ -274,12 +263,6 @@ export class TimelineCanvas {
       canvas.removeEventListener('pointercancel', cancel);
     });
   }
-
-  /** True while the pointer drags on the canvas. */
-  get dragging() { return this.#dragX !== null; }
-
-  /** Song position under the pointer while dragging, else null. */
-  get dragX() { return this.#dragX; }
 
   /** @param {{ grid: Grid|null, peaks?: Peaks|null, chords?: LaneChord[]|null }} o chords: the chord lane, or none */
   setSong({ grid, peaks = null, chords = null }) {

@@ -252,7 +252,7 @@ export function createRpcClient(target) {
  * an event tagged with this request's id. A `cancel` aborts `signal` (reason: AbortError); handlers
  * check it between segments or chunks and throw. A thrown error is sent back with its name, message,
  * stack and simple own properties. Return `withTransfer(value, list)` to move buffers in the result.
- * Requests run concurrently; serialize them inside the worker where a resource needs it (`serialized`).
+ * Requests run concurrently; serialize them inside the worker where a resource needs it.
  * @param {any} scope
  * @param {Record<string, RpcHandler>} handlers
  * @returns {{ emit(evtOp: string, data?: any, transfer?: Transferable[]): void, readonly running: number, close(): void }}
@@ -323,21 +323,5 @@ export function serveRpc(scope, handlers) {
       scope.removeEventListener('message', onMessage);
       for (const ac of running.values()) ac.abort(abortError('rpc server closed'));
     },
-  };
-}
-
-/**
- * Wrap a handler so that its invocations run one at a time, in arrival order (for resources such as
- * an ORT session that must never have two runs in flight).
- * @param {RpcHandler} handler
- * @returns {RpcHandler}
- */
-export function serialized(handler) {
-  /** @type {Promise<unknown>} */
-  let tail = Promise.resolve();
-  return (args, ctx) => {
-    const run = tail.then(() => handler(args, ctx));
-    tail = run.catch(() => {});
-    return run;
   };
 }

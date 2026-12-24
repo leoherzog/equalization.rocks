@@ -56,19 +56,6 @@ export function pcmFromChannels(arrays, sampleRate = PCM_SAMPLE_RATE) {
 }
 
 /**
- * Copy an AudioBuffer (or anything with `length`, `sampleRate`, `numberOfChannels`, `getChannelData`)
- * into a new Pcm. Reads through `getChannelData(c)`, never `copyFromChannel` (§0.2).
- * @param {{ length: number, sampleRate: number, numberOfChannels: number, getChannelData(c: number): Float32Array }} audioBuffer
- * @returns {Pcm}
- */
-export function pcmFromAudioBuffer(audioBuffer) {
-  const pcm = createPcm(audioBuffer.length, audioBuffer.numberOfChannels, audioBuffer.sampleRate);
-  const views = pcmViews(pcm);
-  for (let c = 0; c < views.length; c++) views[c].set(audioBuffer.getChannelData(c).subarray(0, audioBuffer.length));
-  return pcm;
-}
-
-/**
  * Fill an AudioBuffer from a Pcm, starting at Pcm frame `from`. Writes through `getChannelData(c).set`,
  * never `copyToChannel` (§0.2). Frames past the end of the Pcm are zero-filled. A buffer with more
  * channels than the Pcm repeats the Pcm's last channel (mono → stereo).

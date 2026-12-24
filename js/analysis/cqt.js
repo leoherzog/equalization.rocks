@@ -228,21 +228,6 @@ export function validateCqtPlan(plan) {
 }
 
 /**
- * SHA-256 of the plan's payload (everything after the 128-byte header), lowercase hex, for comparison
- * with `plan.payloadSha256`. Uses WebCrypto (`crypto.subtle`, also in Node).
- * @param {ArrayBuffer|ArrayBufferView} bytes
- * @returns {Promise<string>}
- */
-export async function cqtPlanPayloadSha256(bytes) {
-  const src = bytes instanceof ArrayBuffer
-    ? new Uint8Array(bytes)
-    : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const payload = src.slice(CQT_PLAN_HEADER_BYTES);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', payload);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-/**
  * The plan's half-band decimator (downsample.wgsl): `y[i] = gain · Σ_tap h[|tap − delay|]·x[2i + tap − delay]`
  * with zeros outside `x`, output length `ceil(n/2)`.
  * @param {ArrayLike<number>} x
@@ -357,15 +342,6 @@ export function cqt(plan, x, { signal } = {}) {
     }
   }
   return { F, frames, nBins };
-}
-
-/**
- * Centre frequency of CQT bin `b` (`fmin · 2^(b / binsPerOctave)`).
- * @param {Pick<Plan, 'config'>} plan
- * @param {number} b
- */
-export function cqtBinFrequency(plan, b) {
-  return plan.config.fmin * 2 ** (b / plan.config.binsPerOctave);
 }
 
 function abortError() {

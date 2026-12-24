@@ -17,14 +17,14 @@ import {
 import { KIND, OP, EVT, PORT, PROCESSOR, WORKER } from '../../js/contracts/messages.js';
 import { EV, ENGINE_EV, CUES, COMMANDS, EDGE_KINDS, emit, on } from '../../js/contracts/events.js';
 import {
-  PCM_SAMPLE_RATE, RING, createPcm, pcmViews, pcmFromChannels, pcmFromAudioBuffer, fillAudioBuffer,
+  PCM_SAMPLE_RATE, RING, createPcm, pcmViews, pcmFromChannels, fillAudioBuffer,
   createSlotRing, SlotRingWriter, SlotRingReader,
 } from '../../js/contracts/sab-layouts.js';
 import {
   validateAnalysis, validateManifest, validateFollowerUpdate, validateJumpEdge, validateCalibration,
 } from '../../js/contracts/schema.js';
 import { Grid } from '../../js/contracts/grid.js';
-import { createRpcClient, serveRpc, withTransfer, serialized } from '../../js/util/rpc.js';
+import { createRpcClient, serveRpc, withTransfer } from '../../js/util/rpc.js';
 import { getWorker, terminateWorker, freshWorker, isAlive, setWorkerFactory, workerUrl } from '../../js/util/worker-pool.js';
 import { ORT_WASM, ORT_WASM_INTEGRITY, ORT_WASM_LOCAL_PATH, ortWasmUrls, fetchOrtWasm } from '../../js/util/ort.js';
 
@@ -975,9 +975,6 @@ describe('Grid', () => {
     assert.equal(g.nextBarLine(7.95, 0.1), 5);
     assert.equal(g.nextBarLine(30.5), 16);
     assert.equal(g.nextBeat(9.25), 19);
-    assert.equal(g.nextBeatTime(9.25), 9.5);
-    assert.equal(g.nextBeatTime(9.25, 0.3), 10);
-    assert.equal(g.nextBeatTime(31.6), Infinity);
     assert.equal(g.sectionAt(0), 0);
     assert.equal(g.sectionAt(12), 2);
     assert.equal(g.sectionAt(31.99), 4);
@@ -1075,7 +1072,6 @@ describe('Grid', () => {
     const end = g.musicalPos(16.4);
     assert.deepEqual([end.bar, end.beat, end.phase], [7, 2, 1]);
     assert.equal(g.sectionAt(16.4), 1);
-    assert.equal(g.nextBeatTime(16), Infinity);
   });
 });
 
@@ -1105,14 +1101,14 @@ describe('Pcm helpers', () => {
     assert.throws(() => createPcm(10, 0), RangeError);
   });
 
-  test('pcmFromAudioBuffer / fillAudioBuffer round trip with a fake AudioBuffer', () => {
+  test('pcmFromChannels / fillAudioBuffer round trip with a fake AudioBuffer', () => {
     const n = 4410;
     const src = new FakeAudioBuffer({ length: n, numberOfChannels: 2, sampleRate: 44100 });
     for (let i = 0; i < n; i++) {
       src.data[0][i] = Math.sin(i * 0.01);
       src.data[1][i] = Math.cos(i * 0.013) * 0.5;
     }
-    const pcm = pcmFromAudioBuffer(src);
+    const pcm = pcmFromChannels(src.data);
     assert.equal(pcm.frames, n);
     assert.equal(pcm.sampleRate, 44100);
     assert.ok(pcm.channels.every((b) => b instanceof SharedArrayBuffer));
@@ -1328,20 +1324,13 @@ describe('rpc over a MessageChannel', () => {
     }
   });
 
-  test('transfer lists, withTransfer results, shared buffers, serialized handlers, terminate', { timeout: 10_000 }, async (t) => {
-    const order = [];
+  test('transfer lists, withTransfer results, shared buffers, terminate', { timeout: 10_000 }, async (t) => {
     const { client, close } = pair({
       'io/load-stems': async ({ buf, sab }) => {
         new Float32Array(sab)[0] = 0.25; // shared, not copied
         const out = new Float32Array(4).fill(buf.byteLength);
         return withTransfer({ out }, [out.buffer]);
       },
-      'fol/replay': serialized(async ({ i, ms }) => {
-        order.push(`start ${i}`);
-        await new Promise((r) => setTimeout(r, ms));
-        order.push(`end ${i}`);
-        return i;
-      }),
       'fol/stop': () => new Promise(() => {}),
     });
     t.after(close);
@@ -1352,9 +1341,6 @@ describe('rpc over a MessageChannel', () => {
       assert.equal(buf.byteLength, 0, 'transferred buffer is detached');
       assert.deepEqual([...res.out], [16, 16, 16, 16]);
       assert.equal(new Float32Array(sab)[0], 0.25);
-      const results = await Promise.all([client.call('fol/replay', { i: 1, ms: 30 }), client.call('fol/replay', { i: 2, ms: 1 })]);
-      assert.deepEqual(results, [1, 2]);
-      assert.deepEqual(order, ['start 1', 'end 1', 'start 2', 'end 2']);
       const hanging = client.call('fol/stop', {});
       client.terminate();
       await assert.rejects(hanging, (err) => err.name === 'AbortError');

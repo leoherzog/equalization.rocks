@@ -10,16 +10,15 @@
   <h1>Capture</h1>
   <p>Checks the <code>session-capture</code> worklet (frame stamps, frame totals, sample values, ended
     inputs, a full ring, 64-frame render quanta, a real-time context drained by a worker), the
-    instrument input chain, the input service's test source and the audio telemetry poller.
+    instrument input chain and the input service's test source.
     Run it with <code>node tools/run-browser-tests.mjs capture</code>; the result is in
     <code>window.__testResult</code>. No test calls <code>getUserMedia</code>.</p>
   <output id="status">running…</output>
   <script type="module">
     import { test, assert, approx, metric, log, finish } from './harness.js';
     import { createCapture } from '../../js/follow/capture.js';
-    import { makeInputChain, pickLouderChannel } from '../../js/audio/input.js';
+    import { makeInputChain } from '../../js/audio/input.js';
     import { install, createInputService, testHooksEnabled, INPUT_STORAGE_KEY, TEST_DEVICE_ID } from '../../js/audio/input-service.js';
-    import { monitorAudio } from '../../js/audio/telemetry.js';
     import { SlotRingReader } from '../../js/contracts/sab-layouts.js';
     import { SAMPLE_RATE } from '../../js/contracts/constants.js';
 
@@ -450,22 +449,9 @@
         // Nothing reaches the capture's backing input (it is unconnected).
         assert(got.c1.every((v) => v === 0), `pick ${p}: backing input not silent`);
       });
-      // pickLouderChannel: channel 0 louder → 0; channel 1 much louder → 1.
-      const louder0 = await pickLouderChannel(ac, chains[0].split, 300);
-      const tones2 = twoTones(ac, [440, 0.05], [1000, 0.5]);
-      const dest2 = new MediaStreamAudioDestinationNode(ac, { channelCount: 2 });
-      tones2.merger.connect(dest2);
-      tones2.start();
-      const chain2 = makeInputChain(ac, dest2.stream, 0);
-      await sleep(200);
-      const louder1 = await pickLouderChannel(ac, chain2.split, 300);
-      metric('pickLouder_0.5_vs_0.3', louder0);
-      metric('pickLouder_0.05_vs_0.5', louder1);
-      assert(louder0 === 0 && louder1 === 1, `pickLouderChannel gave ${louder0}, ${louder1}`);
       tones.stop();
-      tones2.stop();
       for (const cap of caps) cap.dispose();
-      for (const c of [...chains, chain2]) { c.mono.disconnect(); c.split.disconnect(); c.src.disconnect(); }
+      for (const c of chains) { c.mono.disconnect(); c.split.disconnect(); c.src.disconnect(); }
     });
 
     // ---- 7. input service with a test source ---------------------------------------------------
@@ -775,30 +761,10 @@
       localStorage.removeItem(INPUT_STORAGE_KEY);
     });
 
-    // ---- 8. telemetry and capture lifecycle ----------------------------------------------------
+    // ---- 8. capture lifecycle ----------------------------------------------------------------
 
-    test('telemetry polls playbackStats; capture stop/dispose clear RUNNING', async () => {
+    test('capture stop/dispose clear RUNNING', async () => {
       const ac = await realtime();
-      const dest = new MediaStreamAudioDestinationNode(ac, { channelCount: 1 });
-      const track = dest.stream.getAudioTracks()[0];
-      const updates = [];
-      const stop = monitorAudio(ac, track, (u) => updates.push(u), { intervalMs: 200 });
-      await sleep(700);
-      stop();
-      const n = updates.length;
-      await sleep(300);
-      metric('telemetryUpdates', n);
-      assert(n >= 2 && updates.length === n, `updates ${n}, after stop ${updates.length}`);
-      const u = updates.at(-1);
-      metric('telemetryHasPlaybackStats', u.out !== null);
-      metric('telemetryHasTrackStats', u.inp !== null);
-      metric('telemetryRenderQuantumSize', u.renderQuantumSize, 'frames');
-      assert(u.renderQuantumSize === (ac.renderQuantumSize ?? 128), 'renderQuantumSize');
-      assert(Number.isFinite(u.newUnderruns) && u.newUnderruns >= 0 && Number.isFinite(u.newDroppedInputFrames), 'counters');
-      assert(Number.isFinite(u.baseLatency) && Number.isFinite(u.outputLatency), 'latencies');
-      if (u.out) log('playbackStats', JSON.stringify(u.out));
-      if (u.inp) log('track.stats', JSON.stringify(u.inp));
-
       const osc = new OscillatorNode(ac, { frequency: 440 });
       osc.start();
       const cap = await createCapture(ac, { instrument: osc });

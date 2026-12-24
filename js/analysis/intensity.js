@@ -16,7 +16,6 @@
 import { RealFFT } from '../dsp/fft.js';
 import { hann } from '../dsp/window.js';
 import { median, mad } from '../dsp/stats.js';
-import { STEMS_6, isStemName } from '../contracts/stems.js';
 
 /** Constants of the intensity analysis. */
 export const INTENSITY = Object.freeze({
@@ -164,20 +163,4 @@ export function onsetsPerBeat(onsets, grid) {
     k += c;
   }
   return out;
-}
-
-/**
- * Per-bar levels of every stem and drum onsets per beat (§2.8). Stems are listed in model output order
- * (`STEMS_6` order); unknown names are ignored.
- * @param {Partial<Record<StemName, Float32Array>>} stems mono 22,050 Hz per stem
- * @param {IntensityGrid} grid
- * @returns {{ stems: StemName[], barDb: number[][], drumOnsetsPerBeat: number[] }}
- */
-export function stemIntensity(stems, grid) {
-  const names = STEMS_6.filter((s) => isStemName(s) && stems[s]);
-  return {
-    stems: names,
-    barDb: names.map((s) => barLevelsDb(/** @type {Float32Array} */ (stems[s]), grid)),
-    drumOnsetsPerBeat: stems.drums ? onsetsPerBeat(drumOnsets(stems.drums), grid) : new Array(grid.beats.length).fill(0),
-  };
 }

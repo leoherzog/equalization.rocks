@@ -271,12 +271,6 @@ class TimeRing {
     this.n++;
   }
 
-  /** Oldest time still held (Infinity when empty). */
-  oldest() {
-    if (!this.n) return Infinity;
-    return this.t[(this.n - Math.min(this.n, this.cap)) % this.cap];
-  }
-
   /**
    * Mean of the values with t ≥ from, and the time span they cover.
    * @param {number} from

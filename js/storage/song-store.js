@@ -469,11 +469,6 @@ export class SongStore extends EventTarget {
     return this.#busy.has(songId);
   }
 
-  /** Ids of the songs currently marked busy. @returns {string[]} */
-  busySongs() {
-    return [...this.#busy];
-  }
-
   /**
    * Remove `songs/<songId>/` and the song's takes. Refuses with `{ok: false, reason: 'busy'}` while
    * the song is busy, and gives `{ok: false, reason: 'locked'}` if a worker still holds one of its

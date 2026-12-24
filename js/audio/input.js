@@ -77,42 +77,6 @@ export function makeInputChain(ctx, stream, pick = 0) {
 }
 
 /**
- * Auto-pick the louder of input 1 and input 2 while the player strums for `ms`: channel 1 wins
- * only when its energy is more than twice channel 0's. Taps the splitter with two AnalyserNodes
- * and removes them afterwards.
- * @param {BaseAudioContext} ctx
- * @param {ChannelSplitterNode} split
- * @param {number} [ms]
- * @returns {Promise<0|1>}
- */
-export async function pickLouderChannel(ctx, split, ms = 2000) {
-  const an = [0, 1].map((i) => {
-    const a = new AnalyserNode(ctx, { fftSize: 2048 });
-    split.connect(a, i);
-    return a;
-  });
-  const buf = new Float32Array(2048);
-  const energy = [0, 0];
-  const end = performance.now() + ms;
-  try {
-    while (performance.now() < end) {
-      for (let i = 0; i < 2; i++) {
-        an[i].getFloatTimeDomainData(buf);
-        let e = 0;
-        for (let k = 0; k < buf.length; k++) e += buf[k] * buf[k];
-        energy[i] += e;
-      }
-      await new Promise((r) => setTimeout(r, 40));
-    }
-  } finally {
-    an.forEach((a, i) => {
-      try { split.disconnect(a, i); } catch { /* already gone */ }
-    });
-  }
-  return energy[1] > energy[0] * 2 ? 1 : 0;
-}
-
-/**
  * The audio inputs (`kind === 'audioinput'`). Labels are empty until input permission is granted.
  * @returns {Promise<MediaDeviceInfo[]>}
  */

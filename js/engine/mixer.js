@@ -257,9 +257,6 @@ export class Mixer {
     this.#masterAuto.rampTo(toGain, t, s);
   }
 
-  /** Master gain at context time t (scheduled). @param {number} t */
-  masterAt(t) { return this.#masterAuto.valueAt(t); }
-
   /** @param {number} g click level (linear) */
   setClickGain(g) {
     if (!(g >= 0)) throw new RangeError(`Mixer.setClickGain: bad gain ${g}`);

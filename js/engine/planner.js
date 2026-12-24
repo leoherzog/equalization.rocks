@@ -199,9 +199,6 @@ export class Planner {
     ({ lSched: this.#lSched, J: this.#J, P: this.#P } = planConstants(latencyS));
   }
 
-  /** @param {ClipProvider|null} fn */
-  setClipProvider(fn) { this.#provider = fn; }
-
   /** @param {number} ms default crossfade for loop edges and requests without xfadeS */
   setDefaultXfadeMs(ms) {
     if (!(ms > 0)) throw new RangeError(`Planner.setDefaultXfadeMs: bad value ${ms}`);

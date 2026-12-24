@@ -490,20 +490,6 @@ function assertValid(cal) {
 }
 
 /**
- * Every valid stored calibration by key.
- * @param {{ storage?: StorageLike|null }} [o]
- * @returns {Record<string, Calibration>}
- */
-export function loadAllCalibrations({ storage = globalThis.localStorage ?? null } = {}) {
-  /** @type {Record<string, Calibration>} */
-  const out = {};
-  for (const [k, v] of Object.entries(readAll(storage))) {
-    if (validateCalibration(v).length === 0) out[k] = /** @type {Calibration} */ (v);
-  }
-  return out;
-}
-
-/**
  * Store `cal` under its key (computed from its inputLabel, sinkId and renderQuantumSize) and return
  * the key. Throws a TypeError for an invalid calibration. Other keys are left alone.
  * @param {Calibration} cal

@@ -93,17 +93,6 @@ export function alignmentSeries(updates, gt, opts = {}) {
   };
 }
 
-/**
- * Signed alignment errors (s) of the evaluable frames [GF §9.3]; see `alignmentSeries` for the options.
- * @param {FollowerUpdate[]} updates
- * @param {GroundTruth|((t: number) => number)} gt
- * @param {Parameters<typeof alignmentSeries>[2]} [opts]
- * @returns {Float64Array}
- */
-export function alignmentErrors(updates, gt, opts) {
-  return alignmentSeries(updates, gt, opts).errs;
-}
-
 /** @param {ArrayLike<number>} sorted ascending @returns {number} */
 function medianSorted(sorted) {
   const n = sorted.length;

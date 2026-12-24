@@ -21,7 +21,7 @@
 
   <!-- Module source of a test worker, started from a blob URL (@BASE@ = the site root URL). -->
   <script type="text/plain" id="ort-worker-src">
-    import { loadOrt, ortThreadCount } from '@BASE@js/separation/backend.js';
+    import { loadOrt } from '@BASE@js/separation/backend.js';
     self.onmessage = async () => {
       const out = {};
       try {
@@ -36,7 +36,6 @@
         const b = await loadOrt({ numThreads: 2, source: 'local' });
         out.same = a === b;
         out.after = b.env.wasm.numThreads;
-        out.count = ortThreadCount();
       } catch (e) {
         out.error = `${e.name}: ${e.message}`;
       }
@@ -236,7 +235,7 @@
       assert(!out.error, `loadOrt failed: ${out.error}`);
       assert(out.first === 2, `first loadOrt sets 2 threads (${out.first})`);
       assert(out.second === 'Error: ORT already initialised with 2 threads', `second loadOrt with 3 threads: ${out.second}`);
-      assert(out.same === true && out.after === 2 && out.count === 2, 'same count returns the same module, still 2 threads');
+      assert(out.same === true && out.after === 2, 'same count returns the same module, still 2 threads');
       metric('loadOrt.second', out.second);
 
       const { w, init } = await initWorker(4, { policy: 'scnet4' });

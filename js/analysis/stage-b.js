@@ -93,16 +93,6 @@ export function resolveStem({ modelId, stem }) {
 }
 
 /**
- * File name of the follower reference (§4.2): followerRefFile, kept under its old name for callers.
- * @param {number} sr
- * @param {string} modelId
- * @param {StemName|null} [stem] undefined or null = the legacy stem (today's name)
- */
-export function followerRefName(sr, modelId, stem) {
-  return followerRefFile(sr, /** @type {any} */ (modelId), stem);
-}
-
-/**
  * A file in `dir`, as a path of the same kind (array or string).
  * @param {string[]|string} dir
  * @param {string} name

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import {
-  alignmentSeries, alignmentErrors, summarize, timeToRecover, tempoError, kappaFromGt, asynchrony,
+  alignmentSeries, summarize, timeToRecover, tempoError, kappaFromGt, asynchrony,
   controllerHealth, falseRelocationsPerHour, scoreTake, LADDER_MS, BEAT_TOLERANCES,
 } from '../../js/bench/metrics.js';
 import {
@@ -113,7 +113,10 @@ describe('summarize (GF §9.3)', () => {
 });
 
 // =============================================================================================
-describe('alignmentErrors / alignmentSeries', () => {
+/** The signed errors alone. @param {Parameters<typeof alignmentSeries>} args */
+const alignmentErrors = (...args) => alignmentSeries(...args).errs;
+
+describe('alignmentSeries', () => {
   test('gate-open, non-IDLE frames only; the last seconds excluded; NaN truth skipped', () => {
     const ups = run(10, (t) => t, () => 0.03, (t) => ({ gateOpen: !(t >= 2 && t < 3), state: t < 1 ? 'IDLE' : 'TRACK' }));
     const gt = Object.assign((/** @type {number} */ t) => (t < 9.5 ? t : NaN), { field: 'refSec' });

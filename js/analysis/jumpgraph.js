@@ -601,12 +601,3 @@ export function jumpDetails({ features, grid, sections, beatTriad, beatChordConf
   };
   return { jump, nBars, Dbar, dseam, mask, tau, tauInfo, q, phrases, vocalAt, barLevelDb, fade, factor, minPerCut };
 }
-
-/**
- * Build the jump graph JSON [ANA §5.5] (∞ written as null).
- * @param {JumpInputs} inputs
- * @returns {Jump}
- */
-export function buildJumpGraph(inputs) {
-  return jumpDetails(inputs).jump;
-}
