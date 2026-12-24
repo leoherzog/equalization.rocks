@@ -458,6 +458,14 @@ export default async ({ page, baseURL, log }) => {
       const thumb = slider.shadowRoot.querySelector('[part~="thumb"]').getBoundingClientRect();
       return document.elementFromPoint(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2) === slider;
     }), 'something covers the Output volume thumb on a phone');
+    // The moved card must not end up under the sticky header.
+    await press('Move Compressor up', 'Move Compressor down');
+    const hit = await page.evaluate(() => {
+      const b = document.activeElement, r = b.getBoundingClientRect();
+      return { hit: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('wa-button') === b, top: r.top, scrollY };
+    });
+    check(hit.hit, `the header covers the focused button after a move: ${JSON.stringify(hit)}`);
+    await press('Move Compressor down', 'Move Compressor up');
     await page.setViewportSize({ width: 1280, height: 800 });
 
     await press('Reset Equalization', 'Reset Equalization');

@@ -496,7 +496,10 @@ async function focusAction(action, index) {
   if (button.disabled) button = card.querySelector(`[data-action="${action === 'move-up' ? 'move-down' : 'move-up'}"]`);
   // A new wa-button has no inner <button> to focus until its first update lands.
   await button.updateComplete;
-  button.focus();
+  // Focus scrolls to the inner <button>, which lacks the scroll margin wa-page sets to clear its sticky header.
+  card?.scrollIntoView({ block: 'nearest' });
+  button.scrollIntoView({ block: 'nearest' });
+  button.focus({ preventScroll: true });
 }
 
 container.addEventListener('click', (e) => {
