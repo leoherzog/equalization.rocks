@@ -301,13 +301,13 @@ Then open `http://localhost:8642/?models=local`.
 
 ## Testing
 
-Unit tests run in Node (24 here). Quote the glob so Node expands it; `node --test test/unit/` runs no test on Node 22 and later:
+Unit tests run in Node 24. Quote the glob so Node expands it; `node --test test/unit/` runs no test on Node 22 and later:
 
 ```sh
 node --test "test/unit/*.test.mjs"
 ```
 
-Browser tests run in Playwright's Chrome for Testing, headless, each run with its own profile and server port. Generated files (Playwright, models, test songs, profiles, results) live in a scratch directory outside the repository; on this machine that is `~/.cache/session-dev/session-build`. One-time setup and the full list of environment variables are in `docs/ARCHITECTURE.md` §13.2. Then:
+Browser tests run in Playwright's Chrome for Testing, headless, each run with its own profile and server port. Generated files (Playwright, models, test songs, profiles, results) live in a scratch directory outside the repository, for example `~/.cache/session-dev/session-build`. One-time setup and the full list of environment variables are in `docs/ARCHITECTURE.md` §13.2. Then:
 
 ```sh
 export S=~/.cache/session-dev/session-build
