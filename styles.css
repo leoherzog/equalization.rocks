@@ -45,20 +45,8 @@ wa-card > h2[slot="header"] {
 
 /* --- Mixer --- */
 
-/* The seek bar's label sits inline, so the buttons, track and timecode share one center line. */
-#mx-seek {
-  flex-direction: row;
-  align-items: center;
-  gap: var(--wa-space-s);
-}
-
-#mx-seek::part(label) {
-  margin: 0;
-}
-
-/* The inline margin keeps the thumb's overhang at either end of the track clear of the label and timecode. */
+/* The inline margin keeps the thumb's overhang at either end of the track clear of the buttons and timecode. */
 #mx-seek::part(slider) {
-  flex: 1;
   margin-block: 0;
   margin-inline: calc(var(--thumb-width) / 2);
 }
@@ -68,12 +56,14 @@ wa-card > h2[slot="header"] {
   --content-percentage: calc(2 * 10rem + var(--wa-space-s));
 }
 
-/* Condensed control labels and the 7rem faders below let whole strips fit in a 900px-tall window. */
+/* Condensed control labels and the 7rem faders below let whole strips fit in a 900px-tall window, and the narrow button
+   padding fits Mute and Solo side by side. */
 .strip {
   flex: none;
   width: 10rem;
   --spacing: var(--wa-space-s);
   --wa-form-control-label-line-height: var(--wa-line-height-condensed);
+  --wa-form-control-padding-inline: var(--wa-space-s);
 }
 
 /* Each label sits close to its own track and the stack gap stays wide, so a row reads as one unit; the thumb overhangs into that gap. */
@@ -144,23 +134,14 @@ meter.level:-moz-meter-sub-sub-optimum::-moz-meter-bar {
   font-variant-numeric: tabular-nums;
 }
 
-/* Teaching text rides in each control's hint for screen readers; sighted users get it from the tooltips. */
-#mx-root wa-slider::part(hint) {
-  display: none;
-}
-
-/* The status text sits above a thin bar: wa-progress-bar renders no label while indeterminate and clips one to its fill. */
+/* The status text sits above a thin bar: wa-progress-bar renders no label while indeterminate and clips one to its fill.
+   12rem fits the longest text, "Downloading 216 of 216 MB". */
 #mx-unpack {
-  inline-size: 10rem;
+  inline-size: 12rem;
 }
 
 #mx-progress {
   --track-height: 0.5rem;
-}
-
-/* Wide enough for the status text "Downloading 216 of 216 MB". */
-#mx-unpack.split {
-  inline-size: 12rem;
 }
 
 /* The seek bar and timecode give up more of the row before the status and file inputs wrap below them, which would

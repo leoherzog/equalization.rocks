@@ -39,7 +39,7 @@ const STEMS = [
   { key: 'piano', name: 'Piano' }, { key: 'vocals', name: 'Vocals' }, { key: 'other', name: 'Other' },
 ];
 const LEVEL_ATTRS = `class="level" min="${FLOOR_DB}" max="0" low="-18" high="-3" optimum="${FLOOR_DB}" value="${FLOOR_DB}"`;
-const FADER_ATTRS = `class="fader" orientation="vertical" size="xs" label="Volume" min="${FLOOR_DB}" max="6" step="0.5" tooltip-placement="right"`;
+const FADER_ATTRS = `class="fader wa-visually-hidden-hint" orientation="vertical" size="xs" label="Volume" min="${FLOOR_DB}" max="6" step="0.5" tooltip-placement="right"`;
 
 const TIPS = {
   name: 'One recorded track. Its controls run top to bottom in the order the sound flows through them, except Delay and Reverb, which pick up the sound after Pan and Volume, so turning a track down also turns down its echo and reverb.',
@@ -126,7 +126,7 @@ const KNOBS = [
 
 const dbToGain = (db) => (db <= FLOOR_DB ? 0 : 10 ** (db / 20));
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-// Screen readers announce a control's hint, so it carries the teaching text; styles.css hides it on screen.
+// Screen readers announce a control's hint, so it carries the teaching text; wa-visually-hidden-hint hides it on screen.
 const hintAttr = (key) => `hint="${escapeHtml(TIPS[key])}"`;
 const calloutHtml = (variant, size, message, icon = 'triangle-exclamation') =>
   `<wa-callout variant="${variant}" size="${size}"><wa-icon slot="icon" name="${icon}"></wa-icon>${escapeHtml(message)}</wa-callout>`;
@@ -144,7 +144,7 @@ function driveCurve(drive) {
 const root = document.getElementById('mx-root');
 root.innerHTML = `
   <div id="mx-empty">
-    <div class="wa-stack wa-gap-m">
+    <div class="wa-stack">
       <p class="wa-body-m">
         Songs are usually recorded one instrument at a time, each on its own track.
         Mixing balances those tracks into one finished song. If you only have the finished song,
@@ -156,20 +156,20 @@ root.innerHTML = `
   </div>
   <div id="mx-session" hidden>
     <div class="wa-stack wa-gap-s">
-      <div class="wa-flank wa-gap-m wa-align-items-center">
+      <div class="wa-flank">
         <div class="wa-cluster wa-gap-xs">
           <wa-button id="mx-start" variant="brand" size="s" disabled><wa-icon slot="start" name="play"></wa-icon>Start</wa-button>
           <wa-tooltip for="mx-start">${TIPS.start}</wa-tooltip>
           <wa-button id="mx-stop" size="s" appearance="outlined" disabled><wa-icon slot="start" name="stop"></wa-icon>Stop</wa-button>
           <wa-tooltip for="mx-stop">${TIPS.stop}</wa-tooltip>
         </div>
-        <div class="wa-flank:end wa-gap-m wa-align-items-center">
-          <div id="mx-position" class="wa-flank:end wa-gap-s wa-align-items-center">
-            <wa-slider id="mx-seek" label="Position" ${hintAttr('seek')} size="s" min="0" max="1" step="0.1" value="0" with-tooltip disabled></wa-slider>
+        <div class="wa-flank:end">
+          <div id="mx-position" class="wa-flank:end wa-gap-s">
+            <wa-slider id="mx-seek" class="wa-visually-hidden-label wa-visually-hidden-hint" label="Position" ${hintAttr('seek')} size="s" min="0" max="1" step="0.1" value="0" with-tooltip disabled></wa-slider>
             <wa-tooltip for="mx-seek">${TIPS.seek}</wa-tooltip>
             <span id="mx-clock" class="wa-caption-m">0:00 / 0:00</span>
           </div>
-          <div class="wa-cluster wa-flex-nowrap wa-gap-m wa-align-items-center">
+          <div class="wa-cluster">
             <div id="mx-unpack" hidden>
               <div class="wa-stack wa-gap-2xs">
                 <div id="mx-status" class="wa-caption-s wa-text-truncate"></div>
@@ -388,7 +388,7 @@ function offerSplit(m, tracks) {
   noticesEl.insertAdjacentHTML('beforeend', `
     <wa-callout variant="brand" size="s">
       <wa-icon slot="icon" name="scissors"></wa-icon>
-      <div class="wa-cluster wa-gap-s wa-align-items-center">
+      <div class="wa-cluster wa-gap-s">
         <span>This is one track. To mix its instruments separately, split it into stems.</span>
         <wa-button id="mx-offer-split" size="xs" appearance="outlined">Split into stems</wa-button>
       </div>
@@ -832,11 +832,11 @@ function buildMaster(m, trackCount) {
       <h2 slot="header" id="mx-master-name" class="wa-heading-m wa-text-truncate" tabindex="0" aria-labelledby="mx-master-name">Master</h2>
       <wa-tooltip for="mx-master-name">${TIPS.masterName}</wa-tooltip>
       <div class="wa-stack wa-gap-s">
-        <wa-slider id="mx-master-decay" label="Reverb decay" ${hintAttr('decay')} size="xs" min="0.1" max="5" step="0.1" value="${m.decay}" with-tooltip></wa-slider>
+        <wa-slider id="mx-master-decay" class="wa-visually-hidden-hint" label="Reverb decay" ${hintAttr('decay')} size="xs" min="0.1" max="5" step="0.1" value="${m.decay}" with-tooltip></wa-slider>
         <wa-tooltip for="mx-master-decay">${TIPS.decay}</wa-tooltip>
-        <wa-slider id="mx-master-time" label="Delay time" ${hintAttr('time')} size="xs" min="10" max="1000" step="10" value="350" with-tooltip></wa-slider>
+        <wa-slider id="mx-master-time" class="wa-visually-hidden-hint" label="Delay time" ${hintAttr('time')} size="xs" min="10" max="1000" step="10" value="350" with-tooltip></wa-slider>
         <wa-tooltip for="mx-master-time">${TIPS.time}</wa-tooltip>
-        <wa-slider id="mx-master-feedback" label="Delay feedback" ${hintAttr('feedback')} size="xs" min="0" max="90" value="35" with-tooltip></wa-slider>
+        <wa-slider id="mx-master-feedback" class="wa-visually-hidden-hint" label="Delay feedback" ${hintAttr('feedback')} size="xs" min="0" max="90" value="35" with-tooltip></wa-slider>
         <wa-tooltip for="mx-master-feedback">${TIPS.feedback}</wa-tooltip>
         <wa-divider></wa-divider>
         <div class="wa-cluster wa-flex-nowrap wa-gap-xs wa-align-items-start wa-justify-content-center">
@@ -915,7 +915,7 @@ function createStrip(m, info) {
 function stripHtml(t) {
   const i = t.id;
   const knobs = KNOBS.map(({ key, label, min, max }) => `
-    <wa-slider id="mx-${i}-${key}" data-tip="${key}" label="${label}" ${hintAttr(key)} size="xs" min="${min}" max="${max}" value="${t.values[key]}"${min < 0 && max > 0 ? ' indicator-offset="0"' : ''}></wa-slider>`).join('');
+    <wa-slider id="mx-${i}-${key}" data-tip="${key}" class="wa-visually-hidden-hint" label="${label}" ${hintAttr(key)} size="xs" min="${min}" max="${max}" value="${t.values[key]}"${min < 0 && max > 0 ? ' indicator-offset="0"' : ''}></wa-slider>`).join('');
   return `
     <h2 slot="header" id="mx-${i}-name" data-tip="name" class="wa-heading-m wa-text-truncate" tabindex="0" aria-labelledby="mx-${i}-name">${escapeHtml(t.name)}</h2>
     <div class="wa-stack wa-gap-s">${knobs}
