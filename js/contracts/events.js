@@ -19,8 +19,6 @@ export const EV = Object.freeze({
   CUE_QUEUED: 'cue-queued',            // {cue, edgeId, label, atBar}            N2
   CUE_REJECTED: 'cue-rejected',        // {cue, reason}                          N2
   FOLLOW_STATE: 'follow-state',        // {state, conf, enabled}                 R3
-  CALIBRATION: 'calibration',          // {calibration}                          B1
-  SETTINGS_CHANGED: 'settings-changed',// {key, value}                           F4
   ERROR: 'error',                      // {message, detail?, fatal}              anyone
 });
 
@@ -36,20 +34,12 @@ export const ENGINE_EV = Object.freeze({
   BAR_AHEAD: 'bar-ahead',              // {bar, tBar, x} once per bar line, 0.5–0.6 s ahead
 });
 
-/** Events of `FootswitchManager` (N1, [IN §7]). */
-export const FOOTSWITCH_EV = Object.freeze({
-  RAW: 'raw',                          // RawSwitchEvent
-  CUE: 'cue',                          // CueEvent
-});
-
 /** Cue vocabulary [IN §7], §9.1. */
 export const CUES = Object.freeze(['again', 'next', 'previous', 'vamp', 'out', 'start-stop', 'tap-tempo', 'count-in']);
 /** Navigation cues handled by the cue router (N2). */
 export const NAV_CUES = Object.freeze(['again', 'next', 'previous', 'vamp', 'out']);
 /** Transport cues owned by SongSession (S8) in every state. */
 export const TRANSPORT_CUES = Object.freeze(['start-stop', 'tap-tempo', 'count-in']);
-/** `CueEvent.phase` values. */
-export const CUE_PHASES = Object.freeze(['tap', 'hold-start', 'hold-end']);
 
 /** Keyboard-shortcut commands (§11.4), the `detail.command` of `EV.COMMAND`. */
 export const COMMANDS = Object.freeze([
@@ -81,10 +71,7 @@ export const EDGE_REASON = Object.freeze({
 /** Stem policies of a jump (§7.3). */
 export const STEM_POLICIES = Object.freeze(['xfade', 'duck']);
 
-/** `store.transport.state` and engine transport states. */
-export const TRANSPORT_STATES = Object.freeze(['stopped', 'count-in', 'playing', 'paused']);
-
-const KNOWN_EVENTS = new Set([...Object.values(EV), ...Object.values(ENGINE_EV), ...Object.values(FOOTSWITCH_EV)]);
+const KNOWN_EVENTS = new Set([...Object.values(EV), ...Object.values(ENGINE_EV)]);
 
 /** @param {string} name */
 function assertKnown(name) {
@@ -93,7 +80,7 @@ function assertKnown(name) {
 
 /**
  * Dispatch `new CustomEvent(name, {detail})` on `bus`. Throws a TypeError for names that are not
- * defined in this module (EV, ENGINE_EV or FOOTSWITCH_EV), so typos fail loudly.
+ * defined in this module (EV or ENGINE_EV), so typos fail loudly.
  * @param {EventTarget} bus
  * @param {string} name
  * @param {unknown} [detail]

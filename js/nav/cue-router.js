@@ -8,7 +8,7 @@
 //   (performance.now() base) → `engine.contextTimeAt()` [IN §10] → `engine.xAtT()` through the TimeMap. While
 //   a committed (final) navigation edge has not been heard yet, the cue applies after its landing.
 // - "Next bar line" is the engine's reachable one, `engine.earliestCutBar({xfadeS})`, for the crossfade the
-//   edge will use (§9.2 tiers from `BarGraph.xfadeFor`; the plan is re-checked when a poorer seam needs a
+//   edge will use (§9.2 tiers from `xfadeFor`; the plan is re-checked when a poorer seam needs a
 //   longer crossfade).
 // - Late-cue policy (`again`, `next`, `out`): the intended bar line is the first one after the press (or the
 //   section end for `again`, the phrase boundary in phrase mode). When it is no longer reachable and the

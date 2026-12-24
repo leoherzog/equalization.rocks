@@ -134,7 +134,7 @@ describe('tools/build-site.mjs', () => {
     }
     // Paths that Session's code hands to appUrl(), new Worker() or import() through a name.
     const C = await import('../../js/contracts/constants.js');
-    for (const p of [C.STRETCH_URL, C.FFT_URL, `${C.ORT_DIR}ort.webgpu.min.mjs`, `${C.ORT_DIR}ort-wasm-simd-threaded.asyncify.mjs`]) {
+    for (const p of [C.STRETCH_URL, 'vendor/fft.js/4.0.4/fft.mjs', `${C.ORT_DIR}ort.webgpu.min.mjs`, `${C.ORT_DIR}ort-wasm-simd-threaded.asyncify.mjs`]) {
       need('js/contracts/constants.js', p);
     }
     const { WORKER } = await import('../../js/contracts/messages.js');

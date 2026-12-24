@@ -479,21 +479,20 @@ describe('settings', () => {
     assert.deepEqual(s.snapshot(), { ...DEFAULT_SETTINGS });
   });
 
-  test('set persists, notifies subscribers and emits EV.SETTINGS_CHANGED once per change', () => {
+  test('set persists, and notifies subscribers once per change', () => {
     const storage = memoryStorage();
-    const bus = new EventTarget();
-    const events = [];
-    on(bus, EV.SETTINGS_CHANGED, (d) => events.push(d));
-    const s = createSettings({ storage, bus });
+    const s = createSettings({ storage });
     const seen = [];
+    const xfades = [];
     const off = s.subscribe('vampBars', (v) => seen.push(v));
+    s.subscribe('defaultXfadeMs', (v) => xfades.push(v));
     s.set('vampBars', 4);
-    s.set('vampBars', 4); // no change: no event
+    s.set('vampBars', 4); // no change: no call
     s.set('defaultXfadeMs', '60');
     off();
     s.set('vampBars', 1);
     assert.deepEqual(seen, [4]);
-    assert.deepEqual(events, [{ key: 'vampBars', value: 4 }, { key: 'defaultXfadeMs', value: 60 }, { key: 'vampBars', value: 1 }]);
+    assert.deepEqual(xfades, [60]);
     const persisted = JSON.parse(storage.getItem(LS.settings));
     assert.equal(persisted.vampBars, 1);
     assert.equal(persisted.defaultXfadeMs, 60);
@@ -526,16 +525,12 @@ describe('settings', () => {
     assert.equal(normalizeSetting('instrument', 'ukulele'), undefined);
 
     const storage = memoryStorage();
-    const bus = new EventTarget();
-    const events = [];
-    on(bus, EV.SETTINGS_CHANGED, (d) => events.push(d));
-    const s = createSettings({ storage, bus });
+    const s = createSettings({ storage });
     const seen = [];
     s.subscribe('instrument', (v) => seen.push(v));
     s.set('instrument', 'bass');
     assert.equal(s.get('instrument'), 'bass');
     assert.deepEqual(seen, ['bass']);
-    assert.deepEqual(events, [{ key: 'instrument', value: 'bass' }]);
     assert.equal(JSON.parse(storage.getItem(LS.settings)).instrument, 'bass');
     assert.equal(createSettings({ storage }).get('instrument'), 'bass', 'persisted');
     assert.throws(() => s.set('instrument', 'ukulele'), TypeError);
@@ -543,18 +538,17 @@ describe('settings', () => {
     assert.throws(() => s.set('instrument', 'Bass'), TypeError);
     assert.throws(() => s.set('instrument', null), TypeError);
     assert.equal(s.get('instrument'), 'bass', 'a rejected value changes nothing');
-    assert.equal(events.length, 1);
+    assert.equal(seen.length, 1);
     s.set('instrument', 'piano');
     assert.equal(s.get('instrument'), 'keys');
-    assert.deepEqual(events.at(-1), { key: 'instrument', value: 'keys' });
+    assert.deepEqual(seen, ['bass', 'keys']);
   });
 
-  test('the colour scheme is the host page\'s: no such setting, the old key is removed once, the host key stays', () => {
+  test('the colour scheme is the host page\'s: no such setting, and the host key stays', () => {
     const storage = memoryStorage({
-      [LS.settings]: JSON.stringify({ colorScheme: 'light', vampBars: 1 }), 'session.colorScheme': 'light', colorScheme: 'dark',
+      [LS.settings]: JSON.stringify({ colorScheme: 'light', vampBars: 1 }), colorScheme: 'dark',
     });
     const s = createSettings({ storage });
-    assert.equal(storage.getItem('session.colorScheme'), null, 'the old head-script key is removed at load');
     assert.equal(storage.getItem('colorScheme'), 'dark', 'the host page\'s own key is left alone');
     assert.equal('colorScheme' in LS, false);
     assert.equal('colorScheme' in DEFAULT_SETTINGS, false);
@@ -562,7 +556,6 @@ describe('settings', () => {
     assert.throws(() => s.set('colorScheme', 'dark'), TypeError);
     s.set('vampBars', 4);
     assert.equal('colorScheme' in JSON.parse(storage.getItem(LS.settings)), false, 'the next save drops the stale value');
-    assert.equal(storage.getItem('session.colorScheme'), null, 'and does not write the old key again');
   });
 
   test('a storage that throws on write keeps working in memory', (t) => {

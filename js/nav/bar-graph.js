@@ -202,12 +202,6 @@ export class BarGraph {
     return undefined;
   }
 
-  /**
-   * §9.2 policy for a quality.
-   * @param {number} q
-   */
-  xfadeFor(q) { return xfadeFor(q); }
-
   /** @param {number} cutBar @param {number} landBar @param {number} from @param {number} to @returns {Target} */
   #target(cutBar, landBar, from, to) {
     return { cutBar, landBar, q: this.quality(cutBar, landBar), from, to };

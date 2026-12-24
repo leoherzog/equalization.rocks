@@ -124,7 +124,7 @@ export default async ({ page, baseURL, log }) => {
   await openSession(page, baseURL, 'play');
   await page.evaluate(() => {
     window.__ev = [];
-    for (const type of ['follow-state', 'error', 'transport', 'edge-committed', 'calibration']) {
+    for (const type of ['follow-state', 'error', 'transport', 'edge-committed']) {
       window.__session.bus.addEventListener(type, (e) => {
         const d = e.detail ?? {};
         window.__ev.push({ t: performance.now(), type, state: d.state, display: d.display, enabled: d.enabled, message: d.message, kind: d.edge?.kind });

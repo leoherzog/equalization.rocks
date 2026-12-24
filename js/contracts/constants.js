@@ -3,10 +3,6 @@
 
 /** Every audio buffer in the app, the separator output and the AudioContext run at this rate (§0.2). */
 export const SAMPLE_RATE = 44100;
-/** Analysis models get mono audio at this rate through the exact 2:1 decimator (§6.1). */
-export const ANALYSIS_SR = 22050;
-/** Follower frame rate (hop 882 at 44.1 kHz, §8.3). */
-export const FOLLOW_FPS = 50;
 /** OPFS root directory below `navigator.storage.getDirectory()` (§4.2). */
 export const STORAGE_ROOT = 'session/v1';
 /** `SongManifest.schema` (§4.5). */
@@ -31,14 +27,9 @@ export const FEATURE_VERSION = 2;
 export const PCM_SCALE = 2 / 32767;
 /** Songs longer than this are rejected at decode (§2.9). */
 export const MAX_SONG_SECONDS = 600;
-/** `python3 tools/serve.py` default port. */
-export const DEV_PORT = 8642;
-/** Port used by fixed-port acceptance checks of the dev server (§12 F3). */
-export const TEST_PORT = 8643;
 
 /**
- * localStorage keys (§4.6). The colour scheme belongs to the host page; the standalone Session's own
- * colour-scheme key is removed once at load by js/state/settings.js.
+ * localStorage keys (§4.6). The colour scheme belongs to the host page.
  * - `settings`: Settings values merged over DEFAULT_SETTINGS (F4)
  * - `footswitch`: `{version: 1, holdMs, bindings}` (N1)
  * - `footswitchLastBle`: last BLE device name (N1)
@@ -63,7 +54,6 @@ export const LS = Object.freeze({
  * - `clipGuardS`: minimum clip pre/post roll P
  * - `defaultXfadeMs`: default jump crossfade X
  * - `holdMs`, `debounceMs`: footswitch hold threshold and debounce
- * - `followUpdateHz`: FollowerUpdate rate
  */
 export const TIMING = Object.freeze({
   tickMs: 25,
@@ -73,7 +63,6 @@ export const TIMING = Object.freeze({
   defaultXfadeMs: 30,
   holdMs: 450,
   debounceMs: 25,
-  followUpdateHz: 50,
 });
 
 /**
@@ -107,8 +96,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export const ORT_DIR = 'vendor/onnxruntime-web/1.31.1/';
 /** Patched Signalsmith Stretch module, repo-root relative. */
 export const STRETCH_URL = 'vendor/signalsmith-stretch/1.3.2/SignalsmithStretch.mjs';
-/** fft.js ESM shim, repo-root relative. */
-export const FFT_URL = 'vendor/fft.js/4.0.4/fft.mjs';
 
 // This file lives at <root>/js/contracts/constants.js, so the site root is two levels up.
 const APP_ROOT = new URL('../../', import.meta.url);

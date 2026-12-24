@@ -99,7 +99,7 @@ async function loadFeature(path) {
  */
 function start() {
   const bus = new EventTarget();
-  const settings = createSettings({ bus });
+  const settings = createSettings();
   const announce = createAnnouncer(document.getElementById('announcer') ?? { textContent: '' });
   /** @type {Record<string, FeatureStatus>} */
   const features = {};

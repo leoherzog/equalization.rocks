@@ -482,7 +482,7 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
   };
   const bus = new EventTarget();
   const store = createStore();
-  const settings = createSettings({ storage: null, bus: null, root: null });
+  const settings = createSettings({ storage: null });
   if (instrument !== 'guitar') settings.set('instrument', /** @type {any} */ (instrument));
   /** @type {string[]} */ const said = [];
   /** @type {string[]} */ const errors = [];

@@ -34,7 +34,7 @@ import sys
 import threading
 import urllib.parse
 
-DEFAULT_PORT = 8642  # DEV_PORT in js/contracts/constants.js
+DEFAULT_PORT = 8642
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 

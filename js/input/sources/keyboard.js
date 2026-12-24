@@ -179,7 +179,7 @@ export function attachKeyboard(manager, {
       return;
     }
     if (action === 'monitor') {
-      if (!e.repeat && monitor()) manager.ingest({ ...base, control, value: 1, pressed: true, time: e.timeStamp, monitorOnly: true });
+      if (!e.repeat && monitor()) manager.ingest({ ...base, control, value: 1, pressed: true, time: e.timeStamp });
       return;
     }
     e.preventDefault();
@@ -201,7 +201,7 @@ export function attachKeyboard(manager, {
     const t = innerTarget(e);
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || MODIFIER_CODES.has(code) || isEditable(t) || dialogOpen(t, doc)) return;
     if (!manager.isBound('keyboard', control, 'keyboard') && monitor()) {
-      manager.ingest({ ...base, control, value: 0, pressed: false, time: e.timeStamp, monitorOnly: true });
+      manager.ingest({ ...base, control, value: 0, pressed: false, time: e.timeStamp });
     }
   };
 

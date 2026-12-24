@@ -241,7 +241,7 @@ function recoverFrom(errs, times, tj, tolAt, holdS) {
  * @param {number|ArrayLike<number>} [beatLen] seconds, one value or one per error
  * @param {{ holdS?: number }} [opts]
  * @returns {{ events: {t: number, recoverS: number, recover100S: number, landingErr: number|null}[],
- *             medianRecoverS: number, maxRecoverS: number, medianRecover100S: number, maxRecover100S: number }}
+ *             medianRecoverS: number, maxRecoverS: number }}
  */
 export function timeToRecover(errs, times, events, beatLen = 0.5, { holdS = HOLD_S } = {}) {
   const beatAt = (/** @type {number} */ i) => (typeof beatLen === 'number' ? beatLen : beatLen[i]);
@@ -265,13 +265,10 @@ export function timeToRecover(errs, times, events, beatLen = 0.5, { holdS = HOLD
     };
   });
   const rs = out.map((e) => e.recoverS).sort((a, b) => a - b);
-  const r1 = out.map((e) => e.recover100S).sort((a, b) => a - b);
   return {
     events: out,
     medianRecoverS: medianSorted(rs),
     maxRecoverS: rs.length ? rs[rs.length - 1] : NaN,
-    medianRecover100S: medianSorted(r1),
-    maxRecover100S: r1.length ? r1[r1.length - 1] : NaN,
   };
 }
 
@@ -345,7 +342,7 @@ export function kappaFromGt(gt, times, { windowS = 2 } = {}) {
  * @param {{t: ArrayLike<number>, k: ArrayLike<number|null>}|((t: number) => number)} kappaGt true tempo
  * @param {{ dt?: number, maxLagS?: number, steps?: number[]|null, stepPct?: number, from?: number, to?: number }} [opts]
  *   steps: tempo step times (default: detected where κ_gt moves by more than `stepPct` % (default 1) within 0.5 s)
- * @returns {{ n: number, medianPct: number, rmsPct: number, maxPct: number, lagS: number|null,
+ * @returns {{ n: number, medianPct: number, rmsPct: number, lagS: number|null,
  *             settling: {t: number, settleS: number}[] }}
  */
 export function tempoError(kappaHat, kappaGt, { dt = 0.1, maxLagS = 10, steps = null, stepPct = 1, from = -Infinity, to = Infinity } = {}) {
@@ -436,7 +433,6 @@ export function tempoError(kappaHat, kappaGt, { dt = 0.1, maxLagS = 10, steps = 
     n,
     medianPct: n ? 100 * medianSorted(sortedRel) : NaN,
     rmsPct: n ? 100 * Math.sqrt(rel.reduce((s, v) => s + v * v, 0) / n) : NaN,
-    maxPct: n ? 100 * sortedRel[n - 1] : NaN,
     lagS,
     settling,
   };

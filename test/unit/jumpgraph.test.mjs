@@ -22,7 +22,7 @@ import { followerRefEntry, resolveRefStem, INSTRUMENTS } from '../../js/contract
 import { decodeRef } from '../../js/follow/reference.js';
 import { OP } from '../../js/contracts/messages.js';
 import { MODELS } from '../../js/contracts/models.js';
-import { stemsForModel, STEM_NAMES } from '../../js/contracts/stems.js';
+import { stemsForModel, STEMS_6 } from '../../js/contracts/stems.js';
 import { EV } from '../../js/contracts/events.js';
 import { repairNeeds } from '../../js/play/session.js';
 import { createStore } from '../../js/state/store.js';
@@ -730,7 +730,7 @@ describe('stage B', () => {
       }
     };
     const models = ['htdemucs6s', 'htdemucs6s_full', 'scnet4', 'beatthis', 'bogus'];
-    const stems = [undefined, null, '', 'bogus', ...STEM_NAMES, ...INSTRUMENTS];
+    const stems = [undefined, null, '', 'bogus', ...STEMS_6, ...INSTRUMENTS];
     for (const m of models) {
       for (const s of stems) {
         const at = `${m} ${String(s)}`;

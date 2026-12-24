@@ -160,8 +160,6 @@ describe('BarGraph quality and the §9.2 policy', () => {
     assert.deepEqual(xfadeFor(1.01), { xfadeS: 0.12, stemPolicy: { drums: 'duck' }, tier: 'explicit' });
     assert.deepEqual(xfadeFor(Infinity), { xfadeS: 0.12, stemPolicy: { drums: 'duck' }, tier: 'forbidden' }, 'explicit cues still allowed');
     assert.deepEqual(XFADE_S, { seamless: 0.03, good: 0.06, explicit: 0.12 });
-    const g = new BarGraph(analysis, grid);
-    assert.equal(g.xfadeFor(0.4).xfadeS, 0.03);
   });
 
   test('quality: listed edges, cue tables, hard rules, unlisted pairs; q = 1 without a jump graph', () => {

@@ -12,9 +12,6 @@ export const STEMS_6 = Object.freeze(/** @type {StemName[]} */ (['drums', 'bass'
 /** 4-stem model output order (SCNet). @type {readonly StemName[]} */
 export const STEMS_4 = Object.freeze(/** @type {StemName[]} */ (['drums', 'bass', 'other', 'vocals']));
 
-/** Every stem name (same as STEMS_6). @type {readonly StemName[]} */
-export const STEM_NAMES = STEMS_6;
-
 /** Display names. `piano` is shown as "Keys". @type {Readonly<Record<StemName, string>>} */
 export const STEM_LABELS = Object.freeze({
   drums: 'Drums',

@@ -115,8 +115,6 @@ export const IMPROV = Object.freeze({
   staleS: 0.5,
   /** a gap in the update stream longer than this (s) starts a new coverage window */
   coverGapS: 0.5,
-  /** follower updates kept for the windows (s) */
-  keepS: 30,
   /** log entries kept */
   logMax: 500,
 });

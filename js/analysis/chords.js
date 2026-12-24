@@ -55,8 +55,6 @@ export const CHORDMINI = Object.freeze({
   classes: CHORD_CLASSES,
   /** smoothing radius in frames (kernel 9) */
   smoothRadius: 4,
-  hop: 2048,
-  sampleRate: 22050,
   /** seconds per frame, 2048 / 22050 */
   frameS: 2048 / 22050,
 });

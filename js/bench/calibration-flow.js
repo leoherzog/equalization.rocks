@@ -5,7 +5,6 @@
 //                               the mic channel for the acoustic method), through the same device and
 //                               MediaStream as following (`ctx.services.input.openChain(ac, {channel})`),
 //                               then the engine offset (the same sweep through a Signalsmith node);
-//   measureEngineOffset()       the engine offset alone, against the stored round trip;
 //   estimateBleed({seconds})    plays the open song's backing (your part's stem muted) and asks the follower
 //                               worker for the bleed gain (`fol/estimate-bleed`) [GF §3.1], stored for your
 //                               instrument (guitar: the top-level fields; any other: `parts[instrument]` with the
@@ -15,7 +14,7 @@
 //   cancel()                    aborts the running job (leaving the Session Musician tab calls it); true when one ran;
 //   current, key, busy, last, getOutput(), refresh().
 // It writes `store.calibration` (the Calibration for the current input label + output + render size, or
-// null) and emits EV.CALIBRATION whenever that changes.
+// null) whenever that changes.
 // Fix round 4 (T4): the output in the key is the one the AudioContext really plays to (`ac.sinkId`, once the context
 // exists; the Settings value only before that, or when the saved device was not available and the context fell back
 // to the default output), and every new measurement records the output's name as `outputLabel` (additive field), so
@@ -104,7 +103,6 @@ function partStems(ctx, instrument) {
  * @typedef {object} CalibrationService
  * @property {(o?: { method?: 'cable'|'acoustic', channel?: 0|1, runs?: number, engineOffset?: boolean,
  *            signal?: AbortSignal, onProgress?: (p: { via: string, run: number, runs: number }) => void }) => Promise<Calibration>} measure
- * @property {(o?: { runs?: number, signal?: AbortSignal, onProgress?: (p: object) => void }) => Promise<Calibration>} measureEngineOffset
  * @property {(o?: { seconds?: number, signal?: AbortSignal, instrument?: Instrument }) => Promise<Calibration>} estimateBleed
  *   stores the bleed for `instrument` (default: the open song's instrument, else the setting); refuses an
  *   instrument whose stem is not the one the open song mutes
@@ -115,7 +113,7 @@ function partStems(ctx, instrument) {
  *   key's calibration (null when there is none)
  * @property {Calibration|null} current the calibration for the current input/output/render size
  * @property {string} key the current calibration key
- * @property {string|null} busy the running job ('measure' | 'engine-offset' | 'bleed' | 'estimate') or null
+ * @property {string|null} busy the running job ('measure' | 'bleed' | 'estimate') or null
  * @property {{ buffer: RoundTrip|null, stretch: RoundTrip|null, stretchError: string|null } | null} last
  *   details of the last loopback measurement
  * @property {() => Promise<AudioNode>} getOutput the node every calibration stimulus passes through on
@@ -258,7 +256,6 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       current = cal;
       currentJson = json;
       ctx.store?.set('calibration', cal);
-      if (ctx.bus) emit(ctx.bus, EV.CALIBRATION, { calibration: cal });
     }
     return current;
   }
@@ -369,40 +366,6 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       saveCalibration(cal, opts);
       refresh();
       return cal;
-    } finally {
-      release();
-    }
-  }
-
-  /**
-   * The engine offset alone [GF §8]: the sweep through a Signalsmith node at rate 1, against the
-   * stored loopback round trip (same key, same loopback channel).
-   * @type {CalibrationService['measureEngineOffset']}
-   */
-  async function measureEngineOffset({ runs, signal, onProgress } = {}) {
-    const cal = refresh();
-    if (!cal || cal.method === 'estimate' || cal.loopChannel === null) {
-      throw new Error('Measure the latency with a loopback first: the engine offset is measured against it.');
-    }
-    const sig = claim('engine-offset', signal);
-    try {
-      const input = needInput();
-      const a = await audio();
-      sig.throwIfAborted();
-      const chain = await input.openChain(a, { channel: cal.loopChannel });
-      /** @type {RoundTrip} */
-      let rs;
-      try {
-        sig.throwIfAborted();
-        rs = await measureRoundTrip(a, chain.mono, { runs, via: 'stretch', output: outputFor(a), signal: sig, onProgress });
-      } finally {
-        chain.close();
-      }
-      sig.throwIfAborted();
-      last = { buffer: null, stretch: rs, stretchError: null };
-      const next = updateCalibration(keyOf(cal), { engineOffsetMs: ((rs.rttFrames - cal.rttFrames) / rs.sampleRate) * 1000 }, opts);
-      refresh();
-      return /** @type {Calibration} */ (next);
     } finally {
       release();
     }
@@ -577,7 +540,6 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
 
   return {
     measure,
-    measureEngineOffset,
     estimateBleed,
     useEstimate,
     saveBias,

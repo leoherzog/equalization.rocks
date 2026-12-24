@@ -14,7 +14,7 @@ import {
   followerRefFile, followerRefEntry, findFollowerRef, mergeFollowerRefs, partRates, mergePartRates, partPresence,
   followerRefMissing, analysisForPart, partMissing, resolveRefStem,
 } from '../../js/contracts/instruments.js';
-import { KIND, OP, EVT, PORT, PROCESSOR, WORKER, ALL_OPS, ALL_EVTS } from '../../js/contracts/messages.js';
+import { KIND, OP, EVT, PORT, PROCESSOR, WORKER } from '../../js/contracts/messages.js';
 import { EV, ENGINE_EV, CUES, COMMANDS, EDGE_KINDS, emit, on } from '../../js/contracts/events.js';
 import {
   PCM_SAMPLE_RATE, RING, createPcm, pcmViews, pcmFromChannels, pcmFromAudioBuffer, fillAudioBuffer,
@@ -100,17 +100,13 @@ describe('module purity', () => {
 describe('constants', () => {
   test('values match §2.2 and §4.6', () => {
     assert.equal(C.SAMPLE_RATE, 44100);
-    assert.equal(C.ANALYSIS_SR, 22050);
-    assert.equal(C.FOLLOW_FPS, 50);
     assert.equal(C.STORAGE_ROOT, 'session/v1');
     assert.equal(C.MANIFEST_SCHEMA, 1);
     assert.equal(C.ANALYSIS_VERSION, 1);
     assert.equal(C.FEATURE_VERSION, 2);
     assert.equal(C.PCM_SCALE, 2 / 32767);
     assert.equal(C.MAX_SONG_SECONDS, 600);
-    assert.equal(C.DEV_PORT, 8642);
-    assert.equal(C.TEST_PORT, 8643);
-    assert.deepEqual({ ...C.TIMING }, { tickMs: 25, horizonS: 0.6, commitMarginS: 0.05, clipGuardS: 0.35, defaultXfadeMs: 30, holdMs: 450, debounceMs: 25, followUpdateHz: 50 });
+    assert.deepEqual({ ...C.TIMING }, { tickMs: 25, horizonS: 0.6, commitMarginS: 0.05, clipGuardS: 0.35, defaultXfadeMs: 30, holdMs: 450, debounceMs: 25 });
     assert.deepEqual({ ...C.LS }, {
       settings: 'session.settings.v1', footswitch: 'session.footswitch.v1',
       footswitchLastBle: 'session.footswitch.lastBle', latency: 'session.latency.v1', modelSource: 'session.dev.modelSource',
@@ -124,7 +120,6 @@ describe('constants', () => {
     assert.ok(Object.isFrozen(C.DEFAULT_SETTINGS) && Object.isFrozen(C.TIMING) && Object.isFrozen(C.LS));
     assert.equal(C.ORT_DIR, 'vendor/onnxruntime-web/1.31.1/');
     assert.equal(C.STRETCH_URL, 'vendor/signalsmith-stretch/1.3.2/SignalsmithStretch.mjs');
-    assert.equal(C.FFT_URL, 'vendor/fft.js/4.0.4/fft.mjs');
     assert.equal(PCM_SAMPLE_RATE, C.SAMPLE_RATE);
   });
 
@@ -628,8 +623,8 @@ describe('messages and events', () => {
       'an/init', 'an/stage-a', 'an/stage-b', 'an/regrid', 'an/follower-ref',
       'fol/init', 'fol/load', 'fol/configure', 'fol/start', 'fol/timemap', 'fol/tempo', 'fol/edge', 'fol/stop',
       'fol/record', 'fol/estimate-bleed', 'fol/replay'];
-    assert.deepEqual([...ALL_OPS].sort(), [...ops].sort());
-    assert.deepEqual([...ALL_EVTS].sort(), ['an/progress', 'fol/diag', 'fol/level', 'fol/update', 'sep/progress']);
+    assert.deepEqual(Object.values(OP).sort(), [...ops].sort());
+    assert.deepEqual(Object.values(EVT).sort(), ['an/progress', 'fol/diag', 'fol/level', 'fol/update', 'sep/progress']);
     assert.equal(OP.SEP_INIT, 'sep/init');
     assert.equal(OP.SEP_THROTTLE, 'sep/throttle');
     assert.equal(OP.IO_LOAD_STEMS, 'io/load-stems');
@@ -641,13 +636,13 @@ describe('messages and events', () => {
     assert.deepEqual(Object.values(WORKER).sort(), ['analysis', 'follower', 'io', 'separation']);
     const bus = ['song-opened', 'song-closed', 'import-progress', 'import-done', 'import-failed', 'transport', 'section',
       'edge-committed', 'edge-passed', 'edge-cancelled', 'sink-changed', 'command', 'cue', 'cue-queued', 'cue-rejected',
-      'follow-state', 'calibration', 'settings-changed', 'error'];
+      'follow-state', 'error'];
     assert.deepEqual(Object.values(EV).sort(), [...bus].sort());
     assert.equal(EV.SINK_CHANGED, 'sink-changed');
     assert.equal(EV.EDGE_CANCELLED, 'edge-cancelled');
     assert.deepEqual(Object.values(ENGINE_EV).sort(), ['bar-ahead', 'edge-cancelled', 'edge-committed', 'edge-passed', 'run-start', 'section', 'timemap', 'transport']);
     assert.equal(new Set(Object.values(EV)).size, Object.values(EV).length);
-    assert.equal(new Set(ALL_OPS).size, ALL_OPS.length);
+    assert.equal(new Set(Object.values(OP)).size, Object.values(OP).length);
     assert.equal(CUES.length, 8);
     assert.equal(COMMANDS.length, 10);
     assert.equal(EDGE_KINDS.length, 9);

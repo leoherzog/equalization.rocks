@@ -8,7 +8,7 @@
 //   faster on an idle machine, no gain under other load, and slower (3,100–3,600 vs 2,700–3,050 ms)
 //   next to a 2-thread ORT worker, which is how an import runs it (§5.2 step 5: analysis on 2 threads).
 // - SCNet on WASM ≈ 3,070 ms at 4 threads (RTF ≈ 0.56) and ≈ 2,300 ms at 6 (RTF ≈ 0.42).
-// So AUTO.wasm keeps the 6-stem model (RTF ≈ 0.44 is far inside WASM_HTDEMUCS_MAX_RTF, and it keeps the
+// So AUTO.wasm keeps the 6-stem model (RTF ≈ 0.44 is far below the limit of 2, and it keeps the
 // guitar stem), and ORT_THREADS stays 4: 4 separation threads plus the 2-thread analysis worker fit the
 // six performance cores, and 4 is the faster count in that setting. Full tables in the S3 handback.
 
@@ -17,7 +17,7 @@
 
 /**
  * Model for `policy: 'auto'` per backend (§5.2 step 3). `wasm` may be switched to `'scnet4'` when
- * HTDemucs-6s on WASM is slower than {@link WASM_HTDEMUCS_MAX_RTF} × real time.
+ * HTDemucs-6s on WASM is slower than 2 × real time.
  * @type {Readonly<{webgpu: SeparationModelId, wasm: SeparationModelId}>}
  */
 export const AUTO = Object.freeze({ webgpu: 'htdemucs6s', wasm: 'htdemucs6s' });
@@ -62,12 +62,6 @@ export const HTDEMUCS_WEBGPU_OPT = 'disabled';
 
 /** `graphOptimizationLevel` of every WASM session (SCNet needs ≥ 'basic' for its int8 fold) [SEP §6]. */
 export const WASM_OPT = 'all';
-
-/**
- * Decision rule of §5.2 step 3: `AUTO.wasm` stays `'htdemucs6s'` while HTDemucs-6s on WASM processes
- * audio at an RTF (seconds of work per second of audio) of at most this value.
- */
-export const WASM_HTDEMUCS_MAX_RTF = 2;
 
 /**
  * The model a policy selects on a backend.
