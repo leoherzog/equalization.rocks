@@ -226,9 +226,9 @@ wa-page > main {
   padding: 0;
 }
 
-/* The nested views need room under their own tab strip and nothing at the sides. */
-#session-views > wa-tab-panel {
-  --padding: var(--wa-space-l) 0 0;
+/* The kit gives a slotted heading a bottom margin, which pushes a card title off its header's center line. */
+wa-card > h3[slot="header"] {
+  margin: 0;
 }
 
 /* Play: Stems and Follow me form a fixed right column that drops below Transport when Transport would get less than 55%. */
@@ -261,7 +261,6 @@ meter.level-row {
 /* A canvas needs a CSS box of fixed height for its ResizeObserver; wa-frame is aspect-ratio based. */
 #timeline,
 #error-plot {
-  display: block;
   inline-size: 100%;
   block-size: 6rem;
   border-radius: var(--wa-border-radius-m);
@@ -270,6 +269,11 @@ meter.level-row {
 
 #error-plot {
   block-size: 11rem;
+}
+
+/* Lets a sideways touch drag reach the scrub handler; vertical drags still scroll the page. */
+#timeline {
+  touch-action: pan-y;
 }
 
 /* The timing overlay is a fixed developer panel with no component; it sets no display, so `hidden` still hides it. */
@@ -310,9 +314,9 @@ meter.level-row {
   min-inline-size: 0;
 }
 
-/* wa-button-group wraps its buttons, so an auto-width table squeezed the Actions and Change cells until Play and
-   Delete, or Learn and Clear, stacked on a phone. Kept on one line, the table scrolls in its wa-scroller instead. */
-:is(#library-rows, #mapping-rows) wa-button-group::part(button-group) {
+/* wa-button-group wraps, so an auto-width table squeezes a cell until its buttons stack; on one line the table
+   scrolls in its wa-scroller instead. */
+td wa-button-group::part(button-group) {
   flex-wrap: nowrap;
 }
 
