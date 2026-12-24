@@ -5,9 +5,6 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-/** False skips the final-state group (markup not converted to Web Awesome). */
-const FINAL = true;
-
 // KEPT: the ids that existed before the Web Awesome conversion (the form `mixer` is `stems`).
 const KEPT_IDS = `
   alerts allow-input announcer app band-intensity bench bench-title ble-why calibration-status click-volume
@@ -306,8 +303,7 @@ describe('index.html: Session Musician templates', () => {
     assert.doesNotMatch(html, /type="submit"/);
   });
 
-  // The markup built from Web Awesome components.
-  describe('final state', { skip: !FINAL && 'Session markup is still the transplanted native markup' }, () => {
+  describe('Web Awesome markup', () => {
     test('every hidden attribute is on an element the kit hides', () => {
       for (const el of els.filter((e) => 'hidden' in e.attrs)) assert.ok(hiddenAllowed(el), where(el));
     });
