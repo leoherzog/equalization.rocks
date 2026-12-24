@@ -28,6 +28,7 @@ const IDS = [
   'transport', 'transport-title', 'timeline', 'position', 'position-readout', 'play-pause', 'stop', 'to-start', 'song-sections',
   'section-list', 'tpl-section-item', 'transport-settings', 'tempo', 'tempo-readout', 'tempo-warning', 'count-in',
   'count-in-bars', 'loop', 'loop-from', 'loop-to', 'grid-tools', 'meter-select', 'grid-uncertain',
+  'practice', 'practice-title',
   // stems
   'mixer-card', 'mixer-title', 'stems', 'mixer-rows', 'tpl-mixer-row', 'mixer-footer', 'intensity-follow', 'band-intensity-row',
   'band-intensity-label', 'band-intensity',
@@ -42,7 +43,7 @@ const IDS = [
   'tpl-mapping-row', 'hold-ms', 'raw-monitor-card', 'raw-monitor-title', 'raw-monitor-scroller', 'raw-monitor',
   // bench: latency
   'bench-top', 'latency-card', 'latency-title', 'latency-allow-input', 'latency-input', 'latency-channel', 'latency-method', 'measure-latency', 'rtt',
-  'rtt-reported', 'rtt-spread', 'engine-offset', 'headphones', 'measure-bleed', 'latency-offset', 'use-estimate',
+  'rtt-reported', 'rtt-spread', 'engine-offset', 'headphones', 'measure-bleed', 'bleed-why', 'latency-offset', 'use-estimate',
   'calibration-status',
   // bench: takes
   'take-card', 'take-title', 'take-form', 'take-song', 'take-mode', 'take-rate', 'take-record', 'take-progress', 'take-readout', 'results-card',
@@ -90,7 +91,9 @@ const HOOKS = {
   '#app :is(.grid, .secondary, .outline, .contrast, .striped, .overflow-auto, .range-ends)': 0,
   // Play: transport
   '#play-main.wa-flank\\:end > #play-left.wa-stack + #play-right.wa-stack': 1,
-  '#play-left > wa-card#transport + wa-card#cues': 1,
+  '#play-left > wa-card#transport + wa-card#cues + wa-card#practice': 1,
+  '#practice form#transport-settings + wa-details#grid-tools + wa-details[summary="Keyboard shortcuts"]': 1,
+  '#practice wa-details[summary="Keyboard shortcuts"] dl > .wa-split > dd > kbd:first-child': 13,
   '#play-right > wa-card#mixer-card + wa-card#follow': 1,
   // Without a song these two cards stay hidden.
   'wa-card#cues[hidden]': 1,
@@ -122,7 +125,7 @@ const HOOKS = {
   '#cues output#cue-status': 1,
   'wa-switch#improvise[name="improvise"][hidden]': 1,
   // Play: stems
-  'wa-card#mixer-card > form#stems > wa-scroller > table.wa-tabular-nums > tbody#mixer-rows': 1,
+  'wa-card#mixer-card > form#stems > wa-scroller > table.wa-tabular-nums[aria-labelledby="mixer-title"] > tbody#mixer-rows': 1,
   '#stems thead th[scope="col"]': 5,
   '#stems thead th[id]': 0,
   // The footer wrapper has no slot until improviser.js un-hides it: a card draws a bar for any slotted child.
@@ -131,7 +134,7 @@ const HOOKS = {
   '#mixer-footer div#band-intensity-row[hidden]:not([class]) > meter#band-intensity.level.level-row[aria-labelledby="band-intensity-label"]': 1,
   // Play: follow me
   'form#follow-form': 1,
-  'wa-switch#follow-toggle[name="follow"]': 1,
+  'form#follow-form > wa-switch#follow-toggle[name="follow"] + wa-switch#headphones[name="headphones"]': 1,
   'wa-button#allow-input': 1,
   // Disabled and empty only before permission; the 'device selects' check below reads the store for that.
   'wa-select#input-device[name="inputDevice"][label="Input device"][placeholder="Allow audio input first"]': 1,
@@ -139,7 +142,7 @@ const HOOKS = {
   'meter#input-level.level.level-row[aria-labelledby="input-level-label"]': 1,
   'wa-callout#follow-warning[variant="warning"][role="alert"][hidden] > p#follow-warning-text': 1,
   'wa-callout#follow-warning a[href="#session/bench"]': 1,
-  'wa-slider#follow-lead[name="followLead"][label="The band"] > span[slot="reference"]': 2,
+  'wa-slider#follow-lead[name="followLead"][label="The band"][with-tooltip] > span[slot="reference"]': 2,
   '#follow dl > .wa-split > dd > output': 3,
   'output#follow-state:not([aria-live])': 1,
   'output:is(#follow-tempo, #follow-position)[aria-live="off"]': 2,
@@ -164,8 +167,7 @@ const HOOKS = {
   'wa-select#latency-method[name="latencyMethod"][label="Method"][value="cable"]': 1,
   'wa-button#measure-latency[variant="brand"]': 1,
   '#latency-card dl output[aria-live="off"]': 4,
-  'wa-switch#headphones[name="headphones"]': 1,
-  'wa-button#measure-bleed': 1,
+  'wa-button#measure-bleed + span#bleed-why': 1,
   'wa-number-input#latency-offset[name="latencyOffset"]': 1,
   'wa-button#use-estimate': 1,
   '#latency-card output#calibration-status:not([aria-live])': 1,
@@ -458,7 +460,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       out.templates.libFields = ['title', 'length', 'tempo', 'stems', 'size'].map((f) => row.querySelectorAll(`[data-field="${f}"]`).length);
       out.templates.libTitleTh = row.querySelectorAll('th[data-field="title"]').length;
       out.templates.libActions = ['open', 'delete', 'resume'].map((a) => row.querySelectorAll(`wa-button-group > wa-button[data-action="${a}"]`).length);
-      out.templates.section = tpl('tpl-section-item').querySelectorAll('li > wa-button[size="s"][appearance="outlined"][data-section]').length;
+      out.templates.section = tpl('tpl-section-item').querySelectorAll('li > wa-button[size="s"][appearance="outlined"][data-section] + wa-tooltip').length;
       const mix = tpl('tpl-mixer-row');
       out.templates.mixer = [
         mix.querySelectorAll('th[data-field="name"]').length,
@@ -506,7 +508,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Stems', 'Follow me',
       'Connect a pedal', 'Devices', 'Pedal mapping', 'Raw input monitor', 'Latency calibration', 'Record a take', 'Results',
       'Self-tests']), `card titles: ${r.cardTitles}`);
-    check(JSON.stringify(r.leftCards) === '["transport","cues"]', `#play-left cards: ${r.leftCards}`);
+    check(JSON.stringify(r.leftCards) === '["transport","cues","practice"]', `#play-left cards: ${r.leftCards}`);
     check(JSON.stringify(r.rightCards) === '["mixer-card","follow"]', `#play-right cards: ${r.rightCards}`);
     const t = r.templates;
     check(JSON.stringify(t.jobStages) === '["hash","decode","model","separate","analyze-a","analyze-b","save"]', `job stages: ${t.jobStages}`);
@@ -1206,7 +1208,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     // Home on a focused range: the browser moves the slider, no command. (The Transport card is shown here
     // as S8's mount would.)
     await go('play');
-    await page.evaluate(() => { document.getElementById('transport').hidden = false; });
+    await page.evaluate(() => { document.getElementById('practice').hidden = false; });
     await page.evaluate(() => { document.getElementById('tempo').value = 120; });
     // A wa-slider host does not take page.focus(); its inner [role="slider"] does.
     await page.focus('#tempo [role="slider"]');
@@ -1230,7 +1232,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       const t = document.getElementById('tempo');
       t.value = 100;
       document.getElementById('count-in').checked = false;
-      document.getElementById('transport').hidden = true;
+      document.getElementById('practice').hidden = true;
     });
     // Typing in a text field emits nothing.
     await go('library');

@@ -233,7 +233,7 @@ export default async ({ page, context, baseURL, log }) => {
     });
     const p = partPresence(S.services.session.analysis?.intensity, song?.instrumentStem);
     return {
-      rows, note: document.getElementById('mix-part-note')?.textContent ?? null, presence: p, mix: S.store.get('mix'), song,
+      rows, note: document.querySelector('wa-tooltip[for="mix-part-mark"]')?.textContent ?? null, presence: p, mix: S.store.get('mix'), song,
       want: song ? partNote(song.modelId, song.instrumentStem, song.instrument, { present: p.present !== false, share: p.share }) : null,
     };
   });
@@ -464,7 +464,7 @@ export default async ({ page, context, baseURL, log }) => {
     }, [STEM[inst], loads0]);
     check(on.guide?.checked === true && on.guide?.disabled === true, `${inst}: the ${STEM[inst]} mute box while following: ${JSON.stringify(on.guide)}`);
     // The forced mute puts the guide hint first in the box's description, the part note after it.
-    const note = await page.evaluate(() => document.getElementById('mix-part-note')?.textContent ?? '');
+    const note = await page.evaluate(() => document.querySelector('wa-tooltip[for="mix-part-mark"]')?.textContent ?? '');
     const wantDesc = [FORCED_HINT, note].filter(Boolean).join(' ');
     const desc = await muteDescription(STEM[inst], wantDesc);
     check(desc === wantDesc, `${inst}: the ${STEM[inst]} mute box description while following: ${JSON.stringify(desc)}`);

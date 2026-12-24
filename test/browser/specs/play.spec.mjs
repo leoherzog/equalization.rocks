@@ -315,13 +315,11 @@ export default async ({ page, baseURL, log }) => {
     const note = await page.evaluate(async () => {
       const { partNote } = await import('/js/ui/mixer-view.js');
       const song = window.__session.store.get('song');
-      const el = document.getElementById('mix-part-note');
+      const el = document.querySelector('wa-tooltip[for="mix-part-mark"]');
       const box = document.getElementById(`mix-mute-${song.instrumentStem}`);
       return {
         modelId: song.modelId, text: el?.textContent ?? null, want: partNote(song.modelId, song.instrumentStem, window.__session.settings.get('instrument')),
-        inRow: Boolean(el?.closest(`tr[data-stem="${song.instrumentStem}"]`)), hidden: el ? el.hidden || !el.checkVisibility() : null,
-        srOnly: Boolean(el?.classList.contains('wa-visually-hidden')),
-        tooltip: document.querySelector('wa-tooltip[for="mix-part-mark"]')?.textContent ?? null,
+        inRow: Boolean(el?.closest(`tr[data-stem="${song.instrumentStem}"]`)),
         // A description by id cannot reach into the checkbox: the text is the inner input's aria-description.
         description: box?.shadowRoot?.querySelector('input')?.getAttribute('aria-description') ?? null,
       };
@@ -329,9 +327,9 @@ export default async ({ page, baseURL, log }) => {
     metric('partNote.htdemucs', note);
     check(/^htdemucs6s/.test(note.modelId) && note.text === note.want && /^HTDemucs’s guitar stem can also carry some keys and other instruments in the same range/.test(note.text ?? ''),
       `mixer note for ${note.modelId}: ${JSON.stringify(note)}`);
-    // The note is a wa-tooltip on the "your part" badge, with a visually hidden copy; the mute box carries it as its
+    // The note is a wa-tooltip on the "your part" badge; the mute box carries it as its
     // description (markup from mixer-view.js, seen in Z3).
-    check(note.inRow && note.hidden === false && note.srOnly && note.tooltip === note.want && note.description === note.want,
+    check(note.inRow && note.description === note.want,
       `mixer note placement: ${JSON.stringify(note)}`);
     check(info.title.startsWith('mix'), `title: ${info.title}`);
     metric('song.stageB', info.stageB);
@@ -725,7 +723,7 @@ export default async ({ page, baseURL, log }) => {
     const g = () => page.evaluate(() => {
       const box = document.getElementById('mix-mute-guitar');
       const hint = document.getElementById('mix-guide-hint');
-      const note = document.getElementById('mix-part-note')?.textContent ?? '';
+      const note = document.querySelector('wa-tooltip[for="mix-part-mark"]')?.textContent ?? '';
       const desc = box.shadowRoot?.querySelector('input')?.getAttribute('aria-description') ?? null;
       return {
         user: window.__session.store.get('mix').guitar.mute, engine: window.__session.services.session.engine.mixer.getStem('guitar').mute,
@@ -1087,17 +1085,14 @@ export default async ({ page, baseURL, log }) => {
     const noteOf = () => page.evaluate(async () => {
       const { partNote } = await import('/js/ui/mixer-view.js');
       const song = window.__session.store.get('song');
-      const el = document.getElementById('mix-part-note');
+      const el = document.querySelector('wa-tooltip[for="mix-part-mark"]');
       const box = document.getElementById(`mix-mute-${song.instrumentStem}`);
       const rows = [...document.querySelectorAll('#mixer-rows tr')].map((tr) => tr.dataset.stem);
       const card = document.getElementById('mixer-card').getBoundingClientRect();
       return {
         modelId: song.modelId, instrumentStem: song.instrumentStem, rows, text: el?.textContent ?? null,
         want: partNote(song.modelId, song.instrumentStem, window.__session.settings.get('instrument')),
-        // A visually hidden element still renders (1 px clip), so checkVisibility() is true for it.
-        inRow: Boolean(el?.closest(`tr[data-stem="${song.instrumentStem}"]`)), visible: Boolean(el?.checkVisibility()),
-        srOnly: Boolean(el?.classList.contains('wa-visually-hidden')),
-        tooltip: document.querySelector('wa-tooltip[for="mix-part-mark"]')?.textContent ?? null,
+        inRow: Boolean(el?.closest(`tr[data-stem="${song.instrumentStem}"]`)),
         description: box?.shadowRoot?.querySelector('input')?.getAttribute('aria-description') ?? null,
         mark: el?.closest('tr')?.querySelector('wa-badge')?.textContent ?? null,
         scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, cardW: Math.round(card.width),
@@ -1118,7 +1113,7 @@ export default async ({ page, baseURL, log }) => {
     }
     const ht = await noteOf();
     metric('partNote.htdemucsAgain', ht);
-    check(ht.text === ht.want && ht.tooltip === ht.want && ht.description === ht.want && ht.srOnly, `HTDemucs note: ${JSON.stringify(ht)}`);
+    check(ht.text === ht.want && ht.description === ht.want, `HTDemucs note: ${JSON.stringify(ht)}`);
     // SCNet: short's stems summed into the 4-stem set (guitar + keys → other), seeded as its own song.
     const id = await page.evaluate(async () => {
       const S = window.__session;
@@ -1161,7 +1156,7 @@ export default async ({ page, baseURL, log }) => {
     });
     await page.waitForFunction((songId) => {
       const s = window.__session.services.session;
-      return s.loaded && window.__session.store.get('song')?.songId === songId && document.getElementById('mix-part-note');
+      return s.loaded && window.__session.store.get('song')?.songId === songId && document.querySelector('wa-tooltip[for="mix-part-mark"]');
     }, id, { timeout: 60000 });
     await page.evaluate(() => { location.hash = '#session/play'; });
     const sc = await noteOf();
@@ -1169,7 +1164,7 @@ export default async ({ page, baseURL, log }) => {
     check(sc.modelId === 'scnet4' && sc.instrumentStem === 'other' && sc.rows.length === 4 && sc.rows[0] === 'other' && sc.mark === 'your part', `SCNet mixer: ${JSON.stringify(sc)}`);
     check(sc.text === sc.want && /^SCNet makes only 4 stems, so “Other” is your guitar together with the keys and every other instrument except drums, bass and vocals/.test(sc.text ?? ''),
       `SCNet note: ${JSON.stringify(sc)}`);
-    check(sc.inRow && sc.srOnly && sc.tooltip === sc.want && sc.description === sc.want, `SCNet note link: ${JSON.stringify(sc)}`);
+    check(sc.inRow && sc.description === sc.want, `SCNet note link: ${JSON.stringify(sc)}`);
     // Snapshot strings below seen in Z3 (names from mixer-view.js).
     const ax = await page.locator('#stems').ariaSnapshot();
     metric('aria.mixerScnet', ax);
@@ -1192,20 +1187,20 @@ export default async ({ page, baseURL, log }) => {
     await shot4('mixer-scnet-390-light');
     await shot4('play-scnet-390-light', { full: true });
     metric('partNote.scnet390', { scrollW: narrowSc.scrollW, clientW: narrowSc.clientW, cardW: narrowSc.cardW });
-    check(narrowSc.visible && narrowSc.scrollW <= narrowSc.clientW + 1, `390 px: ${JSON.stringify(narrowSc)}`);
+    check(narrowSc.scrollW <= narrowSc.clientW + 1, `390 px: ${JSON.stringify(narrowSc)}`);
     // Back to short (HTDemucs) at 390 px for its narrow shot (through the session, as before
     // the relocation), then the original size and scheme.
     await page.evaluate((songId) => window.__session.services.session.open(songId), ids.short);
     await page.waitForFunction((songId) => {
       const s = window.__session.services.session;
-      return s.loaded && window.__session.store.get('song')?.songId === songId && document.getElementById('mix-part-note');
+      return s.loaded && window.__session.store.get('song')?.songId === songId && document.querySelector('wa-tooltip[for="mix-part-mark"]');
     }, ids.short, { timeout: 60000 });
     await page.evaluate(() => { location.hash = '#session/play'; });
     await sleep(300);
     const narrowHt = await noteOf();
     await shot4('mixer-htdemucs-390-light');
     metric('partNote.htdemucs390', { scrollW: narrowHt.scrollW, clientW: narrowHt.clientW, cardW: narrowHt.cardW });
-    check(narrowHt.visible && narrowHt.text === narrowHt.want && narrowHt.scrollW <= narrowHt.clientW + 1, `390 px HTDemucs: ${JSON.stringify(narrowHt)}`);
+    check(narrowHt.text === narrowHt.want && narrowHt.scrollW <= narrowHt.clientW + 1, `390 px HTDemucs: ${JSON.stringify(narrowHt)}`);
     if (vp) await page.setViewportSize(vp);
     await page.evaluate((dark) => document.documentElement.classList.toggle('wa-dark', dark), darkBefore);
   });

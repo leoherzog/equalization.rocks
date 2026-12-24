@@ -308,7 +308,10 @@
       const html = await (await fetch('../../index.html')).text();
       const dom = new DOMParser().parseFromString(html, 'text/html');
       // Session's markup is a template in the host page; the card sits in its content fragment.
-      const card = document.importNode(dom.getElementById('tpl-session').content.getElementById('latency-card'), true);
+      const markup = dom.getElementById('tpl-session').content;
+      const card = document.importNode(markup.getElementById('latency-card'), true);
+      // The headphones switch sits on the Follow me card, and the calibration flow binds it by id.
+      card.append(document.importNode(markup.getElementById('headphones'), true));
       document.getElementById('card-host').append(card);
       // Until the kit has defined every wa-* element of the card, .disabled, .value and .checked are plain
       // properties and a click toggles nothing, so the assertions below would pass or fail for the wrong reason.

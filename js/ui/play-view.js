@@ -1,13 +1,14 @@
 // The Play view's header and Transport card (ARCHITECTURE.md §2.10, §7.7, §11.1–11.2, [UI §3d]).
 //
-// - Shows `#play-empty` while no song is open; otherwise `#transport` with the song title in `#play-song-title`
-//   and the session's status ("Loading…", "Finishing analysis…") in `#play-status`.
+// - Shows `#play-empty` while no song is open; otherwise `#transport` and `#practice` (tempo, count-in,
+//   loop, beat grid, keys) with the song title in `#play-song-title` and the session's status ("Loading…",
+//   "Finishing analysis…") in `#play-status`.
 // - Position: the timeline canvas, the `#position` scrubber and `#position-readout`, polled from
 //   `engine.audibleState()` in requestAnimationFrame (§7.7). The scrubber is a wa-slider: its spoken value comes
 //   from its `valueFormatter`, which changes its text at most once per bar while playing.
 // - Play/Pause (one button whose text changes, no aria-pressed), Stop, To start; the sections strip of wa-buttons
 //   (accent look and `aria-current` on the section being heard; `data-queued` plus a clock icon from `store.cues`;
-//   the bar range as a lazy tooltip and a description); tempo (50–150 %, a warning under 75 % in the slider's
+//   the bar range as a tooltip and a description); tempo (50–150 %, a warning under 75 % in the slider's
 //   hint); the song's count-in override; the section loop.
 // - `#debug-overlay` shows engine timing while Settings → `debugOverlay` is on.
 // - Chords and key (added after integration round 4, §2.10 "As built: chord lane and key"): `renderSong` builds the
@@ -26,7 +27,7 @@ import { barBeat, fmtBpm, fmtIsoDuration, fmtTime } from './format.js';
 import { sessionActive } from './host-tab.js';
 import { onViewChange } from './router.js';
 import { TimelineCanvas } from './timeline-canvas.js';
-import { applyInnerAria, lazyTooltip, setInnerAria, setOptions } from './wa.js';
+import { applyInnerAria, setInnerAria, setOptions } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../play/session.js').SongSession} SongSession */
@@ -97,7 +98,8 @@ class PlayView {
     this.empty = $('play-empty');
     this.statusEl = $('play-status');
     this.titleEl = $('play-song-title');
-    this.card = $('transport');
+    /** Transport, and the tempo, count-in and loop card below the cues. */
+    this.cards = [$('transport'), $('practice')].filter(Boolean);
     /** @type {HTMLCanvasElement} */ this.canvas = $('timeline');
     /** wa-slider @type {any} */ this.position = $('position');
     this.readout = $('position-readout');
@@ -129,7 +131,7 @@ class PlayView {
     }
     this.bind();
     // The key hints are declared on the hosts (data-aria-keyshortcuts); they belong on the controls inside.
-    if (this.card) applyInnerAria(this.card);
+    for (const card of this.cards) applyInnerAria(card);
     // The sliders speak their own text: the kit renders the formatter's result on the inner role=slider element.
     if (this.position) this.position.valueFormatter = (/** @type {number} */ x) => this.positionText(x);
     if (this.tempo) this.tempo.valueFormatter = (/** @type {number} */ v) => this.tempoText(v);
@@ -182,13 +184,6 @@ class PlayView {
       if (!btn || btn.disabled) return;
       this.session.seekToSection(Number(btn.dataset.section));
     });
-    // One tooltip per section button, made when the pointer or the focus first reaches it (the bar range).
-    if (this.sectionList) {
-      lazyTooltip(this.sectionList, 'wa-button[data-section]', (el) => {
-        const sec = this.session.grid?.sections[Number(el.dataset.section)];
-        return sec ? barsText(sec) : null;
-      });
-    }
 
     this.tempo?.addEventListener('input', () => {
       if (!this.session.loaded) return;
@@ -225,7 +220,7 @@ class PlayView {
   /** @param {{ songId: string, title: string }} d */
   onLoading(d) {
     if (this.empty) this.empty.hidden = true;
-    if (this.card) this.card.hidden = false;
+    for (const card of this.cards) card.hidden = false;
     if (this.titleEl) this.titleEl.textContent = d.title ?? '';
     this.setDisabled(true);
   }
@@ -235,7 +230,7 @@ class PlayView {
     const song = this.ctx.store.get('song');
     if (!s.loaded || !song) return;
     if (this.empty) this.empty.hidden = true;
-    if (this.card) this.card.hidden = false;
+    for (const card of this.cards) card.hidden = false;
     this.renderTitle();
     this.committed.clear();
     this.renderSong();
@@ -258,14 +253,14 @@ class PlayView {
     if (this.raf !== null) cancelAnimationFrame(this.raf);
     this.raf = null;
     if (this.empty) this.empty.hidden = false;
-    if (this.card) this.card.hidden = true;
+    for (const card of this.cards) card.hidden = true;
     if (this.titleEl) this.titleEl.textContent = '';
     this.sectionList?.replaceChildren();
     for (const sel of [this.loopFrom, this.loopTo]) if (sel) void setOptions(sel, []);
     this.committed.clear();
     this.chords = [];
     this.timeline?.setSong({ grid: null });
-    // The card is hidden now; its controls go back to the markup's state (disabled only while loading).
+    // The cards are hidden now; their controls go back to the markup's state (disabled only while loading).
     this.setDisabled(false);
     if (this.readout) this.readout.textContent = '';
     this.lastReadout = '';
@@ -302,6 +297,9 @@ class PlayView {
       btn.dataset.section = String(i);
       // The full name, never shortened here (the timeline canvas abbreviates; fix round 4).
       btn.textContent = sec.name;
+      const tip = /** @type {HTMLElement} */ (li.querySelector('wa-tooltip'));
+      tip.setAttribute('for', btn.id);
+      tip.textContent = barsText(sec);
       buttons.push(btn);
       return li;
     });

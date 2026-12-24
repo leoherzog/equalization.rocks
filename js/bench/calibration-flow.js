@@ -23,7 +23,7 @@
 // follow-service's `outputMismatch`).
 //
 // mount(ctx) binds `#latency-card` (Web Awesome controls): Allow input, the device and loopback-channel wa-selects
-// (through `ctx.services.input`), method, Measure, the readouts, the `#headphones` wa-switch ↔ settings.headphones
+// (through `ctx.services.input`), method, Measure, the readouts, the Follow me card's `#headphones` ↔ settings.headphones
 // (the single source the mixer and follow mode read), the `#latency-offset` wa-number-input ↔ settings.feelOffsetMs,
 // the bleed test, "use the estimate" and `#calibration-status`.
 //
@@ -42,7 +42,7 @@ import { peekSharedContext } from '../audio/context.js';
 import { createCapture } from '../follow/capture.js';
 import { getWorker } from '../util/worker-pool.js';
 import { inputOptions } from '../audio/input-service.js';
-import { readControl, setOptions, setText } from '../ui/wa.js';
+import { readControl, setInnerAria, setOptions, setText } from '../ui/wa.js';
 
 /** @typedef {import('../contracts/types.js').Calibration} Calibration */
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -425,7 +425,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     if (!cal) throw new Error('Measure the round trip first: the bleed test needs it.');
     // §10.1 step 2: the bleed test runs only when "I use headphones" is off (the card's button enforces
     // this too; programmatic callers such as R3 and B2 get the same rule here).
-    if (headphones()) throw new Error('The bleed test is for speakers: untick “I use headphones” first.');
+    if (headphones()) throw new Error('The bleed test is for speakers: switch off “I use headphones” on Play first.');
     if (ctx.store?.get('follow')?.enabled) throw new Error('Switch follow mode off first: the bleed test uses the follower’s capture.');
     const engine = /** @type {any} */ (ctx.services?.session)?.engine;
     if (!engine?.song) throw new Error('Open a song first: the bleed test plays its backing.');
@@ -678,11 +678,14 @@ function bindLatencyCard(ctx, svc, doc) {
   const offsetOut = $('engine-offset');
   const hpBox = $('headphones');
   const bleedBtn = $('measure-bleed');
+  const bleedWhy = $('bleed-why');
   const feelInput = $('latency-offset');
   const estimateBtn = $('use-estimate');
   const statusOut = $('calibration-status');
   /** Progress or result of the last action; cleared when the calibration changes. */
   let note = '';
+  /** The description last given to the bleed button, so a re-render writes nothing new. */
+  let describedWhy = '';
 
   const input = ctx.services?.input;
   // The readouts and the status line are rewritten on every sweep, mostly with the same text: write only changes.
@@ -702,6 +705,12 @@ function bindLatencyCard(ctx, svc, doc) {
     // The spinner is safe here: Measure is disabled while any job runs, so `loading` swallows no click.
     if (measureBtn) measureBtn.loading = svc.busy === 'measure';
     if (bleedBtn) bleedBtn.disabled = isBusy || hp || !cal;
+    const why = hp ? 'Not needed with headphones. To measure it, switch off “I use headphones” on Play.' : cal ? '' : 'Measure the round trip first.';
+    write(bleedWhy, why);
+    if (bleedBtn && why !== describedWhy) {
+      describedWhy = why;
+      void setInnerAria(bleedBtn, { 'aria-description': why || null });
+    }
     if (hpBox && hpBox.checked !== hp) hpBox.checked = hp;
     if (feelInput && doc.activeElement !== feelInput) feelInput.value = String(settingOf(ctx, 'feelOffsetMs') ?? 0);
     if (allowBtn) allowBtn.hidden = !input || ctx.store?.get('input')?.granted === true;
