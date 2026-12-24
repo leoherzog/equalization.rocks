@@ -757,6 +757,22 @@
           <h3 class="wa-heading-s">Performance</h3>
           <wa-switch name="pauseSeparationWhilePlaying">Pause stem separation while a song plays</wa-switch>
 
+          <wa-details summary="Advanced" appearance="plain">
+            <div class="wa-stack wa-gap-l">
+              <wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"
+                hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem.">
+                <wa-radio value="auto">Automatic (HTDemucs, 6 stems; on the graphics processor when possible)</wa-radio>
+                <wa-radio value="htdemucs6s">HTDemucs, 6 stems</wa-radio>
+                <wa-radio value="scnet4">SCNet, 4 stems (faster on the CPU)</wa-radio>
+              </wa-radio-group>
+              <wa-radio-group name="renderSize" label="Audio block size" orientation="vertical" hint="Applies after a reload." value="default">
+                <wa-radio value="default">Browser default</wa-radio>
+                <wa-radio value="64">64 samples (lower latency, more work for the computer)</wa-radio>
+              </wa-radio-group>
+              <wa-button appearance="outlined" data-action="reload" hidden>Reload now</wa-button>
+              <wa-switch name="debugOverlay">Show the timing overlay</wa-switch>
+            </div>
+          </wa-details>
           <wa-details summary="Storage" appearance="plain">
             <div class="wa-stack wa-gap-s">
               <span class="wa-form-control-label" id="settings-storage-label">Storage used by this site</span>
@@ -775,22 +791,6 @@
         <p id="confirm-body"></p>
         <wa-button slot="footer" appearance="outlined" data-choice="cancel">Cancel</wa-button>
         <wa-button slot="footer" variant="brand" data-choice="ok">OK</wa-button>
-          <wa-details summary="Advanced" appearance="plain">
-            <div class="wa-stack wa-gap-l">
-              <wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"
-                hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem.">
-                <wa-radio value="auto">Automatic (HTDemucs, 6 stems; on the graphics processor when possible)</wa-radio>
-                <wa-radio value="htdemucs6s">HTDemucs, 6 stems</wa-radio>
-                <wa-radio value="scnet4">SCNet, 4 stems (faster on the CPU)</wa-radio>
-              </wa-radio-group>
-              <wa-radio-group name="renderSize" label="Audio block size" orientation="vertical" hint="Applies after a reload." value="default">
-                <wa-radio value="default">Browser default</wa-radio>
-                <wa-radio value="64">64 samples (lower latency, more work for the computer)</wa-radio>
-              </wa-radio-group>
-              <wa-button appearance="outlined" data-action="reload" hidden>Reload now</wa-button>
-              <wa-switch name="debugOverlay">Show the timing overlay</wa-switch>
-            </div>
-          </wa-details>
       </wa-dialog>
 
       <wa-dialog id="error-dialog" label="Session Musician stopped working" light-dismiss>

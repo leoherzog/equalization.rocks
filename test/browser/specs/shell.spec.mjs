@@ -813,8 +813,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
 
     // Enter on a switch is the switch's own key: it does not save or close.
     await open();
-    await page.focus('#settings-form wa-switch[name="debugOverlay"]');
     await toggleDetails(page, '#settings-form wa-details[summary="Advanced"]', true);
+    await page.focus('#settings-form wa-switch[name="debugOverlay"]');
     await page.keyboard.press('Enter');
     await sleep(400);
     check(await page.evaluate(() => document.getElementById('settings').open), 'Enter on a switch closed Settings');
@@ -923,8 +923,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     });
     await page.click('#open-settings');
     await dialogShown(page, 'settings');
-    check(await reloadHidden(), 'Reload now shows before anything changed');
     await toggleDetails(page, '#settings-form wa-details[summary="Advanced"]', true);
+    check(await reloadHidden(), 'Reload now shows before anything changed');
     await setChecked(page, `${RENDER} wa-radio[value="64"]`, true);
     await page.click('#settings wa-button[data-choice="save"]');
     await dialogShown(page, 'confirm-dialog');
