@@ -188,23 +188,10 @@ export class FootswitchManager extends EventTarget {
     }
   }
 
-  /**
-   * Restore the fixed bindings exactly as defined. A stored copy keeps its place but gets its definition
-   * back (an earlier version let a learn rewrite an on-screen button); any other binding of a fixed source
-   * (an any-device copy, a duplicate) is dropped; missing fixed bindings are appended.
-   */
+  /** Give the fixed sources exactly their defined bindings, after the player's own. */
   #ensureFixed() {
-    const same = (/** @type {Binding} */ a, /** @type {Binding} */ b) => a.source === b.source && a.deviceKey === b.deviceKey && a.control === b.control;
-    const placed = new Set();
-    /** @type {Binding[]} */
-    const out = [];
-    for (const b of this.bindings) {
-      if (!this.#fixedSources.has(b.source)) { out.push(b); continue; }
-      const f = this.#fixed.find((x) => same(x, b));     // keep its place, restore its definition
-      if (f && !placed.has(f)) { placed.add(f); out.push(/** @type {Binding} */ (normalizeBinding(f))); }
-    }
-    for (const f of this.#fixed) if (!placed.has(f)) out.push(/** @type {Binding} */ (normalizeBinding(f)));
-    this.bindings = out;
+    const own = this.bindings.filter((b) => !this.#fixedSources.has(b.source));
+    this.bindings = [...own, .../** @type {Binding[]} */ (this.#fixed.map(normalizeBinding))];
   }
 
   /** @param {{ source: string }} b */

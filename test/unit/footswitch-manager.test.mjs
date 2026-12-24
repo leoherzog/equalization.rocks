@@ -530,13 +530,15 @@ describe('FootswitchManager: storage, defaults, clear, setMode', { timeout: 10_0
     assert.equal(saved.holdMs, 600);
     const b = new FootswitchManager({ storage });
     assert.equal(b.holdMs, 600);
-    assert.deepEqual(b.bindings, b0.bindings);
+    const own = (mgr) => mgr.bindings.filter((x) => x.source !== 'screen');
+    assert.deepEqual(own(b), own(b0));
+    assert.equal(b.bindings.length, b0.bindings.length);
     assert.deepEqual(b.bindings.find((x) => x.control === 'cc:1:64'), {
       id: 'midi:midi:Acme:FS:cc:1:64', source: 'midi', deviceKey: 'midi:Acme:FS', control: 'cc:1:64', tap: 'next', hold: null, deviceName: 'FS-1',
     });
   });
 
-  test('load repairs changed screen bindings: every on-screen button is a tap of its own cue again', async () => {
+  test('load ignores stored screen bindings: every on-screen button is a tap of its own cue', async () => {
     const clock = new FakeClock();
     const storage = mapStorage({ version: 1, holdMs: 450, bindings: [
       B('screen', 'screen', 'cue:vamp', null, 'vamp'),
@@ -545,10 +547,7 @@ describe('FootswitchManager: storage, defaults, clear, setMode', { timeout: 10_0
       B('keyboard', 'keyboard', 'key:KeyN', 'next'),
     ] });
     const mgr = new FootswitchManager({ storage, timers: clock, now: () => clock.now });
-    const byControl = (a, b) => a.control.localeCompare(b.control);
-    assert.deepEqual(mgr.bindings.filter((b) => b.source === 'screen').sort(byControl), SCREEN_BINDINGS.map((b) => ({ ...b })).sort(byControl));
-    assert.deepEqual(mgr.bindings.map((b) => `${b.deviceKey}|${b.control}`).slice(0, 3), ['screen|cue:vamp', 'screen|cue:next', 'keyboard|key:KeyN'],
-      'repaired in place; the any-device copy is dropped');
+    assert.deepEqual(mgr.bindings.filter((b) => b.source === 'screen'), SCREEN_BINDINGS.map((b) => ({ ...b })));
     assert.deepEqual(mgr.bindings.filter((b) => b.source !== 'screen').map((b) => b.control), ['key:KeyN']);
     assert.deepEqual(mgr.bindingsFor('next').map((b) => b.control), ['key:KeyN'], 'no stray screen binding listed');
     const cues = [];
