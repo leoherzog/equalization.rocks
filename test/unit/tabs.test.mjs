@@ -8,7 +8,7 @@ import path from 'node:path';
 import { LABELS, SESSION_VIEWS, TABS, formatHash, parseHash, route, activeTab } from '../../tabs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const STATIC_TITLE = 'Equalization Rocks! · Session Musician, Effects Chain and Multitrack Mixer';
+const STATIC_TITLE = 'Equalization Rocks! · Session Musician, Signal Chain and Mixer';
 
 /**
  * A fresh copy of tabs.js (its state is module-level) attached to a fake document and window.
