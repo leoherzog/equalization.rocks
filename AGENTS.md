@@ -289,7 +289,7 @@ Session Musician is the former standalone Session app, moved into this repositor
 - `wa-flex-nowrap` -- keeps Mixer strips and fader rows, the EQ bands and the effect card headers on one line
 - `wa-gap-*` -- spacing between items
 - `wa-align-items-center`, `wa-align-items-start`, `wa-justify-content-center`, `wa-justify-content-end` -- alignment
-- `wa-heading-xl`, `wa-heading-l`, `wa-heading-m`, `wa-heading-s`, `wa-body-m`, `wa-caption-l`, `wa-caption-m`, `wa-caption-s`, `wa-form-control-label`, `wa-form-control-hint`, `wa-font-size-2xs`, `wa-font-size-xs`, `wa-font-size-s`, `wa-font-size-2xl`, `wa-font-weight-semibold` -- typography
+- `wa-heading-xl`, `wa-heading-l`, `wa-heading-m`, `wa-heading-s`, `wa-caption-l`, `wa-caption-m`, `wa-caption-s`, `wa-form-control-label`, `wa-form-control-hint`, `wa-font-size-2xs`, `wa-font-size-xs`, `wa-font-size-s`, `wa-font-size-2xl`, `wa-font-weight-semibold` -- typography
 - `wa-zebra-rows`, `wa-hover-rows`, `wa-tabular-nums`, `wa-list-plain` -- Session Musician's tables and lists
 - `wa-text-truncate` -- clips long track names in strip headers and the toolbar status text; it needs a block element
 - `wa-visually-hidden` -- the page's live region `#announcer`, which screen readers hear and the page does not show; also the slot labels of Session Musician's Mute and Solo checkboxes, the spoken chord name in `#position-readout` and the purpose text of the Mixer's file pickers

@@ -129,11 +129,6 @@ meter.level:-moz-meter-sub-sub-optimum::-moz-meter-bar {
   flex-direction: column;
 }
 
-/* Equal-width digits keep the seek bar beside the timecode from changing length every second. */
-#mx-clock {
-  font-variant-numeric: tabular-nums;
-}
-
 /* The status text sits above a thin bar: wa-progress-bar renders no label while indeterminate and clips one to its fill.
    12rem fits the longest text, "Downloading 216 of 216 MB". */
 #mx-unpack {
@@ -177,8 +172,9 @@ wa-page > main {
   --min-column-size: 7rem;
 }
 
-/* Equal-width digits keep readouts that change while you watch from jittering; wa-tabular-nums is for tables only. */
-#app :is(output, time, data, samp) {
+/* Equal-width digits keep readouts that change while you watch, and the seek bar beside the Mixer's timecode, from
+   jittering; wa-tabular-nums is for tables only. */
+:is(#mx-clock, #app :is(output, time, data, samp)) {
   font-variant-numeric: tabular-nums;
 }
 

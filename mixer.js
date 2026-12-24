@@ -149,7 +149,7 @@ const root = document.getElementById('mx-root');
 root.innerHTML = `
   <div id="mx-empty">
     <div class="wa-stack">
-      <p class="wa-body-m">
+      <p>
         Songs are usually recorded one instrument at a time, each on its own track.
         Mixing balances those tracks into one finished song. If you only have the finished song,
         the Mixer can split it into instrument stems for you. Your files stay on this computer.
