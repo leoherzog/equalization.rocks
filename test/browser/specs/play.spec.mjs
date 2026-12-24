@@ -15,7 +15,7 @@
 //  9. Count-in: the per-song override wins over the Settings default and store.countIn shows the effective
 //     value; the click count follows it; `C` toggles it.
 // 10. Grid tools ×2 doubles the beat count (2n − 1) and re-renders the sections; ÷2 restores it.
-// 11. Repair on open: stageB set to 'skipped' → reopening shows "Finishing analysis…" and ends with stageB
+// 11. Repair on open: stageB set to 'failed' → reopening shows "Finishing analysis…" and ends with stageB
 //     'done' (stage-b.js answers 200), while playback continues.
 // 12. manifest.user.tempoPct persists across a reload.
 // 13. A second song (`waltz`, 3/4) and back again: both play.
@@ -313,19 +313,19 @@ export default async ({ page, baseURL, log }) => {
     check(info.song.instrumentStem === 'guitar' && info.song.songId === ids.short, `store.song: ${JSON.stringify(info.song)}`);
     // The note on what muting "your part" also mutes, worded for the song's model.
     const note = await page.evaluate(async () => {
-      const { partNote } = await import('/js/ui/mixer-view.js');
+      const { songPartNote } = await import('/js/ui/mixer-view.js');
       const song = window.__session.store.get('song');
       const el = document.querySelector('wa-tooltip[for="mix-part-mark"]');
       const box = document.getElementById(`mix-mute-${song.instrumentStem}`);
       return {
-        modelId: song.modelId, text: el?.textContent ?? null, want: partNote(song.modelId, song.instrumentStem, window.__session.settings.get('instrument')),
+        modelId: song.modelId, text: el?.textContent ?? null, want: songPartNote(song, null, window.__session.services.session.analysis.intensity),
         inRow: Boolean(el?.closest(`tr[data-stem="${song.instrumentStem}"]`)),
         // A description by id cannot reach into the checkbox: the text is the inner input's aria-description.
         description: box?.shadowRoot?.querySelector('input')?.getAttribute('aria-description') ?? null,
       };
     });
     metric('partNote.htdemucs', note);
-    check(/^htdemucs6s/.test(note.modelId) && note.text === note.want && /^HTDemucs’s guitar stem can also carry some keys and other instruments in the same range/.test(note.text ?? ''),
+    check(/^htdemucs6s/.test(note.modelId) && note.text === note.want && /^(HTDemucs’s guitar stem can also carry some keys and other instruments in the same range|This song’s Guitar stem is almost silent)/.test(note.text ?? ''),
       `mixer note for ${note.modelId}: ${JSON.stringify(note)}`);
     // The note is a wa-tooltip on the "your part" badge; the mute box carries it as its
     // description (markup from mixer-view.js, seen in Z3).
@@ -833,17 +833,17 @@ export default async ({ page, baseURL, log }) => {
   });
 
   // ---- 11. repair on open ---------------------------------------------------------------------------
-  await step('repair on open: stageB skipped → "Finishing analysis…" → done', async () => {
+  await step('repair on open: stageB failed → "Finishing analysis…" → done', async () => {
     const head = await page.evaluate(async () => (await fetch('/js/analysis/stage-b.js', { method: 'HEAD', cache: 'no-store' })).status);
     metric('repair.stageBHead', head);
     check(head === 200, `HEAD stage-b.js → ${head}`);
     await page.evaluate(async (id) => {
       const { readJson, writeJson } = await import('/js/storage/opfs.js');
       await window.__session.services.session.flush();
-      await window.__session.services.songs.patch(id, { analysis: { stageB: 'skipped' } });
+      await window.__session.services.songs.patch(id, { analysis: { stageB: 'failed' } });
       const p = ['songs', id, 'analysis', 'a1', 'analysis.json'];
       const a = await readJson(p);
-      a.stageB = 'skipped';
+      a.stageB = 'failed';
       // As before stage B ever ran: no chords and no key (the lane and the key must be absent, then appear).
       a.chords = null;
       a.key = null;
@@ -904,35 +904,28 @@ export default async ({ page, baseURL, log }) => {
     checkChords(after, 'after stage B');
   });
 
-  // ---- 11b. an outdated analysis is re-run on open (§4.7) ----------------------------
-  // `short`'s analysis without its `revision` stands for an outdated one: opening the song runs
-  // an/regrid from the cached logits in the background (grid, sections, stage B, follower reference) and never
-  // touches the stems; the next open does nothing.
-  await step('an analysis from before this revision is re-run on open (an/regrid; stems untouched)', async () => {
+  // ---- 11b. stored grid edits the analysis lacks are applied on open (§4.7) ----------------------------
+  // A downbeat shift written to `short`'s manifest alone stands for a page that closed during a regrid: opening the
+  // song runs an/regrid from the cached logits in the background (grid, sections, stage B, follower reference) and
+  // never touches the stems; the next open does nothing.
+  await step('stored grid edits that never reached the analysis are applied on open (an/regrid; stems untouched)', async () => {
     const before = await page.evaluate(async (id) => {
-      const { readJson, writeJson } = await import('/js/storage/opfs.js');
-      const { ANALYSIS_REVISION } = await import('/js/contracts/constants.js');
       const S = window.__session;
       await S.services.session.flush();
-      const p = ['songs', id, 'analysis', 'a1', 'analysis.json'];
-      const a = await readJson(p);
-      const revision = a.revision;
-      delete a.revision;
-      await writeJson(p, a);
-      const m = await S.services.songs.get(id);
+      const shift = (await S.services.songs.get(id)).user.downbeatShift;
+      const m = await S.services.songs.patch(id, { user: { downbeatShift: shift + 1 } });
       const stems = {};
       let d = await navigator.storage.getDirectory();
       for (const x of ['session', 'v1', 'songs', id, 'stems', m.separation.modelId]) d = await d.getDirectoryHandle(x);
       for await (const [name, h] of d.entries()) if (name.endsWith('.s16')) { const f = await h.getFile(); stems[name] = [f.size, f.lastModified]; }
-      window.__reanalyse = { regrid: [], done: [] };
-      S.services.session.addEventListener('regrid', (e) => window.__reanalyse.regrid.push(e.detail));
-      S.bus.addEventListener('import-done', (e) => window.__reanalyse.done.push({ kind: e.detail.kind, songId: e.detail.songId }));
-      return { revision, want: ANALYSIS_REVISION, stems, separation: JSON.stringify(m.separation) };
+      window.__autoRegrid = { regrid: [], done: [] };
+      S.services.session.addEventListener('regrid', (e) => window.__autoRegrid.regrid.push(e.detail));
+      S.bus.addEventListener('import-done', (e) => window.__autoRegrid.done.push({ kind: e.detail.kind, songId: e.detail.songId }));
+      return { shift, stems, separation: JSON.stringify(m.separation) };
     }, ids.short);
-    check(before.revision === before.want, `the import wrote revision ${before.revision} (ANALYSIS_REVISION ${before.want})`);
     const t0 = await now();
     await page.evaluate((id) => window.__session.services.session.open(id), ids.short);
-    await page.waitForFunction(() => window.__reanalyse.regrid.some((d) => d.auto && d.running === false), null, { timeout: 120000, polling: 100 });
+    await page.waitForFunction(() => window.__autoRegrid.regrid.some((d) => d.auto && d.running === false), null, { timeout: 120000, polling: 100 });
     const ms = (await now()) - t0;
     const after = await page.evaluate(async (id) => {
       const { readJson } = await import('/js/storage/opfs.js');
@@ -943,54 +936,50 @@ export default async ({ page, baseURL, log }) => {
       let d = await navigator.storage.getDirectory();
       for (const x of ['session', 'v1', 'songs', id, 'stems', m.separation.modelId]) d = await d.getDirectoryHandle(x);
       for await (const [name, h] of d.entries()) if (name.endsWith('.s16')) { const f = await h.getFile(); stems[name] = [f.size, f.lastModified]; }
-      return { revision: a.revision, stageB: a.stageB, sections: a.sections.length, separation: JSON.stringify(m.separation), stems, events: structuredClone(window.__reanalyse), busy: S.services.session.busy, loaded: S.services.session.loaded };
+      return { shift: a.gridFlags.user.downbeatShift, stageB: a.stageB, sections: a.sections.length, separation: JSON.stringify(m.separation), stems, events: structuredClone(window.__autoRegrid), busy: S.services.session.busy, loaded: S.services.session.loaded };
     }, ids.short);
     const statuses = await page.evaluate((t) => window.__status.filter((e) => e.t >= t).map((e) => e.text), t0);
-    metric('reanalyse.ms', Math.round(ms), 'ms');
-    metric('reanalyse.events', JSON.stringify(after.events));
-    check(after.revision === before.want && after.stageB === 'done', `after the re-analysis: revision ${after.revision}, stage B ${after.stageB}`);
+    metric('autoRegrid.ms', Math.round(ms), 'ms');
+    metric('autoRegrid.events', JSON.stringify(after.events));
+    check(after.shift === before.shift + 1 && after.stageB === 'done', `after the regrid: downbeat shift ${after.shift}, stage B ${after.stageB}`);
     check(after.events.done.length >= 1 && after.events.done.every((j) => j.kind === 'regrid' && j.songId === ids.short), `jobs: ${JSON.stringify(after.events.done)}`);
     check(after.separation === before.separation && JSON.stringify(after.stems) === JSON.stringify(before.stems), 'the stems and the separation record are untouched');
-    check(statuses.includes('Updating the analysis for this version…'), `statuses: ${JSON.stringify(statuses)}`);
+    check(statuses.includes('Updating the beat grid…'), `statuses: ${JSON.stringify(statuses)}`);
     check(after.loaded, 'the song is still open');
-    // A current analysis is not re-run again.
+    // An analysis with the edits is not re-run again.
     await page.waitForFunction(() => !window.__session.services.session.busy, null, { timeout: 60000, polling: 100 });
     await page.evaluate(async (id) => {
-      window.__reanalyse = { regrid: [], done: [] };
+      window.__autoRegrid = { regrid: [], done: [] };
       await window.__session.services.session.open(id);
       await new Promise((r) => setTimeout(r, 1500));
     }, ids.short);
-    const again = await page.evaluate(() => structuredClone(window.__reanalyse));
+    const again = await page.evaluate(() => structuredClone(window.__autoRegrid));
     check(again.regrid.length === 0 && again.done.length === 0, `second open: ${JSON.stringify(again)}`);
-    // While the song plays, the re-analysis waits for a pause before it loads the new grid (loading stops the
+    // While the song plays, the regrid waits for a pause before it loads the new grid (loading stops the
     // engine): the music never stops for it.
-    await page.evaluate(async (id) => {
-      const { readJson, writeJson } = await import('/js/storage/opfs.js');
+    await page.evaluate(async ([id, shift]) => {
       const S = window.__session;
       await S.services.session.flush();
-      const p = ['songs', id, 'analysis', 'a1', 'analysis.json'];
-      const a = await readJson(p);
-      delete a.revision;
-      await writeJson(p, a);
-      window.__reanalyse = { regrid: [], done: [] };
+      await S.services.songs.patch(id, { user: { downbeatShift: shift } });
+      window.__autoRegrid = { regrid: [], done: [] };
       await S.services.session.open(id);
       await S.services.session.play({ countIn: false });
-    }, ids.short);
-    await page.waitForFunction(() => window.__reanalyse.done.some((j) => j.kind === 'regrid'), null, { timeout: 120000, polling: 100 });
+    }, [ids.short, before.shift]);
+    await page.waitForFunction(() => window.__autoRegrid.done.some((j) => j.kind === 'regrid'), null, { timeout: 120000, polling: 100 });
     await sleep(1000);
     const during = await page.evaluate(async () => {
       const e = window.__session.services.session.engine;
       const a = e.audibleState().x;
       await new Promise((r) => setTimeout(r, 800));
-      return { state: e.state, dx: e.audibleState().x - a, status: document.getElementById('play-status').textContent, finished: window.__reanalyse.regrid.some((d) => d.auto && d.running === false) };
+      return { state: e.state, dx: e.audibleState().x - a, status: document.getElementById('play-status').textContent, finished: window.__autoRegrid.regrid.some((d) => d.auto && d.running === false) };
     });
-    metric('reanalyse.whilePlaying', JSON.stringify(during));
+    metric('autoRegrid.whilePlaying', JSON.stringify(during));
     check(during.state === 'playing' && during.dx > 0.5 && !during.finished && /applies when you pause/.test(during.status), `while playing: ${JSON.stringify(during)}`);
     await pauseNow();
-    await page.waitForFunction(() => window.__reanalyse.regrid.some((d) => d.auto && d.running === false), null, { timeout: 30000, polling: 100 });
+    await page.waitForFunction(() => window.__autoRegrid.regrid.some((d) => d.auto && d.running === false), null, { timeout: 30000, polling: 100 });
     const applied = await analysisFile(ids.short);
     const loaded = await page.evaluate(() => window.__session.services.session.loaded && !window.__session.services.session.busy);
-    check(applied.revision === before.want && loaded, `after the pause: revision ${applied.revision}, loaded ${loaded}`);
+    check(applied.gridFlags.user.downbeatShift === before.shift && loaded, `after the pause: downbeat shift ${applied.gridFlags.user.downbeatShift}, loaded ${loaded}`);
   });
 
   // ---- 12. tempoPct persists across a reload -----------------------------------------------------------
@@ -1083,7 +1072,7 @@ export default async ({ page, baseURL, log }) => {
       else await page.locator('#mixer-card').screenshot({ path: file }).catch(() => {});
     };
     const noteOf = () => page.evaluate(async () => {
-      const { partNote } = await import('/js/ui/mixer-view.js');
+      const { songPartNote } = await import('/js/ui/mixer-view.js');
       const song = window.__session.store.get('song');
       const el = document.querySelector('wa-tooltip[for="mix-part-mark"]');
       const box = document.getElementById(`mix-mute-${song.instrumentStem}`);
@@ -1091,7 +1080,7 @@ export default async ({ page, baseURL, log }) => {
       const card = document.getElementById('mixer-card').getBoundingClientRect();
       return {
         modelId: song.modelId, instrumentStem: song.instrumentStem, rows, text: el?.textContent ?? null,
-        want: partNote(song.modelId, song.instrumentStem, window.__session.settings.get('instrument')),
+        want: songPartNote(song, null, window.__session.services.session.analysis.intensity),
         inRow: Boolean(el?.closest(`tr[data-stem="${song.instrumentStem}"]`)),
         description: box?.shadowRoot?.querySelector('input')?.getAttribute('aria-description') ?? null,
         mark: el?.closest('tr')?.querySelector('wa-badge')?.textContent ?? null,
@@ -1148,7 +1137,7 @@ export default async ({ page, baseURL, log }) => {
         songId: hex, fileName: 'short-scnet.wav', fileSize: mixBytes.byteLength, fileType: 'audio/wav', frames, title: 'short (SCNet)',
         source: { sampleRate: 44100, channels: 2 },
         separation: { status: 'done', modelId: MODEL, modelSha256: MODELS[MODEL].sha256, backend: 'wasm', stems, segmentsDone: 1, segments: 1, seconds: 1, rtf: 0.01 },
-        analysis: { status: 'done', stageB: 'skipped' },
+        analysis: { status: 'done', stageB: 'pending' },
       });
       await S.services.importer.refreshLibrary?.();
       await S.services.session.open(hex);

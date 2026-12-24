@@ -13,16 +13,16 @@ import {
 } from '../../js/analysis/jumpgraph.js';
 import { barLevelsDb, drumOnsets, onsetsPerBeat, spectralFlux, fluxPeaks } from '../../js/analysis/intensity.js';
 import {
-  runStageB, runFollowerRef, reduceStems, songRelative, levelEnvelopeDb, resolveStem, mergeFollowerRefResult,
+  runStageB, runFollowerRef, reduceStems, songRelative, levelEnvelopeDb, mergeFollowerRefResult,
 } from '../../js/analysis/stage-b.js';
 import { monoMean, decimate2 } from '../../js/dsp/resample.js';
 import { validateAnalysis } from '../../js/contracts/schema.js';
 import { FEATURE_VERSION } from '../../js/contracts/constants.js';
-import { followerRefEntry, followerRefFile, resolveRefStem, INSTRUMENTS } from '../../js/contracts/instruments.js';
+import { followerRefEntry, followerRefFile } from '../../js/contracts/instruments.js';
 import { decodeRef } from '../../js/follow/reference.js';
 import { OP } from '../../js/contracts/messages.js';
 import { MODELS } from '../../js/contracts/models.js';
-import { stemsForModel, STEMS_6 } from '../../js/contracts/stems.js';
+import { stemsForModel } from '../../js/contracts/stems.js';
 import { EV } from '../../js/contracts/events.js';
 import { repairNeeds } from '../../js/play/session.js';
 import { createStore } from '../../js/state/store.js';
@@ -569,7 +569,7 @@ describe('stage B', () => {
   function env(over = {}) {
     const log = { order: [], outstanding: 0, maxOutstanding: 0, writes: [], progress: [] };
     const e = {
-      songId, modelId: 'htdemucs6s', stemPaths, frames, dir, analysisA,
+      songId, modelId: 'htdemucs6s', stem: 'guitar', stemPaths, frames, dir, analysisA,
       ort: fakeOrt,
       getSession: async (id) => { assert.equal(id, 'chordmini'); return fakeChordMini; },
       getModelBytes: async (id) => { assert.equal(id, 'cqtplan'); return planBytes; },
@@ -601,13 +601,17 @@ describe('stage B', () => {
     assert.deepEqual(r.intensity.stems, ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano']);
     assert.ok(r.intensity.barDb[5].every((v) => v === -100), 'silent piano');
     assert.equal(r.intensity.drumOnsetsPerBeat.length, 64);
-    assert.equal(r.intensity.instrumentOnsetRate.length, 16);
-    assert.equal(r.intensity.instrumentActiveFrac.length, 16);
-    assert.ok(r.intensity.instrumentActiveFrac[0] < 0.1 && r.intensity.instrumentActiveFrac[5] > 0.5, JSON.stringify(r.intensity.instrumentActiveFrac));
-    assert.ok(r.intensity.instrumentOnsetRate[0] === 0 && r.intensity.instrumentOnsetRate[5] > 2, JSON.stringify(r.intensity.instrumentOnsetRate));
-    const name = followerRefFile(44100, 'htdemucs6s');
-    assert.equal(name, `follower-44100-f${FEATURE_VERSION}-htdemucs6s.bin`);
-    assert.deepEqual(r.followerRef, { sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', file: `analysis/a1/${name}` });
+    assert.deepEqual(Object.keys(r.intensity), ['stems', 'barDb', 'drumOnsetsPerBeat', 'parts']);
+    assert.deepEqual(Object.keys(r.intensity.parts), ['guitar']);
+    const { onsetRate, activeFrac } = r.intensity.parts.guitar;
+    assert.equal(onsetRate.length, 16);
+    assert.equal(activeFrac.length, 16);
+    assert.ok(activeFrac[0] < 0.1 && activeFrac[5] > 0.5, JSON.stringify(activeFrac));
+    assert.ok(onsetRate[0] === 0 && onsetRate[5] > 2, JSON.stringify(onsetRate));
+    const name = followerRefFile(44100, 'htdemucs6s', 'guitar');
+    assert.equal(name, `follower-44100-f${FEATURE_VERSION}-htdemucs6s-guitar.bin`);
+    assert.deepEqual(r.followerRef, { sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', stem: 'guitar', file: `analysis/a1/${name}` });
+    assert.equal(r.info.instrument, 'guitar');
     assert.equal(log.writes.length, 1);
     assert.deepEqual(log.writes[0].path, [...dir, name]);
     const { decodeRef } = await import('../../js/follow/reference.js');
@@ -615,7 +619,7 @@ describe('stage B', () => {
     assert.equal(ref.nRef, Math.ceil(frames / 882));
     assert.equal(ref.meta.modelId, 'htdemucs6s');
     assert.equal(ref.meta.stem, 'guitar');
-    assert.deepEqual(ref.instrumentOnsetRate, r.intensity.instrumentOnsetRate);
+    assert.deepEqual(ref.instrumentOnsetRate, onsetRate);
     for (const s of ['chords', 'jump', 'intensity', 'follower-ref']) assert.ok(log.progress.some((p) => p.startsWith(`${s}:`)), `progress ${s}`);
     const merged = { ...analysisA, chords: r.chords, key: r.key, jump: r.jump, intensity: r.intensity, stageB: 'done' };
     assert.deepEqual(validateAnalysis(JSON.parse(JSON.stringify(merged))), []);
@@ -644,7 +648,7 @@ describe('stage B', () => {
     const tone = (f, a) => [0, 1].map((c) => Float32Array.from({ length: n }, (_, i) => a * (c ? 0.8 : 1) * Math.sin((2 * Math.PI * f * i) / 44100)));
     const st = { drums: tone(100, 0.1), bass: tone(55, 0.2), other: tone(330, 0.1), vocals: tone(440, 0.1), guitar: tone(196, 0.3), piano: tone(262, 0.05) };
     const g = makeGrid([4, 4]);
-    const r = await reduceStems({ modelId: 'htdemucs6s', stemPaths: Object.fromEntries(Object.keys(st).map((k) => [k, k])), frames: n, readStem: async (k) => st[k], grid: { ...g, durationS: 1 } });
+    const r = await reduceStems({ modelId: 'htdemucs6s', stem: 'guitar', stemPaths: Object.fromEntries(Object.keys(st).map((k) => [k, k])), frames: n, readStem: async (k) => st[k], grid: { ...g, durationS: 1 } });
     const sum = (names) => {
       const L = new Float32Array(n);
       const R = new Float32Array(n);
@@ -657,7 +661,7 @@ describe('stage B', () => {
     assert.equal(r.inst, 'guitar');
     assert.ok(close(r.instrument44k, monoMean(st.guitar)), 'instrument44k');
     assert.equal(r.vocalsRms.length, 50);
-    const four = await reduceStems({ modelId: 'scnet4', stemPaths: { drums: 1, bass: 1, other: 1, vocals: 1 }, frames: n, readStem: async (k) => st[k], grid: { ...g, durationS: 1 } });
+    const four = await reduceStems({ modelId: 'scnet4', stem: 'other', stemPaths: { drums: 1, bass: 1, other: 1, vocals: 1 }, frames: n, readStem: async (k) => st[k], grid: { ...g, durationS: 1 } });
     assert.equal(four.inst, 'other');
     assert.ok(close(four.harm22k, sum(['bass', 'other'])) && close(four.backing22k, sum(['drums', 'bass', 'vocals'])), '4-stem model');
   });
@@ -667,7 +671,7 @@ describe('stage B', () => {
     const r = await runFollowerRef(e);
     assert.deepEqual(log.order, ['guitar']);
     assert.equal(r.instrumentOnsetRate.length, 16);
-    assert.equal(r.followerRef.file, `analysis/a1/follower-44100-f${FEATURE_VERSION}-htdemucs6s.bin`);
+    assert.equal(r.followerRef.file, `analysis/a1/follower-44100-f${FEATURE_VERSION}-htdemucs6s-guitar.bin`);
     assert.equal(log.writes.length, 1);
     const { e: e48 } = env({ sr: 48000 });
     await assert.rejects(runFollowerRef(e48), /48000/);
@@ -686,71 +690,10 @@ describe('stage B', () => {
 
   // ---- per instrument stem (D27-D29) ----
 
-  /** One default-stem (guitar) stage B, shared by the per-stem tests below. */
+  /** One guitar stage B, shared by the per-stem tests below. */
   let guitarRun = null;
   const guitarStageB = () => (guitarRun ??= runStageB(env().e));
-  const refName = (modelId, stem) => `follower-44100-f${FEATURE_VERSION}-${modelId}${stem ? `-${stem}` : ''}.bin`;
-
-  test('resolveStem and followerRefFile: the legacy stem by default; a stem the model lacks throws', () => {
-    assert.equal(resolveStem({ modelId: 'htdemucs6s' }), 'guitar');
-    assert.equal(resolveStem({ modelId: 'htdemucs6s', stem: null }), 'guitar');
-    assert.equal(resolveStem({ modelId: 'htdemucs6s_full' }), 'guitar');
-    assert.equal(resolveStem({ modelId: 'scnet4' }), 'other');
-    assert.equal(resolveStem({ modelId: 'htdemucs6s', stem: 'bass' }), 'bass');
-    assert.equal(resolveStem({ modelId: 'scnet4', stem: 'vocals' }), 'vocals');
-    assert.throws(() => resolveStem({ modelId: 'scnet4', stem: 'piano' }), RangeError);
-    assert.throws(() => resolveStem({ modelId: 'scnet4', stem: 'guitar' }), RangeError);
-    assert.throws(() => resolveStem({ modelId: 'htdemucs6s', stem: 'keys' }), RangeError, 'an instrument id is not a stem');
-    assert.throws(() => resolveStem({ modelId: 'beatthis' }), TypeError, 'not a separation model');
-    assert.equal(followerRefFile(44100, 'htdemucs6s'), refName('htdemucs6s'));
-    assert.equal(followerRefFile(44100, 'htdemucs6s', 'guitar'), refName('htdemucs6s'));
-    assert.equal(followerRefFile(44100, 'htdemucs6s', 'bass'), refName('htdemucs6s', 'bass'));
-    assert.equal(followerRefFile(44100, 'scnet4', 'other'), refName('scnet4'));
-    assert.equal(followerRefFile(44100, 'scnet4', 'vocals'), refName('scnet4', 'vocals'));
-  });
-
-  test('resolveStem is resolveRefStem, with stage B\'s prefix on a RangeError: one rule, so the job stem cannot drift from its file and entry', () => {
-    /** @param {() => any} f */
-    const outcome = (f) => {
-      try {
-        return { value: f() };
-      } catch (e) {
-        return { error: e };
-      }
-    };
-    const models = ['htdemucs6s', 'htdemucs6s_full', 'scnet4', 'beatthis', 'bogus'];
-    const stems = [undefined, null, '', 'bogus', ...STEMS_6, ...INSTRUMENTS];
-    for (const m of models) {
-      for (const s of stems) {
-        const at = `${m} ${String(s)}`;
-        const ref = outcome(() => resolveRefStem(/** @type {any} */ (m), /** @type {any} */ (s)));
-        const job = outcome(() => resolveStem({ modelId: m, stem: /** @type {any} */ (s) }));
-        if (!ref.error) {
-          assert.equal(job.error, undefined, at);
-          assert.equal(job.value, ref.value, at);
-        } else if (ref.error instanceof RangeError) {
-          assert.ok(job.error instanceof RangeError, at);
-          assert.equal(job.error.message, `stage B: ${ref.error.message}`, at);
-        } else {
-          assert.equal(job.error?.constructor, ref.error.constructor, at);
-          assert.equal(job.error.message, ref.error.message, at);
-        }
-      }
-    }
-  });
-
-  test('the default stem keeps the legacy intensity: the pair in its place, no parts', async () => {
-    const g = await guitarStageB();
-    assert.deepEqual(Object.keys(g.intensity), ['stems', 'barDb', 'drumOnsetsPerBeat', 'instrumentOnsetRate', 'instrumentActiveFrac']);
-    assert.equal(g.info.instrument, 'guitar');
-    assert.equal(JSON.stringify(g.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', file: `analysis/a1/${refName('htdemucs6s')}` }));
-    // An explicit legacy stem is the same job as no stem.
-    const { e, log } = env({ stem: 'guitar' });
-    const r = await runStageB(e);
-    assert.equal(JSON.stringify(r.intensity), JSON.stringify(g.intensity));
-    assert.equal(JSON.stringify(r.followerRef), JSON.stringify(g.followerRef));
-    assert.deepEqual(log.writes[0].path, [...dir, refName('htdemucs6s')]);
-  });
+  const refName = (modelId, stem) => `follower-44100-f${FEATURE_VERSION}-${modelId}-${stem}.bin`;
 
   test('runStageB with stem bass: the -bass reference, its entry, intensity.parts.bass per bar; jump, chords and key are the guitar run\'s', async () => {
     const g = await guitarStageB();
@@ -762,17 +705,14 @@ describe('stage B', () => {
     assert.equal(name, 'follower-44100-f2-htdemucs6s-bass.bin');
     assert.equal(log.writes.length, 1);
     assert.deepEqual(log.writes[0].path, [...dir, name]);
-    assert.equal(JSON.stringify(r.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', file: `analysis/a1/${name}`, stem: 'bass' }));
+    assert.equal(JSON.stringify(r.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', stem: 'bass', file: `analysis/a1/${name}` }));
     const ref = decodeRef(log.writes[0].data);
     assert.equal(ref.meta.stem, 'bass');
     assert.equal(ref.meta.modelId, 'htdemucs6s');
-    assert.equal(ref.meta.profile?.id, 'bass');
+    assert.equal(ref.meta.profile.id, 'bass');
     assert.equal(ref.meta.onsetRawF, true);
     assert.ok(ref.onsetRawF instanceof Float32Array && ref.onsetRawF.length === ref.nRef, 'onsetRawF array of nRef values');
-    // Rates: the part's, per bar; the legacy pair stays null.
-    assert.deepEqual(Object.keys(r.intensity), ['stems', 'barDb', 'drumOnsetsPerBeat', 'instrumentOnsetRate', 'instrumentActiveFrac', 'parts']);
-    assert.equal(r.intensity.instrumentOnsetRate, null);
-    assert.equal(r.intensity.instrumentActiveFrac, null);
+    // Rates: the part's, per bar.
     assert.deepEqual(Object.keys(r.intensity.parts), ['bass']);
     const { onsetRate, activeFrac } = r.intensity.parts.bass;
     assert.equal(onsetRate.length, 16);
@@ -780,7 +720,7 @@ describe('stage B', () => {
     assert.deepEqual(onsetRate, ref.instrumentOnsetRate);
     assert.deepEqual(activeFrac, ref.instrumentActiveFrac);
     assert.ok(activeFrac.every((v) => v > 0.5), `the fixture bass plays every bar: ${JSON.stringify(activeFrac)}`);
-    assert.notDeepEqual(activeFrac, g.intensity.instrumentActiveFrac, 'not the guitar rates (tacet intro)');
+    assert.notDeepEqual(activeFrac, g.intensity.parts.guitar.activeFrac, 'not the guitar rates (tacet intro)');
     assert.equal(r.info.instrument, 'bass');
     // The seam backing is every stem but guitar whatever the instrument (D28): the song analysis is unchanged.
     assert.deepEqual(r.jump, g.jump);
@@ -788,8 +728,7 @@ describe('stage B', () => {
     assert.deepEqual(r.key, g.key);
     assert.deepEqual(r.info.fadeBars, g.info.fadeBars);
     assert.equal(r.info.tau, g.info.tau);
-    const { parts, ...rest } = r.intensity;
-    assert.equal(JSON.stringify(rest), JSON.stringify({ ...g.intensity, instrumentOnsetRate: null, instrumentActiveFrac: null }));
+    assert.equal(JSON.stringify({ ...r.intensity, parts: null }), JSON.stringify({ ...g.intensity, parts: null }));
     const merged = { ...analysisA, chords: r.chords, key: r.key, jump: r.jump, intensity: r.intensity, stageB: 'done' };
     assert.deepEqual(validateAnalysis(JSON.parse(JSON.stringify(merged))), []);
   });
@@ -801,14 +740,12 @@ describe('stage B', () => {
     assert.deepEqual(log.order, ['drums', 'bass', 'other', 'vocals']);
     const name = refName('scnet4', 'vocals');
     assert.deepEqual(log.writes.map((w) => w.path), [[...dir, name]]);
-    assert.equal(JSON.stringify(r.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'scnet4', file: `analysis/a1/${name}`, stem: 'vocals' }));
+    assert.equal(JSON.stringify(r.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'scnet4', stem: 'vocals', file: `analysis/a1/${name}` }));
     const ref = decodeRef(log.writes[0].data);
     assert.equal(ref.meta.stem, 'vocals');
-    assert.equal(ref.meta.profile?.id, 'vocals');
+    assert.equal(ref.meta.profile.id, 'vocals');
     assert.equal(ref.onsetRawF, undefined, 'only bass carries onsetRawF');
     assert.deepEqual(r.intensity.stems, ['drums', 'bass', 'other', 'vocals']);
-    assert.equal(r.intensity.instrumentOnsetRate, null);
-    assert.equal(r.intensity.instrumentActiveFrac, null);
     assert.deepEqual(Object.keys(r.intensity.parts), ['vocals']);
     const a = r.intensity.parts.vocals.activeFrac;
     assert.equal(a.length, 16);
@@ -818,17 +755,17 @@ describe('stage B', () => {
     assert.equal(r.info.instrument, 'vocals');
     const merged = { ...analysisA, chords: r.chords, key: r.key, jump: r.jump, intensity: r.intensity, stageB: 'done' };
     assert.deepEqual(validateAnalysis(JSON.parse(JSON.stringify(merged))), []);
-    // The legacy stem of scnet4 (other) keeps the legacy name and entry.
-    const { e: eo, log: lo } = env({ modelId: 'scnet4', stemPaths: four });
+    // The guitar and keys players' stem on scnet4.
+    const { e: eo, log: lo } = env({ modelId: 'scnet4', stem: 'other', stemPaths: four });
     const ro = await runStageB(eo);
-    assert.deepEqual(lo.writes.map((w) => w.path), [[...dir, refName('scnet4')]]);
-    assert.equal(JSON.stringify(ro.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'scnet4', file: `analysis/a1/${refName('scnet4')}` }));
-    assert.equal(ro.intensity.parts, undefined);
-    assert.equal(ro.intensity.instrumentActiveFrac.length, 16);
+    assert.deepEqual(lo.writes.map((w) => w.path), [[...dir, refName('scnet4', 'other')]]);
+    assert.equal(JSON.stringify(ro.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'scnet4', stem: 'other', file: `analysis/a1/${refName('scnet4', 'other')}` }));
+    assert.deepEqual(Object.keys(ro.intensity.parts), ['other']);
+    assert.equal(ro.intensity.parts.other.activeFrac.length, 16);
   });
 
   test('a stem the model lacks throws before any stem is read (stage B, reduceStems)', async () => {
-    for (const [modelId, stem] of [['scnet4', 'piano'], ['scnet4', 'guitar'], ['htdemucs6s', 'keys'], ['htdemucs6s', 'banjo']]) {
+    for (const [modelId, stem] of [['scnet4', 'piano'], ['scnet4', 'guitar'], ['htdemucs6s', 'keys'], ['htdemucs6s', 'banjo'], ['htdemucs6s', undefined]]) {
       const { e, log } = env({ modelId, stem });
       await assert.rejects(runStageB(e), RangeError, `${modelId}/${stem}`);
       assert.deepEqual(log.order, [], `${modelId}/${stem}: nothing read`);
@@ -869,54 +806,40 @@ describe('stage B', () => {
     assert.deepEqual(log.order, ['bass']);
     assert.equal(r.stem, 'bass');
     const name = refName('htdemucs6s', 'bass');
-    assert.equal(JSON.stringify(r.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', file: `analysis/a1/${name}`, stem: 'bass' }));
+    assert.equal(JSON.stringify(r.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', stem: 'bass', file: `analysis/a1/${name}` }));
     assert.deepEqual(log.writes.map((w) => w.path), [[...dir, name]]);
     const ref = decodeRef(log.writes[0].data);
     assert.equal(ref.meta.stem, 'bass');
-    assert.equal(ref.meta.profile?.id, 'bass');
+    assert.equal(ref.meta.profile.id, 'bass');
     assert.ok(ref.onsetRawF?.length === ref.nRef, 'onsetRawF');
     assert.equal(r.instrumentOnsetRate.length, 16);
     assert.equal(r.instrumentActiveFrac.length, 16);
     assert.deepEqual(r.instrumentOnsetRate, ref.instrumentOnsetRate);
-    // The default stem: result stem guitar, entry without stem.
-    const { e: eg } = env({ sr: 44100 });
-    const rg = await runFollowerRef(eg);
-    assert.equal(rg.stem, 'guitar');
-    assert.equal(JSON.stringify(rg.followerRef), JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', file: `analysis/a1/${refName('htdemucs6s')}` }));
-    // Errors: no stem file for the stem, a stem the model lacks, an instrument id.
+    // Errors: no stem file for the stem, a stem the model lacks, an instrument id, no stem.
     const { e: noFile, log: l2 } = env({ stem: 'bass', stemPaths: { guitar: stemPaths.guitar } });
     await assert.rejects(runFollowerRef(noFile), /no stem file for the instrument stem bass/);
     assert.deepEqual(l2.order, []);
     assert.equal(l2.writes.length, 0);
-    for (const [modelId, stem] of [['scnet4', 'piano'], ['htdemucs6s', 'keys']]) {
+    for (const [modelId, stem] of [['scnet4', 'piano'], ['htdemucs6s', 'keys'], ['htdemucs6s', undefined]]) {
       const { e: bad, log: lb } = env({ modelId, stem });
       await assert.rejects(runFollowerRef(bad), RangeError, `${modelId}/${stem}`);
       assert.deepEqual(lb.order, []);
     }
   });
 
-  test('an/follower-ref merge (mergeFollowerRefResult, the worker\'s merge): a stem is added, the other parts and the legacy pair are kept', async () => {
+  test('an/follower-ref merge (mergeFollowerRefResult, the worker\'s merge): a stem is added and the other parts are kept', async () => {
     const g = await guitarStageB();
-    const modelId = 'htdemucs6s';
     const follow = async (stem) => runFollowerRef(env({ stem, sr: 44100 }).e);
-    const pair = JSON.stringify([g.intensity.instrumentOnsetRate, g.intensity.instrumentActiveFrac]);
-
+    const { guitar } = g.intensity.parts;
     const rv = await follow('vocals');
-    const t1 = mergeFollowerRefResult(g.intensity, rv, { modelId });
-    assert.equal(JSON.stringify([t1.instrumentOnsetRate, t1.instrumentActiveFrac]), pair, 'legacy pair untouched');
-    assert.deepEqual(t1.parts, { vocals: { onsetRate: rv.instrumentOnsetRate, activeFrac: rv.instrumentActiveFrac } });
+    const t1 = mergeFollowerRefResult(g.intensity, rv);
+    const vocals = { onsetRate: rv.instrumentOnsetRate, activeFrac: rv.instrumentActiveFrac };
+    assert.deepEqual(t1.parts, { guitar, vocals });
     const rb = await follow('bass');
-    const t2 = mergeFollowerRefResult(t1, rb, { modelId });
-    assert.deepEqual(Object.keys(t2.parts), ['vocals', 'bass']);
-    assert.deepEqual(t2.parts.vocals, t1.parts.vocals, 'the vocals part is kept');
-    assert.deepEqual(t2.parts.bass, { onsetRate: rb.instrumentOnsetRate, activeFrac: rb.instrumentActiveFrac });
-    assert.equal(JSON.stringify([t2.instrumentOnsetRate, t2.instrumentActiveFrac]), pair, 'legacy pair still untouched');
-    // The legacy stem (no stem in the args) writes the pair and leaves the parts alone.
-    const rg = await follow(undefined);
-    const old = (intensity, res) => ({ ...intensity, instrumentOnsetRate: res.instrumentOnsetRate ?? null, instrumentActiveFrac: res.instrumentActiveFrac ?? null });
-    assert.equal(JSON.stringify(mergeFollowerRefResult(g.intensity, rg, { modelId })), JSON.stringify(old(g.intensity, rg)));
-    assert.equal(JSON.stringify(mergeFollowerRefResult(t2, rg, { modelId })), JSON.stringify(old(t2, rg)), 'parts kept');
-    assert.equal(mergeFollowerRefResult(null, rb, { modelId }), null, 'no table, nothing to merge');
+    const t2 = mergeFollowerRefResult(t1, rb);
+    assert.deepEqual(t2.parts, { guitar, vocals, bass: { onsetRate: rb.instrumentOnsetRate, activeFrac: rb.instrumentActiveFrac } });
+    assert.deepEqual(mergeFollowerRefResult(t2, await follow('guitar')), t2, 'guitar\'s own rates again, the parts kept');
+    assert.equal(mergeFollowerRefResult(null, rb), null, 'no table, nothing to merge');
     const merged = { ...analysisA, chords: g.chords, key: g.key, jump: g.jump, intensity: t2, stageB: 'done' };
     assert.deepEqual(validateAnalysis(JSON.parse(JSON.stringify(merged))), []);
     // The worker cannot run in Node (it serves `self`); its source shows that followerRef() writes exactly this merge.
@@ -924,7 +847,7 @@ describe('stage B', () => {
     const at = src.indexOf('async function followerRef(');
     assert.ok(at > 0);
     const body = src.slice(at, src.indexOf('\n}\n', at));
-    assert.match(body, /\n {4}analysis\.intensity = mergeFollowerRefResult\(analysis\.intensity, res, args\);\n {4}await writeJson\(inDir\(dir, 'analysis\.json'\), analysis\);\n/);
+    assert.match(body, /\n {4}analysis\.intensity = mergeFollowerRefResult\(analysis\.intensity, res\);\n {4}await writeJson\(inDir\(dir, 'analysis\.json'\), analysis\);\n/);
     assert.equal(body.match(/analysis\.intensity =/g)?.length, 1, 'no other write of the intensity table');
     assert.doesNotMatch(src, /mergePartRates|instrumentOnsetRate:/, 'no merge of its own');
   });
@@ -975,7 +898,7 @@ describe('stage B', () => {
           const res = await runFollowerRef(env({ ...args, analysisA: undefined, readJson: opfs.readJson }).e);
           const a = await readA(args.dir);
           if (a?.intensity) {
-            a.intensity = mergeFollowerRefResult(a.intensity, res, args);
+            a.intensity = mergeFollowerRefResult(a.intensity, res);
             await opfs.writeJson([...args.dir, 'analysis.json'], a);
           }
           return res;
@@ -996,7 +919,7 @@ describe('stage B', () => {
    * A separated htdemucs6s song with the fixture analysis and the given instrument setting.
    * @param {{ stageB?: 'done'|'pending', refs?: any[], instrument?: string }} o
    */
-  async function pipelineSong({ stageB = 'done', refs = [followerRefEntry(44100, 'htdemucs6s', null, `analysis/a1/${followerRefFile(44100, 'htdemucs6s')}`)], instrument = 'guitar' } = {}) {
+  async function pipelineSong({ stageB = 'done', refs = [followerRefEntry(44100, 'htdemucs6s', 'guitar', `analysis/a1/${followerRefFile(44100, 'htdemucs6s', 'guitar')}`)], instrument = 'guitar' } = {}) {
     const opfs = memoryOpfs();
     const songs = new SongStore({ opfs });
     const modelId = 'htdemucs6s';
@@ -1024,17 +947,17 @@ describe('stage B', () => {
 
   test('pipeline repair with stem bass: only an/follower-ref for bass, the entry merged next to guitar\'s; repeated repairs run nothing', async () => {
     const t = await pipelineSong();
-    const legacy = (await t.refs())[0];
+    const guitar = (await t.refs())[0];
     const r = await t.pipeline.repair(songId, { stem: 'bass' });
     assert.deepEqual(t.ops(), ['an/follower-ref:bass'], 'no stage B for an instrument change');
     assert.deepEqual(r.ran, ['follower-ref']);
     assert.equal(r.stageB, 'done');
-    const bass = { sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', file: `analysis/a1/${refName('htdemucs6s', 'bass')}`, stem: 'bass' };
+    const bass = { sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', stem: 'bass', file: `analysis/a1/${refName('htdemucs6s', 'bass')}` };
     assert.equal(JSON.stringify(r.followerRef), JSON.stringify(bass));
-    assert.equal(JSON.stringify(await t.refs()), JSON.stringify([legacy, bass]), 'mergeFollowerRefs keeps the guitar entry');
+    assert.equal(JSON.stringify(await t.refs()), JSON.stringify([guitar, bass]), 'mergeFollowerRefs keeps the guitar entry');
     const a = await t.analysis();
     assert.equal(a.intensity.parts.bass.activeFrac.length, 16);
-    assert.deepEqual(a.intensity.instrumentActiveFrac, FIXTURE.intensity.instrumentActiveFrac, 'the legacy pair is kept');
+    assert.deepEqual(a.intensity.parts.guitar, FIXTURE.intensity.parts.guitar, 'the guitar rates are kept');
     t.calls.length = 0;
     assert.deepEqual((await t.pipeline.repair(songId, { stem: 'bass' })).ran, []);
     assert.deepEqual((await t.pipeline.repair(songId, { stem: 'guitar' })).ran, []);
@@ -1050,7 +973,7 @@ describe('stage B', () => {
     t.settings.instrument = 'keys';
     assert.deepEqual((await t.pipeline.repair(songId, { stem: 'other' })).ran, ['follower-ref'], 'other is a stem of the model');
     assert.deepEqual(t.ops(), ['an/follower-ref:vocals', 'an/follower-ref:drums', 'an/follower-ref:other']);
-    assert.deepEqual((await t.refs()).map((e) => e.stem ?? null), [null, 'vocals', 'drums', 'other']);
+    assert.deepEqual((await t.refs()).map((e) => e.stem), ['guitar', 'vocals', 'drums', 'other']);
     // An entry whose per-bar rates are missing from the analysis is rebuilt.
     const a = await t.opfs.readJson(t.songs.paths(songId).analysis);
     delete a.intensity.parts.vocals;
@@ -1058,7 +981,7 @@ describe('stage B', () => {
     t.calls.length = 0;
     assert.deepEqual((await t.pipeline.repair(songId, { stem: 'vocals' })).ran, ['follower-ref']);
     assert.deepEqual(t.ops(), ['an/follower-ref:vocals']);
-    assert.deepEqual((await t.refs()).map((e) => e.stem ?? null), [null, 'drums', 'other', 'vocals'], 'one entry per stem');
+    assert.deepEqual((await t.refs()).map((e) => e.stem), ['guitar', 'drums', 'other', 'vocals'], 'one entry per stem');
   });
 
   test('pipeline stage B and regrid send the job stem; stage B then needs no follower-ref', async () => {
@@ -1066,9 +989,9 @@ describe('stage B', () => {
     const r = await t.pipeline.repair(songId);
     assert.deepEqual(r.ran, ['stage-b']);
     assert.deepEqual(t.ops(), ['an/stage-b:bass']);
-    assert.equal(JSON.stringify(await t.refs()), JSON.stringify([{ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', file: `analysis/a1/${refName('htdemucs6s', 'bass')}`, stem: 'bass' }]));
+    assert.equal(JSON.stringify(await t.refs()), JSON.stringify([{ sr: 44100, featureVersion: FEATURE_VERSION, modelId: 'htdemucs6s', stem: 'bass', file: `analysis/a1/${refName('htdemucs6s', 'bass')}` }]));
     const a = await t.analysis();
-    assert.equal(a.intensity.instrumentActiveFrac, null);
+    assert.deepEqual(Object.keys(a.intensity.parts), ['bass']);
     assert.equal(a.intensity.parts.bass.activeFrac.length, 16);
     t.calls.length = 0;
     t.settings.instrument = 'guitar';
@@ -1079,7 +1002,7 @@ describe('stage B', () => {
     t.calls.length = 0;
     await t.pipeline.regrid(songId);
     assert.deepEqual(t.ops(), ['an/regrid:guitar'], 'without a stem: the setting');
-    assert.deepEqual((await t.refs()).map((e) => e.stem ?? null), ['bass', 'vocals', null]);
+    assert.deepEqual((await t.refs()).map((e) => e.stem), ['bass', 'vocals', 'guitar']);
   });
 
   test('pipeline: the job stem is resolved once per job; a setting change while the job runs does not reach it', async () => {
@@ -1131,7 +1054,7 @@ describe('stage B', () => {
     assert.deepEqual(validateAnalysis(await after.songs.loadAnalysis(songId)), []);
     const m = await after.songs.get(songId);
     assert.equal(m.user.tempoScale, 2);
-    assert.equal(repairNeeds(m, { ...await after.songs.loadAnalysis(songId), sectionsSource: 'linkseg', inputs: null }).reanalyse, true, 'opening the song applies the edit');
+    assert.equal(repairNeeds(m, { ...await after.songs.loadAnalysis(songId), sectionsSource: 'linkseg', inputs: null }, 'guitar').regrid, true, 'opening the song applies the edit');
   });
 
   test('Resume repairs a manifest that an interrupted or failed analysis job left behind a valid analysis', async () => {

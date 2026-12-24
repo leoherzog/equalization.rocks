@@ -720,7 +720,7 @@ export default async ({ page, baseURL, log }) => {
         songId: id, fileName: 'basic.wav', fileSize: mixBytes.byteLength, fileType: 'audio/wav', frames, title: 'basic',
         source: { sampleRate: 44100, channels: 2 },
         separation: { status: 'done', modelId: MODEL, modelSha256: MODELS[MODEL].sha256, backend: 'webgpu', stems, segmentsDone: 1, segments: 1, seconds: 1, rtf: 0.01 },
-        analysis: { status: 'done', stageB: 'skipped' },
+        analysis: { status: 'done', stageB: 'pending' },
       });
       await songs.refreshLibrary?.();
       // Stage B builds the follower reference that Follow mode needs.
@@ -770,7 +770,6 @@ export default async ({ page, baseURL, log }) => {
         baseLatency: ac.baseLatency, outputLatency: ac.outputLatency, engineOffsetMs: 0, loopChannel: 1, headphones: false,
         inputLabel: S.store.get('input').label, sinkId: '',
       });
-      c.biasMs = 0;
       saveCalibration(c);
       return S.services.calibration.refresh();
     });

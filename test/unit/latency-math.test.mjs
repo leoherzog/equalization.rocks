@@ -282,8 +282,7 @@ describe('calibrate: keys and the calibration store', () => {
     const cal = base();
     assert.deepEqual(validateCalibration(cal), []);
     assert.ok(Math.abs(cal.rttMs - 12.3) < 1e-9);
-    assert.equal(cal.biasMs, 0);
-    assert.equal(cal.bleedG, null);
+    assert.deepEqual([cal.parts, cal.outputLabel], [{}, '']);
     const inf = makeCalibration({ method: 'cable', rttFrames: 10, sampleRate: 44100, psr: Infinity });
     assert.deepEqual(validateCalibration(inf), []);
     assert.ok(Number.isFinite(inf.psr));
@@ -293,16 +292,15 @@ describe('calibrate: keys and the calibration store', () => {
   });
 
   test('a new measurement keeps the learned bias, the bleed estimate and (when not re-measured) the engine offset', () => {
-    const prev = { ...base(), biasMs: -12, bleedG: [0.004, 0.005], noiseFloorDb: -60, engineOffsetMs: 0.4 };
+    const parts = { guitar: { bleedG: [0.004, 0.005], noiseFloorDb: -60, channel: 0, biasMs: -12 } };
+    const prev = { ...base(), parts, engineOffsetMs: 0.4 };
     const fresh = makeCalibration({ method: 'cable', rttFrames: 600, sampleRate: 44100, loopChannel: 1, inputLabel: 'Scarlett 2i2 USB' }, prev);
-    assert.equal(fresh.biasMs, -12);
-    assert.deepEqual(fresh.bleedG, [0.004, 0.005]);
-    assert.equal(fresh.noiseFloorDb, -60);
+    assert.deepEqual(fresh.parts, parts);
     assert.equal(fresh.engineOffsetMs, 0.4);
     assert.equal(fresh.rttFrames, 600);
     const withOffset = makeCalibration({ method: 'cable', rttFrames: 600, sampleRate: 44100, engineOffsetMs: -0.1 }, prev);
     assert.equal(withOffset.engineOffsetMs, -0.1);
-    assert.equal(withOffset.biasMs, -12);
+    assert.deepEqual(withOffset.parts, parts);
   });
 
   test('save, load and updateCalibration (keeps every other field) in localStorage[LS.latency]', () => {
@@ -317,17 +315,16 @@ describe('calibrate: keys and the calibration store', () => {
     const key2 = saveCalibration(other, { storage });
     assert.notEqual(key2, key);
 
-    const updated = updateCalibration(key, { biasMs: -12 }, { storage });
-    assert.deepEqual(updated, { ...cal, biasMs: -12 });
-    assert.deepEqual(loadCalibration(key, { storage }), { ...cal, biasMs: -12 });
+    const updated = updateCalibration(key, { headphones: true }, { storage });
+    assert.deepEqual(updated, { ...cal, headphones: true });
+    assert.deepEqual(loadCalibration(key, { storage }), { ...cal, headphones: true });
     assert.deepEqual(loadCalibration(key2, { storage }), other, 'the other key is untouched');
 
-    const both = updateCalibration(key, { bleedG: [0.01], noiseFloorDb: -55 }, { storage });
-    assert.equal(both.biasMs, -12, 'a later update keeps the bias');
-    assert.deepEqual(both.bleedG, [0.01]);
+    const both = updateCalibration(key, { engineOffsetMs: 0.7 }, { storage });
+    assert.deepEqual(both, { ...cal, headphones: true, engineOffsetMs: 0.7 }, 'a later update keeps the other fields');
     assert.equal(both.rttFrames, cal.rttFrames);
 
-    assert.equal(updateCalibration('["nobody","default",128]', { biasMs: 1 }, { storage }), null);
+    assert.equal(updateCalibration('["nobody","default",128]', { headphones: true }, { storage }), null);
     const before = storage.getItem(LS.latency);
     assert.throws(() => updateCalibration(key, { loopChannel: 2 }, { storage }), TypeError);
     assert.throws(() => updateCalibration(key, { inputLabel: 'moved' }, { storage }), TypeError);
@@ -346,7 +343,7 @@ describe('calibrate: keys and the calibration store', () => {
       assert.equal(loadCalibration('x', { storage }), null);
       storage.setItem(LS.latency, JSON.stringify({ k: { rttFrames: 'no' } }));
       assert.equal(loadCalibration('k', { storage }), null);
-      assert.equal(updateCalibration('k', { biasMs: 1 }, { storage }), null);
+      assert.equal(updateCalibration('k', { headphones: true }, { storage }), null);
     } finally {
       console.warn = warn;
     }
@@ -359,13 +356,13 @@ describe('calibrate: keys and the calibration store', () => {
   });
 
   test('statusText names the method, the round trip and the learned bias', () => {
-    assert.match(statusText(null, false), /Not calibrated/);
-    const t = statusText({ ...base(), biasMs: -12 }, false);
+    assert.match(statusText(null, false, 'guitar'), /Not calibrated/);
+    const t = statusText({ ...base(), parts: { guitar: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: -12 } } }, false, 'guitar');
     assert.match(t, /cable loopback on input 2/);
     assert.match(t, /12\.30 ms/);
-    assert.match(t, /bias: −12 ms/);
+    assert.match(t, /bias for your guitar: −12 ms/);
     assert.match(t, /bleed not measured/);
-    assert.doesNotMatch(statusText(base(), true), /bleed/);
+    assert.doesNotMatch(statusText(base(), true, 'guitar'), /bleed/);
   });
 });
 
@@ -380,104 +377,48 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
     renderQuantumSize: 128, baseLatency: 0.0053, outputLatency: 0.012, engineOffsetMs: 0.2, loopChannel: 1,
     headphones: false, inputLabel: 'Scarlett 2i2 USB', sinkId: '', date: '2026-12-06T12:00:00.000Z',
   });
-  /** The fields a guitar record keeps, in order. */
-  const FIELDS_BEFORE = ['rttFrames', 'rttMs', 'jitterMs', 'polarity', 'psr', 'runs', 'sampleRate', 'renderQuantumSize', 'baseLatency',
-    'outputLatency', 'engineOffsetMs', 'bleedG', 'noiseFloorDb', 'headphones', 'biasMs', 'loopChannel', 'inputLabel', 'sinkId', 'date', 'method'];
-  /** The `fol/configure` arguments guitar must keep, written out literally. */
-  const configureBefore = (cal, headphones) => ({
-    rtFrames: Math.max(0, Number(cal.rttFrames) || 0),
-    bleedG: headphones ? null : (Array.isArray(cal.bleedG) ? cal.bleedG : null),
-    noiseFloorDb: typeof cal.noiseFloorDb === 'number' ? cal.noiseFloorDb : null,
-    adaptBleed: !headphones,
-    coarse: 'lost-only',
-  });
+  const guitar = { bleedG: [0.1, 0.2], noiseFloorDb: -70, channel: 0, biasMs: 12 };
   const vocals = { bleedG: [0.3, 0.4], noiseFloorDb: -60, channel: 1, biasMs: 7 };
 
-  test('partCalibration: guitar is the top-level fields on any input; another instrument its own slot ({null, null, 0} without one), whose bleed counts only on its input', () => {
-    const cal = { ...base(), bleedG: [0.1, 0.2], noiseFloorDb: -70, biasMs: 12, parts: { vocals } };
-    for (const ch of [null, 0, 1, 'sum']) {
-      assert.deepEqual(partCalibration(cal, 'guitar', ch), { bleedG: [0.1, 0.2], noiseFloorDb: -70, biasMs: 12 }, `guitar on ${ch}`);
-    }
-    assert.deepEqual(partCalibration(cal), partCalibration(cal, 'guitar'), 'guitar by default');
-    assert.deepEqual(partCalibration(cal, null), partCalibration(cal, 'guitar'), 'null is guitar');
+  test('partCalibration: the instrument\'s own slot ({null, null, 0} without one), whose bleed counts only on its input', () => {
+    const cal = { ...base(), parts: { guitar, vocals } };
+    assert.deepEqual(partCalibration(cal, 'guitar', 0), { bleedG: [0.1, 0.2], noiseFloorDb: -70, biasMs: 12 });
     assert.deepEqual(partCalibration(cal, 'vocals', 1), { bleedG: [0.3, 0.4], noiseFloorDb: -60, biasMs: 7 });
     for (const ch of [0, 'sum', null]) {
       assert.deepEqual(partCalibration(cal, 'vocals', ch), { bleedG: null, noiseFloorDb: null, biasMs: 7 }, `vocals on ${ch}: the bias stays`);
     }
     assert.deepEqual(partCalibration({ ...cal, parts: { vocals: { ...vocals, channel: null } } }, 'vocals', 0), { bleedG: [0.3, 0.4], noiseFloorDb: -60, biasMs: 7 }, 'a slot without a channel: any input');
     for (const inst of ['bass', 'keys', 'drums']) assert.deepEqual(partCalibration(cal, inst, 1), { bleedG: null, noiseFloorDb: null, biasMs: 0 }, inst);
-    assert.deepEqual(partCalibration(base(), 'guitar'), { bleedG: null, noiseFloorDb: null, biasMs: 0 }, 'nothing measured yet');
     assert.deepEqual(partCalibration(null, 'vocals'), { bleedG: null, noiseFloorDb: null, biasMs: 0 });
-    assert.deepEqual(partCalibration({ ...cal, parts: { keys: { ...vocals, channel: 0 } } }, 'piano', 0).biasMs, 7, "'piano' is keys");
-    assert.throws(() => partCalibration(cal, 'banjo'), RangeError);
-    assert.throws(() => partCalibration(cal, 'other'), RangeError, 'a stem is not an instrument');
   });
 
-  test('partPatch: guitar patches the top-level fields only (never a channel); another instrument writes a complete slot and keeps the other parts; updateCalibration stores valid records', () => {
+  test('partPatch writes a complete slot and keeps the other parts; updateCalibration stores valid records', () => {
     const storage = memStorage();
-    const cal = { ...base(), biasMs: -12 };
+    const cal = base();
     const key = saveCalibration(cal, { storage });
-    const json0 = JSON.stringify(cal);
-    // Guitar: the top-level fields only.
-    assert.deepEqual(partPatch(cal, 'guitar', { biasMs: 5 }), { biasMs: 5 });
-    assert.deepEqual(partPatch(cal, 'guitar', { bleedG: [0.01], noiseFloorDb: -55, channel: 1 }), { bleedG: [0.01], noiseFloorDb: -55 });
-    assert.deepEqual(partPatch(cal, undefined, { biasMs: 5 }), { biasMs: 5 });
-    const g = updateCalibration(key, partPatch(cal, 'guitar', { bleedG: [0.01], noiseFloorDb: -55, channel: 1 }), { storage });
-    assert.deepEqual(Object.keys(g), FIELDS_BEFORE, 'no new field in a guitar record');
-    assert.deepEqual(g, { ...cal, bleedG: [0.01], noiseFloorDb: -55 });
-    // Vocals: a complete slot with defaults; the top-level (guitar) fields untouched.
-    const p1 = partPatch(g, 'vocals', { biasMs: 7 });
-    assert.deepEqual(p1, { parts: { vocals: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 7 } } });
-    const v = updateCalibration(key, p1, { storage });
-    assert.deepEqual(validateCalibration(v), []);
-    assert.deepEqual([v.biasMs, v.bleedG, v.noiseFloorDb], [-12, [0.01], -55]);
-    // A bleed on input 2 keeps the slot's bias; another instrument's slot keeps the vocals'.
-    const v2 = updateCalibration(key, partPatch(v, 'vocals', { bleedG: [0.3], noiseFloorDb: -60, channel: 1 }), { storage });
-    assert.deepEqual(v2.parts.vocals, { bleedG: [0.3], noiseFloorDb: -60, channel: 1, biasMs: 7 });
-    const d = updateCalibration(key, partPatch(v2, 'drums', { biasMs: -3 }), { storage });
-    assert.deepEqual(Object.keys(d.parts), ['vocals', 'drums']);
-    assert.deepEqual(d.parts.vocals, v2.parts.vocals);
+    const p1 = partPatch(cal, 'guitar', { biasMs: 5 });
+    assert.deepEqual(p1, { parts: { guitar: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 5 } } });
+    const g = updateCalibration(key, p1, { storage });
+    assert.deepEqual(validateCalibration(g), []);
+    assert.deepEqual(g, { ...cal, ...p1 });
+    // A bleed on input 2 keeps the slot's bias; another instrument's slot keeps the guitar's.
+    const g2 = updateCalibration(key, partPatch(g, 'guitar', { bleedG: [0.3], noiseFloorDb: -60, channel: 1 }), { storage });
+    assert.deepEqual(g2.parts.guitar, { bleedG: [0.3], noiseFloorDb: -60, channel: 1, biasMs: 5 });
+    const d = updateCalibration(key, partPatch(g2, 'drums', { biasMs: -3 }), { storage });
+    assert.deepEqual(Object.keys(d.parts), ['guitar', 'drums']);
+    assert.deepEqual(d.parts.guitar, g2.parts.guitar);
     assert.deepEqual(loadCalibration(key, { storage }), d);
-    assert.deepEqual(partPatch(d, 'piano', { biasMs: 1 }).parts.keys, { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 1 }, "'piano' is keys");
-    assert.equal(JSON.stringify(cal), json0, 'the record passed in is not modified');
-    assert.throws(() => partPatch(cal, 'banjo', { biasMs: 1 }), RangeError);
+    assert.deepEqual(cal, base(), 'the record passed in is not modified');
+    for (const bad of ['banjo', 'piano', undefined, null]) assert.throws(() => partPatch(cal, bad, { biasMs: 1 }), RangeError, String(bad));
   });
 
-  test('followConfigureArgs: guitar gives exactly the listed fol/configure arguments, no more; other instruments get their own bleed on its input', () => {
-    const cals = [
-      base(),
-      { ...base(), bleedG: [0.1, 0.2], noiseFloorDb: -70, biasMs: 12 },
-      { ...base(), bleedG: [0.1, 0.2], noiseFloorDb: -70, parts: { vocals } },
-      { rttFrames: 300, bleedG: [0.1, 0.2], noiseFloorDb: -70 },
-      { rttFrames: -5, bleedG: 'x', noiseFloorDb: '-70' },
-    ];
-    for (const cal of cals) {
-      for (const hp of [false, true]) {
-        for (const channel of [0, 1, 'sum', null]) {
-          const want = configureBefore(cal, hp);
-          assert.deepEqual(followConfigureArgs(cal, hp, { instrument: 'guitar', channel }), want);
-          assert.equal(JSON.stringify(followConfigureArgs(cal, hp, { instrument: 'guitar', channel })), JSON.stringify(want), 'same key order');
-        }
-        assert.deepEqual(followConfigureArgs(cal, hp), configureBefore(cal, hp), 'guitar by default');
-      }
-    }
-    const cal = { rttFrames: 300, bleedG: [0.1, 0.2], noiseFloorDb: -70, biasMs: 12, parts: { vocals } };
+  test('followConfigureArgs: the round trip and the instrument\'s own bleed on its input; none with headphones', () => {
+    const cal = { ...base(), rttFrames: 300, parts: { guitar, vocals } };
+    assert.deepEqual(followConfigureArgs(cal, false, { instrument: 'guitar', channel: 0 }), { rtFrames: 300, bleedG: [0.1, 0.2], noiseFloorDb: -70, adaptBleed: true, coarse: 'lost-only' });
     assert.deepEqual(followConfigureArgs(cal, false, { instrument: 'vocals', channel: 1 }), { rtFrames: 300, bleedG: [0.3, 0.4], noiseFloorDb: -60, adaptBleed: true, coarse: 'lost-only' });
     assert.deepEqual(followConfigureArgs(cal, true, { instrument: 'vocals', channel: 1 }), { rtFrames: 300, bleedG: null, noiseFloorDb: -60, adaptBleed: false, coarse: 'lost-only' });
     assert.deepEqual(followConfigureArgs(cal, false, { instrument: 'vocals', channel: 0 }), { rtFrames: 300, bleedG: null, noiseFloorDb: null, adaptBleed: true, coarse: 'lost-only' });
     assert.deepEqual(followConfigureArgs(cal, false, { instrument: 'drums', channel: 1 }), { rtFrames: 300, bleedG: null, noiseFloorDb: null, adaptBleed: true, coarse: 'lost-only' }, 'never guitar\'s bleed');
-  });
-
-  test('makeCalibration carries the other instruments\' parts from the previous record, and adds no field when it has none', () => {
-    const m = { method: 'cable', rttFrames: 600, sampleRate: 44100, loopChannel: 1, inputLabel: 'Scarlett 2i2 USB' };
-    assert.deepEqual(Object.keys(makeCalibration(m)), FIELDS_BEFORE);
-    assert.deepEqual(Object.keys(makeCalibration(m, { ...base(), biasMs: -12 })), FIELDS_BEFORE, 'a guitar-only record stays as before');
-    const parts = { vocals, drums: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: -3 } };
-    const fresh = makeCalibration(m, { ...base(), biasMs: -12, parts });
-    assert.deepEqual(fresh.parts, parts);
-    assert.equal(fresh.biasMs, -12);
-    assert.deepEqual(validateCalibration(fresh), []);
-    assert.deepEqual(Object.keys(fresh), [...FIELDS_BEFORE, 'parts']);
   });
 
   test('bleedPrompt: what the bleed test asks of each player; guitar is the text the bench page pins', () => {
@@ -487,24 +428,15 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
     assert.equal(bleedPrompt('keys', 5), 'Don’t play your keys: playing the backing for 5 s…');
     assert.equal(bleedPrompt('vocals', 5), 'Stay quiet: playing the backing for 5 s…');
     assert.equal(bleedPrompt('drums', 3), 'Don’t play: playing the backing for 3 s…');
-    assert.equal(bleedPrompt('piano', 5), bleedPrompt('keys', 5));
-    assert.equal(bleedPrompt(undefined, 5), bleedPrompt('guitar', 5));
   });
 
-  test('statusText: guitar\'s strings are unchanged on every input; other instruments name the part and the input', () => {
+  test('statusText names the part and the input', () => {
     const date = '2026-12-06T12:00:00.000Z';
-    const head = statusText(base(), true).split(' No timing bias')[0];
-    const cal = { ...base(), date, biasMs: -12, bleedG: [0.01], parts: { vocals: { ...vocals, biasMs: 0 }, drums: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 4 } } };
-    // Guitar: the plain sentences.
-    assert.equal(statusText(base(), false), `${head} No timing bias learned yet. Speaker bleed not measured yet.`);
-    assert.equal(statusText(cal, false), `${head} Learned timing bias: −12 ms. Speaker bleed measured.`);
-    assert.equal(statusText(cal, true), `${head} Learned timing bias: −12 ms.`);
-    for (const ch of [0, 1, 'sum', null]) {
-      assert.equal(statusText(cal, false, 'guitar', ch), statusText(cal, false), `guitar on ${ch}`);
-      assert.equal(statusText(base(), false, 'guitar', ch), statusText(base(), false));
-    }
-    assert.equal(statusText(null, false, 'vocals', 1), statusText(null, false));
-    // Other parts.
+    const head = statusText(base(), true, 'guitar').split(' No timing bias')[0];
+    const cal = { ...base(), date, parts: { guitar, vocals: { ...vocals, biasMs: 0 }, drums: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 4 } } };
+    assert.equal(statusText(base(), false, 'guitar', 0), `${head} No timing bias learned for your guitar yet. Speaker bleed not measured for your guitar on input 1 yet.`);
+    assert.equal(statusText(cal, false, 'guitar', 0), `${head} Learned timing bias for your guitar: 12 ms. Speaker bleed measured for your guitar on input 1.`);
+    assert.equal(statusText(null, false, 'vocals', 1), statusText(null, false, 'guitar'));
     assert.equal(statusText(cal, false, 'vocals', 1), `${head} No timing bias learned for your vocals yet. Speaker bleed measured for your vocals on input 2.`);
     assert.equal(statusText(cal, false, 'vocals', 0), `${head} No timing bias learned for your vocals yet. Speaker bleed not measured for your vocals on input 1 yet.`);
     assert.equal(statusText(cal, false, 'drums', 'sum'), `${head} Learned timing bias for your drums: 4 ms. Speaker bleed not measured for your drums on both inputs yet.`);
@@ -513,7 +445,7 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
     assert.match(statusText(cal, false, 'keys', 0), /for your keys/);
   });
 
-  test('the calibration service saves the learned bias per instrument; guitar\'s save writes biasMs only, as before', () => {
+  test('the calibration service saves the learned bias per instrument', () => {
     const storage = memStorage();
     const cal = base();
     const key = saveCalibration(cal, { storage });
@@ -525,21 +457,18 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
     };
     const svc = createCalibrationService(/** @type {any} */ (ctx), { storage });
     assert.equal(svc.key, key);
-    const g = svc.saveBias(-12);
-    assert.equal(JSON.stringify(g), JSON.stringify({ ...cal, biasMs: -12 }), 'a guitar save: today\'s record');
-    assert.equal(JSON.stringify(svc.saveBias(-11, 'guitar')), JSON.stringify({ ...cal, biasMs: -11 }));
-    const v = svc.saveBias(7, 'vocals');
-    assert.deepEqual([v.biasMs, v.parts], [-11, { vocals: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 7 } }]);
+    const slot = (biasMs) => ({ bleedG: null, noiseFloorDb: null, channel: null, biasMs });
+    assert.deepEqual(svc.saveBias(-12, 'guitar'), { ...cal, parts: { guitar: slot(-12) } });
+    assert.deepEqual(svc.saveBias(7, 'vocals').parts, { guitar: slot(-12), vocals: slot(7) });
     svc.saveBias(-3, 'drums');
     const last = svc.saveBias(8, 'vocals');
-    assert.deepEqual(last.parts, { vocals: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 8 }, drums: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: -3 } });
+    assert.deepEqual(last.parts, { guitar: slot(-12), vocals: slot(8), drums: slot(-3) });
     assert.deepEqual(loadCalibration(key, { storage }), last);
     assert.deepEqual(svc.current, last, 'published');
     assert.deepEqual(validateCalibration(last), []);
     // No calibration for this input yet: nothing to save.
     values.input = { ...values.input, label: 'Another input' };
     assert.equal(svc.saveBias(5, 'vocals'), null);
-    assert.equal(svc.saveBias(5), null);
   });
 
   /**
@@ -609,12 +538,11 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
   }
   const BLEED = { bleedG: [0.01, 0.01, 0.01], noiseFloorDb: -65 };
 
-  test('estimateBleed stores the bleed for the player\'s instrument: guitar\'s top-level fields as before; another part\'s slot with the Follow input channel', async () => {
+  test('estimateBleed stores the bleed in the player\'s instrument\'s slot with the Follow input channel', async () => {
     {
-      // Guitar: the top-level fields only (no channel, no parts).
       const { svc, cal, stored, log } = bleedRig({ instrument: 'guitar', channel: 1 });
       const next = await svc.estimateBleed({ seconds: 5 });
-      assert.equal(JSON.stringify(stored()), JSON.stringify({ ...cal, ...BLEED }));
+      assert.deepEqual(stored(), { ...cal, parts: { guitar: { ...BLEED, channel: 1, biasMs: 0 } } });
       assert.equal(JSON.stringify(next), JSON.stringify(stored()));
       assert.deepEqual(svc.current, stored(), 'published');
       // The session's stem is muted while the backing plays, then restored; the capture and the input are closed.
@@ -625,14 +553,13 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
       assert.equal(svc.busy, null);
     }
     {
-      // Vocals on input 2: their slot, with the channel; guitar's fields and the other parts are kept.
+      // Vocals on input 2: their slot, with the channel; the other parts are kept.
       const drums = { bleedG: null, noiseFloorDb: null, channel: null, biasMs: -3 };
-      const cal = { ...base(), bleedG: [0.2], noiseFloorDb: -70, biasMs: 12, parts: { vocals: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 7 }, drums } };
+      const cal = { ...base(), parts: { guitar, vocals: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 7 }, drums } };
       const { svc, stored, log } = bleedRig({ cal, instrument: 'vocals', channel: 1 });
       await svc.estimateBleed({ seconds: 5 });
       const s = stored();
-      assert.deepEqual(s.parts, { vocals: { ...BLEED, channel: 1, biasMs: 7 }, drums });
-      assert.deepEqual([s.bleedG, s.noiseFloorDb, s.biasMs], [[0.2], -70, 12], 'guitar\'s fields are untouched');
+      assert.deepEqual(s.parts, { guitar, vocals: { ...BLEED, channel: 1, biasMs: 7 }, drums });
       assert.deepEqual(validateCalibration(s), []);
       assert.ok(log.some((e) => e[0] === 'setStem' && e[1] === 'vocals' && e[2] === true), 'the vocals stem is muted');
     }
@@ -646,13 +573,12 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
         during: ({ svc: s, storage, key }) => {
           updateCalibration(key, partPatch(loadCalibration(key, { storage }), 'drums', { biasMs: -3 }), { storage });
           s.saveBias(9, 'vocals');
-          s.saveBias(5);
+          s.saveBias(5, 'guitar');
         },
       });
       await svc.estimateBleed({ seconds: 5 });
       const s = stored();
-      assert.deepEqual(s.parts, { drums, vocals: { ...BLEED, channel: 1, biasMs: 9 } });
-      assert.deepEqual([s.bleedG, s.biasMs], [null, 5], 'guitar\'s bias is kept, its bleed untouched');
+      assert.deepEqual(s.parts, { drums, vocals: { ...BLEED, channel: 1, biasMs: 9 }, guitar: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 5 } });
       assert.deepEqual(validateCalibration(s), []);
     }
     // The instrument: the session's (it opened the song with it, and its stem is the one muted), else the setting,
@@ -660,13 +586,12 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
     for (const [o, slot] of [
       [{ instrument: 'drums', setting: 'vocals', channel: 0 }, 'drums'],
       [{ stem: 'vocals', setting: 'vocals', channel: 'sum' }, 'vocals'],
-      [{ instrument: 'keys', stem: 'piano', setting: 'piano' }, 'keys'],
+      [{ instrument: 'keys', stem: 'piano', setting: 'keys' }, 'keys'],
     ]) {
       const { svc, stored } = bleedRig(o);
       await svc.estimateBleed({ seconds: 5 });
-      assert.deepEqual(Object.keys(stored().parts ?? {}), [slot], JSON.stringify(o));
+      assert.deepEqual(Object.keys(stored().parts), [slot], JSON.stringify(o));
       assert.deepEqual(stored().parts[slot], { ...BLEED, channel: o.channel ?? 0, biasMs: 0 }, JSON.stringify(o));
-      assert.equal(stored().bleedG, null, 'not guitar\'s');
     }
     // The muted stem is always the open song's instrument stem: an instrument (given, or the default) whose stem is
     // another would be measured with the wrong part playing and stored in the wrong slot, so it is refused before
@@ -693,14 +618,11 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
         await svc.estimateBleed({ seconds: 5, instrument: 'keys' });
         assert.deepEqual(stored().parts, { keys: { ...BLEED, channel: 1, biasMs: 0 } }, JSON.stringify(o));
       }
-      const { svc, stored } = bleedRig({ instrument: 'keys', stem: 'piano', modelId: 'htdemucs6s', channel: 1 });
-      await svc.estimateBleed({ seconds: 5, instrument: 'piano' });
-      assert.deepEqual(Object.keys(stored().parts), ['keys'], '\'piano\' is keys');
     }
     {
       const { svc, cal, stored } = bleedRig({});
       await svc.estimateBleed({ seconds: 5 });
-      assert.equal(JSON.stringify(stored()), JSON.stringify({ ...cal, ...BLEED }), 'no instrument anywhere: guitar');
+      assert.deepEqual(stored(), { ...cal, parts: { guitar: { ...BLEED, channel: 0, biasMs: 0 } } }, 'no instrument anywhere: guitar');
     }
     {
       // Not an instrument: refused before anything plays.
@@ -711,7 +633,7 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
     }
   });
 
-  test('the latency card names the player\'s part: its status line, the bleed prompt and the result message (guitar\'s are unchanged)', async () => {
+  test('the latency card names the player\'s part: its status line, the bleed prompt and the result message', async () => {
     /** A stand-in page with the card's status line and bleed button only. */
     const page = () => {
       const el = () => ({ textContent: '', hidden: true, disabled: false, value: '', on: {}, addEventListener(t, f) { this.on[t] = f; } });
@@ -750,26 +672,23 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
       const status = els['calibration-status'];
       settings.set('instrument', 'vocals');
       assert.equal(status.textContent, statusText(svc.current, false, 'guitar', 1), 'still guitar\'s line');
-      assert.match(status.textContent, / No timing bias learned yet\. Speaker bleed not measured yet\.$/);
+      assert.match(status.textContent, / Speaker bleed not measured for your guitar on input 2 yet\.$/);
       ctx.services.session.instrument = 'vocals';
       store.set('song', { songId: 'x', instrument: 'vocals', instrumentStem: 'vocals' });
       assert.equal(status.textContent, statusText(svc.current, false, 'vocals', 1), 'the reopened song\'s part');
       assert.match(status.textContent, /Speaker bleed not measured for your vocals on input 2 yet\.$/);
     }
     {
-      // Guitar: the plain prompt and messages.
       const { ctx, svc, said } = bleedRig({ instrument: 'guitar', channel: 1 });
       const { els, doc } = page();
       mount(/** @type {any} */ (ctx), doc);
       const status = els['calibration-status'];
-      assert.equal(status.textContent, statusText(svc.current, false));
-      assert.match(status.textContent, / No timing bias learned yet\. Speaker bleed not measured yet\.$/);
+      assert.equal(status.textContent, statusText(svc.current, false, 'guitar', 1));
       els['measure-bleed'].on.click();
       assert.ok(status.textContent.startsWith('Mute your guitar: playing the backing for 5 s… '));
       await settle(said);
-      assert.deepEqual(said, ['Speaker bleed measured: median gain −20.0 dB.']);
-      assert.equal(status.textContent, `Speaker bleed measured: median gain −20.0 dB. ${statusText(svc.current, false)}`);
-      assert.match(status.textContent, / Speaker bleed measured\.$/);
+      assert.deepEqual(said, ['Speaker bleed measured for your guitar on input 2: median gain −20.0 dB.']);
+      assert.equal(status.textContent, `${said[0]} ${statusText(svc.current, false, 'guitar', 1)}`);
     }
   });
 
@@ -788,7 +707,7 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
       // The next job is not affected by the earlier cancel.
       const { svc: svc2, stored: stored2 } = bleedRig({ instrument: 'guitar', channel: 1 });
       await svc2.estimateBleed({ seconds: 5 });
-      assert.deepEqual(stored2().bleedG, BLEED.bleedG);
+      assert.deepEqual(stored2().parts.guitar.bleedG, BLEED.bleedG);
     }
     {
       // The card: the cancel ends in the status line through the error path, with no EV.ERROR and nothing announced.
@@ -804,7 +723,7 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
       for (let i = 0; i < 200 && svc.busy !== null; i++) await new Promise((r) => setTimeout(r, 5));
       await new Promise((r) => setTimeout(r, 5));
       assert.equal(svc.busy, null);
-      assert.equal(els['calibration-status'].textContent, `Calibration cancelled. ${statusText(svc.current, false)}`);
+      assert.equal(els['calibration-status'].textContent, `Calibration cancelled. ${statusText(svc.current, false, 'guitar', 1)}`);
       assert.deepEqual(errorEvents, [], 'no error alert');
       assert.deepEqual(said, [], 'nothing announced');
       assert.equal(els['measure-bleed'].disabled, false, 'the bleed button is usable again');

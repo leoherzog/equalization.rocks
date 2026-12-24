@@ -10,9 +10,9 @@ import * as C from '../../js/contracts/constants.js';
 import { MODELS, MODEL_IDS, SEPARATION_MODEL_IDS, localModelPath, modelOpfsPath, modelUrl, modelSource, getModel } from '../../js/contracts/models.js';
 import { STEMS_6, STEMS_4, STEM_LABELS, stemsForModel, instrumentStem, harmonicStems, backingStems } from '../../js/contracts/stems.js';
 import {
-  INSTRUMENTS, INSTRUMENT_LABELS, PART_NOUNS, MIC_INSTRUMENTS, PART_PRESENCE, normalizeInstrument, legacyRefStem, refStem,
+  INSTRUMENTS, INSTRUMENT_LABELS, PART_NOUNS, MIC_INSTRUMENTS, PART_PRESENCE, normalizeInstrument, checkStem,
   followerRefFile, followerRefEntry, findFollowerRef, mergeFollowerRefs, partRates, mergePartRates, partPresence,
-  followerRefMissing, analysisForPart, partMissing, resolveRefStem,
+  followerRefMissing, navRates, partMissing,
 } from '../../js/contracts/instruments.js';
 import { KIND, OP, EVT, PORT, PROCESSOR, WORKER } from '../../js/contracts/messages.js';
 import { EV, ENGINE_EV, CUES, COMMANDS, EDGE_KINDS, emit, on } from '../../js/contracts/events.js';
@@ -101,7 +101,7 @@ describe('constants', () => {
   test('values match §2.2 and §4.6', () => {
     assert.equal(C.SAMPLE_RATE, 44100);
     assert.equal(C.STORAGE_ROOT, 'session/v1');
-    assert.equal(C.MANIFEST_SCHEMA, 1);
+    assert.equal(C.MANIFEST_SCHEMA, 2);
     assert.equal(C.ANALYSIS_VERSION, 1);
     assert.equal(C.FEATURE_VERSION, 2);
     assert.equal(C.PCM_SCALE, 2 / 32767);
@@ -219,9 +219,9 @@ describe('stems', () => {
 
 // =============================================================================================
 describe('instruments', () => {
-  const L6 = { sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f2-htdemucs6s.bin' };
-  const L4 = { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f2-scnet4.bin' };
-  const BASS6 = { sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f2-htdemucs6s-bass.bin', stem: 'bass' };
+  const G6 = { sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', stem: 'guitar', file: 'analysis/a1/follower-44100-f2-htdemucs6s-guitar.bin' };
+  const O4 = { sr: 44100, featureVersion: 2, modelId: 'scnet4', stem: 'other', file: 'analysis/a1/follower-44100-f2-scnet4-other.bin' };
+  const BASS6 = { sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', stem: 'bass', file: 'analysis/a1/follower-44100-f2-htdemucs6s-bass.bin' };
   const UNKNOWN = { present: null, share: null };
 
   /**
@@ -249,7 +249,7 @@ describe('instruments', () => {
       set('guitar', b, -11 + (k % 2));
       set('piano', b, k < pianoBars ? -38 : -72);
     }
-    return { stems, barDb, drumOnsetsPerBeat: [], instrumentOnsetRate: null, instrumentActiveFrac: null };
+    return { stems, barDb, drumOnsetsPerBeat: [] };
   }
 
   test('the five instruments, labels, part nouns, microphone parts and the presence rule', () => {
@@ -291,174 +291,108 @@ describe('instruments', () => {
     assert.deepEqual(backingStems('scnet4', 'keys'), ['drums', 'bass', 'vocals']);
   });
 
-  test('normalizeInstrument, legacyRefStem and refStem', () => {
+  test('normalizeInstrument: an instrument id, or undefined', () => {
     for (const i of INSTRUMENTS) assert.equal(normalizeInstrument(i), i);
-    assert.equal(normalizeInstrument('piano'), 'keys');
-    for (const v of ['', 'Bass', 'GUITAR', ' guitar', 'other', 'banjo', 'constructor', '__proto__', 'toString', null, undefined, 0, true, {}, ['bass']]) {
+    for (const v of ['', 'Bass', 'GUITAR', ' guitar', 'piano', 'other', 'banjo', 'constructor', '__proto__', 'toString', null, undefined, 0, true, {}, ['bass']]) {
       assert.equal(normalizeInstrument(v), undefined, JSON.stringify(v));
     }
-    assert.equal(legacyRefStem('htdemucs6s'), 'guitar');
-    assert.equal(legacyRefStem('htdemucs6s_full'), 'guitar');
-    assert.equal(legacyRefStem('scnet4'), 'other');
-    assert.throws(() => legacyRefStem('beatthis'), TypeError);
-    assert.equal(refStem(L6), 'guitar');
-    assert.equal(refStem(L4), 'other');
-    assert.equal(refStem(BASS6), 'bass');
-    assert.equal(refStem({ ...L4, stem: 'vocals' }), 'vocals');
-    assert.equal(refStem({ ...L6, modelId: 'bogus', stem: 'bass' }), 'bass', 'an explicit stem is returned as is');
-    assert.throws(() => refStem({ ...L6, modelId: 'bogus' }), TypeError, 'a stem-less entry needs a separation model');
   });
 
-  test("followerRefFile: the legacy stem keeps today's name, other stems get a suffix", () => {
-    assert.equal(followerRefFile(44100, 'htdemucs6s'), 'follower-44100-f2-htdemucs6s.bin');
-    assert.equal(followerRefFile(44100, 'htdemucs6s', 'guitar'), 'follower-44100-f2-htdemucs6s.bin');
-    assert.equal(followerRefFile(44100, 'htdemucs6s', null), 'follower-44100-f2-htdemucs6s.bin');
-    assert.equal(followerRefFile(44100, 'htdemucs6s_full', 'guitar'), 'follower-44100-f2-htdemucs6s_full.bin');
-    assert.equal(followerRefFile(44100, 'scnet4'), 'follower-44100-f2-scnet4.bin');
-    assert.equal(followerRefFile(44100, 'scnet4', 'other'), 'follower-44100-f2-scnet4.bin');
+  test('checkStem: a stem of the model, otherwise a throw', () => {
+    for (const m of /** @type {const} */ (['htdemucs6s', 'htdemucs6s_full', 'scnet4'])) {
+      for (const s of stemsForModel(m)) assert.equal(checkStem(m, s), s, `${m} ${s}`);
+      for (const s of [undefined, null, '', 'keys']) assert.throws(() => checkStem(m, s), RangeError, `${m} ${s}`);
+    }
+    assert.throws(() => checkStem('scnet4', 'piano'), RangeError);
+    assert.throws(() => checkStem('scnet4', 'guitar'), RangeError);
+    assert.throws(() => checkStem('beatthis', 'bass'), TypeError, 'not a separation model');
+    assert.throws(() => checkStem('bogus', 'bass'), TypeError);
+  });
+
+  test('followerRefFile always names the stem', () => {
+    assert.equal(followerRefFile(44100, 'htdemucs6s', 'guitar'), 'follower-44100-f2-htdemucs6s-guitar.bin');
+    assert.equal(followerRefFile(44100, 'htdemucs6s_full', 'guitar'), 'follower-44100-f2-htdemucs6s_full-guitar.bin');
+    assert.equal(followerRefFile(44100, 'scnet4', 'other'), 'follower-44100-f2-scnet4-other.bin');
     assert.equal(followerRefFile(44100, 'htdemucs6s', 'bass'), 'follower-44100-f2-htdemucs6s-bass.bin');
-    assert.equal(followerRefFile(44100, 'htdemucs6s', 'piano'), 'follower-44100-f2-htdemucs6s-piano.bin');
-    assert.equal(followerRefFile(44100, 'htdemucs6s', 'other'), 'follower-44100-f2-htdemucs6s-other.bin');
-    assert.equal(followerRefFile(44100, 'scnet4', 'drums'), 'follower-44100-f2-scnet4-drums.bin');
+    assert.throws(() => followerRefFile(44100, 'htdemucs6s'), RangeError, 'an absent stem is an error');
     assert.throws(() => followerRefFile(44100, 'scnet4', 'guitar'), RangeError);
     assert.throws(() => followerRefFile(44100, 'htdemucs6s', 'keys'), RangeError, 'an instrument id is not a stem');
-    assert.throws(() => followerRefFile(44100, 'beatthis'), TypeError);
+    assert.throws(() => followerRefFile(44100, 'beatthis', 'guitar'), TypeError);
   });
 
-  test('followerRefEntry: no stem key for the legacy stem, stem last otherwise', () => {
+  test('followerRefEntry always names the stem', () => {
     const g = followerRefEntry(44100, 'htdemucs6s', 'guitar', 'analysis/a1/f.bin');
-    // test/browser/analysis-b.html pins this exact JSON for stage B's entry
-    assert.equal(JSON.stringify(g), JSON.stringify({ sr: 44100, featureVersion: C.FEATURE_VERSION, modelId: 'htdemucs6s', file: 'analysis/a1/f.bin' }));
-    assert.equal(Object.hasOwn(g, 'stem'), false);
-    assert.equal(JSON.stringify(followerRefEntry(44100, 'htdemucs6s', undefined, 'x')), '{"sr":44100,"featureVersion":2,"modelId":"htdemucs6s","file":"x"}');
-    assert.deepEqual(Object.keys(followerRefEntry(44100, 'scnet4', 'other', 'x')), ['sr', 'featureVersion', 'modelId', 'file']);
+    assert.deepEqual(g, { sr: 44100, featureVersion: C.FEATURE_VERSION, modelId: 'htdemucs6s', stem: 'guitar', file: 'analysis/a1/f.bin' });
     const b = followerRefEntry(44100, 'htdemucs6s', 'bass', 'g');
-    assert.equal(JSON.stringify(b), '{"sr":44100,"featureVersion":2,"modelId":"htdemucs6s","file":"g","stem":"bass"}');
-    assert.equal(followerRefEntry(44100, 'scnet4', 'vocals', 'v').stem, 'vocals');
+    assert.equal(b.stem, 'bass');
+    assert.equal(followerRefEntry(44100, 'scnet4', 'other', 'v').stem, 'other');
+    assert.throws(() => followerRefEntry(44100, 'htdemucs6s', undefined, 'x'), RangeError);
     assert.throws(() => followerRefEntry(44100, 'scnet4', 'piano', 'p'), RangeError);
     for (const e of [g, b]) assert.deepEqual(validateManifest({ ...exampleManifest(), followerRefs: [e] }), []);
   });
 
-  test('findFollowerRef matches (sr, featureVersion, modelId, stem); a stem-less entry is the legacy stem', () => {
-    const refs = [L6, L4];
-    assert.equal(findFollowerRef(refs, 'htdemucs6s'), L6);
-    assert.equal(findFollowerRef(refs, 'htdemucs6s', instrumentStem('htdemucs6s', 'guitar')), L6);
-    assert.equal(findFollowerRef(refs, 'htdemucs6s_full'), null);
-    assert.equal(findFollowerRef(refs, 'scnet4', instrumentStem('scnet4', 'guitar')), L4);
-    assert.equal(findFollowerRef(refs, 'scnet4', instrumentStem('scnet4', 'keys')), L4, 'SCNet guitar and keys share the other reference');
-    for (const m of ['htdemucs6s', 'scnet4']) assert.equal(findFollowerRef(refs, m, instrumentStem(m, 'bass')), null, `${m} bass`);
-    assert.equal(findFollowerRef(refs, 'htdemucs6s', instrumentStem('htdemucs6s', 'keys')), null, 'piano');
+  test('findFollowerRef matches (sr, featureVersion, modelId, stem)', () => {
+    const refs = [G6, O4];
+    assert.equal(findFollowerRef(refs, 'htdemucs6s', 'guitar'), G6);
+    assert.equal(findFollowerRef(refs, 'htdemucs6s_full', 'guitar'), null);
+    assert.equal(findFollowerRef(refs, 'scnet4', instrumentStem('scnet4', 'guitar')), O4);
+    assert.equal(findFollowerRef(refs, 'scnet4', instrumentStem('scnet4', 'keys')), O4, 'SCNet guitar and keys share the other reference');
+    for (const m of ['htdemucs6s', 'scnet4']) assert.equal(findFollowerRef(refs, m, 'bass'), null, `${m} bass`);
     assert.equal(findFollowerRef([...refs, BASS6], 'htdemucs6s', 'bass'), BASS6);
-    assert.equal(findFollowerRef([BASS6], 'htdemucs6s'), null, 'a bass reference is not the guitar one');
-    const explicit = { ...L6, stem: 'guitar' };
-    assert.equal(findFollowerRef([explicit], 'htdemucs6s', 'guitar'), explicit, 'an explicit legacy stem matches too');
-    // version-1 references do not match today's FEATURE_VERSION (they are rebuilt on open, §4.7)
-    const v1 = { ...L6, featureVersion: 1, file: 'analysis/a1/follower-44100-f1-htdemucs6s.bin' };
-    assert.equal(findFollowerRef([v1], 'htdemucs6s'), null);
-    assert.equal(findFollowerRef([v1, L6], 'htdemucs6s'), L6);
+    assert.equal(findFollowerRef([BASS6], 'htdemucs6s', 'guitar'), null, 'a bass reference is not the guitar one');
+    // references of another FEATURE_VERSION do not match (they are rebuilt on open, §4.7)
+    const v1 = { ...G6, featureVersion: 1 };
+    assert.equal(findFollowerRef([v1], 'htdemucs6s', 'guitar'), null);
+    assert.equal(findFollowerRef([v1, G6], 'htdemucs6s', 'guitar'), G6);
     assert.equal(findFollowerRef([v1], 'htdemucs6s', 'guitar', { featureVersion: 1 }), v1);
-    assert.equal(findFollowerRef([{ ...L6, sr: 48000 }], 'htdemucs6s'), null);
-    assert.equal(findFollowerRef([{ ...L6, sr: 48000 }], 'htdemucs6s', undefined, { sr: 48000 })?.sr, 48000);
-    assert.equal(findFollowerRef([L6, { ...L6, file: 'second' }], 'htdemucs6s'), L6, 'the first match wins');
-    // malformed entries never match and never throw
-    const junk = [null, undefined, 'x', 3, [], {}, { sr: 44100, featureVersion: 2 }, { sr: 44100, featureVersion: 2, modelId: 'beatthis', file: 'b' },
-      { sr: 44100, featureVersion: 2, modelId: 'nope', file: 'n' }];
-    assert.equal(findFollowerRef(junk, 'htdemucs6s'), null);
-    assert.equal(findFollowerRef([...junk, L6], 'htdemucs6s'), L6);
-    assert.equal(findFollowerRef([...junk, L6], 'beatthis', 'guitar'), null);
-    assert.equal(findFollowerRef(refs, null), null, 'no separation model yet');
-    assert.equal(findFollowerRef(undefined, 'htdemucs6s'), null);
-    // an unknown model matches nothing, with or without an explicit stem
-    for (const m of ['bogus', 'beatthis', null, undefined]) {
-      assert.equal(findFollowerRef([{ ...BASS6, modelId: m }], m, 'bass'), null, `${m} bass`);
-      assert.equal(findFollowerRef([{ ...L6, modelId: m, stem: 'guitar' }], m, 'guitar'), null, `${m} guitar`);
-    }
+    assert.equal(findFollowerRef([{ ...G6, sr: 48000 }], 'htdemucs6s', 'guitar'), null);
+    assert.equal(findFollowerRef([{ ...G6, sr: 48000 }], 'htdemucs6s', 'guitar', { sr: 48000 })?.sr, 48000);
+    assert.equal(findFollowerRef([G6, { ...G6, file: 'second' }], 'htdemucs6s', 'guitar'), G6, 'the first match wins');
+    // an entry without a stem, and junk, never match and never throw
+    const { stem: _stem, ...stemless } = G6;
+    assert.equal(findFollowerRef([null, undefined, 'x', 3, [], {}, stemless], 'htdemucs6s', 'guitar'), null);
+    assert.equal(findFollowerRef(refs, null, 'guitar'), null, 'no separation model yet');
+    assert.equal(findFollowerRef(undefined, 'htdemucs6s', 'guitar'), null);
+    for (const s of [undefined, null, 'keys']) assert.throws(() => findFollowerRef(refs, 'htdemucs6s', s), TypeError, `stem ${s}`);
   });
 
   test('mergeFollowerRefs keeps one entry per stem and replaces the same stem', () => {
-    const list = [L6];
+    const list = [G6];
     const withBass = mergeFollowerRefs(list, BASS6);
-    assert.deepEqual(withBass, [L6, BASS6], 'guitar and bass side by side');
-    assert.deepEqual(list, [L6], 'input untouched');
-    const g2 = { ...L6, file: 'analysis/a1/new.bin' };
+    assert.deepEqual(withBass, [G6, BASS6], 'guitar and bass side by side');
+    assert.deepEqual(list, [G6], 'input untouched');
+    const g2 = { ...G6, file: 'analysis/a1/new.bin' };
     assert.deepEqual(mergeFollowerRefs(withBass, g2), [BASS6, g2]);
     const b2 = { ...BASS6, file: 'analysis/a1/new-bass.bin' };
-    assert.deepEqual(mergeFollowerRefs(withBass, b2), [L6, b2]);
-    assert.deepEqual(mergeFollowerRefs([{ ...L6, stem: 'guitar' }, BASS6], L6), [BASS6, L6], 'an explicit legacy stem is the same key');
-    const v1 = { ...L6, featureVersion: 1 };
-    assert.deepEqual(mergeFollowerRefs([v1, L4, null, BASS6], g2), [v1, L4, null, BASS6, g2], 'other models, versions and junk stay');
+    assert.deepEqual(mergeFollowerRefs(withBass, b2), [G6, b2]);
+    const v1 = { ...G6, featureVersion: 1 };
+    assert.deepEqual(mergeFollowerRefs([v1, O4, null, BASS6], g2), [v1, O4, null, BASS6, g2], 'other models, versions and junk stay');
     const copy = mergeFollowerRefs(withBass, null);
     assert.deepEqual(copy, withBass);
     assert.notEqual(copy, withBass, 'a null ref returns a copy');
-    assert.deepEqual(mergeFollowerRefs(undefined, L6), [L6]);
+    assert.deepEqual(mergeFollowerRefs(undefined, G6), [G6]);
     assert.deepEqual(mergeFollowerRefs(null, null), []);
   });
 
-  test('mergeFollowerRefs equals the old model-only merge on stem-less entries', () => {
-    // the model-only merge rule
-    const oldMerge = (list, ref) => {
-      const keep = (list ?? []).filter((r) => !(ref && r.sr === ref.sr && r.featureVersion === ref.featureVersion && r.modelId === ref.modelId));
-      return ref ? [...keep, ref] : keep;
-    };
-    const v1 = { ...L6, featureVersion: 1, file: 'v1' };
-    // stem-less entries without a separation model: their stem cannot be resolved, so the model-only key applies
-    const bogus = { ...L6, modelId: 'bogus', file: 'b' };
-    const noModel = { sr: 44100, featureVersion: 2, file: 'nm' };
-    const lists = [undefined, [], [L6], [v1], [v1, L6], [L4, L6], [L6, L4, v1], [bogus, L6], [L6, noModel, bogus]];
-    const refs = [null, L6, { ...L6, file: 'n' }, L4, { ...L4, file: 'm' }, { ...L6, modelId: 'htdemucs6s_full' }, v1,
-      { ...bogus, file: 'b2' }, { ...noModel, file: 'nm2' }];
-    for (const l of lists) for (const r of refs) assert.deepEqual(mergeFollowerRefs(l, r), oldMerge(l, r), `${JSON.stringify(l)} + ${JSON.stringify(r)}`);
-    assert.deepEqual(mergeFollowerRefs([{ ...bogus, stem: 'bass' }, L6], { ...bogus, file: 'b2' }), [L6, { ...bogus, file: 'b2' }],
-      'a ref without a resolvable stem replaces every entry of its model, whatever their stem');
-  });
-
-  test('partRates and mergePartRates: the legacy pair exactly as before, parts for other stems', () => {
+  test('partRates and mergePartRates: one entry in parts per stem', () => {
     const t = loadFixture().intensity;
     const json = JSON.stringify(t);
-    const pair = { onsetRate: t.instrumentOnsetRate, activeFrac: t.instrumentActiveFrac };
-    assert.deepEqual(partRates(t, 'guitar', 'htdemucs6s'), pair);
-    assert.deepEqual(partRates(t, undefined, 'htdemucs6s'), pair);
-    assert.deepEqual(partRates(t, 'other', 'scnet4'), pair, 'other is the legacy stem on SCNet');
-    assert.equal(partRates(t, 'bass', 'htdemucs6s'), null);
-    assert.equal(partRates({ ...t, instrumentActiveFrac: null }, 'guitar', 'htdemucs6s'), null);
-    assert.equal(partRates(null, 'guitar', 'htdemucs6s'), null);
+    const guitar = t.parts.guitar;
+    assert.deepEqual(partRates(t, 'guitar'), guitar);
+    assert.equal(partRates(t, 'bass'), null);
+    assert.equal(partRates({ ...t, parts: undefined }, 'guitar'), null);
+    assert.equal(partRates(null, 'guitar'), null);
 
-    // the legacy stem: exactly analysis-worker.js's old {...intensity, instrumentOnsetRate, instrumentActiveFrac}
-    const old = (res) => ({ ...t, instrumentOnsetRate: res.instrumentOnsetRate ?? null, instrumentActiveFrac: res.instrumentActiveFrac ?? null });
-    const r = { onsetRate: t.instrumentOnsetRate.map((v) => v + 1), activeFrac: t.instrumentActiveFrac.map(() => 0.5) };
-    const legacy = mergePartRates(t, 'guitar', 'htdemucs6s', r);
-    assert.equal(JSON.stringify(legacy), JSON.stringify(old({ instrumentOnsetRate: r.onsetRate, instrumentActiveFrac: r.activeFrac })));
-    assert.equal(JSON.stringify(mergePartRates(t, 'guitar', 'htdemucs6s', {})), JSON.stringify(old({})));
-    assert.equal(JSON.stringify(mergePartRates(t, undefined, 'htdemucs6s', null)), JSON.stringify(old({})));
-    assert.equal(Object.hasOwn(legacy, 'parts'), false, 'never parts for the legacy stem');
-    assert.equal(mergePartRates(t, 'other', 'scnet4', r).instrumentOnsetRate, r.onsetRate);
+    const r = { onsetRate: guitar.onsetRate.map((v) => v + 1), activeFrac: guitar.activeFrac.map(() => 0.5) };
+    const withBass = mergePartRates(t, 'bass', r);
+    assert.deepEqual(withBass.parts, { guitar, bass: r });
+    assert.deepEqual(partRates(withBass, 'bass'), r);
+    assert.deepEqual(mergePartRates(withBass, 'guitar', r).parts, { guitar: r, bass: r }, 'the same stem is replaced');
+    assert.deepEqual(mergePartRates({ ...t, parts: undefined }, 'vocals', r).parts, { vocals: r });
+    assert.equal(withBass.barDb, t.barDb, 'the rest of the table stays');
     assert.equal(JSON.stringify(t), json, 'input untouched');
-
-    // other stems go into parts and keep each other
-    const withBass = mergePartRates(t, 'bass', 'htdemucs6s', r);
-    assert.deepEqual(withBass.parts, { bass: r });
-    assert.equal(withBass.instrumentOnsetRate, t.instrumentOnsetRate, 'the legacy pair stays');
-    assert.deepEqual(partRates(withBass, 'bass', 'htdemucs6s'), r);
-    const v = { onsetRate: r.onsetRate.map(() => 0), activeFrac: r.activeFrac.map(() => 0) };
-    const both = mergePartRates(withBass, 'vocals', 'htdemucs6s', v);
-    assert.deepEqual(both.parts, { bass: r, vocals: v });
-    assert.ok(both.instrumentOnsetRate === t.instrumentOnsetRate && both.instrumentActiveFrac === t.instrumentActiveFrac, 'the legacy pair stays');
-    // every player part other than the legacy one, on either model, leaves the legacy pair as it was
-    for (const m of /** @type {const} */ (['htdemucs6s', 'scnet4'])) {
-      for (const s of new Set(INSTRUMENTS.map((i) => instrumentStem(m, i)).filter((s) => s !== legacyRefStem(m)))) {
-        const one = mergePartRates(both, s, m, v);
-        assert.ok(one.instrumentOnsetRate === t.instrumentOnsetRate && one.instrumentActiveFrac === t.instrumentActiveFrac, `${m} ${s}: the legacy pair stays`);
-      }
-    }
-    assert.deepEqual(Object.keys(both), [...Object.keys(t), 'parts']);
-    assert.deepEqual(mergePartRates(both, 'bass', 'htdemucs6s', v).parts, { bass: v, vocals: v });
-    assert.equal(mergePartRates(both, 'guitar', 'htdemucs6s', v).parts, both.parts, 'the legacy stem leaves parts alone');
-    assert.deepEqual(validateAnalysis({ ...loadFixture(), intensity: both }), []);
-    // incomplete rates for another stem leave the table as it is
-    assert.equal(mergePartRates(withBass, 'drums', 'htdemucs6s', { onsetRate: r.onsetRate, activeFrac: null }), withBass);
-    assert.equal(mergePartRates(withBass, 'drums', 'htdemucs6s'), withBass);
-    assert.equal(mergePartRates(null, 'bass', 'htdemucs6s', r), null);
-    assert.equal(partRates({ ...withBass, parts: { bass: { onsetRate: r.onsetRate } } }, 'bass', 'htdemucs6s'), null);
+    assert.deepEqual(validateAnalysis({ ...loadFixture(), intensity: withBass }), []);
+    assert.equal(mergePartRates(null, 'bass', r), null);
   });
 
   test('partPresence on real-shaped rows: 7.0 % and 5.5 % absent, 26.3 % and 31.8 % present, silent bars skipped', () => {
@@ -492,126 +426,63 @@ describe('instruments', () => {
     assert.deepEqual(partPresence(rockRows(10, 0, 0), 'piano'), { present: false, share: 0 });
   });
 
-  test('partMissing: a non-legacy stem whose part is absent; never the legacy stem, unknown presence or an unknown model', () => {
+  test('partMissing: a stem whose part is absent, guitar included; never unknown presence', () => {
     const absent = rockRows(57, 4, 3);
-    assert.equal(partPresence(absent, 'piano').present, false);
-    assert.equal(partPresence(absent, 'other').present, false);
-    assert.equal(partMissing(absent, 'piano', 'htdemucs6s'), true);
-    assert.equal(partMissing(absent, 'piano', 'htdemucs6s_full'), true);
-    assert.equal(partMissing(absent, 'other', 'htdemucs6s'), true, 'other is not the legacy stem on a 6-stem model');
-    assert.equal(partMissing(absent, 'guitar', 'htdemucs6s'), false, 'present');
-    assert.equal(partMissing(absent, 'bass', 'htdemucs6s'), false, 'present');
-    assert.equal(partMissing(rockRows(10, 1, 0), 'piano', 'htdemucs6s'), false, 'exactly 10 % is present');
-    // the legacy stem is exempt even when its part is absent: other on SCNet (guitar and keys), guitar on HTDemucs
-    assert.equal(partMissing(absent, 'other', 'scnet4'), false);
-    assert.equal(partMissing(absent, instrumentStem('scnet4', 'keys'), 'scnet4'), false);
+    assert.equal(partMissing(absent, 'piano'), true);
+    assert.equal(partMissing(absent, 'other'), true);
+    assert.equal(partMissing(absent, 'guitar'), false, 'present');
+    assert.equal(partMissing(absent, 'bass'), false, 'present');
+    assert.equal(partMissing(rockRows(10, 1, 0), 'piano'), false, 'exactly 10 % is present');
     const noGuitar = structuredClone(absent);
     noGuitar.barDb[noGuitar.stems.indexOf('guitar')] = noGuitar.barDb[0].map(() => -100);
-    assert.equal(partPresence(noGuitar, 'guitar').present, false);
-    assert.equal(partMissing(noGuitar, 'guitar', 'htdemucs6s'), false);
-    assert.equal(partMissing(noGuitar, undefined, 'htdemucs6s'), false, 'undefined = the legacy stem');
-    assert.equal(partMissing(noGuitar, null, 'htdemucs6s'), false, 'null = the legacy stem');
+    assert.equal(partMissing(noGuitar, 'guitar'), true);
     // unknown presence does not count as missing
-    assert.equal(partMissing(null, 'piano', 'htdemucs6s'), false);
-    assert.equal(partMissing({ stems: absent.stems }, 'piano', 'htdemucs6s'), false, 'no barDb');
-    assert.equal(partMissing(rockRows(0, 0, 0), 'piano', 'htdemucs6s'), false, 'every bar silent');
-    // an unknown or missing model never blocks, and never throws
-    for (const m of ['bogus', 'beatthis', null, undefined]) assert.equal(partMissing(absent, 'piano', m), false, String(m));
-    // it is the rule analysisForPart applies
-    for (const [stem, m] of [['piano', 'htdemucs6s'], ['bass', 'htdemucs6s'], ['vocals', 'scnet4']]) {
-      const r = { onsetRate: absent.barDb[0].map(() => 1), activeFrac: absent.barDb[0].map(() => 0.5) };
-      const view = analysisForPart({ stageB: 'done', intensity: mergePartRates(absent, stem, m, r) }, stem, m);
-      assert.equal(view.intensity.instrumentOnsetRate === null, partMissing(absent, stem, m), `${m} ${stem}`);
-    }
-  });
-
-  test('resolveRefStem: the legacy stem by default, a stem of the model, otherwise a throw', () => {
-    assert.equal(resolveRefStem('htdemucs6s'), 'guitar');
-    assert.equal(resolveRefStem('htdemucs6s', null), 'guitar');
-    assert.equal(resolveRefStem('htdemucs6s_full', undefined), 'guitar');
-    assert.equal(resolveRefStem('scnet4'), 'other');
-    assert.equal(resolveRefStem('htdemucs6s', 'piano'), 'piano');
-    assert.equal(resolveRefStem('scnet4', 'vocals'), 'vocals');
-    for (const m of /** @type {const} */ (['htdemucs6s', 'htdemucs6s_full', 'scnet4'])) {
-      for (const s of stemsForModel(m)) assert.equal(resolveRefStem(m, s), s, `${m} ${s}`);
-    }
-    assert.throws(() => resolveRefStem('scnet4', 'piano'), RangeError);
-    assert.throws(() => resolveRefStem('scnet4', 'guitar'), RangeError);
-    assert.throws(() => resolveRefStem('htdemucs6s', 'keys'), RangeError, 'an instrument id is not a stem');
-    assert.throws(() => resolveRefStem('beatthis'), TypeError, 'not a separation model');
-    assert.throws(() => resolveRefStem('bogus', 'bass'), TypeError);
+    assert.equal(partMissing(null, 'piano'), false);
+    assert.equal(partMissing({ stems: absent.stems }, 'piano'), false, 'no barDb');
+    assert.equal(partMissing(rockRows(0, 0, 0), 'piano'), false, 'every bar silent');
   });
 
   test('followerRefMissing: no entry for the stem, or stage B done without its rates', () => {
     const a = loadFixture();
     const man = (refs, modelId = 'htdemucs6s') => ({ separation: { modelId }, followerRefs: refs });
-    assert.equal(followerRefMissing(man([L6]), a, 'guitar'), false);
-    assert.equal(followerRefMissing(man([L6]), a, undefined), false);
+    assert.equal(followerRefMissing(man([G6]), a, 'guitar'), false);
     assert.equal(followerRefMissing(man([]), a, 'guitar'), true);
-    assert.equal(followerRefMissing({ separation: { modelId: 'htdemucs6s' } }, a, 'guitar'), true, 'no followerRefs at all');
-    assert.equal(followerRefMissing(man([{ ...L6, featureVersion: 1 }]), a, 'guitar'), true, 'a version-1 reference is rebuilt');
-    assert.equal(followerRefMissing(man([L6], null), a, 'guitar'), true, 'no separation model');
-    // an invalid manifest (SongStore only warns) with an unknown model: missing, never a throw from partRates
-    assert.equal(followerRefMissing(man([{ ...BASS6, modelId: 'bogus' }], 'bogus'), a, 'bass'), true, 'unknown model, explicit stem');
-    assert.equal(followerRefMissing(man([{ ...L6, modelId: 'bogus' }], 'bogus'), a, undefined), true, 'unknown model, legacy stem');
-    // the legacy pair missing after stage B: the reference must be rebuilt for its rates
-    const noPair = { ...a, intensity: { ...a.intensity, instrumentOnsetRate: null, instrumentActiveFrac: null } };
-    assert.equal(followerRefMissing(man([L6]), noPair, 'guitar'), true);
-    assert.equal(followerRefMissing(man([L6]), { ...noPair, stageB: 'pending' }, 'guitar'), false, 'stage B has not run yet');
-    assert.equal(followerRefMissing(man([L6]), { ...a, intensity: null }, 'guitar'), false);
-    assert.equal(followerRefMissing(man([L6]), null, 'guitar'), false);
+    assert.equal(followerRefMissing(man([{ ...G6, featureVersion: 1 }]), a, 'guitar'), true, 'a reference of another FEATURE_VERSION is rebuilt');
+    assert.equal(followerRefMissing(man([G6], null), a, 'guitar'), true, 'no separation model');
+    assert.throws(() => followerRefMissing(man([G6]), a, undefined), TypeError, 'an absent stem is an error');
+    // the rates missing after stage B: the reference must be rebuilt for them
+    const noRates = { ...a, intensity: { ...a.intensity, parts: {} } };
+    assert.equal(followerRefMissing(man([G6]), noRates, 'guitar'), true);
+    assert.equal(followerRefMissing(man([G6]), { ...noRates, stageB: 'pending' }, 'guitar'), false, 'stage B has not run yet');
+    assert.equal(followerRefMissing(man([G6]), { ...a, intensity: null }, 'guitar'), false);
+    assert.equal(followerRefMissing(man([G6]), null, 'guitar'), false);
     // another stem needs its own entry and its own rates
-    assert.equal(followerRefMissing(man([L6]), a, 'bass'), true);
-    assert.equal(followerRefMissing(man([L6, BASS6]), a, 'bass'), true, 'an entry but no rates');
-    const withBass = { ...a, intensity: mergePartRates(a.intensity, 'bass', 'htdemucs6s', { onsetRate: a.intensity.instrumentOnsetRate, activeFrac: a.intensity.instrumentActiveFrac }) };
-    assert.equal(followerRefMissing(man([L6, BASS6]), withBass, 'bass'), false);
-    assert.equal(followerRefMissing(man([L6]), withBass, 'bass'), true, 'rates but no entry');
-    assert.equal(followerRefMissing(man([L6, BASS6]), { ...a, stageB: 'pending', intensity: null }, 'bass'), false);
-    assert.equal(followerRefMissing(man([L4], 'scnet4'), a, instrumentStem('scnet4', 'keys')), false, 'SCNet keys uses the legacy other reference');
-    // for a song with only the legacy stem's reference it is the model-only check
-    const hadRef = (m) => (m.followerRefs ?? []).some((x) => x.sr === 44100 && x.featureVersion === C.FEATURE_VERSION && x.modelId === m.separation?.modelId);
-    for (const m of [man([L6]), man([]), man([L4]), man([L4], 'scnet4'), man([{ ...L6, featureVersion: 1 }]), man([L6], null), man([L6], 'htdemucs6s_full')]) {
-      assert.equal(followerRefMissing(m, a, undefined), !hadRef(m), JSON.stringify(m));
-      assert.equal(followerRefMissing(m, a, m.separation.modelId ? legacyRefStem(m.separation.modelId) : undefined), !hadRef(m), JSON.stringify(m));
-    }
+    assert.equal(followerRefMissing(man([G6]), a, 'bass'), true);
+    assert.equal(followerRefMissing(man([G6, BASS6]), a, 'bass'), true, 'an entry but no rates');
+    const withBass = { ...a, intensity: mergePartRates(a.intensity, 'bass', a.intensity.parts.guitar) };
+    assert.equal(followerRefMissing(man([G6, BASS6]), withBass, 'bass'), false);
+    assert.equal(followerRefMissing(man([G6]), withBass, 'bass'), true, 'rates but no entry');
+    assert.equal(followerRefMissing(man([G6, BASS6]), { ...a, stageB: 'pending', intensity: null }, 'bass'), false);
   });
 
-  test("analysisForPart: the same object for the legacy stem, the part's rates (or null) otherwise", () => {
-    const a = loadFixture();
-    assert.equal(analysisForPart(a, 'guitar', 'htdemucs6s'), a);
-    assert.equal(analysisForPart(a, undefined, 'htdemucs6s'), a);
-    assert.equal(analysisForPart(a, 'other', 'scnet4'), a);
-    assert.equal(analysisForPart(a, instrumentStem('scnet4', 'keys'), 'scnet4'), a);
-    assert.equal(analysisForPart(null, 'bass', 'htdemucs6s'), null);
-    const noIntensity = { ...a, intensity: null };
-    assert.equal(analysisForPart(noIntensity, 'bass', 'htdemucs6s'), noIntensity);
-
-    const r = { onsetRate: a.intensity.instrumentOnsetRate.map((v) => v / 2), activeFrac: a.intensity.instrumentActiveFrac.map((v) => v / 2) };
-    const withBass = { ...a, intensity: mergePartRates(a.intensity, 'bass', 'htdemucs6s', r) };
-    const bass = analysisForPart(withBass, 'bass', 'htdemucs6s');
-    assert.notEqual(bass, withBass);
-    assert.equal(bass.intensity.instrumentOnsetRate, r.onsetRate);
-    assert.equal(bass.intensity.instrumentActiveFrac, r.activeFrac);
-    assert.equal(bass.bars, withBass.bars, 'a shallow copy');
-    assert.equal(bass.intensity.barDb, withBass.intensity.barDb);
-    assert.equal(withBass.intensity.instrumentOnsetRate, a.intensity.instrumentOnsetRate, 'input untouched');
-    assert.deepEqual(validateAnalysis(bass), []);
-    // no rates for the part: null rates, so nav degrades as for a song without a reference
-    const vocals = analysisForPart(withBass, 'vocals', 'htdemucs6s');
-    assert.deepEqual([vocals.intensity.instrumentOnsetRate, vocals.intensity.instrumentActiveFrac], [null, null]);
-    // rates for a part that is absent from its stem: null as well
-    const quiet = structuredClone(withBass);
-    const k = quiet.intensity.stems.indexOf('piano');
-    quiet.intensity.barDb[k] = quiet.intensity.barDb[k].map(() => -100);
-    quiet.intensity = mergePartRates(quiet.intensity, 'piano', 'htdemucs6s', r);
-    assert.equal(partPresence(quiet.intensity, 'piano').present, false);
-    const piano = analysisForPart(quiet, 'piano', 'htdemucs6s');
-    assert.deepEqual([piano.intensity.instrumentOnsetRate, piano.intensity.instrumentActiveFrac], [null, null]);
-    assert.equal(analysisForPart(quiet, 'bass', 'htdemucs6s').intensity.instrumentOnsetRate, quiet.intensity.parts.bass.onsetRate);
+  test("navRates: the player's stem's rates, or null when they are missing or the part is absent", () => {
+    const { intensity } = loadFixture();
+    const r = { onsetRate: intensity.parts.guitar.onsetRate.map((v) => v / 2), activeFrac: intensity.parts.guitar.activeFrac.map((v) => v / 2) };
+    const withBass = mergePartRates(intensity, 'bass', r);
+    assert.equal(navRates(withBass, 'guitar'), withBass.parts.guitar);
+    assert.equal(navRates(withBass, 'bass'), withBass.parts.bass);
+    assert.equal(navRates(withBass, 'vocals'), null, 'no rates: nav degrades as for a song without a reference');
+    for (const s of ['guitar', 'piano']) {
+      const quiet = structuredClone(mergePartRates(intensity, s, r));
+      quiet.barDb[quiet.stems.indexOf(s)].fill(-100);
+      assert.equal(navRates(quiet, s), null, `${s} is absent from its stem`);
+    }
     // unknown presence (every bar silent) does not withhold the rates
     const silent = structuredClone(withBass);
-    silent.intensity.barDb = silent.intensity.barDb.map((row) => row.map(() => -100));
-    assert.equal(analysisForPart(silent, 'bass', 'htdemucs6s').intensity.instrumentOnsetRate, silent.intensity.parts.bass.onsetRate);
+    silent.barDb = silent.barDb.map((row) => row.map(() => -100));
+    assert.equal(navRates(silent, 'bass'), silent.parts.bass);
+    assert.equal(navRates(null, 'bass'), null);
+    assert.equal(navRates(intensity, null), null, 'no player’s stem');
   });
 });
 
@@ -676,7 +547,7 @@ describe('schema: validateAnalysis', () => {
     ['gap between sections', (a) => { a.sections[2].startBar = 7; a.sections[2].start = 14; }, /^sections\[2\]\.startBar/],
     ['meter 5', (a) => { a.meter = 5; }, /^meter/],
     ['vampQ[2] has the wrong length', (a) => { a.jump.vampQ[2].pop(); }, /^jump\.vampQ\.2/],
-    ['instrumentActiveFrac above 1', (a) => { a.intensity.instrumentActiveFrac[3] = 1.5; }, /^intensity\.instrumentActiveFrac\[3\]/],
+    ['a part’s activeFrac above 1', (a) => { a.intensity.parts.guitar.activeFrac[3] = 1.5; }, /^intensity\.parts\.guitar\.activeFrac\[3\]/],
     ['beatTriad disagrees with beatChord', (a) => { a.chords.beatTriad[30] = { root: 0, q: 'maj' }; }, /^chords\.beatTriad\[30\]/],
     ['jump edge q above 1', (a) => { a.jump.edges[0].q = 1.4; }, /^jump\.edges\[0\]\.q/],
     ['bar start differs from its first beat', (a) => { a.bars[3].start = 6.1; a.bars[2].end = 6.1; }, /^bars\[3\]\.start/],
@@ -724,8 +595,7 @@ describe('schema: validateAnalysis', () => {
     Object.assign(b, { stageB: 'pending', chords: null, key: null, jump: null, intensity: null });
     assert.deepEqual(validateAnalysis(b), []);
     const c = loadFixture();
-    c.intensity.instrumentOnsetRate = null;
-    c.intensity.instrumentActiveFrac = null;
+    delete c.intensity.parts;
     assert.deepEqual(validateAnalysis(c), []);
   });
 
@@ -766,7 +636,7 @@ describe('schema: validateAnalysis', () => {
 // =============================================================================================
 function exampleManifest() {
   return {
-    schema: 1,
+    schema: 2,
     songId: 'a'.repeat(64),
     title: 'Song',
     fileName: 'Song.mp3',
@@ -785,10 +655,10 @@ function exampleManifest() {
       segmentsDone: 41, segments: 41, seconds: 60.5, rtf: 0.25,
     },
     analysis: { status: 'done', version: 1, dir: 'analysis/a1', stageB: 'done' },
-    followerRefs: [{ sr: 44100, featureVersion: 1, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f1-htdemucs6s.bin' }],
+    followerRefs: [{ sr: 44100, featureVersion: 1, modelId: 'htdemucs6s', stem: 'guitar', file: 'analysis/a1/follower-44100-f1-htdemucs6s-guitar.bin' }],
     user: {
       meter: null, tempoScale: 1, downbeatShift: 0, tempoPct: 100,
-      mix: { guitar: { mute: true, solo: false, volDb: -12 } }, lastX: 0, countIn: null,
+      mix: { guitar: { mute: true, solo: false, volDb: -12 } }, mixPart: 'guitar', lastX: 0, countIn: null,
     },
   };
 }
@@ -801,32 +671,35 @@ describe('schema: validateManifest', () => {
     m.analysis = { status: 'none', version: 1, dir: 'analysis/a1', stageB: 'pending' };
     m.followerRefs = [];
     m.user.mix = null;
+    m.user.mixPart = null;
     m.user.countIn = { enabled: true, bars: 2 };
     assert.deepEqual(validateManifest(m), []);
   });
 
-  test('optional instruments-round fields: followerRefs[].stem and user.mixPart', () => {
+  test('followerRefs[].stem and user.mixPart name a stem', () => {
     const m = exampleManifest();
     m.followerRefs.push({ sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f2-htdemucs6s-bass.bin', stem: 'bass' });
-    m.followerRefs.push({ sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f2-htdemucs6s.bin', stem: 'guitar' });
     m.user.mixPart = 'piano';
     m.user.note = 'unknown fields stay ignored';
     m.followerRefs[0].note = 'ignored';
     assert.deepEqual(validateManifest(m), []);
     const s4 = exampleManifest();
     Object.assign(s4.separation, { modelId: 'scnet4', modelSha256: MODELS.scnet4.sha256, stems: STEMS_4.map((name) => ({ name, file: `stems/scnet4/${name}.s16` })) });
-    s4.followerRefs = [{ sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'a' }, { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'b', stem: 'vocals' }];
+    s4.followerRefs = [{ sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'a', stem: 'other' }, { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'b', stem: 'vocals' }];
     s4.user.mixPart = 'vocals';
     assert.deepEqual(validateManifest(s4), []);
     /** @type {[string, (m: any) => void, RegExp][]} */
     const bad = [
       ['a stem that is no stem', (x) => { x.followerRefs[0].stem = 'banjo'; }, /^followerRefs\[0\]\.stem/],
       ['an instrument id as stem', (x) => { x.followerRefs[0].stem = 'keys'; }, /^followerRefs\[0\]\.stem/],
+      ['no stem', (x) => { delete x.followerRefs[0].stem; }, /^followerRefs\[0\]\.stem/],
       ['a null stem', (x) => { x.followerRefs[0].stem = null; }, /^followerRefs\[0\]\.stem/],
       ['a guitar reference of the 4-stem model', (x) => { x.followerRefs[0] = { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'f', stem: 'guitar' }; }, /^followerRefs\[0\]\.stem/],
       ['mixPart not a stem', (x) => { x.user.mixPart = 'banjo'; }, /^user\.mixPart/],
       ['mixPart as an instrument id', (x) => { x.user.mixPart = 'keys'; }, /^user\.mixPart/],
-      ['mixPart null', (x) => { x.user.mixPart = null; }, /^user\.mixPart/],
+      ['mixPart null with a mix', (x) => { x.user.mixPart = null; }, /^user\.mixPart/],
+      ['mixPart absent', (x) => { delete x.user.mixPart; }, /^user\.mixPart/],
+      ['mixPart without a mix', (x) => { x.user.mix = null; }, /^user\.mixPart/],
       ['mixPart empty', (x) => { x.user.mixPart = ''; }, /^user\.mixPart/],
     ];
     for (const [name, mutate, re] of bad) {
@@ -851,6 +724,7 @@ describe('schema: validateManifest', () => {
 
   /** @type {[string, (m: any) => void, RegExp][]} */
   const BROKEN = [
+    ['another manifest schema', (m) => { m.schema = 1; }, /^schema/],
     ['songId not a SHA-256', (m) => { m.songId = 'song-1'; }, /^songId/],
     ['durationS disagrees with frames', (m) => { m.durationS = 250; }, /^durationS/],
     ['done without modelSha256', (m) => { m.separation.modelSha256 = null; }, /^separation\.modelSha256/],
@@ -878,8 +752,8 @@ describe('schema: follower update, jump edge, calibration', () => {
   const edge = () => ({ id: 'e1', kind: 'again', cutX: 20, landX: 12, xfadeS: 0.03, quality: 0.4, stemPolicy: { drums: 'duck' },
     status: 'committed', tIn: 10.2, tBar: 10.4, tOut: 10.57, aCut: 20, clipId: 'c1', runId: 1 });
   const calib = () => ({ rttFrames: 1323, rttMs: 30, jitterMs: 0.2, polarity: 1, psr: 8, runs: 5, sampleRate: 44100,
-    renderQuantumSize: 128, baseLatency: 0.005, outputLatency: 0.01, engineOffsetMs: 0, bleedG: null, noiseFloorDb: null,
-    headphones: true, biasMs: 0, loopChannel: 1, inputLabel: 'Interface', sinkId: '', date: '2026-12-05T12:00:00Z', method: 'cable' });
+    renderQuantumSize: 128, baseLatency: 0.005, outputLatency: 0.01, engineOffsetMs: 0,
+    headphones: true, loopChannel: 1, inputLabel: 'Interface', sinkId: '', outputLabel: '', date: '2026-12-05T12:00:00Z', method: 'cable', parts: {} });
 
   test('valid examples', () => {
     assert.deepEqual(validateFollowerUpdate(update()), []);
@@ -887,24 +761,21 @@ describe('schema: follower update, jump edge, calibration', () => {
     assert.deepEqual(validateJumpEdge(edge()), []);
     assert.deepEqual(validateJumpEdge({ id: 'e2', kind: 'next', cutX: 8, landX: 12, xfadeS: 0.12, quality: Infinity, stemPolicy: {}, status: 'ready' }), []);
     assert.deepEqual(validateCalibration(calib()), []);
-    assert.deepEqual(validateCalibration({ ...calib(), method: 'estimate', runs: 0, loopChannel: null, bleedG: [1.2, 0.5], noiseFloorDb: -70 }), []);
-    // optional outputLabel: a name, or '' when unknown
+    assert.deepEqual(validateCalibration({ ...calib(), method: 'estimate', runs: 0, loopChannel: null }), []);
     assert.deepEqual(validateCalibration({ ...calib(), outputLabel: 'Default - Wired headphones' }), []);
-    assert.deepEqual(validateCalibration({ ...calib(), outputLabel: '' }), []);
   });
 
-  test('optional calibration parts per instrument', () => {
+  test('calibration parts per instrument', () => {
     const parts = {
+      guitar: { bleedG: [1.2, 0.5], noiseFloorDb: -70, channel: 0, biasMs: -4 },
       vocals: { bleedG: [0.5, 0, 1.2], noiseFloorDb: -72, channel: 1, biasMs: 0 },
       drums: { bleedG: null, noiseFloorDb: null, channel: 'sum', biasMs: -12.5 },
       bass: { bleedG: null, noiseFloorDb: -80, channel: null, biasMs: 3, note: 'unknown fields stay ignored' },
       keys: { bleedG: [0], noiseFloorDb: null, channel: 0, biasMs: 0 },
     };
     assert.deepEqual(validateCalibration({ ...calib(), parts }), []);
-    assert.deepEqual(validateCalibration({ ...calib(), parts: {} }), []);
     /** @type {[any, RegExp][]} */
     const bad = [
-      [{ guitar: parts.vocals }, /^parts\.guitar/],
       [{ banjo: parts.vocals }, /^parts\.banjo/],
       [{ vocals: { ...parts.vocals, channel: 2 } }, /^parts\.vocals\.channel/],
       [{ vocals: { ...parts.vocals, channel: undefined } }, /^parts\.vocals\.channel/],
@@ -917,6 +788,7 @@ describe('schema: follower update, jump edge, calibration', () => {
       [{ drums: null }, /^parts\.drums/],
       [[parts.vocals], /^parts/],
       [null, /^parts/],
+      [undefined, /^parts/],
     ];
     for (const [p, re] of bad) {
       const problems = validateCalibration({ ...calib(), parts: p });
@@ -934,9 +806,9 @@ describe('schema: follower update, jump edge, calibration', () => {
     assert.ok(validateJumpEdge({ ...edge(), status: 'cancelled', reason: undefined }).some((p) => p.startsWith('reason')));
     assert.ok(validateJumpEdge({ ...edge(), stemPolicy: { drums: 'mute' } }).some((p) => p.startsWith('stemPolicy.drums')));
     assert.ok(validateCalibration({ ...calib(), loopChannel: 2 }).some((p) => p.startsWith('loopChannel')));
-    assert.ok(validateCalibration({ ...calib(), biasMs: undefined }).some((p) => p.startsWith('biasMs')));
     assert.ok(validateCalibration({ ...calib(), method: 'tap' }).some((p) => p.startsWith('method')));
     assert.ok(validateCalibration({ ...calib(), outputLabel: 3 }).some((p) => p.startsWith('outputLabel')));
+    assert.ok(validateCalibration({ ...calib(), outputLabel: undefined }).some((p) => p.startsWith('outputLabel')));
   });
 });
 

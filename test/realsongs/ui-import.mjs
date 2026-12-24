@@ -4,9 +4,9 @@
 // In one fresh browser profile (a new origin, so OPFS starts empty):
 // 1. open the Songs view, pick the song's mix.wav with #song-file, wait for the announcer's "Ready to play";
 // 2. copy manifest.json, analysis.json, the separated stems (.s16) and the follower reference (.bin) out of
-//    OPFS into `outDir` (base64 slices of File.slice, byte for byte); the reference is the legacy stem's (the
+//    OPFS into `outDir` (base64 slices of File.slice, byte for byte); the reference is the guitar's stem's (the
 //    import runs as the guitar), whatever other stems' references the manifest lists, chosen by the suite's own
-//    rule (follow-eval.mjs legacyRefEntry);
+//    rule (follow-eval.mjs guitarRefEntry);
 // 3. run LinkSeg in the page on the import's own beats and mix (WASM, 4 threads, graph optimisation 'all', as
 //    the analysis worker) and save its raw outputs (`outDir/linkseg/`), the evidence for the section checks;
 // 4. open the song and read the Play view: the instrument's mixer row (first, muted, "your part"), the
@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { classifyConsole } from '../../tools/run-browser-tests.mjs';
 import { instrumentStem } from '../../js/contracts/stems.js';
-import { legacyRefEntry } from './follow-eval.mjs';
+import { guitarRefEntry } from './follow-eval.mjs';
 import { openSession, openSong, setValue } from '../browser/wa.mjs';
 
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
@@ -217,7 +217,7 @@ export async function importThroughUi({ launch, startServer, song, profileDir, o
     // The Beat This! logits the analysis came from (for the gated grid-tempo unit test).
     await opfsCopy(page, [...songSegs, ...adir, 'beat-logits.f32'], path.join(outDir, 'beat-logits.f32')).catch((/** @type {any} */ e) => log(`no beat-logits.f32 (${e?.message ?? e})`));
     for (const st of manifest.separation?.stems ?? []) await opfsCopy(page, [...songSegs, ...String(st.file).split('/')], path.join(outDir, 'stems', `${st.name}.s16`));
-    const ref = legacyRefEntry(manifest, manifest.separation?.modelId);
+    const ref = guitarRefEntry(manifest);
     if (ref) await opfsCopy(page, [...songSegs, ...String(ref.file).split('/')], path.join(outDir, path.basename(ref.file)));
     ui.followerRef = ref ? path.basename(ref.file) : null;
     ui.copyS = (Date.now() - tc) / 1000;

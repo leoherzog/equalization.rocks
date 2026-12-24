@@ -21,14 +21,12 @@
 // forwards the engine's runs, time maps and committed edges like the follow service does, without a controller.
 // In follow mode it records through the follower worker the follow service already runs (no `fol/init`).
 //
-// Per instrument (D35): a take follows the player's part, the session's instrument stem. It refuses a non-legacy
+// Per instrument (D35): a take follows the player's part, the session's instrument stem. It refuses a
 // stem that holds almost none of the part ('part-missing', `partMissing`), needs that stem's reference
 // (`findFollowerRef`; both in `partOfSession`, which the in-app Tier B shares) and configures the follower with
 // the instrument's calibration slot (`followConfigureArgs`). The meta's settings name the instrument the take ran
-// with, and it records `refStem` only for a stem other than the legacy one, so every take recorded before
-// (`refModelId` only) still finds its reference through `refStemOf`; the silver truth computes the live features
-// with the reference's follower profile, so a bass or drums take is compared like with like. Guitar takes and
-// texts are unchanged.
+// with, and `refModelId` and `refStem` the reference it ran against; the silver truth computes the live features
+// with the reference's follower profile, so a bass or drums take is compared like with like.
 //
 // JSON files keep ±Infinity and NaN as the strings "Infinity", "-Infinity" and "NaN" (`encodeJson`/`decodeJson`).
 //
@@ -39,7 +37,7 @@ import { OP, EVT, FOL_DIAG } from '../contracts/messages.js';
 import { SAMPLE_RATE, FEATURE_VERSION, ANALYSIS_VERSION } from '../contracts/constants.js';
 import { Grid } from '../contracts/grid.js';
 import {
-  INSTRUMENT_LABELS, PART_NOUNS, findFollowerRef, legacyRefStem, normalizeInstrument, partMissing,
+  INSTRUMENT_LABELS, PART_NOUNS, findFollowerRef, normalizeInstrument, partMissing,
 } from '../contracts/instruments.js';
 import { getWorker } from '../util/worker-pool.js';
 import { createCapture } from '../follow/capture.js';
@@ -74,7 +72,7 @@ const PLOT_POINTS = 1500;
 
 /**
  * User-facing reasons a take cannot start. Typographic apostrophes as in all UI copy. The texts that name the
- * player's part are the guitar ones here ('part-missing' the keys one); `takeText` gives every instrument's.
+ * player's part are one instrument's here; `takeText` gives every instrument's.
  */
 export const TAKE_TEXT = Object.freeze({
   busy: 'A take is already recording.',
@@ -92,61 +90,42 @@ export const TAKE_TEXT = Object.freeze({
 });
 
 /**
- * A TAKE_TEXT entry for the player's instrument (anything that is not one counts as guitar): 'no-reference' names
- * the part's reference (byte-identical to TAKE_TEXT for guitar), 'part-missing' the instrument's stem. Every other
- * code is TAKE_TEXT's; null for an unknown code.
+ * A TAKE_TEXT entry for the player's instrument: 'no-reference' names the part's reference, 'part-missing' the
+ * instrument's stem. Every other code is TAKE_TEXT's; null for an unknown code.
  * @param {string} code
- * @param {unknown} [instrument] an Instrument; 'piano' is keys, anything else guitar
+ * @param {import('../contracts/types.js').Instrument} instrument
  * @returns {string|null}
  */
-export function takeText(code, instrument = 'guitar') {
-  const id = normalizeInstrument(instrument) ?? 'guitar';
+export function takeText(code, instrument) {
   switch (code) {
     case 'no-reference':
-      return `This song’s ${PART_NOUNS[id]} reference is not ready yet. Open the song and wait until it has finished preparing.`;
+      return `This song’s ${PART_NOUNS[instrument]} reference is not ready yet. Open the song and wait until it has finished preparing.`;
     case 'part-missing':
-      return `This song’s separated ${INSTRUMENT_LABELS[id]} stem holds almost none of your part, so the follower has nothing to follow. Choose another instrument in Settings.`;
+      return `This song’s separated ${INSTRUMENT_LABELS[instrument]} stem holds almost none of your part, so the follower has nothing to follow. Choose another instrument in Settings.`;
     default:
       return Object.hasOwn(TAKE_TEXT, code) ? TAKE_TEXT[/** @type {keyof typeof TAKE_TEXT} */ (code)] : null;
   }
 }
 
 /**
- * The stem of the reference a take ran against: `meta.refStem`, which is written only for a stem other than the
- * legacy one, else the legacy stem of `meta.refModelId`.
- * @param {{ refModelId: any, refStem?: StemName|null }} meta
- * @returns {StemName}
- */
-export function refStemOf(meta) {
-  return meta.refStem ?? legacyRefStem(meta.refModelId);
-}
-
-/**
  * The player's part in an open song, as a take and the in-app Tier B follow it: the instrument and stem the song
- * was opened with (as Follow mode reads them; the model's legacy stem when the session names none), and why it
- * cannot be followed. 'part-missing': a stem other than the legacy one holds almost none of the part (D31; the
- * legacy stem is exempt, so guitar, and keys on a 4-stem model, are never refused for it). 'no-reference': the song has no
- * follower reference for that stem (a reference for another stem of the model does not count).
+ * was opened with (as Follow mode reads them), and why it cannot be followed. 'part-missing': the stem holds almost
+ * none of the part (D31). 'no-reference': no song is open, or it has no follower reference for that stem (a
+ * reference for another stem of the model does not count).
  * @param {any} session the session service (manifest, instrument, instrumentStem, analysis)
- * @returns {{ instrument: import('../contracts/types.js').Instrument, modelId: any, stem: StemName|undefined,
- *             legacy: StemName|undefined, refusal: 'part-missing'|'no-reference'|null }}
+ * @returns {{ instrument: import('../contracts/types.js').Instrument, modelId: any, stem: StemName|null,
+ *             refusal: 'part-missing'|'no-reference'|null }}
  */
 export function partOfSession(session) {
   const m = session?.manifest;
-  const modelId = m?.separation?.modelId;
-  const instrument = normalizeInstrument(session?.instrument) ?? 'guitar';
-  /** @type {StemName|undefined} */
-  let legacy;
-  try {
-    legacy = legacyRefStem(modelId);
-  } catch { /* not a separation model: no reference matches (below) */ }
-  const stem = session?.instrumentStem ?? legacy;
+  const modelId = m?.separation.modelId;
+  const instrument = session?.instrument ?? 'guitar';
+  const stem = session?.instrumentStem ?? null;
   /** @type {'part-missing'|'no-reference'|null} */
   let refusal = null;
-  // The D31 rule lives in partMissing only, so a per-song stem override (§14.4 item 2) changes one function.
-  if (partMissing(session?.analysis?.intensity, stem, modelId)) refusal = 'part-missing';
-  else if (!findFollowerRef(m?.followerRefs, modelId, stem)) refusal = 'no-reference';
-  return { instrument, modelId, stem, legacy, refusal };
+  if (partMissing(session?.analysis?.intensity, stem)) refusal = 'part-missing';
+  else if (!stem || !findFollowerRef(m?.followerRefs, modelId, stem)) refusal = 'no-reference';
+  return { instrument, modelId, stem, refusal };
 }
 
 /** An Error whose `code` is a TAKE_TEXT key. */
@@ -257,7 +236,7 @@ export async function scoreParts(parts, { opfs = realOpfs, updates, relocations 
     const buf = await opfs.readFile([...takeDir(meta.takeId), TAKE_FILES.mic]);
     const mic = new Float32Array(buf);
     const sr = meta.sampleRate || SAMPLE_RATE;
-    const ref = decodeRef(await opfs.readFile(songPaths(meta.songId).followerRef(SAMPLE_RATE, meta.refModelId, refStemOf(meta))));
+    const ref = decodeRef(await opfs.readFile(songPaths(meta.songId).followerRef(SAMPLE_RATE, meta.refModelId, meta.refStem)));
     // The mic's features with the reference's own profile (onset compression, gate), as the follower computed them.
     const profile = /** @type {any} */ (ref.meta.profile);
     const f = liveFeatures(mic, { sr, frame0: meta.firstFrame, profile });
@@ -418,7 +397,7 @@ export function createTakesService(ctx, deps = {}) {
     if (session.songId !== songId || !session.loaded || !session.engine?.song) throw new TakeError('no-song', 'The song could not be opened.');
     const m = session.manifest;
     // The player's part: the instrument and stem the song was opened with, and whether it can be followed.
-    const { instrument, modelId, stem, legacy, refusal } = partOfSession(session);
+    const { instrument, modelId, stem, refusal } = partOfSession(session);
     if (refusal === 'part-missing') throw new TakeError('part-missing', takeText('part-missing', instrument) ?? undefined);
     if (refusal === 'no-reference' || !session.grid) throw new TakeError('no-reference', takeText('no-reference', instrument) ?? undefined);
     if (!store.get('input')?.granted) throw new TakeError('no-input');
@@ -430,7 +409,7 @@ export function createTakesService(ctx, deps = {}) {
       if (!follow) throw new TakeError('no-follow');
       if (!follow.enabled && !(await follow.enable())) throw new TakeError('follow-off', follow.status?.reason ? `${TAKE_TEXT['follow-off']} ${follow.status.reason}` : undefined);
     }
-    return { session, engine: session.engine, manifest: m, modelId, cal, follow, instrument, stem, legacy };
+    return { session, engine: session.engine, manifest: m, modelId, cal, follow, instrument, stem };
   }
 
   /**
@@ -460,7 +439,7 @@ export function createTakesService(ctx, deps = {}) {
     let r = null;
     try {
       const p = await step(prepare(songId, mode));
-      const { session, engine, manifest, modelId, cal, instrument, stem, legacy } = p;
+      const { session, engine, manifest, modelId, cal, instrument, stem } = p;
       const ac = engine.context;
       if (ac.state === 'suspended') await step(ac.resume().catch(() => {}));
       const takeId = newTakeId();
@@ -476,7 +455,7 @@ export function createTakesService(ctx, deps = {}) {
         dropped: 0, unsubs: /** @type {(() => void)[]} */ ([]), recordSent: false, recording: false, chain: null, cap: null, prevTempo: null,
         runId: /** @type {number|null} */ (null), tStartCtx: 0, stopping: false, endTimer: /** @type {any} */ (null),
         statsStart: null, createdAt: new Date().toISOString(), lastUpdate: /** @type {FollowerUpdate|null} */ (null),
-        trimmer: new TimemapTrimmer(), instrument, instrumentStem: stem, legacyStem: legacy,
+        trimmer: new TimemapTrimmer(), instrument, instrumentStem: stem,
       };
       const refPath = songPaths(songId).followerRef(SAMPLE_RATE, modelId, stem);
       if (mode === 'fixed') {
@@ -653,17 +632,16 @@ export function createTakesService(ctx, deps = {}) {
    * 4-stem model keeps the same "Other" stem, so the session does not reopen the song: a fixed-rate take carries on
    * with the part it started with while the setting names the other one, and a Follow take ends there, because
    * Follow mode switches off and the take's `store.follow` subscription calls svc.stop(). Either way the meta
-   * written again at the stop names the take's own part. The snapshot is unchanged whenever the two agree, so a
-   * guitar take's settings are the plain snapshot.
+   * written again at the stop names the take's own part.
    * @param {any} r
    */
   function settingsOf(r) {
     const s = settings.snapshot ? settings.snapshot() : {};
-    return (normalizeInstrument(s.instrument) ?? 'guitar') === r.instrument ? s : { ...s, instrument: r.instrument };
+    return s.instrument === r.instrument ? s : { ...s, instrument: r.instrument };
   }
 
   /**
-   * TakeMeta for a recording (§10.2), with the additive fields a re-score needs.
+   * TakeMeta for a recording (§10.2), with the fields a re-score needs.
    * @param {any} r @param {any} res the fol/record stop result (null while recording)
    * @returns {TakeMeta & Record<string, any>}
    */
@@ -684,8 +662,7 @@ export function createTakesService(ctx, deps = {}) {
       complete: Boolean(res),
       title: r.title,
       refModelId: r.modelId,
-      // Only for a non-legacy stem, so a guitar take's meta has no refStem (refStemOf reads the legacy stem then).
-      ...(r.instrumentStem !== r.legacyStem ? { refStem: r.instrumentStem } : {}),
+      refStem: r.instrumentStem,
       featureVersion: FEATURE_VERSION,
       followerGrid: r.followerGrid,
       headphones: r.headphones,
@@ -840,9 +817,8 @@ export function createTakesService(ctx, deps = {}) {
 
   /**
    * Stored takes, newest first: `{takeId, songId, title, instrument, createdAt, mode, rate0, durationS, complete,
-   * score}`. `instrument` is the id of the instrument the take ran with (its meta's settings: a stored 'piano' is
-   * 'keys'; 'guitar' for takes from before the setting existed or an unknown value), like every other `instrument`;
-   * the Results table shows its label (bench-view's songCell).
+   * score}`. `instrument` is the id of the instrument the take ran with (its meta's settings; null
+   * when the meta is unreadable); the Results table shows its label (bench-view's songCell).
    * @returns {Promise<any[]>}
    */
   async function list() {
@@ -861,7 +837,7 @@ export function createTakesService(ctx, deps = {}) {
       const lib = library.find((/** @type {any} */ s) => s.songId === meta?.songId);
       rows.push({
         takeId: e.name, songId: meta?.songId ?? null, title: lib?.title ?? meta?.title ?? '',
-        instrument: normalizeInstrument(meta?.settings?.instrument) ?? 'guitar', createdAt: meta?.createdAt ?? null,
+        instrument: normalizeInstrument(meta?.settings?.instrument) ?? null, createdAt: meta?.createdAt ?? null,
         mode: meta?.mode ?? null, rate0: meta?.rate0 ?? null, durationS: meta ? (meta.frames || 0) / (meta.sampleRate || SAMPLE_RATE) : null,
         complete: Boolean(meta?.complete), recording: rec?.takeId === e.name, score,
       });

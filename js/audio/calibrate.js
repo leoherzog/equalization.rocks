@@ -10,12 +10,11 @@
 // Calibrations live in `localStorage[LS.latency]` as `Record<calibrationKey, Calibration>`; the key is
 // input label + output sink + render size [IN §9 step 7].
 //
-// The speaker bleed, its noise floor and the learned bias belong to the player's instrument
-// (D33): guitar keeps the top-level fields (so guitar records stay byte-identical), every other instrument has a
-// `parts[instrument]` slot whose bleed applies only on the input channel it was measured on. The key has no
-// channel, so a DI guitar on input 1 and a vocal mic on input 2 would otherwise share one estimate, and a guitar
-// bias would suppress a singer's warm start. partCalibration, partPatch and followConfigureArgs are the one
-// place that rule lives (Follow mode, the bench's takes and the calibration flow use them).
+// The speaker bleed, its noise floor and the learned bias belong to the player's instrument (D33): each instrument
+// has a `parts[instrument]` slot whose bleed applies only on the input channel it was measured on. The key has no
+// channel, so a DI guitar on input 1 and a vocal mic on input 2 would otherwise share one estimate, and a guitar bias
+// would suppress a singer's warm start. partCalibration, partPatch and followConfigureArgs are the one place that
+// rule lives (Follow mode, the bench's takes and the calibration flow use them).
 //
 // Pure at import time (Node tests import the key and storage helpers); Web Audio is used only
 // inside the measuring functions.
@@ -541,13 +540,13 @@ export function updateCalibration(key, partial, { storage = globalThis.localStor
 
 /**
  * Build the Calibration for a new measurement. Fields that other steps own are carried over from
- * `prev` (the record under the same key): the learned `biasMs` (§10.1 step 4: a new measurement
- * keeps it), the bleed estimate (`bleedG`, `noiseFloorDb`), the other instruments' `parts` (only
- * when `prev` has them), and `engineOffsetMs` when this measurement did not include one.
+ * `prev` (the record under the same key): the instruments' `parts` with their learned bias and bleed
+ * estimate (§10.1 step 4: a new measurement keeps them), and `engineOffsetMs` when this measurement
+ * did not include one.
  * @param {{ method: Calibration['method'], rttFrames: number, sampleRate: number, jitterMs?: number,
  *           polarity?: 1|-1, psr?: number, runs?: number, renderQuantumSize?: number, baseLatency?: number,
  *           outputLatency?: number, engineOffsetMs?: number, loopChannel?: 0|1|null, headphones?: boolean,
- *           inputLabel?: string, sinkId?: string, date?: string }} m
+ *           inputLabel?: string, sinkId?: string, outputLabel?: string, date?: string }} m
  * @param {Calibration|null} [prev]
  * @returns {Calibration}
  */
@@ -567,17 +566,14 @@ export function makeCalibration(m, prev = null) {
     baseLatency: Math.max(0, finite(m.baseLatency)),
     outputLatency: Math.max(0, finite(m.outputLatency)),
     engineOffsetMs: m.engineOffsetMs ?? prev?.engineOffsetMs ?? 0,
-    bleedG: prev?.bleedG ?? null,
-    noiseFloorDb: prev?.noiseFloorDb ?? null,
     headphones: m.headphones ?? prev?.headphones ?? false,
-    biasMs: prev?.biasMs ?? 0,
     loopChannel: m.loopChannel ?? null,
     inputLabel: m.inputLabel ?? '',
     sinkId: m.sinkId ?? '',
+    outputLabel: m.outputLabel ?? '',
     date: m.date ?? new Date().toISOString(),
     method: m.method,
-    // The other instruments' bleed and bias are kept like guitar's; a record without parts gains no key.
-    ...(prev?.parts ? { parts: prev.parts } : {}),
+    parts: prev?.parts ?? {},
   };
   return cal;
 }
@@ -586,65 +582,36 @@ export function makeCalibration(m, prev = null) {
 // Per-instrument bleed and bias (D33)
 // =============================================================================================
 
-/**
- * The instrument a calibration slot belongs to: undefined or null is guitar (the top-level fields), 'piano' is
- * keys; anything else that is not an instrument throws, so a typo can never write a slot the schema rejects.
- * @param {unknown} instrument
- * @returns {Instrument}
- */
-function slotOf(instrument) {
-  if (instrument === undefined || instrument === null) return 'guitar';
-  const id = normalizeInstrument(instrument);
-  if (!id) throw new RangeError(`not an instrument: ${String(instrument)}`);
-  return id;
-}
+/** An empty calibration slot. @type {Readonly<PartCalibration>} */
+const NO_SLOT = Object.freeze({ bleedG: null, noiseFloorDb: null, channel: null, biasMs: 0 });
 
 /**
- * The bleed, noise floor and learned bias that apply to `instrument` on input `channel`. Guitar reads the
- * top-level fields, measured on any channel. Every other instrument reads
- * `cal.parts[instrument]` ({null, null, 0} when it has none); its bleed and noise floor are null when the slot
- * records a channel other than `channel`. The bias never depends on the channel.
+ * The bleed, noise floor and learned bias that apply to `instrument` on input `channel`: its slot
+ * `cal.parts[instrument]` ({null, null, 0} when it has none). Its bleed and noise floor are null when the slot
+ * records a channel other than `channel`; the bias never depends on the channel.
  * @param {Calibration|null|undefined} cal
- * @param {Instrument|'piano'|null} [instrument] null is guitar, 'piano' keys (any other value throws)
+ * @param {Instrument} instrument
  * @param {0|1|'sum'|null} [channel] the Follow input channel (`store.input.channel`)
  * @returns {{ bleedG: number[]|null, noiseFloorDb: number|null, biasMs: number }}
  */
-export function partCalibration(cal, instrument = 'guitar', channel = null) {
-  const id = slotOf(instrument);
-  /** @type {any} */
-  const src = id === 'guitar' ? cal : (cal?.parts && Object.hasOwn(cal.parts, id) ? cal.parts[id] : null);
-  if (!src) return { bleedG: null, noiseFloorDb: null, biasMs: 0 };
-  const here = id === 'guitar' || src.channel === null || src.channel === undefined || src.channel === channel;
-  return {
-    bleedG: here && Array.isArray(src.bleedG) ? src.bleedG : null,
-    noiseFloorDb: here && typeof src.noiseFloorDb === 'number' ? src.noiseFloorDb : null,
-    biasMs: Number(src.biasMs) || 0,
-  };
+export function partCalibration(cal, instrument, channel = null) {
+  const slot = cal?.parts[instrument] ?? NO_SLOT;
+  const here = slot.channel === null || slot.channel === channel;
+  return { bleedG: here ? slot.bleedG : null, noiseFloorDb: here ? slot.noiseFloorDb : null, biasMs: slot.biasMs };
 }
 
 /**
- * The `updateCalibration` patch that stores `patch` ({bleedG, noiseFloorDb, channel, biasMs}, any subset) for
- * `instrument`. Guitar: the patch itself, minus `channel` (guitar's bleed applies on any channel and the record
- * keeps exactly today's fields). Any other instrument: a `parts` object with every other instrument's slot kept
- * and this one complete (the schema needs all four fields), the fields not in `patch` kept from the old slot.
- * Does not modify `cal`.
+ * The `updateCalibration` patch that stores `patch` (any subset of a slot) for `instrument`: a `parts` object with
+ * every other instrument's slot kept, and the fields not in `patch` kept from the old slot. Throws RangeError for
+ * anything that is not an instrument. Does not modify `cal`.
  * @param {Calibration|null|undefined} cal the record the patch goes into (its other parts are carried over)
- * @param {Instrument|'piano'|null|undefined} instrument null or undefined is guitar, 'piano' keys (any other
- *   value throws)
+ * @param {Instrument} instrument
  * @param {Partial<PartCalibration>} patch
- * @returns {Partial<Calibration>}
+ * @returns {Pick<Calibration, 'parts'>}
  */
 export function partPatch(cal, instrument, patch) {
-  const id = slotOf(instrument);
-  if (id === 'guitar') {
-    const top = { ...patch };
-    delete top.channel;
-    return top;
-  }
-  const old = cal?.parts && Object.hasOwn(cal.parts, id) ? cal.parts[/** @type {'bass'} */ (id)] : null;
-  /** @type {PartCalibration} */
-  const slot = { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 0, ...old, ...patch };
-  return { parts: { ...cal?.parts, [id]: slot } };
+  if (!normalizeInstrument(instrument)) throw new RangeError(`not an instrument: ${String(instrument)}`);
+  return { parts: { ...cal?.parts, [instrument]: { ...NO_SLOT, ...cal?.parts[instrument], ...patch } } };
 }
 
 /**
@@ -653,10 +620,10 @@ export function partPatch(cal, instrument, patch) {
  * subtract and no adaptation.
  * @param {Calibration|null|undefined} cal
  * @param {boolean} headphones settings.headphones
- * @param {{ instrument?: Instrument|'piano'|null, channel?: 0|1|'sum'|null }} [o] the instrument as for partCalibration
+ * @param {{ instrument: Instrument, channel?: 0|1|'sum'|null }} o the instrument as for partCalibration
  * @returns {{ rtFrames: number, bleedG: number[]|null, noiseFloorDb: number|null, adaptBleed: boolean, coarse: 'lost-only' }}
  */
-export function followConfigureArgs(cal, headphones, { instrument = 'guitar', channel = null } = {}) {
+export function followConfigureArgs(cal, headphones, { instrument, channel = null }) {
   const p = partCalibration(cal, instrument, channel);
   return {
     rtFrames: Math.max(0, Number(cal?.rttFrames) || 0),

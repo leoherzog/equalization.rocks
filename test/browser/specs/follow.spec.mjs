@@ -10,7 +10,7 @@
 //   - The instrument is `$S/testsongs/basic/live-guitar-drift.wav` (the guitar re-rendered with another timbre at a
 //     drifting tempo, §13.3) played by an AudioBufferSourceNode through `ctx.services.input.setTestSource`. It is
 //     started exactly at the run's `tStart` (live time 0 = song position 0 emitted).
-//   - Calibration injected for the test source's key: {method: 'cable', rttFrames: 0, biasMs: 0}; headphones off.
+//   - Calibration injected for the test source's key: {method: 'cable', rttFrames: 0}; headphones off.
 // Checks:
 //   0. Before any input: `#input-device` (a wa-select) has no options and is disabled; with the test source it
 //      offers exactly "Test source". The knob `#follow-lead` (a wa-slider) stores `followKnob` and speaks its value
@@ -168,7 +168,7 @@ export default async ({ page, baseURL, log }) => {
         songId: id, fileName: 'basic.wav', fileSize: mixBytes.byteLength, fileType: 'audio/wav', frames, title: 'basic',
         source: { sampleRate: 44100, channels: 2 },
         separation: { status: 'done', modelId: MODEL, modelSha256: MODELS[MODEL].sha256, backend: 'webgpu', stems, segmentsDone: 1, segments: 1, seconds: 1, rtf: 0.01 },
-        analysis: { status: 'done', stageB: 'skipped' },
+        analysis: { status: 'done', stageB: 'pending' },
       });
       await songs.refreshLibrary?.();
       const t0 = performance.now();
@@ -315,7 +315,6 @@ export default async ({ page, baseURL, log }) => {
         baseLatency: ac.baseLatency, outputLatency: ac.outputLatency, engineOffsetMs: 0, loopChannel: 1, headphones: false,
         inputLabel: S.store.get('input').label, sinkId: '',
       });
-      c.biasMs = 0;
       saveCalibration(c);
       return S.services.calibration.refresh();
     });
@@ -551,11 +550,12 @@ export default async ({ page, baseURL, log }) => {
     await setChecked(page, '#follow-toggle', false);
     await until(() => window.__session.store.get('follow')?.enabled === false, null, 10000, 'follow mode off at the end');
     const cal = await page.evaluate(() => window.__session.services.calibration.current);
-    metric('run2.savedBiasMs', cal?.biasMs);
-    check(cal && Number.isFinite(cal.biasMs), `calibration after switching off: ${JSON.stringify(cal)}`);
+    const biasMs = cal?.parts.guitar?.biasMs ?? 0;
+    metric('run2.savedBiasMs', biasMs);
+    check(cal && Number.isFinite(biasMs), `calibration after switching off: ${JSON.stringify(cal)}`);
   });
 
-  // ---- 4. a reference written by older code is rebuilt on open ------------------------------
+  // ---- 4. a reference of another FEATURE_VERSION is rebuilt on open ------------------------------
   await step('an old-version follower reference is detected on reopening and rebuilt at FEATURE_VERSION', async () => {
     const r = await page.evaluate(async (id) => {
       const S = window.__session;
@@ -565,18 +565,17 @@ export default async ({ page, baseURL, log }) => {
       const { decodeRef, encodeRef } = await import('/js/follow/reference.js');
       const m0 = await songs.get(id);
       const model = m0.separation.modelId;
-      const cur = songs.paths(id).followerRef(44100, model);
+      const cur = songs.paths(id).followerRef(44100, model, 'guitar');
       const ref = decodeRef(await readFile(cur));
-      // What a version-1 import left: header version 1 and no onset-scale floor, under the version-1 name and entry.
+      // Header version 1, under the version-1 name and entry.
       const old = { ...ref, meta: { ...ref.meta, version: 1 } };
-      delete old.meta.onsetScaleFloor;
       const oldName = cur[cur.length - 1].replace(`-f${FEATURE_VERSION}-`, '-f1-');
       const oldPath = [...cur.slice(0, -1), oldName];
       S.services.session.close();
       await writeFile(oldPath, encodeRef(old));
       await remove(cur);
       const rel = m0.followerRefs.find((x) => x.featureVersion === FEATURE_VERSION).file.replace(/[^/]+$/, oldName);
-      await songs.patch(id, () => ({ followerRefs: [{ sr: 44100, featureVersion: 1, modelId: model, file: rel }] }));
+      await songs.patch(id, () => ({ followerRefs: [{ sr: 44100, featureVersion: 1, modelId: model, stem: 'guitar', file: rel }] }));
       const before = S.store.get('follow');
       await S.services.session.open(id);
       const t0 = performance.now();

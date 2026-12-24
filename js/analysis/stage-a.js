@@ -2,7 +2,7 @@
 // sections. Runs in the analysis worker, in parallel with separation (ANA §7).
 // Pure module: no browser globals at import time; ORT and the sessions are passed in.
 
-import { ANALYSIS_REVISION, ANALYSIS_VERSION, SAMPLE_RATE } from '../contracts/constants.js';
+import { ANALYSIS_VERSION, SAMPLE_RATE } from '../contracts/constants.js';
 import { MODELS } from '../contracts/models.js';
 import { AN_STAGE } from '../contracts/messages.js';
 import { decimate2, monoMean } from '../dsp/resample.js';
@@ -150,7 +150,6 @@ export async function analyseFromLogits(p) {
   const analysis = {
     schema: 1,
     version: ANALYSIS_VERSION,
-    revision: ANALYSIS_REVISION,
     songId,
     durationS: duration,
     inputs: {

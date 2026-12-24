@@ -610,7 +610,7 @@ describe('bias estimator on (default)', () => {
     summary.rt30EstimatorOn = rows;
   });
 
-  test('the value saved as Calibration.biasMs is the settled-ticks bias: ≈ the player\'s offset in steady play', () => {
+  test('the value saved as PartCalibration.biasMs is the settled-ticks bias: ≈ the player\'s offset in steady play', () => {
     const rows = [];
     for (const A0 of [0, -0.010, -0.025]) {
       for (const [kind, gamma] of [['compliant', 0.02], ['stubborn', 0.2]]) {
@@ -640,7 +640,7 @@ describe('bias estimator on (default)', () => {
     };
   });
 
-  test('a stored bias (Calibration.biasMs) is the start value and keeps learning', () => {
+  test('a stored bias (PartCalibration.biasMs) is the start value and keeps learning', () => {
     const r = simulate({ seed: 4, A0: -0.025, biasStartS: 0.020, seconds: 60 });
     assert.ok(Math.abs(r.biasEnd - 0.025) < 0.006, `b ${r.biasEnd}`);
     const first = r.diags.find((d) => d.e !== null);
@@ -1135,12 +1135,11 @@ function rig(o = {}) {
   const session = Object.assign(new EventTarget(), {
     songId: RIG_SONG, loaded: true, busy: o.busy ?? false, engine, localBpm: () => 120,
     analysis: { stageB: 'done', ...(o.intensity ? { intensity: o.intensity } : {}) },
-    manifest: { separation: { modelId }, followerRefs: o.refs ?? [{ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId }] },
+    manifest: { separation: { modelId }, followerRefs: o.refs ?? [{ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, stem: 'guitar', file: 'x' }] },
     grid: { meter: 4, toFollowerGrid: () => ({}) },
-    ...(o.instrument !== undefined ? { instrument: o.instrument } : {}),
-    ...(o.stem !== undefined ? { instrumentStem: o.stem } : {}),
+    instrument: o.instrument === undefined ? 'guitar' : o.instrument, instrumentStem: o.stem ?? 'guitar',
   });
-  const cal = { rttFrames: 2646, sampleRate: SAMPLE_RATE, engineOffsetMs: 0, biasMs: 0, method: 'cable', outputLatency: 0.02, outputLabel: 'Default - Wired headphones', bleedG: null, noiseFloorDb: null, ...o.cal };
+  const cal = { rttFrames: 2646, sampleRate: SAMPLE_RATE, engineOffsetMs: 0, method: 'cable', outputLatency: 0.02, outputLabel: 'Default - Wired headphones', parts: {}, ...o.cal };
   let label = 'Default - Wired headphones';
   const biasSaves = [];
   const calibration = { current: cal, key: 'k1', currentOutputLabel: async () => label, saveBias: (ms, instrument) => { biasSaves.push([ms, instrument]); return null; } };
@@ -1247,8 +1246,8 @@ describe('follow-service: the latency warning and the output check', () => {
 });
 
 describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
-  /** A follower-reference entry; the legacy stem's is stem-less. */
-  const ref = (modelId, stem) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, file: 'x', ...(stem ? { stem } : {}) });
+  /** A follower-reference entry. */
+  const ref = (modelId, stem) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, stem, file: 'x' });
   /**
    * An intensity table of 8 bars with every stem at −10 dB except the ones given, as stage B writes it (one
    * barDb row per stem of the model, in model order).
@@ -1256,20 +1255,11 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
    */
   const intensity = (levels, stems = STEMS_6) => ({
     stems: [...stems], barDb: stems.map((s) => Array(8).fill(levels[s] ?? -10)), drumOnsetsPerBeat: [],
-    instrumentOnsetRate: Array(8).fill(1), instrumentActiveFrac: Array(8).fill(1),
   });
   /** The arguments of a rig's worker calls of one op. */
   const callsOf = (calls, op) => calls.filter((c) => c.op === op).map((c) => c.args);
-  /** The `fol/configure` arguments guitar must keep, written out literally. */
-  const configureBefore = (cal, headphones) => ({
-    rtFrames: Math.max(0, Number(cal.rttFrames) || 0),
-    bleedG: headphones ? null : (Array.isArray(cal.bleedG) ? cal.bleedG : null),
-    noiseFloorDb: typeof cal.noiseFloorDb === 'number' ? cal.noiseFloorDb : null,
-    adaptBleed: !headphones,
-    coarse: 'lost-only',
-  });
 
-  test('the FOLLOW_TEXT entries read as listed here; the guitar texts of followText are those entries', () => {
+  test('the FOLLOW_TEXT entries read as listed here; followText for guitar gives those entries', () => {
     const before = {
       'no-song': 'Open a song to use Follow mode.',
       loading: 'The song is still loading.',
@@ -1291,16 +1281,14 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
     for (const [k, v] of Object.entries(before)) {
       assert.equal(FOLLOW_TEXT[k], v, k);
       assert.equal(followText(k, 'guitar'), v, `followText ${k}`);
-      assert.equal(followText(k), v, `followText ${k} (default instrument)`);
     }
-    assert.deepEqual(Object.keys(FOLLOW_TEXT).slice(0, Object.keys(before).length), Object.keys(before), 'the old keys keep their order');
+    assert.deepEqual(Object.keys(FOLLOW_TEXT).slice(0, Object.keys(before).length), Object.keys(before));
     assert.ok(Object.isFrozen(FOLLOW_TEXT));
     for (const k of ['part-missing', 'bleed-unmeasured', 'instrument-changed']) assert.equal(typeof FOLLOW_TEXT[k], 'string', k);
-    assert.equal(followText('no-reference', 'banjo'), before['no-reference'], 'an unknown instrument counts as guitar');
     assert.equal(followText('not-a-code', 'bass'), null);
   });
 
-  test('"no-reference" names the part: a bass player with only the legacy (guitar) reference; "no-analysis" while a repair runs; the session\'s instrument wins over the setting', () => {
+  test('"no-reference" names the part: a bass player with only the guitar reference; "no-analysis" while a repair runs; the session\'s instrument wins over the setting', () => {
     const bassText = 'Follow mode needs the song’s bass reference, which is not ready yet. Reopen the song to prepare it.';
     {
       const { store } = rig({ instrument: 'bass', stem: 'bass', settings: { instrument: 'guitar' } });
@@ -1314,54 +1302,53 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
     }
     {
       // No session instrument: the setting names the part.
-      const { store } = rig({ stem: 'vocals', settings: { instrument: 'vocals' } });
+      const { store } = rig({ instrument: null, stem: 'vocals', settings: { instrument: 'vocals' } });
       assert.equal(store.get('follow').reason, 'Follow mode needs the song’s vocal reference, which is not ready yet. Reopen the song to prepare it.');
     }
     assert.equal(followText('no-reference', 'drums'), 'Follow mode needs the song’s drum reference, which is not ready yet. Reopen the song to prepare it.');
     assert.equal(followText('no-reference', 'keys'), 'Follow mode needs the song’s keys reference, which is not ready yet. Reopen the song to prepare it.');
     {
-      // Guitar without a reference: today's text.
       const { store } = rig({ refs: [] });
       assert.deepEqual([store.get('follow').code, store.get('follow').reason], ['no-reference', FOLLOW_TEXT['no-reference']]);
     }
   });
 
-  test('a stem-less (legacy) entry is the guitar reference, and the keys one on scnet4; a stem entry counts only for its stem; featureVersion 1 counts for none', async () => {
+  test('an entry counts only for its stem (SCNet guitar and keys share Other); featureVersion 1 and a stem-less entry count for none', async () => {
     for (const o of [
-      {}, // guitar, no instrument anywhere
-      { instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s')] },
-      { modelId: 'scnet4', instrument: 'guitar', stem: 'other', refs: [ref('scnet4')] },
-      { modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4')] },
-      { instrument: 'bass', stem: 'bass', refs: [ref('htdemucs6s'), ref('htdemucs6s', 'bass')] },
+      { instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s', 'guitar')] },
+      { modelId: 'scnet4', instrument: 'guitar', stem: 'other', refs: [ref('scnet4', 'other')] },
+      { modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4', 'other')] },
+      { instrument: 'bass', stem: 'bass', refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', 'bass')] },
     ]) {
       const { store } = rig(o);
       assert.equal(store.get('follow').available, true, JSON.stringify(o));
     }
     for (const o of [
-      { instrument: 'keys', stem: 'piano', refs: [ref('htdemucs6s')] },
+      { instrument: 'keys', stem: 'piano', refs: [ref('htdemucs6s', 'guitar')] },
       { instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s', 'bass')] },
-      { modelId: 'scnet4', instrument: 'bass', stem: 'bass', refs: [ref('scnet4')] },
-      { instrument: 'guitar', stem: 'guitar', refs: [{ ...ref('htdemucs6s'), featureVersion: 1 }] },
-      { instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s_full')] },
+      { modelId: 'scnet4', instrument: 'bass', stem: 'bass', refs: [ref('scnet4', 'other')] },
+      { instrument: 'guitar', stem: 'guitar', refs: [{ ...ref('htdemucs6s', 'guitar'), featureVersion: 1 }] },
+      { instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s_full', 'guitar')] },
+      { instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s', undefined)] },
     ]) {
       const { store } = rig(o);
       assert.equal(store.get('follow').code, 'no-reference', JSON.stringify(o));
     }
-    // The SCNet keys player loads the shared legacy reference, under today's name.
-    const { svc, calls } = rig({ modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4')] });
+    // The SCNet keys player loads the shared reference.
+    const { svc, calls } = rig({ modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4', 'other')] });
     assert.equal(await svc.enable(), true);
-    assert.deepEqual(callsOf(calls, OP.FOL_LOAD)[0].refPath, songPaths(RIG_SONG).followerRef(SAMPLE_RATE, 'scnet4'));
-    assert.equal(callsOf(calls, OP.FOL_LOAD)[0].refPath.at(-1), 'follower-44100-f2-scnet4.bin');
+    assert.deepEqual(callsOf(calls, OP.FOL_LOAD)[0].refPath, songPaths(RIG_SONG).followerRef(SAMPLE_RATE, 'scnet4', 'other'));
+    assert.equal(callsOf(calls, OP.FOL_LOAD)[0].refPath.at(-1), 'follower-44100-f2-scnet4-other.bin');
     await svc.disable();
   });
 
-  test('"part-missing": a piano stem that holds almost none of the part blocks Follow mode (before the reference check); the legacy stem is exempt (guitar, SCNet keys)', async () => {
+  test('"part-missing": a stem that holds almost none of the part blocks Follow mode (before the reference check), for every instrument', async () => {
     const silentPiano = intensity({ piano: -80 });
     const missing = FOLLOW_TEXT['part-missing'];
     assert.equal(followText('part-missing', 'keys'), missing);
     assert.match(missing, /^This song’s separated Keys stem holds almost none of your part/);
     assert.match(followText('part-missing', 'bass'), /^This song’s separated Bass stem holds almost none of your part/);
-    for (const refs of [[ref('htdemucs6s'), ref('htdemucs6s', 'piano')], [ref('htdemucs6s')]]) {
+    for (const refs of [[ref('htdemucs6s', 'guitar'), ref('htdemucs6s', 'piano')], [ref('htdemucs6s', 'guitar')]]) {
       const { svc, store, said } = rig({ instrument: 'keys', stem: 'piano', intensity: silentPiano, refs });
       const f = store.get('follow');
       assert.deepEqual([f.available, f.code, f.reason], [false, 'part-missing', missing], `refs ${refs.length}`);
@@ -1369,28 +1356,27 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
       assert.ok(said.includes(missing));
     }
     // The part is there: available.
-    assert.equal(rig({ instrument: 'keys', stem: 'piano', intensity: intensity({}), refs: [ref('htdemucs6s'), ref('htdemucs6s', 'piano')] }).store.get('follow').available, true);
+    assert.equal(rig({ instrument: 'keys', stem: 'piano', intensity: intensity({}), refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', 'piano')] }).store.get('follow').available, true);
     // Presence unknown (no intensity table): not blocked.
-    assert.equal(rig({ instrument: 'keys', stem: 'piano', refs: [ref('htdemucs6s'), ref('htdemucs6s', 'piano')] }).store.get('follow').available, true);
-    // An empty guitar stem, and an empty 'other' for SCNet keys: the legacy stem keeps today's behaviour.
-    assert.equal(rig({ instrument: 'guitar', stem: 'guitar', intensity: intensity({ guitar: -80 }) }).store.get('follow').available, true);
-    assert.equal(rig({ intensity: intensity({ guitar: -80 }) }).store.get('follow').available, true);
-    assert.equal(rig({ modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4')], intensity: intensity({ other: -80 }, STEMS_4) }).store.get('follow').available, true);
+    assert.equal(rig({ instrument: 'keys', stem: 'piano', refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', 'piano')] }).store.get('follow').available, true);
+    // An empty guitar stem, and an empty 'other' for SCNet keys.
+    assert.equal(rig({ intensity: intensity({ guitar: -80 }) }).store.get('follow').reason, followText('part-missing', 'guitar'));
+    assert.equal(rig({ modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4', 'other')], intensity: intensity({ other: -80 }, STEMS_4) }).store.get('follow').code, 'part-missing');
   });
 
-  test('the fol/load reference path carries the stem (the legacy stem keeps today\'s file name)', async () => {
+  test('the fol/load reference path carries the stem', async () => {
     {
-      const { svc, calls } = rig({ instrument: 'bass', stem: 'bass', refs: [ref('htdemucs6s'), ref('htdemucs6s', 'bass')] });
+      const { svc, calls } = rig({ instrument: 'bass', stem: 'bass', refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', 'bass')] });
       assert.equal(await svc.enable(), true);
       const [load] = callsOf(calls, OP.FOL_LOAD);
       assert.deepEqual(load.refPath, songPaths(RIG_SONG).followerRef(SAMPLE_RATE, 'htdemucs6s', 'bass'));
       assert.equal(load.refPath.at(-1), 'follower-44100-f2-htdemucs6s-bass.bin');
       await svc.disable();
     }
-    for (const o of [{}, { instrument: 'guitar', stem: 'guitar' }]) {
-      const { svc, calls } = rig(o);
+    {
+      const { svc, calls } = rig();
       assert.equal(await svc.enable(), true);
-      assert.equal(callsOf(calls, OP.FOL_LOAD)[0].refPath.at(-1), 'follower-44100-f2-htdemucs6s.bin');
+      assert.equal(callsOf(calls, OP.FOL_LOAD)[0].refPath.at(-1), 'follower-44100-f2-htdemucs6s-guitar.bin');
       await svc.disable();
     }
   });
@@ -1401,7 +1387,7 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
     assert.equal(followText('bleed-unmeasured', 'vocals'), vocal);
     assert.match(vocal, /^Your vocal mic also hears the band from the speakers/);
     assert.match(drum, /^Your drum mics also hear the band from the speakers, and that bleed has not been measured: Follow mode may take the band for you\. Use headphones, or measure the speaker bleed on the Test bench\.$/);
-    const part = (instrument) => ({ instrument, stem: instrument, refs: [ref('htdemucs6s'), ref('htdemucs6s', instrument)] });
+    const part = (instrument) => ({ instrument, stem: instrument, refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', instrument)] });
     {
       const { svc, store, settings } = rig(part('vocals'));
       assert.deepEqual([store.get('follow').available, store.get('follow').warning], [true, vocal]);
@@ -1425,7 +1411,7 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
     assert.equal(rig({ ...part('vocals'), cal: slot(0) }).store.get('follow').warning, null);
     assert.equal(rig({ ...part('vocals'), cal: slot(null) }).store.get('follow').warning, null, 'a slot without a channel counts on any input');
     assert.equal(rig({ ...part('vocals'), cal: slot(1) }).store.get('follow').warning, vocal);
-    assert.equal(rig({ ...part('vocals'), cal: { bleedG: [0.01], noiseFloorDb: -60 } }).store.get('follow').warning, vocal, 'guitar\'s bleed is not the vocal mic\'s');
+    assert.equal(rig({ ...part('vocals'), cal: { parts: { guitar: { bleedG: [0.01], noiseFloorDb: -60, channel: 0, biasMs: 0 } } } }).store.get('follow').warning, vocal, 'guitar\'s bleed is not the vocal mic\'s');
     assert.equal(rig({ ...part('drums'), cal: slot(0) }).store.get('follow').warning, drum, 'the vocals\' bleed is not the drums\'');
     {
       // Switching the Follow input to the measured channel clears it.
@@ -1435,13 +1421,13 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
     }
     // Joined with the estimate warning.
     assert.equal(rig({ ...part('vocals'), cal: { method: 'estimate' } }).store.get('follow').warning, `${FOLLOW_TEXT.estimate} ${vocal}`);
-    assert.equal(rig({ cal: { method: 'estimate' } }).store.get('follow').warning, FOLLOW_TEXT.estimate, 'guitar: as before');
+    assert.equal(rig({ cal: { method: 'estimate' } }).store.get('follow').warning, FOLLOW_TEXT.estimate, 'guitar');
   });
 
-  test('fol/configure gets the instrument\'s own bleed: one measured on another input or for another instrument is sent as null; guitar\'s arguments are exactly today\'s', async () => {
-    const cal = { bleedG: [0.1, 0.2], noiseFloorDb: -70, parts: { vocals: { bleedG: [0.3, 0.4], noiseFloorDb: -60, channel: 1, biasMs: 0 } } };
+  test('fol/configure gets the instrument\'s own bleed: one measured on another input or for another instrument is sent as null', async () => {
+    const cal = { parts: { guitar: { bleedG: [0.1, 0.2], noiseFloorDb: -70, channel: 0, biasMs: 0 }, vocals: { bleedG: [0.3, 0.4], noiseFloorDb: -60, channel: 1, biasMs: 0 } } };
     const configured = async (o) => {
-      const r = rig({ refs: [ref('htdemucs6s'), ref('htdemucs6s', o.stem ?? 'guitar')], cal, ...o });
+      const r = rig({ refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', o.stem ?? 'guitar')], cal, ...o });
       assert.equal(await r.svc.enable(), true);
       return r;
     };
@@ -1456,12 +1442,9 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
       assert.deepEqual([args.bleedG, args.noiseFloorDb, args.adaptBleed], [null, null, true], JSON.stringify(o));
       await svc.disable();
     }
-    // Guitar: the top-level fields on any input (with and without headphones).
-    for (const [headphones, channel] of [[false, 0], [false, 1], [true, 1]]) {
-      const { svc, calls, calibration } = await configured({ channel, settings: { headphones } });
-      const args = callsOf(calls, OP.FOL_CONFIGURE)[0];
-      assert.deepEqual(args, configureBefore(calibration.current, headphones), `headphones ${headphones}, input ${channel + 1}`);
-      assert.deepEqual(args.bleedG, headphones ? null : [0.1, 0.2]);
+    for (const [headphones, channel, bleedG, noiseFloorDb] of [[false, 0, [0.1, 0.2], -70], [false, 1, null, null], [true, 0, null, -70]]) {
+      const { svc, calls } = await configured({ channel, settings: { headphones } });
+      assert.deepEqual(callsOf(calls, OP.FOL_CONFIGURE)[0], { rtFrames: 2646, bleedG, noiseFloorDb, adaptBleed: !headphones, coarse: 'lost-only' }, `headphones ${headphones}, input ${channel + 1}`);
       await svc.disable();
     }
     {
@@ -1477,16 +1460,15 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
     }
   });
 
-  test('the learned bias is applied and saved per instrument: the top-level biasMs is guitar\'s, another part starts from its own (0 without one)', async () => {
-    const cal = { biasMs: 12, parts: { vocals: { bleedG: null, noiseFloorDb: null, channel: 1, biasMs: 7 } } };
+  test('the learned bias is applied and saved per instrument: each part starts from its own (0 without one)', async () => {
+    const cal = { parts: { guitar: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 12 }, vocals: { bleedG: null, noiseFloorDb: null, channel: 1, biasMs: 7 } } };
     for (const [o, biasS] of [
-      [{}, 0.012],
       [{ instrument: 'guitar', stem: 'guitar' }, 0.012],
       [{ instrument: 'vocals', stem: 'vocals', channel: 0 }, 0.007], // the bias does not depend on the input
       [{ instrument: 'drums', stem: 'drums' }, 0],
-      [{ modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4')] }, 0],
+      [{ modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4', 'other')] }, 0],
     ]) {
-      const { svc, biasSaves } = rig({ refs: [ref('htdemucs6s'), ref('htdemucs6s', o.stem ?? 'guitar')], cal, ...o });
+      const { svc, biasSaves } = rig({ refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', o.stem ?? 'guitar')], cal, ...o });
       assert.equal(await svc.enable(), true, JSON.stringify(o));
       assert.ok(Math.abs(svc.controller.biasS - biasS) < 1e-12, `${JSON.stringify(o)}: biasS ${svc.controller.biasS}`);
       // Enough settled ticks to save: the learned value goes to the run's instrument (the next test changes the
@@ -1516,12 +1498,13 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
       // SCNet guitar → keys keeps the stem (no reopen), but the calibration slot is another part's. The session's
       // instrument changes at once; until the run is switched off it stays guitar's: a re-configure uses guitar's
       // bleed, and the bias it learned is saved for guitar, never in the keys slot (D33).
-      const cal = { bleedG: [0.1, 0.2], noiseFloorDb: -70, biasMs: 12, parts: { keys: { bleedG: [0.3], noiseFloorDb: -50, channel: null, biasMs: 4 } } };
-      const { svc, store, settings, session, calls, calibration, biasSaves } = rig({ modelId: 'scnet4', instrument: 'guitar', stem: 'other', refs: [ref('scnet4')], cal });
+      const guitar = { bleedG: [0.1, 0.2], noiseFloorDb: -70, channel: 0, biasMs: 12 };
+      const cal = { parts: { guitar, keys: { bleedG: [0.3], noiseFloorDb: -50, channel: null, biasMs: 4 } } };
+      const { svc, store, settings, session, calls, calibration, biasSaves } = rig({ modelId: 'scnet4', instrument: 'guitar', stem: 'other', refs: [ref('scnet4', 'other')], cal });
       assert.equal(await svc.enable(), true);
       Object.defineProperty(svc.controller, 'storedBiasS', { configurable: true, get: () => 0.009 });
       session.instrument = 'keys';
-      calibration.current = { ...calibration.current, bleedG: [0.15] };
+      calibration.current = { ...calibration.current, parts: { ...cal.parts, guitar: { ...guitar, bleedG: [0.15] } } };
       store.set('calibration', calibration.current);
       const last = () => callsOf(calls, OP.FOL_CONFIGURE).at(-1);
       assert.deepEqual([last().bleedG, last().noiseFloorDb], [[0.15], -70], 'a new calibration: still the run\'s (guitar\'s) bleed');
@@ -1546,7 +1529,7 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
       // sees the bleed advice before switching Follow mode on again. A new run clears the notice.
       const notice = FOLLOW_TEXT['instrument-changed'];
       const vocal = FOLLOW_TEXT['bleed-unmeasured'];
-      const { svc, store, settings, session } = rig({ instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s'), ref('htdemucs6s', 'vocals')] });
+      const { svc, store, settings, session } = rig({ instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', 'vocals')] });
       assert.equal(await svc.enable(), true);
       settings.set('instrument', 'vocals');
       session.dispatchEvent(new CustomEvent('loading', { detail: { songId: RIG_SONG } }));
@@ -1574,7 +1557,7 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
     }
     {
       // Off: the change re-checks with the new part (here the vocal-mic warning), without a notice.
-      const { store, settings, session, said } = rig({ instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s'), ref('htdemucs6s', 'vocals')] });
+      const { store, settings, session, said } = rig({ instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s', 'guitar'), ref('htdemucs6s', 'vocals')] });
       assert.equal(store.get('follow').warning, null);
       Object.assign(session, { instrument: 'vocals', instrumentStem: 'vocals' });
       settings.set('instrument', 'vocals');
@@ -1635,7 +1618,7 @@ describe('the mixer\'s note on what muting "your part" also mutes (mixer-view.js
     assert.match(sc, /“Other” is your guitar together with the keys and every other instrument except drums, bass and vocals/);
     const ht = partNote('htdemucs6s', 'guitar', 'guitar');
     assert.match(ht, /^HTDemucs’s guitar stem can also carry some keys and other instruments in the same range/);
-    assert.equal(partNote('htdemucs6s_full', 'guitar'), ht);
+    assert.equal(partNote('htdemucs6s_full', 'guitar', 'guitar'), ht);
     assert.equal(partNote('htdemucs6s', null), '');
   });
 });

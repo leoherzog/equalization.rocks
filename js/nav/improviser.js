@@ -39,16 +39,17 @@
 // - R3 follows its own switch (`intensityFollow`, in the Mixer card) whether or not Improvise is on, and needs follow
 //   mode running (the levels come from it); otherwise the gains go back to 0 dB at the next bar line.
 //
-// Per instrument (D29, D34): the session hands nav `analysisForPart`, so the reference activity and onset rates
-// above are the player's part's (null when the part has no rates or is absent from its stem: R1 by label only, R2
-// off). R1 also depends on the player's stem (`R1_POLICY`): off for drums (a drummer's fill is the cue to move on,
-// not to repeat), `inst` sections only for vocals (no rate branch, so a singer is never made to repeat lyrics), as
-// above for every other stem. R2, the gains and the intensity math are the same for every instrument.
+// Per instrument (D29, D34): the reference activity and onset rates above are the player's stem's (`navRates`; null
+// when the part has no rates or is absent from its stem: R1 by label only, R2 off). R1 also depends on the player's
+// stem (`R1_POLICY`): off for drums (a drummer's fill is the cue to move on, not to repeat), `inst` sections only for
+// vocals (no rate branch, so a singer is never made to repeat lyrics), as above for every other stem. R2, the gains
+// and the intensity math are the same for every instrument.
 //
 // Pure module except `install()`/`mount()`: no window, document, navigator or Web Audio at import time.
 
 import { settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, NAV_CUES, NAV_EDGE_KINDS, on } from '../contracts/events.js';
+import { navRates } from '../contracts/instruments.js';
 import { percentile } from '../dsp/stats.js';
 import { BarGraph, PHRASE_BARS, MIN_JUMP_BARS, xfadeFor } from './bar-graph.js';
 import { IntensityFollower } from './intensity-follow.js';
@@ -205,7 +206,7 @@ export class Improviser {
 
   /**
    * A new song (or a new analysis): forget everything about the old one. `instrumentStem` is the player's stem:
-   * the IntensityFollower never touches it, and it picks R1's policy (`R1_POLICY`).
+   * its part rates are the reference, the IntensityFollower never touches it, and it picks R1's policy (`R1_POLICY`).
    * @param {BarGraph|null} graph
    * @param {{ stems?: readonly StemName[], instrumentStem?: StemName|null }} [o]
    */
@@ -213,7 +214,7 @@ export class Improviser {
     this.#graph = graph;
     this.#intensity = graph ? this.#createIntensity({ analysis: graph.analysis, stems, instrumentStem }) : null;
     const r1 = instrumentStem && Object.hasOwn(R1_POLICY, instrumentStem) ? /** @type {R1Policy} */ (R1_POLICY[instrumentStem]) : 'inst+rate';
-    this.#stats = graph ? sectionStats(graph, { r1 }) : { qualifies: [], activeFrac: null };
+    this.#stats = graph ? sectionStats(graph, { r1, rates: navRates(graph.analysis?.intensity, instrumentStem) }) : { qualifies: [], activeFrac: null };
     this.#resetRun();
     this.#lastAuto = null;
     this.#neutral = true;
@@ -646,14 +647,13 @@ export function r1Landings(s) {
  * Per-section facts R1 and R2 need: whether R1 may act on each section, and the per-bar reference activity. `r1`
  * is the player's stem's policy (`R1_POLICY`): 'off' → no section, 'inst' → only sections labelled `inst`,
  * 'inst+rate' → `inst` sections and, any label but `unknown`, the busy ones (activity and top-quartile onset rate).
- * The activity R2 reads is the same for every policy.
+ * The activity R2 reads is the same for every policy. `rates` are the player's stem's (`navRates`).
  * @param {BarGraph} g
- * @param {{ r1?: R1Policy }} [o]
+ * @param {{ r1?: R1Policy, rates?: import('../contracts/types.js').PartRates|null }} [o]
  */
-export function sectionStats(g, { r1 = 'inst+rate' } = {}) {
-  const it = g.analysis?.intensity ?? null;
-  const act = Array.isArray(it?.instrumentActiveFrac) ? it.instrumentActiveFrac.map((v) => (Number.isFinite(v) ? Number(v) : NaN)) : null;
-  const rate = Array.isArray(it?.instrumentOnsetRate) ? it.instrumentOnsetRate.map((v) => (Number.isFinite(v) ? Number(v) : NaN)) : null;
+export function sectionStats(g, { r1 = 'inst+rate', rates = null } = {}) {
+  const act = rates?.activeFrac.map((v) => (Number.isFinite(v) ? Number(v) : NaN)) ?? null;
+  const rate = rates?.onsetRate.map((v) => (Number.isFinite(v) ? Number(v) : NaN)) ?? null;
   /** @type {number[]} */
   const playing = [];
   if (rate) for (let b = 0; b < rate.length; b++) if (rate[b] > 0 && (!act || act[b] >= IMPROV.r2RefActiveFrac)) playing.push(rate[b]);

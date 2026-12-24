@@ -5,8 +5,7 @@
 // inter-beat intervals snaps to a few values there (an exact 180 BPM click reads as
 // 176.47 BPM). These tests go through the public paths every consumer uses: `buildGrid().tempo`
 // (analysis.json), `Grid.beatLenAt` (planner, cue router, follower, controller), the planner's
-// count-in, `tapTempoPct` with the session's local tempo, and `SongStore.loadAnalysis`/`list` for
-// songs stored with a median tempo.
+// count-in, `tapTempoPct` with the session's local tempo, and the library row (`SongStore.list`).
 //
 // Optional data (each test skips, visibly, when its variable is unset):
 // - SESSION_TESTSONGS: the synthetic songs' truth.json (`drift`, `waltz`, `basic`, ARCHITECTURE.md §13.3).
@@ -25,7 +24,6 @@ import path from 'node:path';
 import { Grid } from '../../js/contracts/grid.js';
 import { validateAnalysis } from '../../js/contracts/schema.js';
 import { ANALYSIS_VERSION } from '../../js/contracts/constants.js';
-import { MODELS } from '../../js/contracts/models.js';
 import * as gridBuild from '../../js/analysis/grid-build.js';
 import * as stageA from '../../js/analysis/stage-a.js';
 import { dbnDownbeats } from '../../js/analysis/dbn.js';
@@ -101,13 +99,6 @@ function curveTimes(bpmAt, nBeats, t0) {
     out.push(t);
   }
   return out;
-}
-
-/** Median-of-interval values, to simulate an analysis.json that stored them. */
-function round3Tempo(beats) {
-  const ibi = beats.slice(1).map((t, i) => t - beats[i]);
-  const localBpm = beats.map((_, j) => Math.round((60 / median(ibi.slice(Math.max(0, j - 4), Math.min(beats.length - 1, j + 4)))) * 1e4) / 1e4);
-  return { songBpm: Math.round((60 / median(ibi)) * 1e4) / 1e4, localBpm };
 }
 
 // =============================================================================================
@@ -236,7 +227,7 @@ describe('count-in and tap tempo on a 180 BPM grid', () => {
 });
 
 // =============================================================================================
-describe('songs analysed before the fix (load-time migration)', () => {
+describe('the stored tempo', () => {
   /** A minimal in-memory OPFS with the functions SongStore uses. */
   function memoryOpfs() {
     /** @type {Map<string, string>} */
@@ -263,58 +254,26 @@ describe('songs analysed before the fix (load-time migration)', () => {
     };
   }
 
-  /** A song whose stored analysis.json carries the median tempo values. */
-  async function storeWith(analysis, songId, modelId = null) {
+  /** A song with this analysis.json. */
+  async function storeWith(analysis, songId) {
     const opfs = memoryOpfs();
     const songs = new SongStore({ opfs: /** @type {any} */ (opfs) });
     await songs.create({
       songId, fileName: 'song.wav', fileSize: 10, fileType: 'audio/wav', frames: Math.round(analysis.durationS * 44100),
       source: { sampleRate: 44100, channels: 2 }, analysis: { status: 'done', stageB: 'done' },
-      ...(modelId ? { separation: { status: 'done', modelId, modelSha256: MODELS[modelId].sha256, backend: 'webgpu',
-        stems: ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'].map((name) => ({ name, file: `stems/${modelId}/${name}.s16` })),
-        segmentsDone: 1, segments: 1, seconds: 1, rtf: 0.1 } } : {}),
     });
     await opfs.writeJson(songs.paths(songId).analysis, analysis);
     return songs;
   }
 
-  test('a stored analysis with median tempo values (176.47 for 180 BPM) loads with the corrected tempo; the library row too', async () => {
+  test('a loaded analysis and the library row show the tempo buildGrid wrote', async () => {
     const songId = 'ab'.repeat(32);
     const { analysis } = quantisedGrid(steady(180, 360, 0.3), 122);
-    const old = { ...analysis, songId, tempo: round3Tempo(analysis.beats) };
-    assert.equal(old.tempo.songBpm, 176.4706, 'the simulated round-3 value');
-    assert.deepEqual(validateAnalysis(old), []);
-    const songs = await storeWith(old, songId);
-    const a = await songs.loadAnalysis(songId);
-    assert.ok(a, 'the stored analysis is still usable (no re-analysis)');
-    assert.ok(relErr(a.tempo.songBpm, 180) <= 0.002, `loaded songBpm ${a.tempo.songBpm}`);
-    assert.ok(a.tempo.localBpm.every((v) => relErr(v, 180) <= 0.005), 'loaded localBpm');
-    assert.deepEqual(validateAnalysis(a), []);
+    const songs = await storeWith({ ...analysis, songId }, songId);
+    assert.deepEqual((await songs.loadAnalysis(songId))?.tempo, analysis.tempo);
     const row = (await songs.list()).find((r) => r.songId === songId);
-    assert.ok(row && relErr(row.bpm, 180) <= 0.002, `library row ${row?.bpm}`);
-    // A Grid built from the loaded analysis (as SongSession.open does) has corrected beat lengths.
-    assert.ok(relErr(new Grid(a).beatLenAt(50), 1 / 3) <= 0.005);
-    // Idempotent for a current analysis: what buildGrid stored is what a load derives.
-    const cur = await storeWith({ ...analysis, songId }, songId);
-    assert.deepEqual((await cur.loadAnalysis(songId)).tempo, analysis.tempo);
-  });
-
-  // The real song's import with the tempo an older import stored: the median of intervals of beats on the
-  // 20 ms frame grid (the stored beats are kept: the load-time migration derives the tempo from them).
-  const realImport = songImport('full', ['analysis.json']);
-  test('a real song imported before the fix shows the corrected tempo after reload', { skip: realImport ? false : importSkipReason('full', ['analysis.json']) }, async () => {
-    const { song, dir } = /** @type {NonNullable<typeof realImport>} */ (realImport);
-    const bpm = truthBpm(song.truth);
-    const current = JSON.parse(readFileSync(path.join(dir, 'analysis.json'), 'utf8'));
-    const stored = { ...current, tempo: round3Tempo(current.beats.map(quantise)) };
-    assert.deepEqual(validateAnalysis(stored), []);
-    assert.ok(relErr(stored.tempo.songBpm, bpm) > 0.005, `the simulated round-3 tempo ${stored.tempo.songBpm} is off the click's ${bpm.toFixed(3)}`);
-    const songs = await storeWith(stored, stored.songId, stored.inputs.stemsModelId ?? 'htdemucs6s');
-    const a = await songs.loadAnalysis(stored.songId);
-    assert.ok(a, 'usable');
-    const row = (await songs.list()).find((r) => r.songId === stored.songId);
-    console.debug(`real song: stored songBpm ${stored.tempo.songBpm}, loaded ${a.tempo.songBpm}, library row ${row?.bpm}, click ${bpm.toFixed(3)}`);
-    assert.ok(relErr(a.tempo.songBpm, bpm) <= 0.002 && relErr(row.bpm, bpm) <= 0.002);
+    assert.equal(row?.bpm, analysis.tempo.songBpm);
+    assert.ok(relErr(row.bpm, 180) <= 0.002, `library row ${row.bpm}`);
   });
 });
 

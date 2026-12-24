@@ -15,7 +15,7 @@ import { OP, SEP_SELFTEST } from '../contracts/messages.js';
 import { SAMPLE_RATE } from '../contracts/constants.js';
 import { modelSource } from '../contracts/models.js';
 import { stemsForModel } from '../contracts/stems.js';
-import { INSTRUMENT_LABELS, PART_NOUNS, normalizeInstrument } from '../contracts/instruments.js';
+import { INSTRUMENT_LABELS, PART_NOUNS } from '../contracts/instruments.js';
 import { createPcm } from '../contracts/sab-layouts.js';
 import { freshWorker, terminateWorker, getWorker } from '../util/worker-pool.js';
 import { ORT_THREADS } from '../separation/policy.js';
@@ -59,14 +59,14 @@ const messageOf = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
  * The Results table's song cell for a `takes.list()` row: the song, and the player's part's label in brackets for
- * every take but a guitar one (a guitar take's cell, and an old take's, is the song alone).
+ * every take but a guitar one.
  * The row holds the instrument id, so renaming a label changes the text only, never which takes are named.
  * @param {{ title?: string|null, songId?: string|null, instrument?: string|null }} t its `instrument` is an
- *   Instrument id (normalizeInstrument: 'piano' is keys; a missing or unknown value is guitar)
+ *   Instrument id, or null when the take is unreadable
  */
 export const songCell = (t) => {
-  const id = normalizeInstrument(t.instrument) ?? 'guitar';
-  return `${t.title || (t.songId ?? '').slice(0, 12)}${id !== 'guitar' ? ` (${INSTRUMENT_LABELS[id]})` : ''}`;
+  const id = /** @type {import('../contracts/types.js').Instrument|null|undefined} */ (t.instrument);
+  return `${t.title || (t.songId ?? '').slice(0, 12)}${id && id !== 'guitar' ? ` (${INSTRUMENT_LABELS[id]})` : ''}`;
 };
 /** JSON.parse that turns the worker's "Infinity"/"NaN" strings back into numbers. @param {string} t */
 const parseDetail = (t) => {

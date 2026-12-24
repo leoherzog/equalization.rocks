@@ -66,7 +66,7 @@ function makeAnalysis({ sections, edges = [], againQ, vamp4 = {}, vamp2 = true, 
     } : null,
     intensity: {
       stems: STEMS, barDb: STEMS.map(() => Array(nBars).fill(-20)), drumOnsetsPerBeat: beats.map(() => 1),
-      instrumentOnsetRate: Array.from({ length: nBars }, (_, b) => rate(b)), instrumentActiveFrac: Array.from({ length: nBars }, (_, b) => active(b)),
+      parts: Object.fromEntries(STEMS.map((s) => [s, { onsetRate: Array.from({ length: nBars }, (_, b) => rate(b)), activeFrac: Array.from({ length: nBars }, (_, b) => active(b)) }])),
     },
   };
   const problems = validateAnalysis(a);
@@ -250,6 +250,9 @@ function assertR4(log) {
   }
 }
 
+/** sectionStats with the song's guitar rates. */
+const statsOf = (g, o = {}) => sectionStats(g, { rates: g.analysis.intensity.parts.guitar, ...o });
+
 describe('helpers', () => {
   test('R1 landings: the section start (≤ 8 bars) or its last 4-bar phrase, then the other phrase starts, closest to the end first', () => {
     assert.deepEqual(r1Landings({ startBar: 8, endBar: 16 }), [8, 12], '8 bars: start, then the second phrase');
@@ -262,22 +265,22 @@ describe('helpers', () => {
 
   test('section stats: inst always qualifies, unknown never, other labels by activity and top-quartile onset rate', () => {
     const a = soloSong({ label: 'chorus' });
-    assert.deepEqual(sectionStats(new BarGraph(a)).qualifies, [false, false, true, false, false], 'chorus with activity 1 and the top-quartile rate');
-    assert.deepEqual(sectionStats(new BarGraph(soloSong())).qualifies, [false, false, true, false, false]);
-    assert.deepEqual(sectionStats(new BarGraph(soloSong({ label: 'unknown' }))).qualifies, [false, false, false, false, false]);
+    assert.deepEqual(statsOf(new BarGraph(a)).qualifies, [false, false, true, false, false], 'chorus with activity 1 and the top-quartile rate');
+    assert.deepEqual(statsOf(new BarGraph(soloSong())).qualifies, [false, false, true, false, false]);
+    assert.deepEqual(statsOf(new BarGraph(soloSong({ label: 'unknown' }))).qualifies, [false, false, false, false, false]);
     const lowRate = soloSong({ label: 'chorus', rate: (b) => (b < 4 ? 0 : 4) });
-    assert.equal(sectionStats(new BarGraph(lowRate)).qualifies[2], false, 'all rates equal: no section is in a top quartile');
+    assert.equal(statsOf(new BarGraph(lowRate)).qualifies[2], false, 'all rates equal: no section is in a top quartile');
     const quiet = soloSong({ label: 'chorus', active: (b) => (b < 4 ? 0 : b >= 8 && b < 16 ? 0.7 : 1) });
-    assert.equal(sectionStats(new BarGraph(quiet)).qualifies[2], false, 'mean activity 0.7 < 0.8');
-    assert.deepEqual(sectionStats(new BarGraph(basicInst())).qualifies, [false, false, true, false, false], 'basic: equal rates, only inst');
+    assert.equal(statsOf(new BarGraph(quiet)).qualifies[2], false, 'mean activity 0.7 < 0.8');
+    assert.deepEqual(statsOf(new BarGraph(basicInst())).qualifies, [false, false, true, false, false], 'basic: equal rates, only inst');
     // Top quartile = at least the 75th percentile and above the median of the playing bars' rates.
     // Verse 1 4/s (4 bars), the section 5 then 7 (mean 6), verse 2 9/s, outro 4/s: median 5, q75 7. The section is above
     // the median but below q75 → no; verse 2 (9) → yes (any label but unknown).
     const between = soloSong({ label: 'chorus', rate: (b) => (b < 4 ? 0 : b >= 8 && b < 12 ? 5 : b >= 12 && b < 16 ? 7 : b >= 16 && b < 20 ? 9 : 4) });
-    assert.deepEqual(sectionStats(new BarGraph(between)).qualifies, [false, false, false, true, false]);
+    assert.deepEqual(statsOf(new BarGraph(between)).qualifies, [false, false, false, true, false]);
     // Verse 2 at 6/s = the median (4 × 6, 6 × 4, 8 × 8 → median 6, q75 8): not in the top quartile.
     const atMedian = soloSong({ label: 'chorus', rate: (b) => (b < 4 ? 0 : b >= 8 && b < 16 ? 8 : b >= 16 && b < 20 ? 6 : 4) });
-    assert.deepEqual(sectionStats(new BarGraph(atMedian)).qualifies, [false, false, true, false, false]);
+    assert.deepEqual(statsOf(new BarGraph(atMedian)).qualifies, [false, false, true, false, false]);
   });
 });
 
@@ -423,14 +426,14 @@ describe('R1 per instrument (D34)', () => {
     const none = [false, false, false, false, false];
     const sec3 = [false, false, true, false, false];
     for (const [g, def] of [[solo, sec3], [chorus, sec3], [unknown, none]]) {
-      assert.deepEqual(sectionStats(g).qualifies, def);
-      assert.deepEqual(sectionStats(g, { r1: 'inst+rate' }).qualifies, def);
-      assert.deepEqual(sectionStats(g, { r1: 'off' }).qualifies, none);
-      for (const r1 of ['off', 'inst', 'inst+rate']) assert.deepEqual(sectionStats(g, { r1 }).activeFrac, sectionStats(g).activeFrac, `R2's activity with ${r1}`);
+      assert.deepEqual(statsOf(g).qualifies, def);
+      assert.deepEqual(statsOf(g, { r1: 'inst+rate' }).qualifies, def);
+      assert.deepEqual(statsOf(g, { r1: 'off' }).qualifies, none);
+      for (const r1 of ['off', 'inst', 'inst+rate']) assert.deepEqual(statsOf(g, { r1 }).activeFrac, statsOf(g).activeFrac, `R2's activity with ${r1}`);
     }
-    assert.deepEqual(sectionStats(solo, { r1: 'inst' }).qualifies, sec3, 'the inst solo');
-    assert.deepEqual(sectionStats(chorus, { r1: 'inst' }).qualifies, none, 'a busy chorus is not an inst section');
-    assert.deepEqual(sectionStats(new BarGraph(basicInst()), { r1: 'inst' }).qualifies, [false, false, true, false, false]);
+    assert.deepEqual(statsOf(solo, { r1: 'inst' }).qualifies, sec3, 'the inst solo');
+    assert.deepEqual(statsOf(chorus, { r1: 'inst' }).qualifies, none, 'a busy chorus is not an inst section');
+    assert.deepEqual(statsOf(new BarGraph(basicInst()), { r1: 'inst' }).qualifies, [false, false, true, false, false]);
   });
 
   test('the improviser takes the policy of its stem: drums never extend; vocals only an inst section; bass and piano by the default', async () => {

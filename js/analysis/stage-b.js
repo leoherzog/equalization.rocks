@@ -8,27 +8,22 @@
 // bar for the intensity table, scanned for drum onsets (drums) and turned into a 50 fps level envelope
 // (vocals). decimate2 is linear, so summing decimated stems equals decimating the summed stems (§6.1).
 //
-// The instrument stem is the player's part, resolved by the caller (`env.stem`, D28); without one it is
-// the legacy stem, legacyRefStem(modelId): guitar on 6-stem models, other on 4-stem models. The seam
-// backing is not: backing22k (the jump graph's timbre, loudness and fade bars) is a property of the song,
-// pinned to every stem but the model's guitar stem whatever the player's instrument, so guitar analyses
-// stay identical and jump points never move when the instrument changes.
+// The instrument stem is the player's part, resolved by the caller (`env.stem`, D28). The seam backing is not:
+// backing22k (the jump graph's timbre, loudness and fade bars) is a property of the song, pinned to every stem but
+// the model's guitar stem whatever the player's instrument, so jump points never move when the instrument changes.
 //
 // The follower reference of the instrument stem is computed with js/follow/reference.js, which picks the
-// stem's follower profile. It is written next to analysis.json as followerRefFile(sr, modelId, stem):
-// the legacy stem keeps follower-<sr>-f<FEATURE_VERSION>-<modelId>.bin and a manifest entry without
-// `stem`, any other stem gets …-<modelId>-<stem>.bin and an entry ending with `stem` (js/contracts/instruments.js). Its per-bar onset
-// rate and activity are merged into the intensity table with mergePartRates: the legacy stem's into the
-// instrumentOnsetRate / instrumentActiveFrac pair, any other stem's into intensity.parts[stem]
-// (the pair stays null). Stage B rebuilds the table, so it holds only this stem's part; `an/follower-ref`
-// adds a part to the table on disk and keeps the others (mergeFollowerRefResult, workers/analysis-worker.js).
+// stem's follower profile, and is written next to analysis.json as followerRefFile(sr, modelId, stem). Its per-bar
+// onset rate and activity go into intensity.parts[stem]. Stage B rebuilds the table, so it holds only this stem's
+// part; `an/follower-ref` adds a part to the table on disk and keeps the others (mergeFollowerRefResult,
+// workers/analysis-worker.js).
 //
 // Pure module: no window, document, navigator or Web Audio at import time (OPFS is touched only
 // inside the functions, and the writer/reader are injectable for tests).
 
 import { SAMPLE_RATE, ANALYSIS_VERSION } from '../contracts/constants.js';
 import { stemsForModel, harmonicStems, backingStems } from '../contracts/stems.js';
-import { resolveRefStem, followerRefFile, followerRefEntry, mergePartRates } from '../contracts/instruments.js';
+import { checkStem, followerRefFile, followerRefEntry, mergePartRates } from '../contracts/instruments.js';
 import { AN_STAGE } from '../contracts/messages.js';
 import { monoMean, decimate2 } from '../dsp/resample.js';
 import { writeFile as opfsWriteFile, readJson as opfsReadJson } from '../storage/opfs.js';
@@ -53,8 +48,8 @@ const VOCAL_HOP = SAMPLE_RATE / JUMP.vocalFps;
  * @typedef {object} StageBEnv
  * @property {string} songId
  * @property {string} modelId separation model of the stems
- * @property {StemName|null} [stem] the resolved instrument stem: the follower reference and part rates are
- *   built from it (D28). Absent or null = legacyRefStem(modelId); a stem the model lacks throws RangeError.
+ * @property {StemName} stem the resolved instrument stem: the follower reference and part rates are built from it
+ *   (D28); a stem the model lacks throws RangeError
  * @property {Partial<Record<StemName, string[]|string>>} stemPaths only the stems listed here are read
  * @property {number} frames stem length in 44.1 kHz frames
  * @property {string[]|string} dir the song's analysis directory (where the follower `.bin` goes)
@@ -69,23 +64,6 @@ const VOCAL_HOP = SAMPLE_RATE / JUMP.vocalFps;
  * @property {(path: string[]|string) => Promise<any>} [readJson] test hook (default: OPFS)
  * @property {number} [sr] follower reference sample rate (`an/follower-ref`; only 44,100)
  */
-
-/**
- * The instrument stem of a stage-B job: `env.stem`, or the legacy stem when it is absent (old callers and
- * tests). Throws RangeError when the model has no such stem (an instrument id such as 'keys' is not a stem).
- * The rule is resolveRefStem's, delegated to rather than repeated, so the job's stem cannot drift from the
- * stem its file name and manifest entry are resolved with; only the message gains this module's prefix.
- * @param {{ modelId: string, stem?: StemName|null }} env
- * @returns {StemName}
- */
-export function resolveStem({ modelId, stem }) {
-  try {
-    return resolveRefStem(/** @type {any} */ (modelId), stem);
-  } catch (e) {
-    if (e instanceof RangeError) throw new RangeError(`stage B: ${e.message}`, { cause: e });
-    throw e;
-  }
-}
 
 /**
  * A file in `dir`, as a path of the same kind (array or string).
@@ -129,15 +107,15 @@ export function levelEnvelopeDb(x) {
 
 /**
  * Read the stems one at a time and reduce each at once (§2.8). `instrument44k` is the mono of the resolved
- * instrument stem (resolveStem); `backing22k` does not depend on it.
+ * instrument stem (`stem`); `backing22k` does not depend on it.
  * @param {StageBEnv & { grid: Analysis }} env
  */
 export async function reduceStems({ modelId, stem, stemPaths, frames, readStem, grid, signal, onProgress }) {
   const names = stemsForModel(/** @type {any} */ (modelId)).filter((s) => stemPaths?.[s]);
-  const inst = resolveStem({ modelId, stem });
+  const inst = checkStem(/** @type {any} */ (modelId), stem);
   const harm = new Set(harmonicStems(/** @type {any} */ (modelId)));
   // The seam backing is a property of the song, not of the player (D28): every stem but the model's guitar
-  // stem, whatever the instrument, so jump points and guitar analyses do not change with the instrument.
+  // stem, whatever the instrument, so jump points do not change with the instrument.
   const back = new Set(backingStems(/** @type {any} */ (modelId), 'guitar'));
   const n22 = Math.ceil(frames / 2);
   const harm22k = new Float32Array(n22);
@@ -170,12 +148,12 @@ export async function reduceStems({ modelId, stem, stemPaths, frames, readStem, 
 /**
  * Compute, encode and write the follower reference of the instrument stem's signal (§8.2, §4.4).
  * @param {StageBEnv} env
- * @param {Float32Array} instrument44k the mono of the stem resolveStem(env) names
+ * @param {Float32Array} instrument44k the mono of env.stem
  * @param {Analysis} grid
- * @returns {Promise<{ followerRef: FollowerRef, stem: StemName, instrumentOnsetRate: number[]|null, instrumentActiveFrac: number[]|null, nRef: number }>}
+ * @returns {Promise<{ followerRef: FollowerRef, stem: StemName, instrumentOnsetRate: number[], instrumentActiveFrac: number[], nRef: number }>}
  */
 async function followerReference(env, instrument44k, grid) {
-  const { songId, modelId, dir } = env;
+  const { songId, modelId, stem, dir } = env;
   const sr = env.sr ?? SAMPLE_RATE;
   if (sr !== SAMPLE_RATE) throw new RangeError(`follower reference: sample rate ${sr} is not supported (stems are ${SAMPLE_RATE} Hz)`);
   // reference.js picks the stem's follower profile and writes it into the header.
@@ -193,8 +171,8 @@ async function followerReference(env, instrument44k, grid) {
   return {
     followerRef: followerRefEntry(sr, /** @type {any} */ (modelId), stem, songRelative(dir, songId, name)),
     stem,
-    instrumentOnsetRate: ref.instrumentOnsetRate ?? null,
-    instrumentActiveFrac: ref.instrumentActiveFrac ?? null,
+    instrumentOnsetRate: /** @type {number[]} */ (ref.instrumentOnsetRate),
+    instrumentActiveFrac: /** @type {number[]} */ (ref.instrumentActiveFrac),
     nRef: ref.nRef,
   };
 }
@@ -257,14 +235,11 @@ export async function runStageB(env) {
   progress(AN_STAGE.JUMP, 1, 1);
 
   progress(AN_STAGE.INTENSITY, 0, 1);
-  // The legacy pair is null until a reference is computed; for any other stem it stays null.
   /** @type {Intensity} */
   let intensity = {
     stems: red.names,
     barDb: red.names.map((s) => /** @type {number[]} */ (red.barDb[s])),
     drumOnsetsPerBeat: red.drumOnsetsPerBeat ?? new Array(grid.beats.length).fill(0),
-    instrumentOnsetRate: null,
-    instrumentActiveFrac: null,
   };
   progress(AN_STAGE.INTENSITY, 1, 1);
 
@@ -275,11 +250,7 @@ export async function runStageB(env) {
     progress(AN_STAGE.FOLLOWER_REF, 0, 1);
     const ref = await followerReference(env, red.instrument44k, grid);
     followerRef = ref.followerRef;
-    // Legacy stem: the pair; any other stem: intensity.parts[stem].
-    intensity = /** @type {Intensity} */ (mergePartRates(intensity, ref.stem, /** @type {any} */ (modelId), {
-      onsetRate: ref.instrumentOnsetRate,
-      activeFrac: ref.instrumentActiveFrac,
-    }));
+    intensity = /** @type {Intensity} */ (mergeFollowerRefResult(intensity, ref));
   }
   lap('followerRef');
 
@@ -310,13 +281,13 @@ export async function runStageB(env) {
  * ran before it existed, or that are opened with another instrument) [§4.7]. Reads only that stem. The
  * caller merges the rates into analysis.json with mergeFollowerRefResult.
  * @param {StageBEnv} env
- * @returns {Promise<{ followerRef: FollowerRef, stem: StemName, instrumentOnsetRate: number[]|null, instrumentActiveFrac: number[]|null }>}
+ * @returns {Promise<{ followerRef: FollowerRef, stem: StemName, instrumentOnsetRate: number[], instrumentActiveFrac: number[] }>}
  */
 export async function runFollowerRef(env) {
   const { stemPaths, frames, dir, signal } = env;
   const sr = env.sr ?? SAMPLE_RATE;
   if (sr !== SAMPLE_RATE) throw new RangeError(`an/follower-ref: sample rate ${sr} is not supported (stems are ${SAMPLE_RATE} Hz)`);
-  const inst = resolveStem(env);
+  const inst = checkStem(/** @type {any} */ (env.modelId), env.stem);
   const analysis = env.analysisA ?? (await (env.readJson ?? opfsReadJson)(inDir(dir, 'analysis.json')));
   if (!analysis) throw new Error('an/follower-ref: analysis.json is missing (run an/stage-a first)');
   if (!stemPaths?.[inst]) throw new Error(`an/follower-ref: no stem file for the instrument stem ${inst}`);
@@ -324,24 +295,19 @@ export async function runFollowerRef(env) {
   const ch = await env.readStem(inst);
   if (!Array.isArray(ch) || ch.some((c) => c.length < frames)) throw new RangeError(`an/follower-ref: stem ${inst} is shorter than ${frames} frames`);
   const mono = monoMean(ch.map((c) => (c.length === frames ? c : c.subarray(0, frames))));
-  const ref = await followerReference({ ...env, sr, stem: inst }, mono, analysis);
+  const ref = await followerReference({ ...env, sr }, mono, analysis);
   return { followerRef: ref.followerRef, stem: ref.stem, instrumentOnsetRate: ref.instrumentOnsetRate, instrumentActiveFrac: ref.instrumentActiveFrac };
 }
 
 /**
  * The intensity table `an/follower-ref` writes into analysis.json for runFollowerRef's result. The worker
- * and the Node tests both call this, so the merge they check is the one the worker runs. The legacy stem's
- * rates replace the pair; any other stem's go into
- * intensity.parts and the other parts stay (mergePartRates).
+ * and the Node tests both call this, so the merge they check is the one the worker runs. The other
+ * stems' parts stay.
  * @param {Intensity|null|undefined} intensity the table in analysis.json
- * @param {{ stem: StemName, instrumentOnsetRate: number[]|null, instrumentActiveFrac: number[]|null }} res
+ * @param {{ stem: StemName, instrumentOnsetRate: number[], instrumentActiveFrac: number[] }} res
  *   runFollowerRef's result
- * @param {{ modelId: string }} args the an/follower-ref request
  * @returns {Intensity|null}
  */
-export function mergeFollowerRefResult(intensity, res, { modelId }) {
-  return mergePartRates(intensity, res.stem, /** @type {any} */ (modelId), {
-    onsetRate: res.instrumentOnsetRate,
-    activeFrac: res.instrumentActiveFrac,
-  });
+export function mergeFollowerRefResult(intensity, res) {
+  return mergePartRates(intensity, res.stem, { onsetRate: res.instrumentOnsetRate, activeFrac: res.instrumentActiveFrac });
 }

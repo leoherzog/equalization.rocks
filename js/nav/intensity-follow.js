@@ -6,8 +6,8 @@
 // `gateDb` is missing), `onsetRate` (onsets per second over the last 2 s, picked on gate-open frames only, by the
 // follower's shared `OnsetPicker`) and `gateOpen`. The caller adds where the player is: `x` (the song second the player heard at
 // the sample's capture time) or `bar`, and optionally `barS` (the bar's length in context seconds) and `rate`.
-// The reference rate is `analysis.intensity.instrumentOnsetRate`, computed by the same picker on the reference
-// (§8.2).
+// The reference rate and activity are the player's stem's part rates (`navRates`), computed by the same picker on the
+// reference (§8.2).
 //
 //   loud  = smoothstep(−9 dB, +9 dB, recent − contour − usual)           0.5 = as loud as usual
 //   dense = clamp((onsetRate / refShape) / liveScale, 0, 2) / 2                   live-relative (§9.5)
@@ -44,8 +44,8 @@
 //   recording `dense` would measure the section instead of the player (0.25 in a section twice as dense as the song,
 //   1 in one half as dense). With liveScale, playing as the recording does reads 0.5 in every section.
 //   refMed = the median of the reference rate over the bars where the reference plays (rate > 0 and, when
-//   known, instrumentActiveFrac ≥ 0.5). `dense` is 0.5 (neutral) while fewer than 2 live bars are known and
-//   when the song has no reference rates (`instrumentOnsetRate: null`); the reference shape is 1 in bars where
+//   known, activeFrac ≥ 0.5). `dense` is 0.5 (neutral) while fewer than 2 live bars are known and
+//   when the song has no reference rates; the reference shape is 1 in bars where
 //   the reference does not play (the player is then compared with their own norm only). The reference rate,
 //   refMed and liveScale are floored at 0.5 onsets/s before dividing. The 8-bar window has no outlier rule
 //   (unlike `usual`): the live picker counts strums about 3× as often as the reference while it counts single
@@ -58,6 +58,7 @@
 //
 // Pure module: no window, document, navigator or Web Audio.
 
+import { navRates } from '../contracts/instruments.js';
 import { median, percentile } from '../dsp/stats.js';
 
 /** @typedef {import('../contracts/types.js').Analysis} Analysis */
@@ -105,7 +106,7 @@ export const INTENSITY = Object.freeze({
   barMinSamples: 3,
   /** the live onset rate covers this many seconds (`FOLLOW.onsetRateS`) */
   liveWindowS: 2,
-  /** a reference bar plays when instrumentActiveFrac ≥ this */
+  /** a reference bar plays when activeFrac ≥ this */
   refActiveFrac: 0.5,
   /** EMA span in bars (α = 2/(N+1) per sample ⇔ time constant ≈ span/2) */
   emaSpanBars: 2,
@@ -224,8 +225,8 @@ export class IntensityFollower {
 
   /**
    * @param {{ analysis?: Analysis|null, stems?: readonly StemName[], instrumentStem?: StemName|null }} [o]
-   *   analysis: its `bars` and `intensity.instrumentOnsetRate`/`instrumentActiveFrac` (both may be missing);
-   *   stems: the song's stems; instrumentStem: the player's stem (never given an intensity gain)
+   *   analysis: its `bars` and `intensity` (which may be missing); stems: the song's stems; instrumentStem: the
+   *   player's stem, whose part rates are the reference (never given an intensity gain)
    */
   constructor({ analysis = null, stems = [], instrumentStem = null } = {}) {
     this.#stems = [...stems];
@@ -234,8 +235,7 @@ export class IntensityFollower {
     this.#barStart = Float64Array.from(bars, (b) => Number(b.start));
     this.#barEnd = Float64Array.from(bars, (b) => Number(b.end));
     const it = analysis?.intensity ?? null;
-    const rate = Array.isArray(it?.instrumentOnsetRate) ? it.instrumentOnsetRate : null;
-    const act = Array.isArray(it?.instrumentActiveFrac) ? it.instrumentActiveFrac : null;
+    const { onsetRate: rate = null, activeFrac: act = null } = navRates(it, instrumentStem) ?? {};
     const k = Array.isArray(it?.stems) && instrumentStem ? it.stems.indexOf(instrumentStem) : -1;
     const row = k >= 0 && Array.isArray(it?.barDb?.[k]) ? it.barDb[k] : null;
     if (row && INTENSITY.contourWeight > 0) {

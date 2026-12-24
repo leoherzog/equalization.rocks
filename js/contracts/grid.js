@@ -303,8 +303,7 @@ export function songBeatLength(beats, beatConf = null, lens = null) {
 
 /**
  * The `tempo` block of an Analysis (§4.5) from its beats: `songBpm` and `localBpm[j]` = 60 / the
- * beat lengths above, rounded to 1e-4 BPM. Derived data: song-store recomputes it on every load, so
- * analyses stored with an older estimate show the corrected tempo without re-analysis.
+ * beat lengths above, rounded to 1e-4 BPM.
  * @param {ArrayLike<number>} beats
  * @param {ArrayLike<number>|null} [beatConf]
  * @returns {{ songBpm: number, localBpm: number[] }}

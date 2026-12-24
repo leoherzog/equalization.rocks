@@ -4,12 +4,11 @@
 //
 //   an/init         {modelSource, numThreads, warmup?} → {numThreads, requested, honoured, pthreads, …}
 //   an/stage-a      {songId, pcm, frames, dir, user} → AnalysisA (writes analysis.json + beat-logits.f32)
-//   an/stage-b      {songId, modelId, stem?, stemPaths, frames, dir} → AnalysisB & {followerRef}
-//   an/regrid       {songId, dir, modelId, stem?, stemPaths, frames, mixPath, user} → Analysis & {followerRef}
-//   an/follower-ref {songId, modelId, stem?, stemPaths, frames, sr, dir} → {followerRef, stem, …}
+//   an/stage-b      {songId, modelId, stem, stemPaths, frames, dir} → AnalysisB & {followerRef}
+//   an/regrid       {songId, dir, modelId, stem, stemPaths, frames, mixPath, user} → Analysis & {followerRef}
+//   an/follower-ref {songId, modelId, stem, stemPaths, frames, sr, dir} → {followerRef, stem, …}
 //
-// `stem` is the player's instrument stem, resolved by the caller (D28); absent means the legacy stem
-// (guitar on 6-stem models, other on 4-stem). Stage B validates it
+// `stem` is the player's instrument stem, resolved by the caller (D28). Stage B validates it
 // against the model's stems and builds that stem's follower reference and part rates (js/analysis/stage-b.js).
 // Stage B and regrid rewrite the intensity table, so it keeps only that stem's rates; an/follower-ref
 // merges one stem's rates into analysis.json and keeps the other stems' parts.
@@ -281,10 +280,8 @@ async function followerRef(args, ctx) {
   const res = await runFollowerRef(stageBEnv(args, ctx));
   const analysis = await readJson(inDir(dir, 'analysis.json'));
   if (analysis?.intensity) {
-    // One stem's rates (runFollowerRef validated the stem against the model): the legacy stem's replace the
-    // pair, any other stem's go into intensity.parts and the other parts stay.
     // The merge lives in stage-b.js, so the Node tests run this very function.
-    analysis.intensity = mergeFollowerRefResult(analysis.intensity, res, args);
+    analysis.intensity = mergeFollowerRefResult(analysis.intensity, res);
     await writeJson(inDir(dir, 'analysis.json'), analysis);
   }
   return res;

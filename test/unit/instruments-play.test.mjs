@@ -1,8 +1,8 @@
 // Instruments, the play side (ARCHITECTURE §14.3 D26, D29, D31, D32, D34): the saved mix remembers its part
-// (js/play/session.js songMix / savedMixPart / mixPartFor), the mixer's "your part" note per instrument and model
+// (js/play/session.js songMix), the mixer's "your part" note per instrument and model
 // (js/ui/mixer-view.js partNote, songPartNote), the Settings select in index.html, the singer misfire that
-// analysisForPart fixes (with guitar rates, the improviser's rule R2 would make the band wait for a singer who is correctly silent in the
-// intro), and the SongSession's instrument switch itself, driven on a stand-in engine (the last two blocks: the
+// navRates prevents (with guitar rates, the improviser's rule R2 would make the band wait for a singer who is
+// correctly silent in the intro), and the SongSession's instrument switch itself, driven on a stand-in engine (the last two blocks: the
 // switch, and a reopen that fails).
 // Run: node --test test/unit/instruments-play.test.mjs
 import { describe, test } from 'node:test';
@@ -10,14 +10,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 
-import { GUIDE_VOL_DB, mixPartFor, savedMixPart, songMix } from '../../js/play/session.js';
+import { GUIDE_VOL_DB, songMix } from '../../js/play/session.js';
 import { partNote, songPartNote } from '../../js/ui/mixer-view.js';
 import { IMPROV, Improviser, R1_POLICY, sectionStats } from '../../js/nav/improviser.js';
 import { BarGraph } from '../../js/nav/bar-graph.js';
 import { Grid } from '../../js/contracts/grid.js';
 import {
-  INSTRUMENTS, INSTRUMENT_LABELS, analysisForPart, followerRefEntry, legacyRefStem, mergeFollowerRefs, mergePartRates,
-  partPresence,
+  INSTRUMENTS, INSTRUMENT_LABELS, followerRefEntry, mergeFollowerRefs, mergePartRates, navRates, partPresence,
 } from '../../js/contracts/instruments.js';
 import { STEMS_6, instrumentStem, stemsForModel } from '../../js/contracts/stems.js';
 import { validateAnalysis } from '../../js/contracts/schema.js';
@@ -36,77 +35,38 @@ const OPEN = { mute: false, solo: false, volDb: 0 };
 
 describe('the saved mix remembers its part (D32)', () => {
   // A mix saved while guitar was the part (guitar muted as the guide, drums turned down), then opened with bass as
-  // the part: before D32 every saved row applied, so bass played at 0 dB.
+  // the part.
   const saved = { guitar: { mute: true, solo: false, volDb: -12 }, bass: { mute: false, solo: false, volDb: 0 }, drums: { mute: false, solo: false, volDb: -6 } };
 
   test('opened with bass as the part: bass muted at −12 dB, guitar back at 0 dB, every other saved row kept', () => {
     const m = songMix(STEMS_6, 'bass', saved, 'guitar');
     assert.deepEqual([m.bass, m.guitar, m.drums], [MUTED, OPEN, { mute: false, solo: false, volDb: -6 }]);
     assert.deepEqual([m.other, m.vocals, m.piano], [OPEN, OPEN, OPEN]);
-    // The call without savedPart applies the saved rows whatever the part: bass plays at 0 dB.
-    assert.deepEqual(songMix(STEMS_6, 'bass', saved).bass, OPEN, 'without savedPart every saved row applies');
   });
 
-  test('the same part behaves as before: every saved row applies, defaults only for unsaved stems', () => {
-    const before = songMix(STEMS_6, 'guitar', saved);
-    assert.deepEqual(songMix(STEMS_6, 'guitar', saved, 'guitar'), before);
-    assert.deepEqual(before.guitar, MUTED);
-    assert.deepEqual(before.drums, { mute: false, solo: false, volDb: -6 });
+  test('the same part: every saved row applies, defaults only for unsaved stems; without a saved mix, only defaults', () => {
+    const same = songMix(STEMS_6, 'guitar', saved, 'guitar');
+    assert.deepEqual([same.guitar, same.drums, same.piano], [MUTED, { mute: false, solo: false, volDb: -6 }, OPEN]);
+    const none = songMix(STEMS_6, 'guitar', null, null);
+    assert.deepEqual([none.guitar, none.bass], [MUTED, OPEN]);
     const unmuted = { ...saved, guitar: { mute: false, solo: true, volDb: -3 } };
     assert.deepEqual(songMix(STEMS_6, 'guitar', unmuted, 'guitar').guitar, { mute: false, solo: true, volDb: -3 }, 'your own guide settings stay');
     // A swap never touches stems other than the two parts, also on 4 stems.
     const sc = songMix(['drums', 'bass', 'other', 'vocals'], 'vocals', { other: { mute: true, solo: false, volDb: -12 }, drums: { mute: true, solo: false, volDb: 3 } }, 'other');
     assert.deepEqual(sc, { drums: { mute: true, solo: false, volDb: 3 }, bass: OPEN, other: OPEN, vocals: MUTED });
-  });
-
-  test('savedMixPart: a missing mixPart is the legacy stem; no saved mix means no swap', () => {
-    assert.equal(savedMixPart({ mix: saved }, 'htdemucs6s', 'bass'), 'guitar', 'a mix saved without a part is a guitar mix');
-    assert.equal(savedMixPart({ mix: saved }, 'htdemucs6s_full', 'vocals'), 'guitar');
-    assert.equal(savedMixPart({ mix: saved }, 'scnet4', 'bass'), 'other', 'SCNet: the legacy stem is other');
-    assert.equal(savedMixPart({ mix: saved, mixPart: 'bass' }, 'htdemucs6s', 'bass'), 'bass');
-    assert.equal(savedMixPart({ tempoPct: 90 }, 'htdemucs6s', 'bass'), 'bass', 'no saved mix: nothing to swap');
-    assert.equal(savedMixPart(null, 'htdemucs6s', 'piano'), 'piano');
-    // As the session uses it: a legacy mix opened as bass swaps; opened as guitar it does not.
-    const asBass = songMix(STEMS_6, 'bass', saved, savedMixPart({ mix: saved }, 'htdemucs6s', 'bass'));
-    assert.deepEqual([asBass.bass, asBass.guitar], [MUTED, OPEN]);
-    const asGuitar = songMix(STEMS_6, 'guitar', saved, savedMixPart({ mix: saved }, 'htdemucs6s', 'guitar'));
-    assert.deepEqual(asGuitar, songMix(STEMS_6, 'guitar', saved));
     // SCNet guitar ↔ keys share "Other": a mix saved by either applies to the other unchanged.
     const other = { other: { mute: false, solo: false, volDb: -4 } };
-    const keys = songMix(stemsForModel('scnet4'), instrumentStem('scnet4', 'keys'), other, savedMixPart({ mix: other }, 'scnet4', 'other'));
-    assert.deepEqual(keys.other, { mute: false, solo: false, volDb: -4 });
+    assert.deepEqual(songMix(stemsForModel('scnet4'), instrumentStem('scnet4', 'keys'), other, 'other').other, { mute: false, solo: false, volDb: -4 });
   });
 
   test('a mixPart the model lacks (separated again on 4 stems) still gives your part its default', () => {
     const mix = { piano: { mute: true, solo: false, volDb: -12 }, other: { mute: false, solo: false, volDb: 0 } };
-    const part = savedMixPart({ mix, mixPart: 'piano' }, 'scnet4', 'other');
-    assert.equal(part, 'piano');
-    assert.deepEqual(songMix(stemsForModel('scnet4'), 'other', mix, part).other, MUTED);
-  });
-
-  test('mixPartFor: only a non-legacy part is written; mergeDeep keeps a guitar manifest free of the key', () => {
-    assert.equal(mixPartFor('guitar', 'htdemucs6s'), undefined);
-    assert.equal(mixPartFor('guitar', 'htdemucs6s_full'), undefined);
-    assert.equal(mixPartFor('other', 'scnet4'), undefined);
-    for (const s of ['bass', 'piano', 'vocals', 'drums']) assert.equal(mixPartFor(s, 'htdemucs6s'), s);
-    for (const s of ['bass', 'vocals', 'drums']) assert.equal(mixPartFor(s, 'scnet4'), s);
-    assert.equal(mixPartFor(null, 'htdemucs6s'), undefined);
-    // The patch setStem sends (manifest.user) through the store's merge.
-    const user = { tempoPct: 100, mix: saved };
-    const g = mergeDeep(user, { mix: saved, mixPart: mixPartFor('guitar', 'htdemucs6s') });
-    assert.deepEqual(Object.keys(g), ['tempoPct', 'mix'], 'a guitar mix never gains mixPart');
-    assert.equal(JSON.stringify(g), JSON.stringify(user));
-    const b = mergeDeep(g, { mix: saved, mixPart: mixPartFor('bass', 'htdemucs6s') });
-    assert.equal(b.mixPart, 'bass');
-    assert.equal(Object.hasOwn(mergeDeep(b, { mix: saved, mixPart: mixPartFor('guitar', 'htdemucs6s') }), 'mixPart'), false, 'a guitar mix clears it');
-    // Saved as bass, opened as guitar again: both parts take their defaults.
-    const back = songMix(STEMS_6, 'guitar', { ...saved, bass: MUTED, guitar: OPEN }, savedMixPart(b, 'htdemucs6s', 'guitar'));
-    assert.deepEqual([back.guitar, back.bass], [MUTED, OPEN]);
+    assert.deepEqual(songMix(stemsForModel('scnet4'), 'other', mix, 'piano').other, MUTED);
   });
 });
 
 describe('the mixer note per instrument and model (§2.10, D31)', () => {
-  // Exact texts. Guitar and SCNet's "Other" keep these texts byte for byte.
+  // Exact texts.
   const HT_GUITAR = 'HTDemucs’s guitar stem can also carry some keys and other instruments in the same range, so muting it takes part of those away too.';
   const SC_GUITAR = 'SCNet makes only 4 stems, so “Other” is your guitar together with the keys and every other instrument except drums, bass and vocals: muting it mutes all of them.';
   const SC_KEYS = 'SCNet makes only 4 stems, so “Other” is your keys together with the guitars and every other instrument except drums, bass and vocals: muting it mutes all of them.';
@@ -133,22 +93,18 @@ describe('the mixer note per instrument and model (§2.10, D31)', () => {
     // The shorter call shapes work too (controller-sim and the play spec call it with two or three arguments).
     assert.equal(partNote('htdemucs6s', 'guitar'), HT_GUITAR);
     assert.equal(partNote('scnet4', 'other'), SC_GUITAR);
-    assert.equal(partNote('scnet4', 'other', 'piano'), SC_KEYS, 'a stored "piano" reads as keys');
     assert.equal(partNote('htdemucs6s', null, 'bass'), '');
     assert.equal(partNote(null, 'bass', 'bass'), 'The bass stem holds everything low it hears as bass (a synth bass too), so muting it takes that away as well.');
   });
 
-  test('a part almost absent from its stem gets the empty-part text; the legacy stem never does', () => {
+  test('a part almost absent from its stem gets the empty-part text, whatever the instrument', () => {
     assert.equal(partNote('htdemucs6s', 'piano', 'keys', { present: false, share: 0.07 }), empty('Keys', 7));
     assert.equal(partNote('htdemucs6s_full', 'piano', 'keys', { present: false, share: 0.04 }), empty('Keys', 4));
     assert.equal(partNote('htdemucs6s', 'bass', 'bass', { present: false, share: 0.091 }), empty('Bass', 9));
     assert.equal(partNote('scnet4', 'vocals', 'vocals', { present: false, share: 0 }), empty('Vocals', 0));
     assert.equal(partNote('scnet4', 'drums', 'drums', { present: false, share: 0.02 }), empty('Drums', 2));
-    // The legacy stem is exempt (as from part-missing): guitar on HTDemucs, "Other" on SCNet for guitar and keys.
-    assert.equal(partNote('htdemucs6s', 'guitar', 'guitar', { present: false, share: 0.01 }), HT_GUITAR);
-    assert.equal(partNote('htdemucs6s_full', 'guitar', 'guitar', { present: false, share: 0.01 }), HT_GUITAR);
-    assert.equal(partNote('scnet4', 'other', 'guitar', { present: false, share: 0.01 }), SC_GUITAR);
-    assert.equal(partNote('scnet4', 'other', 'keys', { present: false, share: 0.01 }), SC_KEYS);
+    assert.equal(partNote('htdemucs6s', 'guitar', 'guitar', { present: false, share: 0.01 }), empty('Guitar', 1));
+    assert.equal(partNote('scnet4', 'other', 'keys', { present: false, share: 0.01 }), empty('Other', 1));
     // As the view computes it: the real share of the bars (partPresence), rounded to whole percent.
     const intensity = { stems: ['guitar', 'piano'], barDb: [Array(100).fill(-10), Array.from({ length: 100 }, (_, b) => (b < 7 ? -15 : -55))] };
     const p = partPresence(intensity, 'piano');
@@ -182,7 +138,7 @@ describe('the mixer note per instrument and model (§2.10, D31)', () => {
       barDb: [Array(100).fill(-10), Array.from({ length: 100 }, (_, b) => (b < 3 ? -15 : -55)), Array.from({ length: 100 }, (_, b) => (b < 7 ? -15 : -55))],
     };
     assert.equal(songPartNote({ modelId: 'htdemucs6s', instrumentStem: 'piano', instrument: 'keys' }, 'guitar', intensity), empty('Keys', 7));
-    assert.equal(songPartNote({ modelId: 'htdemucs6s', instrumentStem: 'guitar', instrument: 'guitar' }, 'guitar', intensity), HT_GUITAR, 'the legacy stem is exempt');
+    assert.equal(songPartNote({ modelId: 'htdemucs6s', instrumentStem: 'guitar', instrument: 'guitar' }, 'guitar', intensity), empty('Guitar', 3));
     assert.equal(songPartNote({ modelId: 'htdemucs6s', instrumentStem: 'piano', instrument: 'keys' }, 'keys', null), PIANO, 'unknown presence: present');
     assert.equal(songPartNote({ modelId: 'htdemucs6s', instrumentStem: null, instrument: 'keys' }, 'keys', intensity), '');
   });
@@ -212,22 +168,21 @@ describe('the Settings select (index.html)', () => {
 });
 
 describe('the singer misfire (D29): R2 reads the player\'s part rates', () => {
-  // analysis-basic: intro bars 0–2, Verse 1 2–6, … (2-s bars). Its legacy pair says the guitar plays the whole
+  // analysis-basic: intro bars 0–2, Verse 1 2–6, … (2-s bars). Its guitar rates say that it plays the whole
   // song, the intro too (activity 0.94–1.00, as on the real song); the vocals stem's rates (an/follower-ref,
   // merged into intensity.parts) are silent in the intro. A singer is silent there as the record is.
   const basic = JSON.parse(readFileSync(new URL('../fixtures/analysis-basic.json', import.meta.url), 'utf8'));
   const n = basic.bars.length;
   /** @returns {any} */
-  const legacyGuitar = () => {
+  const withGuitar = () => {
     const a = structuredClone(basic);
-    a.intensity.instrumentActiveFrac = Array.from({ length: n }, (_, b) => (b < 2 ? 0.94 : 1));
-    a.intensity.instrumentOnsetRate = Array(n).fill(4);
+    a.intensity.parts.guitar = { onsetRate: Array(n).fill(4), activeFrac: Array.from({ length: n }, (_, b) => (b < 2 ? 0.94 : 1)) };
     return a;
   };
   /** @returns {any} */
   const withVocals = () => {
-    const a = legacyGuitar();
-    a.intensity = mergePartRates(a.intensity, 'vocals', 'htdemucs6s', {
+    const a = withGuitar();
+    a.intensity = mergePartRates(a.intensity, 'vocals', {
       onsetRate: Array.from({ length: n }, (_, b) => (b < 2 ? 0 : 3)),
       activeFrac: Array.from({ length: n }, (_, b) => (b < 2 ? (b === 0 ? 0 : 0.04) : 1)),
     });
@@ -259,53 +214,45 @@ describe('the singer misfire (D29): R2 reads the player\'s part rates', () => {
     return { req, r2: imp.log.filter((d) => d.rule === 'R2') };
   };
 
-  test('the fixture: a valid analysis; the vocals stem holds the part (presence), so analysisForPart keeps its rates', () => {
+  test('R2 preconditions at Intro → Verse 1: met with the guitar rates, not with the vocals rates', () => {
     const a = withVocals();
     assert.deepEqual(validateAnalysis(a), []);
     assert.equal(partPresence(a.intensity, 'vocals').present, true);
-    assert.equal(legacyRefStem('htdemucs6s'), 'guitar');
-    assert.equal(analysisForPart(a, 'guitar', 'htdemucs6s'), a, 'guitar: the same object');
-    const v = analysisForPart(a, 'vocals', 'htdemucs6s');
-    assert.deepEqual(v.intensity.instrumentActiveFrac, a.intensity.parts.vocals.activeFrac);
-    assert.deepEqual(a.intensity.instrumentActiveFrac.slice(0, 3), [0.94, 0.94, 1], 'the stored legacy pair is untouched');
-  });
-
-  test('R2 preconditions at Intro → Verse 1: met with the guitar rates, not with the vocals rates', () => {
-    const r2Pre = (analysis) => {
-      const { activeFrac: act } = sectionStats(new BarGraph(analysis));
+    const g = new BarGraph(a);
+    const r2Pre = (stem) => {
+      const { activeFrac: act } = sectionStats(g, { rates: navRates(a.intensity, stem) });
       const E = 2;
       return act[E] >= IMPROV.r2NextActiveFrac && act[E - 2] >= IMPROV.r2RefActiveFrac && act[E - 1] >= IMPROV.r2RefActiveFrac;
     };
-    assert.equal(r2Pre(withVocals()), true, 'the raw analysis (guitar rates): the band would wait');
-    assert.equal(r2Pre(analysisForPart(withVocals(), 'vocals', 'htdemucs6s')), false, 'the vocals rates: the intro is a tacet for the singer');
+    assert.equal(r2Pre('guitar'), true, 'the guitar rates: the band would wait');
+    assert.equal(r2Pre('vocals'), false, 'the vocals rates: the intro is a tacet for the singer');
     assert.equal(R1_POLICY.vocals, 'inst');
-    assert.deepEqual(sectionStats(new BarGraph(analysisForPart(withVocals(), 'vocals', 'htdemucs6s')), { r1: R1_POLICY.vocals }).qualifies,
+    assert.deepEqual(sectionStats(g, { r1: R1_POLICY.vocals, rates: navRates(a.intensity, 'vocals') }).qualifies,
       [false, false, false, false, false], 'no inst section: R1 never acts for the singer here');
   });
 
-  test('the improviser: no R2 decision at Intro → Verse 1 for a singer on the resolved analysis; the old guitar rates misfired', () => {
-    // The raw analysis (guitar rates) with the vocals stem gives the misfire.
-    const misfire = atVerse(withVocals(), 'vocals');
-    assert.equal(misfire.req?.kind, 'improv', 'control: the band waits for the singer');
-    assert.deepEqual([misfire.req.cutBar, misfire.req.landBar], [2, 0]);
-    // The session now hands nav analysisForPart(analysis, 'vocals', modelId).
-    const fixed = atVerse(analysisForPart(withVocals(), 'vocals', 'htdemucs6s'), 'vocals');
-    assert.equal(fixed.req, null);
-    assert.deepEqual(fixed.r2, []);
-    // A guitarist silent in that intro is still waited for (their part plays there): R2 unchanged for guitar.
-    const guitarist = atVerse(analysisForPart(withVocals(), 'guitar', 'htdemucs6s'), 'guitar');
-    assert.deepEqual([guitarist.req?.cutBar, guitarist.req?.landBar], [2, 0]);
+  test('the improviser: no R2 decision at Intro → Verse 1 for a singer; a guitarist silent there is waited for', () => {
+    const singer = atVerse(withVocals(), 'vocals');
+    assert.equal(singer.req, null);
+    assert.deepEqual(singer.r2, []);
+    const guitarist = atVerse(withVocals(), 'guitar');
+    assert.equal(guitarist.req?.kind, 'improv');
+    assert.deepEqual([guitarist.req.cutBar, guitarist.req.landBar], [2, 0]);
+    // A singer whose rates were the guitar's would be waited for: the rates decide, not the stem.
+    const misfire = withVocals();
+    misfire.intensity.parts.vocals = misfire.intensity.parts.guitar;
+    assert.equal(atVerse(misfire, 'vocals').req?.kind, 'improv');
   });
 
   test('a part absent from its stem gives nav no rates: R2 off, R1 by label only', () => {
-    const a = withVocals();
-    // The vocals stem 40 dB under the loudest stem in every bar: present in 0 % of the bars.
-    a.intensity.barDb[a.intensity.stems.indexOf('vocals')] = a.intensity.barDb[0].map((v) => v - 40);
-    assert.equal(partPresence(a.intensity, 'vocals').present, false);
-    const v = analysisForPart(a, 'vocals', 'htdemucs6s');
-    assert.equal(v.intensity.instrumentActiveFrac, null);
-    assert.equal(sectionStats(new BarGraph(v)).activeFrac, null);
-    assert.equal(atVerse(v, 'vocals').req, null);
+    for (const stem of ['vocals', 'guitar']) {
+      const a = withVocals();
+      // The stem 40 dB under the loudest stem in every bar: present in 0 % of the bars.
+      a.intensity.barDb[a.intensity.stems.indexOf(stem)] = a.intensity.barDb[0].map((v) => v - 40);
+      assert.equal(partPresence(a.intensity, stem).present, false);
+      assert.equal(sectionStats(new BarGraph(a), { rates: navRates(a.intensity, stem) }).activeFrac, null);
+      assert.equal(atVerse(a, stem).req, null);
+    }
   });
 });
 
@@ -418,7 +365,7 @@ const until = async (/** @type {() => any} */ cond, /** @type {string} */ what) 
 };
 
 /**
- * A SongSession with its context. `addSong` stores a song (the fixture's analysis, revision 2, stage B done) with
+ * A SongSession with its context. `addSong` stores a song (the fixture's analysis, stage B done) with
  * follower references for `refs` and their rates; `silent` stems are 90 dB down in every bar. Each repair job waits
  * for the test: `job.finish()` writes the stem's reference and rates as an/follower-ref does, `job.fail(err)`. A regrid
  * job (`kind: 'regrid'`, in the same list) waits the same way; its `finish()` counts `regrids` in the stored analysis,
@@ -455,7 +402,7 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
             const s = /** @type {any} */ (lib.get(songId));
             const modelId = s.m.separation.modelId;
             s.m.followerRefs = mergeFollowerRefs(s.m.followerRefs, followerRefEntry(SAMPLE_RATE, modelId, stem, `analysis/ref-${stem}.bin`));
-            s.a.intensity = mergePartRates(s.a.intensity, stem, modelId, rates(stem));
+            s.a.intensity = mergePartRates(s.a.intensity, stem, rates(stem));
             job.status = 'done';
             resolve({ ran: ['follower-ref'], stageB: 'done' });
           },
@@ -504,27 +451,24 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
      * @param {{ modelId?: string, refs?: string[]|null, silent?: string[], frames?: number, stems?: string[]|null }} [o]
      */
     addSong(id, { modelId = 'htdemucs6s', refs = null, silent = [], frames = 2048, stems = null } = {}) {
-      const legacy = legacyRefStem(/** @type {any} */ (modelId));
       const a = structuredClone(BASIC);
-      a.revision = 2;
       if (modelId === 'scnet4') {
         const keep = stemsForModel('scnet4');
         a.intensity.barDb = keep.map((s) => a.intensity.barDb[a.intensity.stems.indexOf(s)]);
         a.intensity.stems = [...keep];
         a.inputs.stemsModelId = 'scnet4';
       }
-      a.intensity.instrumentOnsetRate = null;
-      a.intensity.instrumentActiveFrac = null;
+      delete a.intensity.parts;
       for (const s of silent) a.intensity.barDb[a.intensity.stems.indexOf(s)].fill(-90);
       let followerRefs = /** @type {any[]} */ ([]);
-      for (const s of refs ?? [legacy]) {
+      for (const s of refs ?? [instrumentStem(/** @type {any} */ (modelId), 'guitar')]) {
         followerRefs = mergeFollowerRefs(followerRefs, followerRefEntry(SAMPLE_RATE, /** @type {any} */ (modelId), /** @type {any} */ (s), `analysis/ref-${s}.bin`));
-        a.intensity = mergePartRates(a.intensity, /** @type {any} */ (s), /** @type {any} */ (modelId), rates(s));
+        a.intensity = mergePartRates(a.intensity, /** @type {any} */ (s), rates(s));
       }
       const m = {
         songId: id, title: id, durationS: a.durationS, frames,
         separation: { status: 'done', modelId, stems: (stems ?? stemsForModel(/** @type {any} */ (modelId))).map((name) => ({ name })) },
-        analysis: { stageB: 'done' }, followerRefs, user: {},
+        analysis: { stageB: 'done' }, followerRefs, user: { mix: null, mixPart: null },
       };
       lib.set(id, { m, a });
     },
@@ -574,8 +518,8 @@ describe('the session\'s instrument switch (SongSession on a stand-in engine)', 
     await settle(rig);
     assert.deepEqual(rig.jobStems(), ['guitar', 'bass'], 'exactly one more, for bass');
     assert.deepEqual(rig.said, ['Your part is now Bass.', 'Follow mode is ready for your bass part.'], 'not "ready" for guitar');
-    // The reload after the repair hands nav the bass rates in the legacy pair.
-    assert.deepEqual(rig.session.analysis.intensity.instrumentOnsetRate, rates('bass').onsetRate);
+    // The reload after the repair hands nav the bass rates.
+    assert.deepEqual(rig.session.analysis.intensity.parts.bass, rates('bass'));
     assert.deepEqual([rig.session.busy, rig.session.status, rig.errors], [false, '', []]);
   });
 
@@ -639,11 +583,11 @@ describe('the session\'s instrument switch (SongSession on a stand-in engine)', 
     assert.deepEqual([rig.engine.stems.guitar, rig.engine.stems.bass], [MUTED, OPEN], 'what the engine plays');
     rig.session.setStem('vocals', { volDb: -3 });
     await rig.session.flush();
-    assert.equal(Object.hasOwn(rig.manifest('m').user, 'mixPart'), false, 'a mix saved for guitar clears it');
+    assert.equal(rig.manifest('m').user.mixPart, 'guitar');
     assert.deepEqual(rig.manifest('m').user.mix.vocals, { mute: false, solo: false, volDb: -3 });
   });
 
-  test('no "Follow mode is ready" for a part missing from its stem (D31); a present part and the legacy stem get it', HARNESS_TEST, async (t) => {
+  test('no "Follow mode is ready" for a part missing from its stem, guitar included (D31); a present part gets it', HARNESS_TEST, async (t) => {
     const rig = sessionRig(t);
     rig.addSong('p', { refs: ['guitar'], silent: ['piano'] });
     await rig.session.open('p');
@@ -659,14 +603,13 @@ describe('the session\'s instrument switch (SongSession on a stand-in engine)', 
     rig.repairs[1].finish();
     await settle(rig);
     assert.deepEqual(rig.said.slice(1), ['Your part is now Bass.', 'Follow mode is ready for your bass part.']);
-    // The legacy stem is exempt from part-missing: a song whose guitar stem is silent still announces guitar.
     const g = sessionRig(t);
     g.addSong('g', { refs: [], silent: ['guitar'] });
     await g.session.open('g');
     await until(() => g.repairs.length === 1, 'the guitar repair');
     g.repairs[0].finish();
     await settle(g);
-    assert.deepEqual(g.said, ['Follow mode is ready for your guitar part.']);
+    assert.deepEqual(g.said, []);
   });
 
   test('a switch recomputes the overview without the new part; an overview of the old part still in progress never lands', HARNESS_TEST, async (t) => {
@@ -696,26 +639,25 @@ describe('the session\'s instrument switch (SongSession on a stand-in engine)', 
     assert.deepEqual(got, [['drums', backing('drums', stems)]], 'only the new part\'s overview');
   });
 
-  test('opened for a part that has its reference: no repair, and nav and the engine get analysisForPart (D29)', HARNESS_TEST, async (t) => {
+  test('opened for a part that has its reference: no repair, and nav and the engine get the stored analysis (D29)', HARNESS_TEST, async (t) => {
     const rig = sessionRig(t);
     rig.addSong('v', { refs: ['guitar', 'vocals'] });
     await rig.session.open('v');
     await settle(rig);
-    assert.deepEqual(rig.session.analysis, rig.analysis('v'), 'guitar: the analysis as stored');
+    assert.deepEqual(rig.session.analysis, rig.analysis('v'));
     rig.settings.set('instrument', 'vocals');
     await until(() => loadedAs(rig, 'vocals'), 'the reopen as vocals');
     await settle(rig);
     assert.deepEqual(rig.repairs, []);
     const a = rig.session.analysis;
-    assert.deepEqual([a.intensity.instrumentOnsetRate, a.intensity.instrumentActiveFrac], [rates('vocals').onsetRate, rates('vocals').activeFrac]);
-    assert.equal(rig.engine.song.analysis, a, 'the engine has the same view');
-    assert.deepEqual(rig.analysis('v').intensity.instrumentOnsetRate, rates('guitar').onsetRate, 'the stored legacy pair is untouched');
+    assert.deepEqual(navRates(a.intensity, rig.session.instrumentStem), rates('vocals'));
+    assert.equal(rig.engine.song.analysis, a, 'the engine has the same analysis');
     // Opened as vocals straight away.
     const fresh = sessionRig(t, { instrument: 'vocals' });
     fresh.addSong('w', { refs: ['guitar', 'vocals'] });
     await fresh.session.open('w');
     await settle(fresh);
-    assert.deepEqual([fresh.repairs, fresh.session.analysis.intensity.instrumentOnsetRate], [[], rates('vocals').onsetRate]);
+    assert.deepEqual([fresh.repairs, navRates(fresh.session.analysis.intensity, fresh.session.instrumentStem)], [[], rates('vocals')]);
   });
 
   test('while the new part\'s reference is built, Follow mode says the analysis is being finished, not "reopen the song"', HARNESS_TEST, async (t) => {
@@ -1021,7 +963,7 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     assert.equal(rig.errors.length, 1);
   });
 
-  test('the automatic re-analysis during a reopen that fails at its checks still waits for the pause, then applies', HARNESS_TEST, async (t) => {
+  test('the automatic regrid during a reopen that fails at its checks still waits for the pause, then applies', HARNESS_TEST, async (t) => {
     t.mock.method(console, 'warn', () => {});
     const rig = sessionRig(t);
     rig.addSong('a');
@@ -1031,7 +973,7 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     rig.engine.state = 'playing';
     const regridding = rig.session.regrid({}, { auto: true });
     await until(() => regridJob(rig), 'the regrid job');
-    assert.equal(rig.session.status, 'Updating the analysis for this version…');
+    assert.equal(rig.session.status, 'Updating the beat grid…');
     const probe = breakSong(rig, 'a', running);
     rig.settings.set('instrument', 'drums');
     await quiet(rig);
@@ -1047,12 +989,12 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     await regridding;
     await settle(rig);
     assert.deepEqual([rig.session.status, rig.session.busy, engineLoads(rig)], ['', false, before + 1]);
-    assert.match(rig.said.at(-1), /^Analysis updated for this version: /);
+    assert.match(rig.said.at(-1), /^Beat grid updated: /);
   });
 
   test('a close, or a reopen that gets past its checks, still ends a regrid of the song it left', HARNESS_TEST, async (t) => {
     t.mock.method(console, 'warn', () => {});
-    // A close while the automatic re-analysis waits for the pause: the wait ends, nothing loads.
+    // A close while the automatic regrid waits for the pause: the wait ends, nothing loads.
     const rig = sessionRig(t);
     rig.addSong('w');
     await rig.session.open('w');
@@ -1127,7 +1069,7 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     assert.deepEqual([first.session.songId, first.session.loaded, first.session.status, first.store.get('song')], [null, false, '', null]);
   });
 
-  test('the automatic re-analysis waiting for the pause: a failed reopen keeps it waiting, and playing again before it loads defers it', HARNESS_TEST, async (t) => {
+  test('the automatic regrid waiting for the pause: a failed reopen keeps it waiting, and playing again before it loads defers it', HARNESS_TEST, async (t) => {
     t.mock.method(console, 'warn', () => {});
     const rig = sessionRig(t);
     rig.addSong('p');
@@ -1146,7 +1088,7 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     const WAITING = ['Analysis updated: the new beat grid applies when you pause.', true, before, 'playing'];
     const state = () => [rig.session.status, rig.session.busy, engineLoads(rig), rig.engine.state];
     assert.deepEqual(state(), WAITING);
-    // The reopen of a change fails at its checks while the re-analysis waits: it goes on waiting.
+    // The reopen of a change fails at its checks while the regrid waits: it goes on waiting.
     const probe = breakSong(rig, 'p', running);
     rig.settings.set('instrument', 'bass');
     await quiet(rig);
@@ -1154,7 +1096,7 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     assert.deepEqual([probe.reads, rig.errors.length], [1, 1]);
     assert.deepEqual(state(), WAITING);
     // Back to guitar (the song's part: only renamed), so the failed open below has no change to catch up on; with
-    // one pending it would reopen the song, which ends the re-analysis as any reopen does.
+    // one pending it would reopen the song, which ends the regrid as any reopen does.
     rig.settings.set('instrument', 'guitar');
     await quiet(rig);
     assert.deepEqual(state(), WAITING);
@@ -1197,7 +1139,7 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     await settle(rig);
     assert.deepEqual([rig.session.status, rig.session.busy, engineLoads(rig)], ['', false, before + 1]);
     assert.deepEqual([rig.session.analysis.regrids, rig.engine.song.analysis.regrids], [1, 1]);
-    assert.match(rig.said.at(-1), /^Analysis updated for this version: /);
+    assert.match(rig.said.at(-1), /^Beat grid updated: /);
   });
 
   test('a regrid\'s reload is not undone by a request that fails meanwhile, and nothing is announced for a song it never loaded', HARNESS_TEST, async (t) => {
@@ -1297,7 +1239,7 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     await settle(rep);
     rep.songs.get = get;
     assert.deepEqual(rep.errors, ['“gone”: this song is no longer in the library']);
-    assert.deepEqual(rep.session.analysis.intensity.instrumentOnsetRate, rates('bass').onsetRate, 'the session holds the bass rates');
+    assert.deepEqual(rep.session.analysis.intensity.parts.bass, rates('bass'), 'the session holds the bass rates');
     assert.deepEqual(rep.said, ['Your part is now Bass.', 'Follow mode is ready for your bass part.']);
     assert.deepEqual([rep.session.status, rep.session.busy, loadedAs(rep, 'bass')], ['', false, true]);
   });

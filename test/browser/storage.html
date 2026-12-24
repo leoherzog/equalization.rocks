@@ -349,7 +349,7 @@
       // Two patches in the same tick, plus a function patch: all applied.
       const p1 = songs.patch(id, { user: { tempoPct: 90 } });
       const p2 = songs.patch(id, { separation: { segmentsDone: 3, segments: 10 } });
-      const p3 = songs.patch(id, (m) => ({ followerRefs: [...m.followerRefs, { sr: 44100, featureVersion: 1, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f1-htdemucs6s.bin' }] }));
+      const p3 = songs.patch(id, (m) => ({ followerRefs: [...m.followerRefs, { sr: 44100, featureVersion: 1, modelId: 'htdemucs6s', stem: 'guitar', file: 'analysis/a1/follower-44100-f1-htdemucs6s-guitar.bin' }] }));
       const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
       assert(r1.user.tempoPct === 90 && r1.separation.segmentsDone === 0, 'first patch sees only itself');
       assert(r2.user.tempoPct === 90 && r2.separation.segmentsDone === 3, 'second patch sees the first');

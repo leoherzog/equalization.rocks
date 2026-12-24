@@ -709,35 +709,67 @@ describe('hash and song-store helpers', () => {
     assert.deepEqual(p.stem('htdemucs6s', 'guitar'), ['songs', songId, 'stems', 'htdemucs6s', 'guitar.s16']);
     assert.deepEqual(Object.keys(p.stems('scnet4')), ['drums', 'bass', 'other', 'vocals']);
     assert.deepEqual(p.analysis, ['songs', songId, 'analysis', 'a1', 'analysis.json']);
-    assert.deepEqual(p.followerRef(44100, 'htdemucs6s'), ['songs', songId, 'analysis', 'a1', `follower-44100-f${FEATURE_VERSION}-htdemucs6s.bin`]);
+    assert.deepEqual(p.followerRef(44100, 'htdemucs6s', 'guitar'), ['songs', songId, 'analysis', 'a1', `follower-44100-f${FEATURE_VERSION}-htdemucs6s-guitar.bin`]);
     assert.deepEqual(p.file('stems/htdemucs6s/bass.s16'), ['songs', songId, 'stems', 'htdemucs6s', 'bass.s16']);
     assert.throws(() => p.file('../x'), TypeError);
     assert.throws(() => p.stem('scnet4', 'guitar'), TypeError);
     assert.throws(() => songPaths('../etc'), TypeError);
   });
 
-  test('followerRef paths: legacy names unchanged, other stems suffixed', () => {
+  test('followerRef paths name the stem; an absent one, or one the model lacks, throws', () => {
     const songId = 'cd'.repeat(32);
     const p = songPaths(songId);
     const dir = ['songs', songId, 'analysis', 'a1'];
-    // the legacy stem's reference keeps its unsuffixed name
-    assert.deepEqual(p.followerRef(44100, 'htdemucs6s'), [...dir, 'follower-44100-f2-htdemucs6s.bin']);
-    assert.deepEqual(p.followerRef(44100, 'htdemucs6s', 'guitar'), [...dir, 'follower-44100-f2-htdemucs6s.bin']);
-    assert.deepEqual(p.followerRef(undefined, 'htdemucs6s_full'), [...dir, 'follower-44100-f2-htdemucs6s_full.bin']);
-    assert.deepEqual(p.followerRef(44100, 'scnet4'), [...dir, 'follower-44100-f2-scnet4.bin']);
-    assert.deepEqual(p.followerRef(44100, 'scnet4', 'other'), [...dir, 'follower-44100-f2-scnet4.bin']);
-    // other stems get a suffix
+    assert.deepEqual(p.followerRef(44100, 'scnet4', 'other'), [...dir, 'follower-44100-f2-scnet4-other.bin']);
     assert.deepEqual(p.followerRef(44100, 'htdemucs6s', 'bass'), [...dir, 'follower-44100-f2-htdemucs6s-bass.bin']);
-    assert.deepEqual(p.followerRef(44100, 'htdemucs6s', 'piano'), [...dir, 'follower-44100-f2-htdemucs6s-piano.bin']);
-    assert.deepEqual(p.followerRef(44100, 'scnet4', 'vocals'), [...dir, 'follower-44100-f2-scnet4-vocals.bin']);
     // a manifest entry's file resolves to the same path
     assert.deepEqual(p.file(`analysis/a1/${followerRefFile(44100, 'htdemucs6s', 'bass')}`), p.followerRef(44100, 'htdemucs6s', 'bass'));
+    assert.throws(() => p.followerRef(44100, 'htdemucs6s'), RangeError);
     assert.throws(() => p.followerRef(44100, 'scnet4', 'guitar'), RangeError);
     assert.throws(() => p.followerRef(44100, 'htdemucs6s', 'keys'), RangeError);
-    assert.throws(() => p.followerRef(44100, 'beatthis'), TypeError);
+    assert.throws(() => p.followerRef(44100, 'beatthis', 'guitar'), TypeError);
   });
 
-  test('a mix saved for a non-legacy part survives separating the song again with another model', async () => {
+  test('a song with another manifest schema does not open, is listed with its size, and can be deleted or imported again', async () => {
+    /** @type {Map<string, string>} */
+    const files = new Map();
+    const key = (/** @type {string[]} */ p) => p.join('/');
+    const under = (/** @type {string[]} */ p) => [...files.keys()].filter((f) => f.startsWith(`${key(p)}/`));
+    const opfs = {
+      async readJson(/** @type {string[]} */ p) { const v = files.get(key(p)); return v === undefined ? null : JSON.parse(v); },
+      async writeJson(/** @type {string[]} */ p, /** @type {any} */ obj) { files.set(key(p), JSON.stringify(obj)); },
+      async exists(/** @type {string[]} */ p) { return files.has(key(p)); },
+      async list(/** @type {string[]} */ p) { return [...new Set(under(p).map((f) => f.split('/')[p.length]))].map((name) => ({ name, kind: 'directory' })); },
+      async dirSize(/** @type {string[]} */ p) { return under(p).length * 1000; },
+      async remove(/** @type {string[]} */ p) { const own = under(p); for (const f of own) files.delete(f); return own.length > 0; },
+    };
+    const songId = '12'.repeat(32);
+    const init = { songId, fileName: 'song.wav', fileSize: 10, fileType: 'audio/wav', frames: 441_000 };
+    const other = { ...defaultManifest(init, new Date(0).toISOString()), schema: 1 };
+    const store = async () => {
+      files.set(`songs/${songId}/manifest.json`, JSON.stringify(other));
+      files.set(`songs/${songId}/mix.s16`, 'x');
+      return new SongStore({ opfs: /** @type {any} */ (opfs) });
+    };
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      const songs = await store();
+      assert.equal(await songs.get(songId), null);
+      assert.equal(await songs.loadAnalysis(songId), null);
+      await assert.rejects(songs.patch(songId, { title: 'x' }), { name: 'NotFoundError' });
+      assert.deepEqual((await songs.list()).map((r) => [r.songId, r.bytes, r.status]), [[songId, 2000, 'failed']]);
+      assert.deepEqual(await songs.delete(songId), { ok: true, existed: true });
+      assert.deepEqual([await songs.list(), files.size], [[], 0]);
+      const again = await store();
+      await again.create(init, { replace: true });
+      assert.equal((await again.get(songId))?.title, 'song');
+    } finally {
+      console.warn = warn;
+    }
+  });
+
+  test('a saved mix’s part survives separating the song again with another model', async () => {
     // a re-import keeps `user` and patches the new model in (pipeline.js model stage); SongStore.patch validates
     // the merged manifest, so a mixPart the new model lacks must not make that patch, or any retry, fail
     /** @type {Map<string, string>} */
@@ -764,7 +796,6 @@ describe('hash and song-store helpers', () => {
     assert.equal(m.separation.modelId, 'scnet4');
     assert.equal(m.user.mixPart, 'piano', 'the part the mix was saved for is kept');
     assert.deepEqual(validateManifest(m), []);
-    assert.equal(Object.hasOwn((await songs.patch(songId, { user: { mixPart: undefined } })).user, 'mixPart'), false, 'undefined clears it');
     await assert.rejects(songs.patch(songId, { user: { mixPart: 'keys' } }), (e) => e.name === 'TypeError' && /user\.mixPart/.test(e.message),
       'an instrument id is still no stem');
   });

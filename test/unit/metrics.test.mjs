@@ -1,6 +1,6 @@
 // Bench metrics and ground truth (ARCHITECTURE.md §10.3): js/bench/metrics.js and js/bench/ground-truth.js
 // on synthetic error series and synthetic signals with known answers, and (D35) the bench per part
-// (js/bench/takes.js: refStemOf, takeText, partOfSession, the takes service's reference, refusals, meta and list
+// (js/bench/takes.js: takeText, partOfSession, the takes service's reference, refusals, meta and list
 // row per instrument, the silver truth and onsets with the reference's follower profile; replay.js: the reference
 // a replay reads; ground-truth.js: liveFeatures/liveOnsets with a profile; js/ui/bench-view.js: songCell, the
 // Results table's song cell).
@@ -20,7 +20,7 @@ import {
 } from '../../js/bench/ground-truth.js';
 import { TimeMap } from '../../js/engine/timemap.js';
 import {
-  packControl, unpackControl, encodeJson, decodeJson, TAKE_TEXT, TakeError, takeText, refStemOf, createTakesService,
+  packControl, unpackControl, encodeJson, decodeJson, TAKE_TEXT, TakeError, takeText, createTakesService,
   scoreParts, takeDir, TAKE_FILES, partOfSession,
 } from '../../js/bench/takes.js';
 import { replayTake } from '../../js/bench/replay.js';
@@ -633,7 +633,7 @@ describe('time-map trimming (the follower worker\'s control log)', () => {
 // =============================================================================================
 describe('the bench per instrument (D35)', () => {
   /** The guitar texts of TAKE_TEXT, literally. */
-  const OLD_TAKE_TEXT = {
+  const GUITAR_TEXT = {
     busy: 'A take is already recording.',
     'no-song': 'Choose a song first.',
     'no-session': 'Playback is not available in this version of Session Musician.',
@@ -646,57 +646,32 @@ describe('the bench per instrument (D35)', () => {
     'not-recording': 'No take is recording.',
   };
 
-  test('refStemOf: a take meta without refStem gives its model’s legacy stem', () => {
-    assert.equal(refStemOf({ refModelId: 'htdemucs6s' }), 'guitar');
-    assert.equal(refStemOf({ refModelId: 'htdemucs6s_full' }), 'guitar');
-    assert.equal(refStemOf({ refModelId: 'scnet4' }), 'other');
-    assert.equal(refStemOf({ refModelId: 'htdemucs6s', refStem: 'bass' }), 'bass');
-    assert.equal(refStemOf({ refModelId: 'scnet4', refStem: 'drums' }), 'drums');
-    assert.throws(() => refStemOf({ refModelId: 'bogus' }), TypeError, 'no guess for a model without stems');
-    // An old take's reference path is the pre-round file name; a bass take's names its stem.
-    const id = 'ef'.repeat(32);
-    const old = songPaths(id).followerRef(SAMPLE_RATE, 'htdemucs6s', refStemOf({ refModelId: 'htdemucs6s' }));
-    assert.deepEqual(old, songPaths(id).followerRef(SAMPLE_RATE, 'htdemucs6s'));
-    assert.equal(old.at(-1), 'follower-44100-f2-htdemucs6s.bin');
-    assert.equal(songPaths(id).followerRef(SAMPLE_RATE, 'scnet4', refStemOf({ refModelId: 'scnet4' })).at(-1), 'follower-44100-f2-scnet4.bin');
-    assert.equal(songPaths(id).followerRef(SAMPLE_RATE, 'htdemucs6s', refStemOf({ refModelId: 'htdemucs6s', refStem: 'bass' })).at(-1), 'follower-44100-f2-htdemucs6s-bass.bin');
-  });
-
-  test('takeText: the guitar texts are unchanged; the reference and the empty-stem texts name the part', () => {
-    // Every guitar text, byte for byte and in the same order, also through takeText.
-    assert.deepEqual(Object.keys(TAKE_TEXT).slice(0, Object.keys(OLD_TAKE_TEXT).length), Object.keys(OLD_TAKE_TEXT));
-    for (const [k, v] of Object.entries(OLD_TAKE_TEXT)) {
+  test('takeText: the reference and the empty-stem texts name the part; every other text is TAKE_TEXT\'s', () => {
+    for (const [k, v] of Object.entries(GUITAR_TEXT)) {
       assert.equal(TAKE_TEXT[k], v, k);
       assert.equal(takeText(k, 'guitar'), v, k);
-      assert.equal(takeText(k), v, `${k} (default instrument)`);
       assert.equal(new TakeError(k).message, v, `${k} (TakeError)`);
     }
     assert.equal(takeText('no-reference', 'vocals'), 'This song’s vocal reference is not ready yet. Open the song and wait until it has finished preparing.');
     assert.equal(takeText('no-reference', 'bass'), 'This song’s bass reference is not ready yet. Open the song and wait until it has finished preparing.');
     assert.equal(takeText('no-reference', 'drums'), 'This song’s drum reference is not ready yet. Open the song and wait until it has finished preparing.');
     assert.equal(takeText('no-reference', 'keys'), 'This song’s keys reference is not ready yet. Open the song and wait until it has finished preparing.');
-    assert.equal(takeText('no-reference', 'piano'), takeText('no-reference', 'keys'), 'piano is keys');
-    assert.equal(takeText('no-reference', 'banjo'), OLD_TAKE_TEXT['no-reference'], 'anything else is guitar');
     assert.equal(takeText('part-missing', 'keys'), TAKE_TEXT['part-missing']);
     assert.match(TAKE_TEXT['part-missing'], /^This song’s separated Keys stem holds almost none of your part/);
     assert.match(takeText('part-missing', 'bass'), /^This song’s separated Bass stem /);
     assert.equal(new TakeError('part-missing').message, TAKE_TEXT['part-missing']);
-    assert.equal(takeText('busy', 'drums'), OLD_TAKE_TEXT.busy, 'other codes do not depend on the part');
+    assert.equal(takeText('busy', 'drums'), GUITAR_TEXT.busy, 'other codes do not depend on the part');
     assert.equal(takeText('nope', 'bass'), null);
   });
 
-  test('songCell: the Results song cell names the part for every take but a guitar one, whose cell is as before', () => {
-    /** A guitar row's song cell, literally. */
-    const oldCell = (t) => t.title || (t.songId ?? '').slice(0, 12);
+  test('songCell: the Results song cell names the part for every take but a guitar one', () => {
     const id = 'ab'.repeat(32);
-    // A guitar row and a row without an instrument read as the song alone, with or without a title.
-    for (const base of [{ title: 'basic', songId: id }, { title: '', songId: id }, { title: null, songId: null }]) {
-      for (const row of [base, { ...base, instrument: 'guitar' }, { ...base, instrument: null }]) {
-        assert.equal(songCell(row), oldCell(row), JSON.stringify(row));
-      }
+    // A guitar row and an unreadable take's read as the song alone, with or without a title.
+    for (const instrument of ['guitar', null]) {
+      assert.equal(songCell({ title: 'basic', songId: id, instrument }), 'basic');
+      assert.equal(songCell({ title: '', songId: id, instrument }), 'abababababab');
+      assert.equal(songCell({ title: null, songId: null, instrument }), '');
     }
-    assert.equal(songCell({ title: 'basic', songId: id, instrument: 'guitar' }), 'basic');
-    assert.equal(songCell({ title: 'basic', songId: id }), 'basic');
     // Every other part is named after the song, by its label. The row holds the id (as every other `instrument`
     // does), so which takes are named does not depend on how a label is spelled.
     assert.equal(songCell({ title: 'basic', songId: id, instrument: 'bass' }), 'basic (Bass)');
@@ -704,7 +679,6 @@ describe('the bench per instrument (D35)', () => {
     for (const inst of INSTRUMENTS) {
       assert.equal(songCell({ title: 'basic', songId: id, instrument: inst }), inst === 'guitar' ? 'basic' : `basic (${INSTRUMENT_LABELS[inst]})`, inst);
     }
-    assert.equal(songCell({ title: 'basic', songId: id, instrument: 'piano' }), 'basic (Keys)', "a stored 'piano' is keys");
     // The Results table renders it (the DOM half is not reachable in Node).
     const view = fs.readFileSync(new URL('../../js/ui/bench-view.js', import.meta.url), 'utf8');
     assert.match(view, /\bf\('song'\)\.textContent = songCell\(t\);/, 'renderResults fills the song cell with songCell');
@@ -818,9 +792,9 @@ describe('the bench per instrument (D35)', () => {
     assert.ok(plot.e.length > 500, `${plot.e.length} errors`);
     const worst = Math.max(...plot.e.map((e) => Math.abs(e)));
     assert.ok(worst < 1e-9, `updates on the bass-profile truth are off by ${worst} s`);
-    // A take without a refStem reads the legacy reference, which this song does not have.
-    const { refStem: _drop, ...old } = meta;
-    await assert.rejects(scoreParts({ meta: old, engine: {}, follower: ups }, { opfs }), (e) => e.name === 'NotFoundError' && /follower-44100-f2-htdemucs6s\.bin$/.test(e.message));
+    // A meta that does not name its reference cannot be scored.
+    const { refStem: _drop, ...nameless } = meta;
+    await assert.rejects(scoreParts({ meta: nameless, engine: {}, follower: ups }, { opfs }), RangeError);
   });
 
   test('scoreParts: a drums follow take’s onsets (its asynchrony) are picked with the drums profile', async () => {
@@ -851,7 +825,7 @@ describe('the bench per instrument (D35)', () => {
     assert.deepEqual(score.asynchrony, { ...want, values: undefined });
   });
 
-  test('replayTake reads the reference the take ran against: the legacy file for an old take, the stem’s for a new one', async () => {
+  test('replayTake reads the reference the take ran against', async () => {
     const opfs = memOpfs();
     const songId = 'ab'.repeat(32);
     /** @type {{op: string, refPath: string[]}[]} */
@@ -860,8 +834,8 @@ describe('the bench per instrument (D35)', () => {
     const client = { call: async (/** @type {string} */ op, /** @type {any} */ args) => { seen.push({ op, refPath: args.options.refPath }); return { updates: [], relocations: 0 }; } };
     /** @type {[any, string][]} */
     const cases = [
-      [{ refModelId: 'htdemucs6s' }, 'follower-44100-f2-htdemucs6s.bin'],
-      [{ refModelId: 'scnet4' }, 'follower-44100-f2-scnet4.bin'],
+      [{ refModelId: 'htdemucs6s', refStem: 'guitar' }, 'follower-44100-f2-htdemucs6s-guitar.bin'],
+      [{ refModelId: 'scnet4', refStem: 'other' }, 'follower-44100-f2-scnet4-other.bin'],
       [{ refModelId: 'htdemucs6s', refStem: 'bass' }, 'follower-44100-f2-htdemucs6s-bass.bin'],
       [{ refModelId: 'scnet4', refStem: 'drums' }, 'follower-44100-f2-scnet4-drums.bin'],
     ];
@@ -875,22 +849,21 @@ describe('the bench per instrument (D35)', () => {
       assert.equal(seen.length, k + 1);
       assert.equal(seen[k].op, OP.FOL_REPLAY);
       assert.equal(seen[k].refPath.at(-1), file, JSON.stringify(extra));
-      if (!extra.refStem) assert.deepEqual(seen[k].refPath, songPaths(songId).followerRef(SAMPLE_RATE, extra.refModelId), 'the pre-round path');
     }
   });
 
   describe('the takes service: reference, refusals and meta per instrument', () => {
     const SONG = 'cd'.repeat(32);
-    /** The meta keys of a guitar take, in order. */
-    const OLD_META_KEYS = ['takeId', 'songId', 'createdAt', 'mode', 'rate0', 'calibration', 'sampleRate', 'firstFrame', 'frames', 'gaps',
-      'settings', 'appVersion', 'complete', 'title', 'refModelId', 'featureVersion', 'followerGrid', 'headphones', 'stateFile', 'context',
+    /** The meta keys of a take, in order. */
+    const META_KEYS = ['takeId', 'songId', 'createdAt', 'mode', 'rate0', 'calibration', 'sampleRate', 'firstFrame', 'frames', 'gaps',
+      'settings', 'appVersion', 'complete', 'title', 'refModelId', 'refStem', 'featureVersion', 'followerGrid', 'headphones', 'stateFile', 'context',
       'follower', 'audio'];
     /** An intensity table of 8 bars, every stem at −10 dB except the ones given. */
     const intensity = (levels, stems = STEMS_6) => ({ stems: [...stems], barDb: stems.map((st) => Array(8).fill(levels[st] ?? -10)) });
-    const entry = (modelId, stem) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, file: 'f', ...(stem ? { stem } : {}) });
+    const entry = (modelId, stem) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, stem, file: 'f' });
     const CAL = {
-      rttFrames: 2646, sampleRate: SAMPLE_RATE, engineOffsetMs: 0, biasMs: 4, bleedG: [0.1, 0.2], noiseFloorDb: -70,
-      parts: { bass: { bleedG: [0.3, 0.4], noiseFloorDb: -60, channel: 1, biasMs: 0 } },
+      rttFrames: 2646, sampleRate: SAMPLE_RATE, engineOffsetMs: 0,
+      parts: { guitar: { bleedG: [0.1, 0.2], noiseFloorDb: -70, channel: 1, biasMs: 4 }, bass: { bleedG: [0.3, 0.4], noiseFloorDb: -60, channel: 1, biasMs: 0 } },
     };
 
     /**
@@ -913,7 +886,7 @@ describe('the bench per instrument (D35)', () => {
       const session = {
         songId: SONG, loaded: true, engine, instrument, instrumentStem: stem ?? instrumentStem(modelId, instrument),
         analysis: { stageB: 'done', ...(levels ? { intensity: intensity(levels, stems) } : {}) },
-        manifest: { title: 'basic', separation: { modelId }, followerRefs: refs ?? [entry(modelId)] },
+        manifest: { title: 'basic', separation: { modelId }, followerRefs: refs ?? [entry(modelId, instrumentStem(modelId, 'guitar'))] },
         grid: { toFollowerGrid: () => partGrid(4, 8) },
         open: async () => {}, setTempo() {}, pause() {},
       };
@@ -954,28 +927,22 @@ describe('the bench per instrument (D35)', () => {
       return { svc, calls, opfs, take, settingValues, said, ctx };
     }
 
-    test('guitar: the legacy reference, the old configure arguments and exactly the old meta keys', async () => {
+    test('guitar: its reference, configure arguments and meta keys', async () => {
       const { take } = takeRig();
       const t = await take();
-      assert.deepEqual(t.load.refPath, songPaths(SONG).followerRef(SAMPLE_RATE, 'htdemucs6s'));
-      assert.equal(t.load.refPath.at(-1), 'follower-44100-f2-htdemucs6s.bin');
-      // The guitar `fol/configure` arguments, literally.
+      assert.deepEqual(t.load.refPath, songPaths(SONG).followerRef(SAMPLE_RATE, 'htdemucs6s', 'guitar'));
       assert.deepEqual(t.configure, { rtFrames: 2646, bleedG: [0.1, 0.2], noiseFloorDb: -70, adaptBleed: true, coarse: 'lost-only' });
-      assert.equal(JSON.stringify(t.configure), JSON.stringify({ rtFrames: 2646, bleedG: [0.1, 0.2], noiseFloorDb: -70, adaptBleed: true, coarse: 'lost-only' }));
-      assert.deepEqual(Object.keys(t.started), OLD_META_KEYS, 'the meta written at the start');
-      assert.deepEqual(Object.keys(t.meta).filter((k) => k !== 'controlLog'), OLD_META_KEYS, 'the meta written at the stop');
-      assert.equal(refStemOf(t.meta), 'guitar');
+      assert.deepEqual(Object.keys(t.started), META_KEYS, 'the meta written at the start');
+      assert.deepEqual(Object.keys(t.meta).filter((k) => k !== 'controlLog'), META_KEYS, 'the meta written at the stop');
+      assert.deepEqual([t.meta.refModelId, t.meta.refStem], ['htdemucs6s', 'guitar']);
       assert.equal(t.row.instrument, 'guitar');
-      assert.equal(songCell(t.row), 'basic', 'the Results song cell as before');
+      assert.equal(songCell(t.row), 'basic');
       // The settings are Settings' snapshot.
       assert.equal(JSON.stringify(t.meta.settings), JSON.stringify({ headphones: false, instrument: 'guitar', sinkId: '' }));
-      // A silent guitar stem is never refused (the legacy stem is exempt from part-missing).
-      const silent = await takeRig({ levels: { guitar: -90 } }).take();
-      assert.equal(silent.meta.refStem, undefined);
     });
 
     test('bass: its own reference and calibration slot, refStem in the meta, "Bass" in the list', async () => {
-      const { take } = takeRig({ instrument: 'bass', refs: [entry('htdemucs6s'), entry('htdemucs6s', 'bass')] });
+      const { take } = takeRig({ instrument: 'bass', refs: [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'bass')] });
       const t = await take();
       assert.deepEqual(t.load.refPath, songPaths(SONG).followerRef(SAMPLE_RATE, 'htdemucs6s', 'bass'));
       assert.equal(t.load.refPath.at(-1), 'follower-44100-f2-htdemucs6s-bass.bin');
@@ -983,9 +950,6 @@ describe('the bench per instrument (D35)', () => {
       assert.deepEqual(t.configure.bleedG, [0.3, 0.4], 'the bass slot’s bleed on its channel');
       assert.equal(t.started.refStem, 'bass');
       assert.equal(t.meta.refStem, 'bass');
-      const keys = Object.keys(t.meta);
-      assert.equal(keys[keys.indexOf('refModelId') + 1], 'refStem', 'refStem follows refModelId');
-      assert.equal(refStemOf(t.meta), 'bass');
       assert.equal(t.row.instrument, 'bass');
       assert.equal(songCell(t.row), 'basic (Bass)', 'the Results song cell names the part');
       // On another input the bass bleed does not apply.
@@ -993,61 +957,58 @@ describe('the bench per instrument (D35)', () => {
       assert.deepEqual(other.configure, { rtFrames: 2646, bleedG: null, noiseFloorDb: null, adaptBleed: true, coarse: 'lost-only' });
     });
 
-    test('a part whose reference is missing is refused with its own text; a model-only match does not count', async () => {
-      const { svc, opfs, calls } = takeRig({ instrument: 'bass', refs: [entry('htdemucs6s'), entry('htdemucs6s', 'drums'), entry('scnet4', 'bass')] });
+    test('a part whose reference is missing is refused with its own text; another stem\'s does not count', async () => {
+      const { svc, opfs, calls } = takeRig({ instrument: 'bass', refs: [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'drums'), entry('scnet4', 'bass')] });
       await assert.rejects(svc.record({ songId: SONG, play: false }), (e) => e instanceof TakeError && e.code === 'no-reference' && e.message === takeText('no-reference', 'bass'));
       assert.equal(calls.length, 0, 'nothing reached the follower');
       assert.deepEqual(await opfs.list(['takes']), [], 'no take was written');
-      // Guitar with the same song finds the legacy entry.
-      const g = await takeRig({ refs: [entry('htdemucs6s'), entry('htdemucs6s', 'bass')] }).take();
-      assert.equal(g.load.refPath.at(-1), 'follower-44100-f2-htdemucs6s.bin');
+      // Guitar with the same song finds its own.
+      const g = await takeRig({ refs: [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'bass')] }).take();
+      assert.equal(g.load.refPath.at(-1), 'follower-44100-f2-htdemucs6s-guitar.bin');
     });
 
-    test('part-missing: a non-legacy stem that holds almost none of the part is refused; the legacy stem never is', async () => {
-      const refs = [entry('htdemucs6s'), entry('htdemucs6s', 'piano')];
+    test('part-missing: a stem that holds almost none of the part is refused, for every instrument', async () => {
+      const refs = [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'piano')];
       const { svc, calls } = takeRig({ instrument: 'keys', refs, levels: { piano: -80 } });
       await assert.rejects(svc.record({ songId: SONG, play: false }), (e) => e instanceof TakeError && e.code === 'part-missing' && e.message === TAKE_TEXT['part-missing']);
       assert.equal(calls.length, 0);
       // Also without the piano reference: the empty stem is the reason given.
-      await assert.rejects(takeRig({ instrument: 'keys', refs: [entry('htdemucs6s')], levels: { piano: -80 } }).svc.record({ songId: SONG, play: false }), (e) => e.code === 'part-missing');
+      await assert.rejects(takeRig({ instrument: 'keys', refs: [entry('htdemucs6s', 'guitar')], levels: { piano: -80 } }).svc.record({ songId: SONG, play: false }), (e) => e.code === 'part-missing');
       await assert.rejects(takeRig({ instrument: 'bass', refs: [entry('htdemucs6s', 'bass')], levels: { bass: -80 } }).svc.record({ songId: SONG, play: false }), (e) => e.code === 'part-missing' && /separated Bass stem/.test(e.message));
+      await assert.rejects(takeRig({ levels: { guitar: -90 } }).svc.record({ songId: SONG, play: false }), (e) => e.code === 'part-missing' && /separated Guitar stem/.test(e.message));
       // Present, or presence unknown (no intensity table): a take runs.
       assert.equal((await takeRig({ instrument: 'keys', refs, levels: {} }).take()).meta.refStem, 'piano');
       assert.equal((await takeRig({ instrument: 'keys', refs }).take()).meta.refStem, 'piano');
-      // SCNet keys share the legacy `other` reference: exempt, no refStem, listed as Keys.
-      const k4 = await takeRig({ modelId: 'scnet4', instrument: 'keys', refs: [entry('scnet4')], levels: { other: -80 } }).take();
-      assert.equal(k4.load.refPath.at(-1), 'follower-44100-f2-scnet4.bin');
-      assert.equal(k4.meta.refStem, undefined);
-      assert.equal(refStemOf(k4.meta), 'other');
+      // SCNet keys share the `other` reference with guitar, and are listed as Keys.
+      const k4 = await takeRig({ modelId: 'scnet4', instrument: 'keys', refs: [entry('scnet4', 'other')] }).take();
+      assert.equal(k4.load.refPath.at(-1), 'follower-44100-f2-scnet4-other.bin');
+      assert.equal(k4.meta.refStem, 'other');
       assert.equal(k4.row.instrument, 'keys');
       assert.equal(songCell(k4.row), 'basic (Keys)');
     });
 
     test('partOfSession: the part a take and the in-app Tier B follow, and why they refuse it', () => {
       /** @param {{ modelId?: string, instrument?: any, stem?: string, refs?: any[], levels?: Record<string, number> }} o */
-      const s = ({ modelId = 'htdemucs6s', instrument, stem, refs = [entry(modelId)], levels }) => ({
+      const s = ({ modelId = 'htdemucs6s', instrument = 'guitar', stem = 'guitar', refs = [entry(modelId, stem)], levels }) => ({
         manifest: { separation: { modelId }, followerRefs: refs }, instrument, instrumentStem: stem,
         analysis: levels ? { intensity: intensity(levels, modelId === 'scnet4' ? STEMS_4 : STEMS_6) } : {},
       });
       const part = (/** @type {any} */ o) => partOfSession(s(o));
-      // Guitar: the legacy stem, also when the session names no instrument or stem; a silent one is not refused.
-      assert.deepEqual(part({}), { instrument: 'guitar', modelId: 'htdemucs6s', stem: 'guitar', legacy: 'guitar', refusal: null });
-      assert.deepEqual(part({ instrument: 'guitar', stem: 'guitar', levels: { guitar: -90 } }).refusal, null);
+      assert.deepEqual(part({}), { instrument: 'guitar', modelId: 'htdemucs6s', stem: 'guitar', refusal: null });
+      assert.equal(part({ levels: { guitar: -90 } }).refusal, 'part-missing');
       assert.equal(part({ refs: [entry('htdemucs6s', 'bass')] }).refusal, 'no-reference');
-      // Bass: its own reference; a model-only match, another stem's or another model's does not count.
-      const bassRefs = [entry('htdemucs6s'), entry('htdemucs6s', 'bass')];
-      assert.deepEqual(part({ instrument: 'bass', stem: 'bass', refs: bassRefs }), { instrument: 'bass', modelId: 'htdemucs6s', stem: 'bass', legacy: 'guitar', refusal: null });
-      assert.equal(part({ instrument: 'bass', stem: 'bass', refs: [entry('htdemucs6s'), entry('htdemucs6s', 'drums'), entry('scnet4', 'bass')] }).refusal, 'no-reference');
+      // Bass: its own reference; another stem's or another model's does not count.
+      const bassRefs = [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'bass')];
+      assert.deepEqual(part({ instrument: 'bass', stem: 'bass', refs: bassRefs }), { instrument: 'bass', modelId: 'htdemucs6s', stem: 'bass', refusal: null });
+      assert.equal(part({ instrument: 'bass', stem: 'bass', refs: [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'drums'), entry('scnet4', 'bass')] }).refusal, 'no-reference');
       // An empty stem comes first (with or without its reference); unknown presence is not refused.
       assert.equal(part({ instrument: 'bass', stem: 'bass', refs: bassRefs, levels: { bass: -80 } }).refusal, 'part-missing');
-      assert.equal(part({ instrument: 'bass', stem: 'bass', refs: [entry('htdemucs6s')], levels: { bass: -80 } }).refusal, 'part-missing');
+      assert.equal(part({ instrument: 'bass', stem: 'bass', refs: [entry('htdemucs6s', 'guitar')], levels: { bass: -80 } }).refusal, 'part-missing');
       assert.equal(part({ instrument: 'bass', stem: 'bass', refs: bassRefs, levels: {} }).refusal, null);
-      // 'piano' is keys; SCNet keys follow the legacy "Other" stem, exempt even when silent.
-      assert.equal(part({ instrument: 'piano', stem: 'piano', refs: [entry('htdemucs6s', 'piano')] }).instrument, 'keys');
-      assert.deepEqual(part({ modelId: 'scnet4', instrument: 'keys', stem: 'other', levels: { other: -80 } }), { instrument: 'keys', modelId: 'scnet4', stem: 'other', legacy: 'other', refusal: null });
-      // No song, or not a separation model: nothing to follow.
-      assert.deepEqual(partOfSession(null), { instrument: 'guitar', modelId: undefined, stem: undefined, legacy: undefined, refusal: 'no-reference' });
-      assert.deepEqual(part({ modelId: 'bogus' }), { instrument: 'guitar', modelId: 'bogus', stem: undefined, legacy: undefined, refusal: 'no-reference' });
+      // SCNet keys follow "Other".
+      assert.deepEqual(part({ modelId: 'scnet4', instrument: 'keys', stem: 'other' }), { instrument: 'keys', modelId: 'scnet4', stem: 'other', refusal: null });
+      // No song: nothing to follow.
+      assert.deepEqual(partOfSession(null), { instrument: 'guitar', modelId: undefined, stem: null, refusal: 'no-reference' });
       // The refusal is partMissing's verdict (D31) on every model, instrument stem and presence, with or without the
       // stem's reference, and takes.js asks it rather than repeating the rule (a per-song stem override changes one
       // function).
@@ -1055,42 +1016,41 @@ describe('the bench per instrument (D35)', () => {
         for (const inst of INSTRUMENTS) {
           const stem = instrumentStem(modelId, inst);
           for (const levels of [undefined, {}, { [stem]: -80 }, { [stem]: -25 }]) {
-            for (const refs of [[entry(modelId)], [entry(modelId), entry(modelId, stem)]]) {
+            for (const refs of [[], [entry(modelId, stem)]]) {
               const o = { modelId, instrument: inst, stem, refs, levels };
-              const want = partMissing(s(o).analysis.intensity, stem, modelId);
+              const want = partMissing(s(o).analysis.intensity, stem);
               assert.equal(part(o).refusal === 'part-missing', want, JSON.stringify(o));
             }
           }
         }
       }
       const src = fs.readFileSync(new URL('../../js/bench/takes.js', import.meta.url), 'utf8');
-      assert.match(src, /\bpartMissing\(session\?\.analysis\?\.intensity, stem, modelId\)/, 'partOfSession asks partMissing');
+      assert.match(src, /\bpartMissing\(session\?\.analysis\?\.intensity, stem\)/, 'partOfSession asks partMissing');
       assert.doesNotMatch(src, /\bpartPresence\b/, 'takes.js does not repeat the part-presence rule');
     });
 
     test('the list names the instrument the take ran with: a guitar ↔ keys switch during an SCNet take, stored metas', async () => {
       // SCNet guitar and keys share the "Other" stem: the session does not reopen the song, so the take carries on
       // with its own part while the setting names the other one. Every other setting is still read at the stop.
-      const g = takeRig({ modelId: 'scnet4', refs: [entry('scnet4')] });
+      const g = takeRig({ modelId: 'scnet4', refs: [entry('scnet4', 'other')] });
       const tg = await g.take({ during: () => Object.assign(g.settingValues, { instrument: 'keys', headphones: true }) });
       assert.equal(JSON.stringify(tg.started.settings), JSON.stringify({ headphones: false, instrument: 'guitar', sinkId: '' }));
       assert.equal(JSON.stringify(tg.meta.settings), JSON.stringify({ headphones: true, instrument: 'guitar', sinkId: '' }), 'the take’s own part, in its place');
-      assert.equal(tg.meta.refStem, undefined);
+      assert.equal(tg.meta.refStem, 'other');
       assert.equal(tg.row.instrument, 'guitar');
-      const k = takeRig({ modelId: 'scnet4', instrument: 'keys', refs: [entry('scnet4')] });
+      const k = takeRig({ modelId: 'scnet4', instrument: 'keys', refs: [entry('scnet4', 'other')] });
       const tk = await k.take({ during: () => { k.settingValues.instrument = 'guitar'; } });
       assert.equal(tk.meta.settings.instrument, 'keys');
       assert.equal(tk.row.instrument, 'keys');
-      // Stored metas: a 'piano' setting is keys; none (before the setting existed) or a junk value is guitar. The
-      // rows hold ids; the song cell shows the label.
+      // Stored metas: the rows hold ids and the song cell shows the label; a meta without a valid instrument has none.
       const { svc, opfs } = takeRig();
-      const stored = { 'tp-piano': { instrument: 'piano' }, 'tp-drums': { instrument: 'drums' }, 'tp-none': undefined, 'tp-junk': { instrument: 'constructor' } };
+      const stored = { 'tp-keys': { instrument: 'keys' }, 'tp-drums': { instrument: 'drums' }, 'tp-none': undefined, 'tp-junk': { instrument: 'constructor' } };
       for (const [takeId, settings] of Object.entries(stored)) {
         await opfs.writeFile([...takeDir(takeId), TAKE_FILES.meta], encodeJson({ takeId, songId: SONG, ...(settings ? { settings } : {}) }));
       }
       const rows = await svc.list();
-      assert.deepEqual(Object.fromEntries(rows.map((r) => [r.takeId, r.instrument])), { 'tp-piano': 'keys', 'tp-drums': 'drums', 'tp-none': 'guitar', 'tp-junk': 'guitar' });
-      assert.deepEqual(Object.fromEntries(rows.map((r) => [r.takeId, songCell(r)])), { 'tp-piano': 'basic (Keys)', 'tp-drums': 'basic (Drums)', 'tp-none': 'basic', 'tp-junk': 'basic' });
+      assert.deepEqual(Object.fromEntries(rows.map((r) => [r.takeId, r.instrument])), { 'tp-keys': 'keys', 'tp-drums': 'drums', 'tp-none': null, 'tp-junk': null });
+      assert.deepEqual(Object.fromEntries(rows.map((r) => [r.takeId, songCell(r)])), { 'tp-keys': 'basic (Keys)', 'tp-drums': 'basic (Drums)', 'tp-none': 'basic', 'tp-junk': 'basic' });
     });
 
     test('cancel: a recording take is discarded with no score and no files; nothing to cancel resolves false', async () => {

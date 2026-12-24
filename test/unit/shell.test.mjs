@@ -515,13 +515,12 @@ describe('settings', () => {
     assert.equal(normalizeSetting('renderSize', 128), undefined);
   });
 
-  test('instrument: stored values are validated, piano means keys, set() throws on an unknown instrument', () => {
+  test('instrument: stored values are validated, set() throws on an unknown instrument', () => {
     const stored = (v) => createSettings({ storage: memoryStorage({ [LS.settings]: JSON.stringify({ instrument: v }) }) }).get('instrument');
-    for (const v of ['banjo', '', 'Bass', 'other', 'guitar ', 3, null]) assert.equal(stored(v), 'guitar', `stored ${JSON.stringify(v)}`);
-    assert.equal(stored('piano'), 'keys');
+    for (const v of ['banjo', '', 'Bass', 'piano', 'other', 'guitar ', 3, null]) assert.equal(stored(v), 'guitar', `stored ${JSON.stringify(v)}`);
     for (const i of ['guitar', 'bass', 'keys', 'vocals', 'drums']) assert.equal(stored(i), i);
     assert.equal(mergeSettings({ instrument: 'banjo', vampBars: 4 }).instrument, 'guitar');
-    assert.equal(normalizeSetting('instrument', 'piano'), 'keys');
+    assert.equal(normalizeSetting('instrument', 'keys'), 'keys');
     assert.equal(normalizeSetting('instrument', 'ukulele'), undefined);
 
     const storage = memoryStorage();
@@ -539,9 +538,6 @@ describe('settings', () => {
     assert.throws(() => s.set('instrument', null), TypeError);
     assert.equal(s.get('instrument'), 'bass', 'a rejected value changes nothing');
     assert.equal(seen.length, 1);
-    s.set('instrument', 'piano');
-    assert.equal(s.get('instrument'), 'keys');
-    assert.deepEqual(seen, ['bass', 'keys']);
   });
 
   test('the colour scheme is the host page\'s: no such setting, and the host key stays', () => {

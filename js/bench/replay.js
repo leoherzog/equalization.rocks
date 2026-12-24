@@ -2,8 +2,7 @@
 // the take's mic.f32/back.f32 at full speed into a fresh follower restored from follower-state.bin and applies
 // every control.json entry (unpacked) at its logged frame, so a replay with the same code reproduces the take's
 // follower.json exactly and two replays are always identical. The replayed updates are then scored with the
-// take's own ground truth. The reference is the one the take ran against (`refStemOf`: the take's `refStem`, or
-// the legacy stem for a take without one).
+// take's own ground truth. The reference is the one the take ran against (`refModelId` and `refStem`).
 //
 // Browser only at run time (the follower worker, OPFS); importing it touches no browser global.
 
@@ -12,7 +11,7 @@ import { SAMPLE_RATE } from '../contracts/constants.js';
 import { getWorker } from '../util/worker-pool.js';
 import * as realOpfs from '../storage/opfs.js';
 import { songPaths } from '../storage/song-store.js';
-import { readTake, takeDir, scoreParts, encodeJson, unpackControl, refStemOf, TAKE_FILES } from './takes.js';
+import { readTake, takeDir, scoreParts, encodeJson, unpackControl, TAKE_FILES } from './takes.js';
 
 /** @typedef {import('../contracts/types.js').FollowerUpdate} FollowerUpdate */
 
@@ -46,7 +45,7 @@ export async function replayTake(takeId, { options = {}, client, opfs = realOpfs
   if (!meta) throw new Error(`no take ${takeId}`);
   if (!meta.complete) throw new Error(`take ${takeId} is incomplete (it was not stopped)`);
   const w = client ?? getWorker('follower');
-  const refPath = songPaths(meta.songId).followerRef(SAMPLE_RATE, meta.refModelId, refStemOf(meta));
+  const refPath = songPaths(meta.songId).followerRef(SAMPLE_RATE, meta.refModelId, meta.refStem);
   const t0 = performance.now();
   const res = await w.call(OP.FOL_REPLAY, {
     takeId,

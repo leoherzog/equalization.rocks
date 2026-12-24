@@ -14,7 +14,7 @@ import { INSTRUMENTS } from './instruments.js';
 export const SECTION_LABELS = Object.freeze(['silence', 'verse', 'chorus', 'intro', 'outro', 'inst', 'bridge', 'unknown']);
 /** `Analysis.sectionsSource` values; `'truth'` only in synthetic fixtures. */
 export const SECTIONS_SOURCES = Object.freeze(['linkseg', 'foote', 'truth']);
-/** `Analysis.stageB` values. */
+/** `Analysis.stageB` values; `'skipped'` only in synthetic fixtures. */
 export const ANALYSIS_STAGE_B = Object.freeze(['pending', 'done', 'failed', 'skipped']);
 /** `Triad.q` values. */
 export const TRIAD_QUALITIES = Object.freeze(['maj', 'min', 'dim', 'aug', 'sus']);
@@ -23,10 +23,8 @@ export const CHORD_CLASSES = 170;
 
 const SEPARATION_STATUS = Object.freeze(['none', 'running', 'done', 'failed', 'cancelled']);
 const ANALYSIS_STATUS = Object.freeze(['none', 'running', 'stage-a', 'done', 'failed']);
-const MANIFEST_STAGE_B = Object.freeze(['pending', 'running', 'done', 'failed', 'skipped']);
+const MANIFEST_STAGE_B = Object.freeze(['pending', 'running', 'done', 'failed']);
 const CALIBRATION_METHODS = Object.freeze(['cable', 'acoustic', 'estimate']);
-// Calibration slots per instrument (D33): guitar keeps the top-level fields.
-const CALIBRATION_PARTS = Object.freeze(INSTRUMENTS.filter((i) => i !== 'guitar'));
 const INPUT_CHANNELS = Object.freeze([0, 1, 'sum', null]);
 
 // ChordMini quality order [ANA §4.1] → triad quality [ANA §4.3 triadOf].
@@ -183,7 +181,6 @@ export function validateAnalysis(o) {
 
   c.oneOf('schema', a.schema, [1]);
   c.oneOf('version', a.version, [ANALYSIS_VERSION]);
-  if (a.revision !== undefined) c.num('revision', a.revision, { int: true, min: 1 }); // optional
   c.str('songId', a.songId, { nonEmpty: true });
   const durOk = c.num('durationS', a.durationS, { gt: 0 });
   const dur = durOk ? a.durationS : NaN;
@@ -439,13 +436,7 @@ function checkIntensity(c, t, nBars, nBeats, perBar) {
   if (c.arr('intensity.drumOnsetsPerBeat', t.drumOnsetsPerBeat, { len: nBeats })) {
     c.each('intensity.drumOnsetsPerBeat', t.drumOnsetsPerBeat, (p, v) => c.num(p, v, { min: 0 }));
   }
-  if (t.instrumentOnsetRate != null && c.arr('intensity.instrumentOnsetRate', t.instrumentOnsetRate, perBar)) {
-    c.each('intensity.instrumentOnsetRate', t.instrumentOnsetRate, (p, v) => c.num(p, v, { min: 0 }));
-  }
-  if (t.instrumentActiveFrac != null && c.arr('intensity.instrumentActiveFrac', t.instrumentActiveFrac, perBar)) {
-    c.each('intensity.instrumentActiveFrac', t.instrumentActiveFrac, (p, v) => c.num(p, v, { min: 0, max: 1 }));
-  }
-  // optional (D29): the same per-bar rates for stems other than the legacy one
+  // absent while no stem's follower reference was built (D29)
   if (t.parts !== undefined && c.obj('intensity.parts', t.parts)) {
     for (const [stem, part] of Object.entries(t.parts)) {
       const p = `intensity.parts.${stem}`;
@@ -546,8 +537,7 @@ export function validateManifest(o) {
       c.num(`${p}.featureVersion`, r.featureVersion, { int: true, min: 1 });
       const modelOk = c.oneOf(`${p}.modelId`, r.modelId, SEPARATION_MODEL_IDS);
       c.str(`${p}.file`, r.file, { nonEmpty: true });
-      // optional (D27): absent = the legacy stem
-      if (r.stem !== undefined) c.oneOf(`${p}.stem`, r.stem, modelOk ? stemsForModel(r.modelId) : STEMS_6);
+      c.oneOf(`${p}.stem`, r.stem, modelOk ? stemsForModel(r.modelId) : STEMS_6);
     });
   }
 
@@ -571,10 +561,10 @@ export function validateManifest(o) {
       c.bool('user.countIn.enabled', u.countIn.enabled);
       c.oneOf('user.countIn.bars', u.countIn.bars, [1, 2]);
     }
-    // optional (D32): the player's stem when the mix was saved; absent = the legacy stem.
+    // The player's stem when the mix was saved (D32).
     // Any stem name, like the user.mix keys, not only the current model's: a re-import may separate the song
     // again with another model and keeps `user`, and that separation patch must still validate.
-    if (u.mixPart !== undefined) c.oneOf('user.mixPart', u.mixPart, STEMS_6);
+    c.oneOf('user.mixPart', u.mixPart, u.mix === null ? [null] : STEMS_6);
   }
   return c.problems;
 }
@@ -666,21 +656,18 @@ export function validateCalibration(o) {
   c.num('baseLatency', k.baseLatency, { min: 0 });
   c.num('outputLatency', k.outputLatency, { min: 0 });
   c.num('engineOffsetMs', k.engineOffsetMs);
-  if (k.bleedG !== null && c.arr('bleedG', k.bleedG, { minLen: 1 })) c.each('bleedG', k.bleedG, (p, v) => c.num(p, v, { min: 0 }));
-  c.numOrNull('noiseFloorDb', k.noiseFloorDb);
   c.bool('headphones', k.headphones);
-  c.num('biasMs', k.biasMs);
   c.oneOf('loopChannel', k.loopChannel, [0, 1, null]);
   c.str('inputLabel', k.inputLabel);
   c.str('sinkId', k.sinkId);
   c.isoDate('date', k.date);
   c.oneOf('method', k.method, CALIBRATION_METHODS);
-  if (k.outputLabel !== undefined) c.str('outputLabel', k.outputLabel); // optional
-  // optional (D33): the other instruments' bleed, noise floor, bleed channel and bias
-  if (k.parts !== undefined && c.obj('parts', k.parts)) {
+  c.str('outputLabel', k.outputLabel);
+  // each instrument's bleed, noise floor, bleed channel and bias (D33)
+  if (c.obj('parts', k.parts)) {
     for (const [inst, v] of Object.entries(k.parts)) {
       const p = `parts.${inst}`;
-      if (!CALIBRATION_PARTS.includes(/** @type {any} */ (inst))) { c.add(p, `not one of ${CALIBRATION_PARTS.join(', ')}`); continue; }
+      if (!INSTRUMENTS.includes(/** @type {any} */ (inst))) { c.add(p, `not one of ${INSTRUMENTS.join(', ')}`); continue; }
       if (!c.obj(p, v)) continue;
       if (v.bleedG !== null && c.arr(`${p}.bleedG`, v.bleedG, { minLen: 1 })) c.each(`${p}.bleedG`, v.bleedG, (pp, x) => c.num(pp, x, { min: 0 }));
       c.numOrNull(`${p}.noiseFloorDb`, v.noiseFloorDb);

@@ -6,31 +6,31 @@
 // The name keeps the `follow` filter from selecting it. Setup (test hooks only, no getUserMedia), as in follow.spec:
 //   - `basic` is seeded into OPFS under a song id of its own as an HTDemucs song made of its truth stems (drums,
 //     bass, vocals and guitar; piano = the keys stem; other silent) and its truth analysis (stage B 'skipped').
-//     `importer.repair()` then runs stage B with the instrument setting at Guitar: one stem-less guitar reference.
+//     `importer.repair()` then runs stage B with the instrument setting at Guitar: one guitar reference.
 //   - The player is `$S/testsongs/basic/live-<inst>-drift.wav` (the part re-synthesised with another timbre at the
 //     drifting tempo), played by an AudioBufferSourceNode through `ctx.services.input.setTestSource` and started at
 //     the run's tStart (live time 0 = song position 0), scored against `live-truth-<inst>-drift.json`.
-//   - Calibration injected for the test source's key: {method: 'cable', rttFrames: 0, biasMs: 0}; headphones off.
+//   - Calibration injected for the test source's key: {method: 'cable', rttFrames: 0}; headphones off.
 // Steps (numbered as the step names below; step 0 only installs the recorders and sets Guitar and headphones off):
-//   1. Seed and repair `basic`: one stem-less guitar entry.
+//   1. Seed and repair `basic`: one guitar entry.
 //   2. Vocals at −6 dB, play, switch to Bass: playback stops at its position, store.song and the mixer follow the part
 //      (bass row first, muted at −12 dB, "your part"; guitar unmuted at 0 dB; vocals keep −6 dB; the bass note),
 //      "Your part is now Bass." is announced.
 //   3. The repair adds the bass reference (entry, header with the bass profile and onsetRawF), intensity.parts.bass
-//      (one value per bar, legacy pair unchanged) and hands nav the part's rates (D29); "Follow mode is ready …".
+//      (one value per bar, the guitar's rates unchanged) and hands nav the part's rates (D29); "Follow mode is ready …".
 //   4.–7. A ~55 s Follow run per part (bass, drums, vocals, keys): TRACK within 3 s of the entry; the share of
 //      gate-open updates after the entry within one click of the truth (≥ 0.95; keys report only) and, where the
 //      profile shows, the error's 40th percentile (bass) or the share within 100 ms (drums); the part's mute box
 //      checked and disabled; fol/load reports the part's profile; the 'bleed-unmeasured' warning for the mic parts on
-//      speakers only, gone with headphones (vocals); each part's reference header; the legacy pair unchanged by each
-//      repair.
+//      speakers only, gone with headphones (vocals); each part's reference header; the guitar's rates unchanged by
+//      each repair.
 //  4b. After the bass run, a fixed-rate bench take as Bass through `ctx.services.takes` (8 s from bar 4, the truth
 //      bass stem in time with the band): every take file; the meta's settings.instrument and refStem 'bass'; fol/load
 //      of the bass reference with the bass profile and follower-state.bin's profileId 'bass'; score.json with numbers
 //      (median ≤ 100 ms, bench.spec's guitar floor) and the same from a re-score; a replay identical to follower.json;
 //      the Results row's song cell 'basic (instruments) (Bass)'. The step deletes the take again.
-//   8. Back to Guitar: no importer job, followerRefs unchanged, the mix swapped back, nav back on the legacy pair,
-//      which is still the one from before any switch (central invariant).
+//   8. Back to Guitar: no importer job, followerRefs unchanged, the mix swapped back, nav back on the guitar's
+//      rates, which are still the ones from before any switch (central invariant).
 //   9. `short` (HTDemucs, the follow.spec map: keys in Other, piano silent) as Keys: the empty-part note,
 //      'part-missing' in Follow mode and on the bench (takes.record refuses), null rates for nav.
 //  10. `short` re-seeded as SCNet (Other = keys + guitar): guitar → keys keeps the stem (no reopen, same refs, the
@@ -246,16 +246,17 @@ export default async ({ page, context, baseURL, log }) => {
     };
   });
   const followTextOf = (code, inst) => page.evaluate(async ([c, i]) => (await import('/js/follow/follow-service.js')).followText(c, i), [code, inst]);
-  /** What nav reads (session.analysis, D29) against the song's analysis.json. */
-  const navRates = (id) => page.evaluate(async (songId) => {
+  /** What nav reads (`navRates` of session.analysis, D29) against the song's analysis.json. */
+  const navState = (id) => page.evaluate(async (songId) => {
     const S = window.__session;
     const { readJson } = await import('/js/storage/opfs.js');
     const raw = await readJson(S.services.songs.paths(songId).analysis);
-    const it = S.services.session.analysis?.intensity ?? null;
-    return { session: { onsetRate: it?.instrumentOnsetRate ?? null, activeFrac: it?.instrumentActiveFrac ?? null }, raw: raw.intensity };
+    const { navRates } = await import('/js/contracts/instruments.js');
+    const s = S.services.session;
+    return { rates: navRates(s.analysis?.intensity, s.instrumentStem), raw: raw.intensity };
   }, id);
-  /** The legacy pair in analysis.json, as `pairBefore` holds it, for the central invariant. */
-  const legacyPair = (intensity) => ({ onsetRate: intensity?.instrumentOnsetRate ?? null, activeFrac: intensity?.instrumentActiveFrac ?? null });
+  /** The guitar's rates in analysis.json, as `guitarBefore` holds them, for the central invariant. */
+  const guitarRates = (intensity) => intensity?.parts?.guitar ?? null;
   /**
    * Pick the instrument the way a user does: open Settings, choose it in #instrument, Save. `beforeSave` runs with
    * the dialog open and the value chosen, right before Save (step 2 reads the playback position there).
@@ -355,7 +356,7 @@ export default async ({ page, context, baseURL, log }) => {
       songId: id, fileName: `${title}.wav`, fileSize: mixBytes.byteLength, fileType: 'audio/wav', frames, title,
       source: { sampleRate: 44100, channels: 2 },
       separation: { status: 'done', modelId: model, modelSha256: MODELS[model].sha256, backend: 'webgpu', stems, segmentsDone: 1, segments: 1, seconds: 1, rtf: 0.01 },
-      analysis: { status: 'done', stageB: 'skipped' },
+      analysis: { status: 'done', stageB: 'pending' },
     });
     await S.services.importer.refreshLibrary?.();
     const t0 = performance.now();
@@ -593,21 +594,21 @@ export default async ({ page, context, baseURL, log }) => {
     }, { essential: true });
 
     // ---- 1. seed `basic` (HTDemucs, truth stems, piano = keys, other silent) and repair ----------------------
-    let legacyEntry = null;
-    let pairBefore = null;
-    await step('1. seed basic as HTDemucs and repair: one stem-less guitar entry', async () => {
+    let guitarEntry = null;
+    let guitarBefore = null;
+    await step('1. seed basic as HTDemucs and repair: one guitar entry', async () => {
       const r = await seed({
         id: ID.basic, name: 'basic', model: MODEL, title: 'basic (instruments)',
         map: { drums: ['drums'], bass: ['bass'], other: [], vocals: ['vocals'], guitar: ['guitar'], piano: ['keys'] },
       });
       metric('seed.basic', { ran: r.ran, stageB: r.stageB, followerRefs: r.followerRefs, ms: r.ms });
-      legacyEntry = r.followerRefs[0] ?? null;
+      guitarEntry = r.followerRefs[0] ?? null;
       check(r.stageB === 'done' && r.followerRefs.length === 1, `repair: ${JSON.stringify(r)}`);
-      check(same(legacyEntry, { sr: 44100, featureVersion: 2, modelId: MODEL, file: `analysis/a1/follower-44100-f2-${MODEL}.bin` }), `the guitar entry: ${JSON.stringify(legacyEntry)}`);
+      check(same(guitarEntry, { sr: 44100, featureVersion: 2, modelId: MODEL, stem: 'guitar', file: `analysis/a1/follower-44100-f2-${MODEL}-guitar.bin` }), `the guitar entry: ${JSON.stringify(guitarEntry)}`);
       const a = await analysisOf(ID.basic);
-      pairBefore = legacyPair(a.intensity);
-      metric('seed.basic.intensity', { bars: a.bars.length, pairLength: pairBefore.onsetRate?.length ?? null, parts: a.intensity?.parts === undefined ? 'absent' : Object.keys(a.intensity.parts) });
-      check(Array.isArray(pairBefore.onsetRate) && pairBefore.onsetRate.length === a.bars.length && a.intensity.parts === undefined, `the guitar rates: ${JSON.stringify(metrics['seed.basic.intensity'])}`);
+      guitarBefore = guitarRates(a.intensity);
+      metric('seed.basic.intensity', { bars: a.bars.length, rates: guitarBefore?.onsetRate.length ?? null, parts: Object.keys(a.intensity?.parts ?? {}) });
+      check(guitarBefore?.onsetRate.length === a.bars.length && same(Object.keys(a.intensity.parts), ['guitar']), `the guitar rates: ${JSON.stringify(metrics['seed.basic.intensity'])}`);
     });
 
     // ---- 2. open, vocals at −6 dB, play, switch to Bass -----------------------------------------------------
@@ -664,7 +665,7 @@ export default async ({ page, context, baseURL, log }) => {
       metric('repair.bass', r);
       check(same(r.jobs, ['repair:bass']) && same(r.done, ['repair:follower-ref']), `jobs after the switch: ${JSON.stringify(r)}`);
       const m = await manifestOf(ID.basic);
-      const want = [legacyEntry, { sr: 44100, featureVersion: 2, modelId: MODEL, file: `analysis/a1/follower-44100-f2-${MODEL}-bass.bin`, stem: 'bass' }];
+      const want = [guitarEntry, { sr: 44100, featureVersion: 2, modelId: MODEL, stem: 'bass', file: `analysis/a1/follower-44100-f2-${MODEL}-bass.bin` }];
       metric('repair.bass.followerRefs', m.followerRefs);
       check(same(m.followerRefs, want), `followerRefs: ${JSON.stringify(m.followerRefs)}`);
       const ref = await refOf(ID.basic, MODEL, 'bass');
@@ -674,13 +675,12 @@ export default async ({ page, context, baseURL, log }) => {
       const a = await analysisOf(ID.basic);
       const parts = a.intensity?.parts ?? {};
       metric('repair.bass.parts', { keys: Object.keys(parts), bars: a.bars.length, onsetRate: parts.bass?.onsetRate?.length ?? null, activeFrac: parts.bass?.activeFrac?.length ?? null });
-      check(same(Object.keys(parts), ['bass']) && parts.bass.onsetRate.length === a.bars.length && parts.bass.activeFrac.length === a.bars.length, `intensity.parts: ${JSON.stringify(metrics['repair.bass.parts'])}`);
-      check(same(legacyPair(a.intensity), pairBefore), 'the legacy pair changed with the bass repair');
+      check(same(Object.keys(parts), ['guitar', 'bass']) && parts.bass.onsetRate.length === a.bars.length && parts.bass.activeFrac.length === a.bars.length, `intensity.parts: ${JSON.stringify(metrics['repair.bass.parts'])}`);
+      check(same(guitarRates(a.intensity), guitarBefore), 'the guitar rates changed with the bass repair');
       // D29: nav reads the part's rates through the session's analysis.
-      const nav = await navRates(ID.basic);
-      check(same(nav.session.activeFrac, nav.raw.parts?.bass?.activeFrac) && same(nav.session.onsetRate, nav.raw.parts?.bass?.onsetRate),
-        `session.analysis rates are not intensity.parts.bass: ${JSON.stringify(nav.session).slice(0, 200)}`);
-      check(!same(nav.session.activeFrac, pairBefore.activeFrac), 'session.analysis still holds the guitar rates');
+      const nav = await navState(ID.basic);
+      check(same(nav.rates, nav.raw.parts?.bass), `the rates nav reads are not intensity.parts.bass: ${JSON.stringify(nav.rates).slice(0, 200)}`);
+      check(!same(nav.rates, guitarBefore), 'nav still reads the guitar rates');
       // The worker merges the rates the reference was built with: the .bin header and parts.bass agree.
       check(same(ref.rates, parts.bass), `parts.bass differs from the bass header's rates: ${JSON.stringify(ref.rates).slice(0, 120)}`);
     });
@@ -793,11 +793,10 @@ export default async ({ page, context, baseURL, log }) => {
           baseLatency: ac.baseLatency, outputLatency: ac.outputLatency, engineOffsetMs: 0, loopChannel: 1, headphones: false,
           inputLabel: S.store.get('input').label, sinkId: '',
         });
-        c.biasMs = 0;
         saveCalibration(c);
         return S.services.calibration.refresh();
       });
-      check(cal && cal.rttFrames === 0 && cal.method === 'cable' && cal.biasMs === 0 && cal.parts === undefined, `calibration ${JSON.stringify(cal)}`);
+      check(cal && cal.rttFrames === 0 && cal.method === 'cable' && same(cal.parts, {}), `calibration ${JSON.stringify(cal)}`);
       await until(() => window.__session.store.get('follow')?.available === true, null, 20000, 'follow mode to become available');
       const u = await followUi();
       metric('bass.followBefore', u);
@@ -948,9 +947,9 @@ export default async ({ page, context, baseURL, log }) => {
       const r = await partReady('drums', since);
       metric('repair.drums', r);
       check(same(r.jobs, ['repair:drums']) && same(r.done, ['repair:follower-ref']), `jobs after the switch: ${JSON.stringify(r)}`);
-      check(same(legacyPair((await analysisOf(ID.basic)).intensity), pairBefore), 'the legacy pair changed with the drums repair');
+      check(same(guitarRates((await analysisOf(ID.basic)).intensity), guitarBefore), 'the guitar rates changed with the drums repair');
       const m = await manifestOf(ID.basic);
-      check(m.followerRefs.length === 3 && same(m.followerRefs[2], { sr: 44100, featureVersion: 2, modelId: MODEL, file: `analysis/a1/follower-44100-f2-${MODEL}-drums.bin`, stem: 'drums' }),
+      check(m.followerRefs.length === 3 && same(m.followerRefs[2], { sr: 44100, featureVersion: 2, modelId: MODEL, stem: 'drums', file: `analysis/a1/follower-44100-f2-${MODEL}-drums.bin` }),
         `followerRefs: ${JSON.stringify(m.followerRefs)}`);
       const ref = await refOf(ID.basic, MODEL, 'drums');
       metric('repair.drums.header', { stem: ref.meta.stem, profile: ref.meta.profile, gate: ref.meta.gate, onsetRawF: ref.onsetRawF });
@@ -972,7 +971,7 @@ export default async ({ page, context, baseURL, log }) => {
       const r = await partReady('vocals', since);
       metric('repair.vocals', r);
       check(same(r.jobs, ['repair:vocals']) && same(r.done, ['repair:follower-ref']), `jobs after the switch: ${JSON.stringify(r)}`);
-      check(same(legacyPair((await analysisOf(ID.basic)).intensity), pairBefore), 'the legacy pair changed with the vocals repair');
+      check(same(guitarRates((await analysisOf(ID.basic)).intensity), guitarBefore), 'the guitar rates changed with the vocals repair');
       const ref = await refOf(ID.basic, MODEL, 'vocals');
       metric('repair.vocals.header', { stem: ref.meta.stem, profile: ref.meta.profile, gate: ref.meta.gate });
       check(ref.meta.stem === 'vocals' && ref.meta.gate?.openDb === -30 && ref.meta.gate?.closeDb === -36, `vocals header gate: ${JSON.stringify(ref.meta.gate)}`);
@@ -993,16 +992,16 @@ export default async ({ page, context, baseURL, log }) => {
     });
 
     // ---- 7. keys (the piano stem, default profile): Follow run, report only ----------------------------------
-    await step('7. keys: header without a profile, Follow run (TRACK checked; within a click reported)', async () => {
+    await step('7. keys: header with the default profile, Follow run (TRACK checked; within a click reported)', async () => {
       const since = await switchTo('keys');
       announced(await saidSince(since), 'Your part is now Keys.');
       const r = await partReady('keys', since);
       metric('repair.keys', r);
       check(same(r.jobs, ['repair:piano']) && same(r.done, ['repair:follower-ref']), `jobs after the switch: ${JSON.stringify(r)}`);
-      check(same(legacyPair((await analysisOf(ID.basic)).intensity), pairBefore), 'the legacy pair changed with the piano repair');
+      check(same(guitarRates((await analysisOf(ID.basic)).intensity), guitarBefore), 'the guitar rates changed with the piano repair');
       const ref = await refOf(ID.basic, MODEL, 'piano');
       metric('repair.keys.header', { stem: ref.meta.stem, profile: ref.meta.profile ?? null, gate: ref.meta.gate });
-      check(ref.meta.stem === 'piano' && ref.meta.profile === undefined && ref.onsetRawF === null, `keys header: ${JSON.stringify(ref.meta)}`);
+      check(ref.meta.stem === 'piano' && ref.meta.profile?.id === 'default' && ref.onsetRawF === null, `keys header: ${JSON.stringify(ref.meta)}`);
       const mx = await mixerState();
       metric('keys.presence', mx.presence);
       check(mx.presence.present === true && mx.note === mx.want && /^HTDemucs’s keys stem holds mostly acoustic piano/.test(mx.note ?? ''), `keys note: ${JSON.stringify({ note: mx.note, presence: mx.presence })}`);
@@ -1012,7 +1011,7 @@ export default async ({ page, context, baseURL, log }) => {
     // ---- 8. back to guitar: no job, same refs, the mix swapped back ------------------------------------------
     await step('8. back to Guitar: no importer job, followerRefs unchanged, the mix back, Follow available', async () => {
       const before = await manifestOf(ID.basic);
-      metric('basic.followerRefs', before.followerRefs.map((e) => e.stem ?? '(legacy)'));
+      metric('basic.followerRefs', before.followerRefs.map((e) => e.stem));
       const since = await switchTo('guitar');
       // The reopen's repair decision (#maybeRepair, after its module probes) is part of the open the session queued:
       // `settled` resolves after it, so a repair it asks for is recorded by then. 1.5 s more as a margin.
@@ -1038,17 +1037,17 @@ export default async ({ page, context, baseURL, log }) => {
       check(byStem.bass?.mute === false && byStem.bass.vol === 0, `bass row: ${JSON.stringify(byStem.bass)}`);
       check(byStem.vocals?.vol === -6, `vocals row: ${JSON.stringify(byStem.vocals)}`);
       check(m.song.instrument === 'guitar' && m.song.instrumentStem === 'guitar', `store.song: ${JSON.stringify(m.song)}`);
-      // D29: nav back on the legacy pair (the same object for the legacy stem), and that pair, both halves, still the
-      // one from before any switch after the bass, drums, vocals and piano repairs (central invariant).
-      const nav = await navRates(ID.basic);
-      check(same(legacyPair(nav.raw), pairBefore), 'the legacy pair in analysis.json is not the one from before any switch');
-      check(same(nav.session, pairBefore), 'session.analysis does not hold the legacy pair from before any switch after switching back to guitar');
+      // D29: nav back on the guitar's rates, still the ones from before any switch after the bass, drums, vocals and
+      // piano repairs (central invariant).
+      const nav = await navState(ID.basic);
+      check(same(guitarRates(nav.raw), guitarBefore), 'the guitar rates in analysis.json are not the ones from before any switch');
+      check(same(nav.rates, guitarBefore), 'nav does not read the guitar rates from before any switch after switching back to guitar');
       metric('basic.parts', Object.keys(nav.raw.parts ?? {}));
-      check(same(Object.keys(nav.raw.parts ?? {}).sort(), ['bass', 'drums', 'piano', 'vocals']), `intensity.parts: ${JSON.stringify(Object.keys(nav.raw.parts ?? {}))}`);
+      check(same(Object.keys(nav.raw.parts ?? {}).sort(), ['bass', 'drums', 'guitar', 'piano', 'vocals']), `intensity.parts: ${JSON.stringify(Object.keys(nav.raw.parts ?? {}))}`);
       await until(() => window.__session.store.get('follow')?.available === true, null, 20000, 'follow mode available for guitar');
       const u = await followUi();
       check(u.available === true && u.toggleDisabled === false && u.warning === null, `guitar Follow: ${JSON.stringify(u)}`);
-      // The legacy reference reaches the follower with the default profile (no run).
+      // The guitar's reference reaches the follower with the default profile (no run).
       const n0 = await page.evaluate(() => window.__folLoads.length);
       await page.click('#follow-toggle');
       await until(() => window.__session.store.get('follow')?.phase === 'on', null, 20000, 'follow mode on (guitar)');
@@ -1056,7 +1055,7 @@ export default async ({ page, context, baseURL, log }) => {
       await page.click('#follow-toggle');
       await until(() => window.__session.store.get('follow')?.enabled === false, null, 10000, 'follow mode off (guitar)');
       metric('guitar.folLoad', loads);
-      check(loads.length === 1 && loads[0].profile === 'default' && loads[0].refPath?.endsWith(`/follower-44100-f2-${MODEL}.bin`), `guitar fol/load: ${JSON.stringify(loads)}`);
+      check(loads.length === 1 && loads[0].profile === 'default' && loads[0].refPath?.endsWith(`/follower-44100-f2-${MODEL}-guitar.bin`), `guitar fol/load: ${JSON.stringify(loads)}`);
     });
 
     // ---- 9. short (HTDemucs; keys in Other, piano silent) as keys: part-missing ------------------------------
@@ -1066,7 +1065,7 @@ export default async ({ page, context, baseURL, log }) => {
         map: { drums: ['drums'], bass: ['bass'], other: ['keys'], vocals: ['vocals'], guitar: ['guitar'], piano: [] },
       });
       metric('seed.short', { ran: r.ran, stageB: r.stageB, followerRefs: r.followerRefs, ms: r.ms });
-      check(r.stageB === 'done' && r.followerRefs.length === 1 && r.followerRefs[0].stem === undefined, `repair: ${JSON.stringify(r)}`);
+      check(r.stageB === 'done' && r.followerRefs.length === 1 && r.followerRefs[0].stem === 'guitar', `repair: ${JSON.stringify(r)}`);
       await openSeeded(ID.short);
       const since = await switchTo('keys');
       await settle();
@@ -1086,8 +1085,8 @@ export default async ({ page, context, baseURL, log }) => {
       metric('short.keys.follow', u);
       check(u.code === 'part-missing' && u.available === false && u.toggleDisabled === true, `Follow mode for a missing part: ${JSON.stringify(u)}`);
       check(NOTE.followPartMissing.test(want ?? '') && u.reason === want && u.warningHidden === false && u.warningText === want, `#follow-warning: ${JSON.stringify(u)}`);
-      const nav = await navRates(ID.short);
-      check(nav.session.onsetRate === null && nav.session.activeFrac === null, `nav rates for a missing part: ${JSON.stringify(nav.session).slice(0, 120)}`);
+      const nav = await navState(ID.short);
+      check(nav.rates === null, `nav rates for a missing part: ${JSON.stringify(nav.rates).slice(0, 120)}`);
       const take = await page.evaluate(async (songId) => {
         const S = window.__session;
         const { takeText } = await import('/js/bench/takes.js');
@@ -1123,7 +1122,7 @@ export default async ({ page, context, baseURL, log }) => {
         map: { drums: ['drums'], bass: ['bass'], other: ['keys', 'guitar'], vocals: ['vocals'] },
       });
       metric('seed.shortScnet', { ran: r.ran, stageB: r.stageB, followerRefs: r.followerRefs, ms: r.ms });
-      check(r.stageB === 'done' && same(r.followerRefs, [{ sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f2-scnet4.bin' }]), `SCNet repair: ${JSON.stringify(r)}`);
+      check(r.stageB === 'done' && same(r.followerRefs, [{ sr: 44100, featureVersion: 2, modelId: 'scnet4', stem: 'other', file: 'analysis/a1/follower-44100-f2-scnet4-other.bin' }]), `SCNet repair: ${JSON.stringify(r)}`);
       await openSeeded(ID.short);
       await settle();
       const g = await mixerState();
@@ -1148,7 +1147,7 @@ export default async ({ page, context, baseURL, log }) => {
       check(m.note === NOTE.scnetKeys && m.note === m.want, `SCNet keys note: ${JSON.stringify(m.note)}`);
       check(same((await manifestOf(ID.short)).followerRefs, refs0), 'followerRefs changed on guitar → keys');
       announced(await saidSince(since), 'Your part is now Keys.');
-      // The legacy stem is exempt from part-missing: keys on SCNet follow the Other reference as guitar does.
+      // Keys on SCNet follow the Other reference as guitar does.
       await until(() => window.__session.store.get('follow')?.available === true, null, 10000, 'follow mode available for SCNet keys');
       const sinceBass = await switchTo('bass');
       // The recorder's positive control: this switch does reopen, so a 'loading' event must be there (else the
@@ -1161,7 +1160,7 @@ export default async ({ page, context, baseURL, log }) => {
       check(same(rb.jobs, ['repair:bass']) && same(rb.done, ['repair:follower-ref']), `jobs after → bass: ${JSON.stringify(rb)}`);
       const mb = await manifestOf(ID.short);
       metric('scnet.bass.followerRefs', mb.followerRefs);
-      check(same(mb.followerRefs, [...refs0, { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f2-scnet4-bass.bin', stem: 'bass' }]),
+      check(same(mb.followerRefs, [...refs0, { sr: 44100, featureVersion: 2, modelId: 'scnet4', stem: 'bass', file: 'analysis/a1/follower-44100-f2-scnet4-bass.bin' }]),
         `SCNet followerRefs after → bass: ${JSON.stringify(mb.followerRefs)}`);
     });
 

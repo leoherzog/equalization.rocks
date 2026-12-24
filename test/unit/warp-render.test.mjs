@@ -270,8 +270,8 @@ describe('tierB without Web Audio: the estimate reaches the follower and the rep
 
 describe('the in-app Tier B (js/ui/bench-view.js): the part, its refusals and its reference', () => {
   const SONG = 'ab'.repeat(32);
-  /** @param {string} modelId @param {string} [stem] */
-  const entry = (modelId, stem) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, file: 'f', ...(stem ? { stem } : {}) });
+  /** @param {string} modelId @param {string} stem */
+  const entry = (modelId, stem) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, stem, file: 'f' });
   /**
    * An open song as the session service shows it: the model, its references, the part, and an intensity table of
    * 8 bars when `levels` is given (every stem at −10 dB except the ones named).
@@ -282,7 +282,7 @@ describe('the in-app Tier B (js/ui/bench-view.js): the part, its refusals and it
     return {
       songId: SONG, loaded: true, grid: {}, instrument, instrumentStem: stem ?? instrumentStem(/** @type {any} */ (modelId), /** @type {any} */ (instrument)),
       analysis: levels ? { intensity: { stems: [...stems], barDb: stems.map((st) => Array(8).fill(levels[st] ?? -10)) } } : {},
-      manifest: { songId: SONG, frames: 4410, durationS: 0.1, separation: { modelId }, followerRefs: refs ?? [entry(modelId)] },
+      manifest: { songId: SONG, frames: 4410, durationS: 0.1, separation: { modelId }, followerRefs: refs ?? [entry(modelId, instrumentStem(/** @type {any} */ (modelId), 'guitar'))] },
     };
   };
   /** Run the Tier B self-test (not mounted, so no rows are drawn; no import queue). @param {any} s */
@@ -293,17 +293,17 @@ describe('the in-app Tier B (js/ui/bench-view.js): the part, its refusals and it
     assert.deepEqual(await run(null), { ok: false, refused: noSong, rows: [] });
     assert.equal((await run({ ...session(), loaded: false })).refused, noSong);
     // A bass stem that holds almost none of the part, with or without its reference.
-    const bassRefs = [entry('htdemucs6s'), entry('htdemucs6s', 'bass')];
+    const bassRefs = [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'bass')];
     assert.deepEqual(await run(session({ instrument: 'bass', refs: bassRefs, levels: { bass: -80 } })), { ok: false, refused: takeText('part-missing', 'bass'), rows: [] });
-    assert.equal((await run(session({ instrument: 'keys', refs: [entry('htdemucs6s')], levels: { piano: -80 } }))).refused, takeText('part-missing', 'keys'));
-    // Only the legacy reference, another stem's and another model's bass reference: not this part's.
-    assert.deepEqual(await run(session({ instrument: 'bass', refs: [entry('htdemucs6s'), entry('htdemucs6s', 'drums'), entry('scnet4', 'bass')] })),
+    assert.equal((await run(session({ instrument: 'keys', refs: [entry('htdemucs6s', 'guitar')], levels: { piano: -80 } }))).refused, takeText('part-missing', 'keys'));
+    // Only another stem's and another model's bass reference: not this part's.
+    assert.deepEqual(await run(session({ instrument: 'bass', refs: [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'drums'), entry('scnet4', 'bass')] })),
       { ok: false, refused: 'This song’s bass reference is not ready yet.', rows: [] });
     assert.equal((await run(session({ instrument: 'vocals' }))).refused, 'This song’s vocal reference is not ready yet.');
     assert.equal((await run(session({ refs: [entry('htdemucs6s', 'bass')] }))).refused, 'This song’s guitar reference is not ready yet.');
   });
 
-  test('it loads the model’s stems and reads the part’s own reference: the stem’s file, the legacy one for guitar and SCNet keys', async (t) => {
+  test('it loads the model’s stems and reads the part’s own reference file', async (t) => {
     /** @type {string[][]} the OPFS files asked for */
     const reads = [];
     /** @type {any[]} */
@@ -347,16 +347,14 @@ describe('the in-app Tier B (js/ui/bench-view.js): the part, its refusals and it
       return reads[0];
     };
     const expect = (/** @type {string[]} */ got, /** @type {string[]} */ want) => assert.deepEqual(got.slice(-want.length), want);
-    const bass = await refRead(session({ instrument: 'bass', refs: [entry('htdemucs6s'), entry('htdemucs6s', 'bass')] }));
+    const bass = await refRead(session({ instrument: 'bass', refs: [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'bass')] }));
     expect(bass, songPaths(SONG).followerRef(SAMPLE_RATE, 'htdemucs6s', 'bass'));
     assert.equal(bass.at(-1), 'follower-44100-f2-htdemucs6s-bass.bin');
-    // Guitar (a silent guitar stem is never refused) and SCNet keys read the file every reference had before.
-    const guitar = await refRead(session({ refs: [entry('htdemucs6s'), entry('htdemucs6s', 'bass')], levels: { guitar: -90 } }));
-    expect(guitar, songPaths(SONG).followerRef(SAMPLE_RATE, 'htdemucs6s'));
-    assert.equal(guitar.at(-1), 'follower-44100-f2-htdemucs6s.bin');
-    const keys4 = await refRead(session({ modelId: 'scnet4', instrument: 'keys', levels: { other: -90 } }));
-    assert.equal(keys4.at(-1), 'follower-44100-f2-scnet4.bin');
-    const drums4 = await refRead(session({ modelId: 'scnet4', instrument: 'drums', refs: [entry('scnet4'), entry('scnet4', 'drums')] }));
+    const guitar = await refRead(session({ refs: [entry('htdemucs6s', 'guitar'), entry('htdemucs6s', 'bass')] }));
+    assert.equal(guitar.at(-1), 'follower-44100-f2-htdemucs6s-guitar.bin');
+    const keys4 = await refRead(session({ modelId: 'scnet4', instrument: 'keys' }));
+    assert.equal(keys4.at(-1), 'follower-44100-f2-scnet4-other.bin');
+    const drums4 = await refRead(session({ modelId: 'scnet4', instrument: 'drums', refs: [entry('scnet4', 'other'), entry('scnet4', 'drums')] }));
     assert.equal(drums4.at(-1), 'follower-44100-f2-scnet4-drums.bin');
   });
 });

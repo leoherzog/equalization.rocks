@@ -9,7 +9,7 @@
 //    analysis.json whose stageB is 'done';
 //    the library row shows the title, 0:30 and ≈ 120 BPM; no separation or analysis worker is alive.
 // 3. Re-importing the same file finishes in < 3 s without creating a separation worker.
-// 4. Extras: repair after stageB is set to 'skipped'; regrid ×2 and back.
+// 4. Extras: repair after stageB is set to 'failed'; regrid ×2 and back.
 // 5. `basic/mix.wav`: `store.transport.state = 'playing'` → a `paused` event and no segment progress for
 //    3 s; back to 'stopped' → it continues; Cancel → 'cancelled'; Resume (no file chooser) completes from
 //    the saved mix and progress.json.
@@ -426,7 +426,7 @@ export default async ({ page, baseURL, log }) => {
       const { readJson } = await import('/js/storage/opfs.js');
       const aj = () => readJson(['songs', id, 'analysis', 'a1', 'analysis.json']);
       const out = {};
-      await songs.patch(id, { analysis: { stageB: 'skipped' } });
+      await songs.patch(id, { analysis: { stageB: 'failed' } });
       let t = performance.now();
       const r1 = await importer.repair(id);
       out.repair = { ms: performance.now() - t, stageB: r1.stageB, ran: r1.ran, manifest: (await songs.get(id)).analysis.stageB, file: (await aj()).stageB };

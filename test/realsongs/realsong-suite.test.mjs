@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { beatF, beatMetrics, labelPreservingOptimum, nearestIndex, sectionMetrics } from './analysis-eval.mjs';
 import { hanningSym, projectLeakage, sdrDb, solveComplex, stemMapping, timeDomainEnergies, medianWindowSdr } from './separation-eval.mjs';
-import { instrumentReference, legacyRefEntry, loadFollower, scoreUpdates } from './follow-eval.mjs';
+import { instrumentReference, guitarRefEntry, loadFollower, scoreUpdates } from './follow-eval.mjs';
 import { discoverSongs, INSTRUMENTS, isInsideRepo, liveTakeFiles, realsongsDir, REPO_ROOT, truthBpm, workDir } from './songs.mjs';
 import { INSTRUMENT_REPORT_ONLY, INSTRUMENT_THRESHOLDS, THRESHOLDS, threshold } from './thresholds.mjs';
 import { checker, formatReport, instrumentFollowChecks, instrumentSeparationChecks, instrumentsFor, runTier } from './suite.mjs';
@@ -461,7 +461,7 @@ describe('instruments', () => {
     assert.throws(() => parseArgs(['--tier', 'excerpt', '--instrument']), /needs a value/);
   });
 
-  test('instrumentReference: the legacy stem\'s file through refStem, any other stem built by the tree\'s runFollowerRef from the import\'s stems', async () => {
+  test('instrumentReference: the guitar stem\'s file from the import, any other stem built by the tree\'s runFollowerRef from the import\'s stems', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'p8-ref-'));
     try {
       const importDir = path.join(tmp, 'import');
@@ -473,15 +473,15 @@ describe('instruments', () => {
         for (let i = 0; i < s16.length; i++) s16[i] = ((i * (k + 3)) % 2001) - 1000;
         fs.writeFileSync(path.join(importDir, 'stems', `${name}.s16`), Buffer.from(s16.buffer));
       }
-      for (const f of ['follower-44100-f1-htdemucs6s.bin', 'follower-44100-f2-htdemucs6s.bin', 'follower-44100-f2-htdemucs6s-bass.bin', 'follower-44100-f2-htdemucs6s-vocals.bin', 'follower-44100-f2-scnet4.bin']) {
+      for (const f of ['follower-44100-f1-htdemucs6s-guitar.bin', 'follower-44100-f2-htdemucs6s-guitar.bin', 'follower-44100-f2-htdemucs6s-bass.bin', 'follower-44100-f2-htdemucs6s-vocals.bin', 'follower-44100-f2-scnet4-other.bin']) {
         fs.writeFileSync(path.join(importDir, f), f);
       }
       const manifest = {
         songId: 'song', frames, separation: { modelId: 'htdemucs6s' },
         followerRefs: [
           { sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f2-htdemucs6s-vocals.bin', stem: 'vocals' },
-          { sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f2-htdemucs6s.bin' },
-          { sr: 44100, featureVersion: 1, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f1-htdemucs6s.bin' },
+          { sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f2-htdemucs6s-guitar.bin', stem: 'guitar' },
+          { sr: 44100, featureVersion: 1, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f1-htdemucs6s-guitar.bin', stem: 'guitar' },
           { sr: 44100, featureVersion: 2, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f2-htdemucs6s-bass.bin', stem: 'bass' },
         ],
       };
@@ -500,42 +500,36 @@ describe('instruments', () => {
           return { followerRef: { file: `analysis/a1/${name}`, stem: env.stem }, stem: env.stem };
         },
       };
-      // the legacy stem: the import's own .bin of the highest featureVersion, not the lexicographically last
+      // the guitar's stem: the import's own .bin of the highest featureVersion, not the lexicographically last
       // file and never another stem's entry; nothing is built
-      const legacy = await instrumentReference(fake, { importDir, analysis, manifest, stem: 'guitar', outDir });
-      assert.equal(legacy, path.join(importDir, 'follower-44100-f2-htdemucs6s.bin'));
+      const guitar = await instrumentReference(fake, { importDir, analysis, manifest, stem: 'guitar', outDir });
+      assert.equal(guitar, path.join(importDir, 'follower-44100-f2-htdemucs6s-guitar.bin'));
       assert.equal(calls.length, 0);
       assert.ok(!fs.existsSync(outDir));
-      await assert.rejects(instrumentReference(fake, { importDir, analysis, manifest: { ...manifest, followerRefs: manifest.followerRefs.filter((r) => r.stem) }, stem: 'guitar', outDir }), /no follower reference of the guitar stem/);
+      await assert.rejects(instrumentReference(fake, { importDir, analysis, manifest: { ...manifest, followerRefs: manifest.followerRefs.filter((r) => r.stem !== 'guitar') }, stem: 'guitar', outDir }), /no follower reference of the guitar stem/);
 
-      // a 4-stem model: keys play in the 'other' stem, the legacy one, so the player's reference is the
-      // import's stem-less .bin of that model, not another stem's, another model's or another rate's
+      // a 4-stem model: keys play in the 'other' stem as the guitar does, so the player's reference is the
+      // import's .bin of that model and stem, not another stem's, another model's or another rate's
       const manifest4 = {
         songId: 'song', frames, separation: { modelId: 'scnet4' },
         followerRefs: [
           null,
           { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f2-scnet4-bass.bin', stem: 'bass' },
-          { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f2-scnet4.bin' },
-          { sr: 44100, featureVersion: 1, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f1-scnet4.bin' },
-          { sr: 48000, featureVersion: 3, modelId: 'scnet4', file: 'analysis/a1/follower-48000-f3-scnet4.bin' },
-          { sr: 44100, featureVersion: 3, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f3-htdemucs6s.bin' },
+          { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f2-scnet4-other.bin', stem: 'other' },
+          { sr: 44100, featureVersion: 1, modelId: 'scnet4', file: 'analysis/a1/follower-44100-f1-scnet4-other.bin', stem: 'other' },
+          { sr: 48000, featureVersion: 3, modelId: 'scnet4', file: 'analysis/a1/follower-48000-f3-scnet4-other.bin', stem: 'other' },
+          { sr: 44100, featureVersion: 3, modelId: 'htdemucs6s', file: 'analysis/a1/follower-44100-f3-htdemucs6s-other.bin', stem: 'other' },
         ],
       };
       const keysStem = instrumentStem('scnet4', 'keys');
       assert.equal(keysStem, 'other');
-      assert.equal(keysStem, mod.legacyRefStem('scnet4'));
-      assert.equal(await instrumentReference(fake, { importDir, analysis, manifest: manifest4, stem: keysStem, outDir }), path.join(importDir, 'follower-44100-f2-scnet4.bin'));
+      assert.equal(await instrumentReference(fake, { importDir, analysis, manifest: manifest4, stem: keysStem, outDir }), path.join(importDir, 'follower-44100-f2-scnet4-other.bin'));
       assert.equal(calls.length, 0);
-      // legacyRefEntry, the one rule the suite and the UI import's copy share: the same entries
-      assert.equal(legacyRefEntry(manifest4, 'scnet4'), manifest4.followerRefs[2]);
-      assert.equal(legacyRefEntry(manifest4, 'scnet4', mod.legacyRefStem), manifest4.followerRefs[2]);
-      assert.equal(legacyRefEntry(manifest, 'htdemucs6s'), manifest.followerRefs[1]);
-      // an explicit legacy stem counts as the legacy stem; no entry, no model: null
-      const explicit = { sr: 44100, featureVersion: 2, modelId: 'scnet4', file: 'analysis/a1/x.bin', stem: 'other' };
-      assert.equal(legacyRefEntry({ followerRefs: [manifest4.followerRefs[2], explicit] }, 'scnet4'), explicit);
-      assert.equal(legacyRefEntry({ ...manifest4, followerRefs: manifest4.followerRefs.slice(0, 2) }, 'scnet4'), null);
-      assert.equal(legacyRefEntry({}, 'scnet4'), null);
-      assert.equal(legacyRefEntry(manifest4, undefined), null);
+      // guitarRefEntry, the one rule the suite and the UI import's copy share: the same entries; no entry, no model: null
+      assert.equal(guitarRefEntry(manifest4), manifest4.followerRefs[2]);
+      assert.equal(guitarRefEntry(manifest), manifest.followerRefs[1]);
+      assert.equal(guitarRefEntry({ ...manifest4, followerRefs: manifest4.followerRefs.slice(0, 2) }), null);
+      assert.equal(guitarRefEntry({}), null);
 
       // another stem: built (even when the import lists one for it) from every stem of the import
       const file = await instrumentReference(fake, { importDir, analysis, manifest, stem: 'bass', outDir });
@@ -568,33 +562,10 @@ describe('instruments', () => {
     }
   });
 
-  test('the UI import copies the reference legacyRefEntry chooses and has no selection of its own', () => {
+  test('the UI import copies the reference guitarRefEntry chooses and has no selection of its own', () => {
     const src = fs.readFileSync(path.join(REPO_ROOT, 'test', 'realsongs', 'ui-import.mjs'), 'utf8');
-    assert.match(src, /^import \{ legacyRefEntry \} from '\.\/follow-eval\.mjs';$/m);
-    assert.match(src, /const ref = legacyRefEntry\(manifest, manifest\.separation\?\.modelId\);/);
+    assert.match(src, /^import \{ guitarRefEntry \} from '\.\/follow-eval\.mjs';$/m);
+    assert.match(src, /const ref = guitarRefEntry\(manifest\);/);
     assert.doesNotMatch(src, /\.followerRefs\b|featureVersion/, 'a second copy of the selection');
-  });
-
-  test('loadFollower: a tree without js/contracts/instruments.js takes the legacy stem from instrumentStem(modelId, \'guitar\')', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'p8-tree-'));
-    try {
-      const put = (/** @type {string} */ rel, /** @type {string} */ text) => {
-        fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
-        fs.writeFileSync(path.join(tmp, rel), text);
-      };
-      put('js/follow/follower.js', 'export class Follower {}\n');
-      put('js/follow/reference.js', 'export function decodeRef() { return null; }\n');
-      put('js/analysis/stage-b.js', 'export async function runFollowerRef() { return { tree: \'old\' }; }\n');
-      put('js/contracts/stems.js', 'export function instrumentStem(modelId, instrument = \'guitar\') { return `${modelId}:${instrument}`; }\n');
-      const old = await loadFollower(tmp);
-      assert.equal(old.legacyRefStem('scnet4'), 'scnet4:guitar');
-      assert.deepEqual(await old.runFollowerRef({}), { tree: 'old' });
-      const now = await loadFollower(REPO_ROOT);
-      assert.equal(now.legacyRefStem('htdemucs6s'), 'guitar');
-      assert.equal(now.legacyRefStem('scnet4'), 'other');
-      assert.equal(typeof now.runFollowerRef, 'function');
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
   });
 });

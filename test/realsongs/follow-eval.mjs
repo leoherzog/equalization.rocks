@@ -8,7 +8,7 @@
 // - the longest stretch in which the follower reports TRACK or SETTLE while more than one click off (an
 //   episode still open at the end of the take counts too).
 //
-// Per instrument: the reference of the player's stem (instrumentReference). The legacy stem's is the one
+// Per instrument: the reference of the player's stem (instrumentReference). The guitar's is the one
 // the import wrote; any other stem's is computed here with the tree's own stage B (runFollowerRef with the
 // stem, as `an/follower-ref` does in the app) from the import's separated stems, so a tree whose stage B
 // ignores the stem is judged on what it would really build.
@@ -18,56 +18,43 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { decodeWav } from '../../js/dsp/wav.js';
 import { monoMean } from '../../js/dsp/resample.js';
-import { legacyRefStem as contractLegacyRefStem } from '../../js/contracts/instruments.js';
+import { instrumentStem } from '../../js/contracts/stems.js';
 import { openS16 } from './audio-io.mjs';
 
 /** Frames excluded at the end of a take (s), as GF §10.1. */
 export const TAIL_EXCLUDED_S = 4;
 
 /**
- * The manifest's follower reference of the legacy stem, the one the import wrote for the guitar: among the
- * 44.1 kHz `followerRefs` entries of `modelId` whose stem (`entry.stem ?? legacyStem(entry.modelId)`) is
- * `legacyStem(modelId)`, the one of the highest featureVersion (the last of them in manifest order on a
- * tie); null when there is none. The one rule for both the suite (instrumentReference) and the UI import's
- * copy out of OPFS (ui-import.mjs).
+ * The manifest's follower reference of the guitar's stem, the one the import wrote: among the 44.1 kHz
+ * `followerRefs` entries of the song's model and that stem, the one of the highest featureVersion (the last of them
+ * in manifest order on a tie); null when there is none. The one rule for both the suite (instrumentReference) and
+ * the UI import's copy out of OPFS (ui-import.mjs).
  * @param {any} manifest
- * @param {string|null|undefined} modelId
- * @param {(modelId: string) => string} [legacyStem] the legacy stem of a model: by default this repository's
- *   contract; the suite passes the tree under test's (loadFollower)
  * @returns {any|null} the entry
  */
-export function legacyRefEntry(manifest, modelId, legacyStem = contractLegacyRefStem) {
-  const refs = (manifest?.followerRefs ?? []).filter((/** @type {any} */ r) => r?.sr === 44100 && r.modelId === modelId && (r.stem ?? legacyStem(r.modelId)) === legacyStem(/** @type {string} */ (modelId)));
+export function guitarRefEntry(manifest) {
+  const modelId = manifest?.separation?.modelId;
+  if (!modelId) return null;
+  const stem = instrumentStem(modelId, 'guitar');
+  const refs = (manifest.followerRefs ?? []).filter((/** @type {any} */ r) => r?.sr === 44100 && r.modelId === modelId && r.stem === stem);
   return refs.sort((/** @type {any} */ a, /** @type {any} */ b) => a.featureVersion - b.featureVersion).at(-1) ?? null;
 }
 
 /**
- * The follower modules of a code tree: the Follower and decodeRef, stage B's runFollowerRef, and the tree's
- * legacy reference stem (its js/contracts/instruments.js; a tree without it
- * builds every reference from instrumentStem(modelId, 'guitar')).
+ * The follower modules of a code tree: the Follower and decodeRef, and stage B's runFollowerRef.
  * @param {string} root
- * @returns {Promise<{ Follower: any, decodeRef: (b: Uint8Array) => any, runFollowerRef: (env: any) => Promise<any>,
- *   legacyRefStem: (modelId: string) => string }>}
+ * @returns {Promise<{ Follower: any, decodeRef: (b: Uint8Array) => any, runFollowerRef: (env: any) => Promise<any> }>}
  */
 export async function loadFollower(root) {
   const { Follower } = await import(pathToFileURL(path.join(root, 'js', 'follow', 'follower.js')).href);
   const { decodeRef } = await import(pathToFileURL(path.join(root, 'js', 'follow', 'reference.js')).href);
   const { runFollowerRef } = await import(pathToFileURL(path.join(root, 'js', 'analysis', 'stage-b.js')).href);
-  const contracts = path.join(root, 'js', 'contracts', 'instruments.js');
-  /** @type {(modelId: string) => string} */
-  let legacyRefStem;
-  if (fs.existsSync(contracts)) ({ legacyRefStem } = await import(pathToFileURL(contracts).href));
-  else {
-    const { instrumentStem } = await import(pathToFileURL(path.join(root, 'js', 'contracts', 'stems.js')).href);
-    legacyRefStem = (modelId) => instrumentStem(modelId, 'guitar');
-  }
-  return { Follower, decodeRef, runFollowerRef, legacyRefStem };
+  return { Follower, decodeRef, runFollowerRef };
 }
 
 /**
  * The follower reference of one stem of an import, as a file.
- * - The legacy stem: the reference the import wrote, its manifest.json entry chosen by legacyRefEntry with the
- *   tree's legacyRefStem.
+ * - The guitar's stem: the reference the import wrote, its manifest.json entry chosen by guitarRefEntry.
  * - Any other stem: computed with the tree's runFollowerRef from the import's separated stems (stems/*.s16)
  *   and written into `outDir` (never into the import).
  * @param {Awaited<ReturnType<typeof loadFollower>>} mod
@@ -77,8 +64,8 @@ export async function loadFollower(root) {
 export async function instrumentReference(mod, { importDir, analysis, manifest, stem, outDir }) {
   const modelId = manifest?.separation?.modelId;
   if (!modelId) throw new Error(`${importDir}: manifest.json names no separation model`);
-  if (stem === mod.legacyRefStem(modelId)) {
-    const ref = legacyRefEntry(manifest, modelId, mod.legacyRefStem);
+  if (stem === instrumentStem(modelId, 'guitar')) {
+    const ref = guitarRefEntry(manifest);
     if (!ref) throw new Error(`no follower reference of the ${stem} stem in ${path.join(importDir, 'manifest.json')}`);
     const file = path.join(importDir, path.basename(ref.file));
     if (!fs.existsSync(file)) throw new Error(`no ${path.basename(ref.file)} in ${importDir}`);

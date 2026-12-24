@@ -12,7 +12,7 @@
 //      (until the follower applied the previous seek's remap, plus 2 beats); |e| > 1 bar for more than 2 beats
 //      means the player left the band's place: "band leads" (κ̂ held, no seeks) until |e| < ½ bar;
 //   5. an online bias estimator b = LP(e) (one pole, τ 25 s, ±60 ms) subtracted from e before the dead-band;
-//      the value persisted as Calibration.biasMs (follow-service) is its settled-ticks-only twin `storedBiasS`;
+//      the value persisted as PartCalibration.biasMs (follow-service) is its settled-ticks-only twin `storedBiasS`;
 //   6. a spiral guard: |mean e'| over the last 20 s of TRACK above a threshold while κ̂ moves the way that
 //      sign would drive it freezes κ̂ for 10 s, halves f for the rest of the run and raises a warning.
 // A run that resumes following mid-run (`newRun({resume: true})`) may close the band's lag with
@@ -112,7 +112,7 @@ export const CONTROL = Object.freeze({
   /** Then it learns with weight 1 − |κ_meas − κ̂| / biasKappaTol (nothing while the tempi differ more). */
   biasKappaTol: 0.005,
   /**
-   * The value saved as Calibration.biasMs (`storedBiasS`) is the mean phase error over settled TRACK ticks only:
+   * The value saved as PartCalibration.biasMs (`storedBiasS`) is the mean phase error over settled TRACK ticks only:
    * after the probation, c ≥ biasMinConf, |κ_meas − κ̂| ≤ biasKappaTol and e − b inside the dead-band (the
    * controller is not correcting). It is offered for saving after storedBiasMinS of such ticks; otherwise the
    * stored value is left as it was. The operational b also absorbs the phase lag of a player who keeps changing
@@ -434,7 +434,7 @@ export class TempoController {
 
   /**
    * Latency inputs [GF §7.2, §8]: RT_eff = rtS + engineOffsetS + feelS − bAlgS. `biasS` sets the learned bias's
-   * start value (Calibration.biasMs / 1000). `measured` is false for the browser's latency estimate (it arms the
+   * start value (PartCalibration.biasMs / 1000). `measured` is false for the browser's latency estimate (it arms the
    * spiral guard behind the bias estimator).
    * @param {{ rtS?: number, engineOffsetS?: number, feelS?: number, bAlgS?: number, biasS?: number, measured?: boolean }} o
    */
@@ -458,7 +458,7 @@ export class TempoController {
   }
 
   /**
-   * The learned bias to persist as Calibration.biasMs / 1000: the mean phase error over settled TRACK ticks
+   * The learned bias to persist as PartCalibration.biasMs / 1000: the mean phase error over settled TRACK ticks
    * (CONTROL.storedBiasMinS), or null when there were too few of them (keep the stored value).
    * @returns {number|null}
    */

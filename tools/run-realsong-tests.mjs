@@ -18,7 +18,7 @@
 //
 // The separation and follower checks run per instrument. By default for the guitar and
 // every instrument the song has live takes for (live-<instrument>-<take>.wav next to the guitar's); the
-// reference of any stem but the legacy one is built in Node with the tree's own stage B, so --root judges
+// reference of any stem but the guitar's is built in Node with the tree's own stage B, so --root judges
 // what that tree would build.
 //
 //   --instrument L  judge these instruments (comma-separated: guitar, bass, keys, vocals, drums)

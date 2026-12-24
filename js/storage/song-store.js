@@ -19,7 +19,6 @@ import * as realOpfs from './opfs.js';
 import { ANALYSIS_VERSION, MANIFEST_SCHEMA, SAMPLE_RATE } from '../contracts/constants.js';
 import { MODELS, SEPARATION_MODEL_IDS } from '../contracts/models.js';
 import { validateAnalysis, validateManifest } from '../contracts/schema.js';
-import { tempoOf } from '../contracts/grid.js';
 import { stemsForModel } from '../contracts/stems.js';
 import { followerRefFile } from '../contracts/instruments.js';
 
@@ -125,10 +124,9 @@ export function songPaths(songId) {
     /** `…/beat-logits.f32` */
     beatLogits: [...analysisDir, 'beat-logits.f32'],
     /**
-     * `…/follower-<sr>-f<FEATURE_VERSION>-<modelId>.bin` (§4.2) for the legacy stem (stem omitted, or
-     * instrumentStem(modelId, 'guitar')), `…-<modelId>-<stem>.bin` for any other stem (followerRefFile).
+     * `…/follower-<sr>-f<FEATURE_VERSION>-<modelId>-<stem>.bin` (§4.2, followerRefFile).
      */
-    followerRef: (/** @type {number} */ sr = SAMPLE_RATE, /** @type {SeparationModelId} */ modelId, /** @type {StemName|undefined} */ stem) => {
+    followerRef: (/** @type {number} */ sr, /** @type {SeparationModelId} */ modelId, /** @type {StemName} */ stem) => {
       checkModel(modelId);
       return [...analysisDir, followerRefFile(sr, modelId, stem)];
     },
@@ -171,7 +169,7 @@ export function defaultManifest(init, nowIso) {
     },
     analysis: { status: 'none', version: ANALYSIS_VERSION, dir: `analysis/a${ANALYSIS_VERSION}`, stageB: 'pending' },
     followerRefs: [],
-    user: { meter: null, tempoScale: 1, downbeatShift: 0, tempoPct: 100, mix: null, lastX: 0, countIn: null },
+    user: { meter: null, tempoScale: 1, downbeatShift: 0, tempoPct: 100, mix: null, mixPart: null, lastX: 0, countIn: null },
   };
 }
 
@@ -208,37 +206,6 @@ export function analysisProblems(analysis, manifest = null) {
     problems.push(`songId: ${analysis.songId} is not this song (${manifest.songId})`);
   }
   return problems;
-}
-
-/**
- * Load-time migration: `tempo.songBpm` and `tempo.localBpm` are derived from `beats` and
- * `beatConf` (`tempoOf`, js/contracts/grid.js). Older stored analyses hold medians of
- * frame-quantised intervals (180 BPM read as 176.47), so the tempo is recomputed on every load instead
- * of being trusted; for a current analysis this reproduces the stored values exactly. No re-analysis,
- * no re-separation, nothing written. Returns the same object (its `tempo` replaced).
- * @template {{ beats?: unknown, beatConf?: unknown, tempo?: unknown }} A
- * @param {A} analysis a valid Analysis
- * @returns {A}
- */
-export function withDerivedTempo(analysis) {
-  const beats = /** @type {any} */ (analysis)?.beats;
-  if (!Array.isArray(beats) || beats.length < 2) return analysis;
-  const conf = /** @type {any} */ (analysis).beatConf;
-  /** @type {any} */ (analysis).tempo = tempoOf(beats, Array.isArray(conf) ? conf : null);
-  return analysis;
-}
-
-/**
- * The derived song tempo of an analysis.json read for a library row, or null when its beats are
- * unusable (the row then falls back to the stored value).
- * @param {any} a
- * @returns {number|null}
- */
-function derivedSongBpm(a) {
-  const beats = a?.beats;
-  if (!Array.isArray(beats) || beats.length < 2 || !beats.every((t, i) => Number.isFinite(t) && (i === 0 || t > beats[i - 1]))) return null;
-  const v = tempoOf(beats, Array.isArray(a.beatConf) ? a.beatConf : null).songBpm;
-  return Number.isFinite(v) ? v : null;
 }
 
 /**
@@ -285,7 +252,7 @@ export class SongStore extends EventTarget {
   /**
    * Paths of a song's files (segment arrays below STORAGE_ROOT): `{dir, manifest, mix,
    * stem(modelId, stem), stems(modelId), progress(modelId), analysisDir, analysis, beatLogits,
-   * followerRef(sr, modelId, stem?), file(rel), takes, take(takeId)}`.
+   * followerRef(sr, modelId, stem), file(rel), takes, take(takeId)}`.
    * @param {string} songId
    */
   paths(songId) {
@@ -309,7 +276,8 @@ export class SongStore extends EventTarget {
   }
 
   /**
-   * The cached manifest, else the one on disk (null when missing or unreadable). Not a copy.
+   * The cached manifest, else the one on disk (null when missing, unreadable or of another MANIFEST_SCHEMA).
+   * Not a copy.
    * @param {string} songId
    * @returns {Promise<SongManifest|null>}
    */
@@ -324,6 +292,10 @@ export class SongStore extends EventTarget {
       return null;
     }
     if (!isPlainObject(m) || m.songId !== songId) return null;
+    if (m.schema !== MANIFEST_SCHEMA) {
+      console.warn(`songs: manifest of ${songId} has schema ${m.schema}, not ${MANIFEST_SCHEMA}`);
+      return null;
+    }
     const problems = validateManifest(m);
     if (problems.length) console.warn(`songs: manifest of ${songId} has problems`, problems);
     this.#cache.set(songId, m);
@@ -435,7 +407,7 @@ export class SongStore extends EventTarget {
     if (m.analysis?.status === 'stage-a' || m.analysis?.status === 'done') {
       try {
         const a = await this.#opfs.readJson(p.analysis);
-        const v = derivedSongBpm(a) ?? a?.tempo?.songBpm;
+        const v = a?.tempo?.songBpm;
         if (typeof v === 'number' && Number.isFinite(v)) bpm = v;
       } catch { /* unreadable analysis: no tempo shown */ }
     }
@@ -538,8 +510,7 @@ export class SongStore extends EventTarget {
 
   /**
    * The song's analysis, or null when it is missing or not valid for the current registry and stems
-   * (`analysisProblems`, §4.7; the problems are logged with console.warn). Its `tempo` is recomputed
-   * from the beats on every load (`withDerivedTempo`).
+   * (`analysisProblems`, §4.7; the problems are logged with console.warn).
    * @param {string} songId
    * @returns {Promise<Analysis|null>}
    */
@@ -560,7 +531,7 @@ export class SongStore extends EventTarget {
       console.warn(`songs: cached analysis of ${songId} is not usable`, problems.slice(0, 8));
       return null;
     }
-    return withDerivedTempo(a);
+    return a;
   }
 
   /**

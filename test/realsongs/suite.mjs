@@ -7,7 +7,7 @@
 //
 // Per instrument: besides the guitar (checks unchanged), every requested instrument with live takes is
 // judged on its own stem: separation.<instrument>.* and follow.<instrument>.* (the drift take against
-// INSTRUMENT_THRESHOLDS; orig takes are reported only). The reference of a stem other than the legacy one is
+// INSTRUMENT_THRESHOLDS; orig takes are reported only). The reference of a stem other than the guitar's is
 // built with the tree's own stage B from the import's stems (follow-eval.mjs instrumentReference) into the
 // run's work directory.
 //
@@ -196,7 +196,7 @@ export function instrumentFollowChecks(c, inst, takes, reference) {
  *   uiWhy?: string, codeRoot: string, log: (s: string) => void,
  *   instruments?: import('../../js/contracts/types.js').Instrument[], refDir?: string|null }} p
  *   `instruments`: whose separation and follower checks run (default the guitar's alone); `refDir`: where the
- *   references of stems other than the legacy one are built (needed when such an instrument is judged)
+ *   references of stems other than the guitar's are built (needed when such an instrument is judged)
  */
 export async function judgeSong({ song, tier, importDir, ui, uiWhy = 'the UI did not run', codeRoot, log, instruments = ['guitar'], refDir = null }) {
   const c = checker(tier);
@@ -320,13 +320,13 @@ export async function judgeSong({ song, tier, importDir, ui, uiWhy = 'the UI did
     }
     sumVsMixJudged = true;
 
-    // ---- follower: the guitar's reference is the legacy stem's, the one the import wrote
+    // ---- follower: the guitar's reference is the one the import wrote
     /** @type {string|null} */
     let refFile = null;
     let refWhy = '';
     try {
       const mod = await follower();
-      refFile = await instrumentReference(mod, { importDir, analysis, manifest, stem: mod.legacyRefStem(/** @type {string} */ (modelId)), outDir: /** @type {string} */ (refDir) });
+      refFile = await instrumentReference(mod, { importDir, analysis, manifest, stem: instrumentStem(/** @type {any} */ (modelId), 'guitar'), outDir: /** @type {string} */ (refDir) });
     } catch (e) {
       refWhy = errText(e);
     }

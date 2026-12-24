@@ -7,9 +7,7 @@
 // median + 3·MAD of the flux, at least 50 ms apart (the higher one wins); counted per beat interval
 // [beat_j, beat_{j+1}) (the last beat ends at the song's duration).
 // The instrument's per-bar onset rate and activity come from the follower reference (§8.2, §9.5) and
-// are merged by stage B; they are not computed here. The instrumentOnsetRate / instrumentActiveFrac pair
-// belongs to the legacy stem (guitar on 6-stem models, other on 4-stem); any other stem's rates live in
-// intensity.parts[stem] (js/contracts/instruments.js, D29).
+// are merged into intensity.parts[stem] by stage B (js/contracts/instruments.js, D29); they are not computed here.
 //
 // Pure module: no window, document, navigator or Web Audio at import time.
 

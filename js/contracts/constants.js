@@ -5,22 +5,13 @@
 export const SAMPLE_RATE = 44100;
 /** OPFS root directory below `navigator.storage.getDirectory()` (§4.2). */
 export const STORAGE_ROOT = 'session/v1';
-/** `SongManifest.schema` (§4.5). */
-export const MANIFEST_SCHEMA = 1;
+/** `SongManifest.schema` (§4.5). A song with another schema cannot be opened, only deleted or imported again. */
+export const MANIFEST_SCHEMA = 2;
 /** `Analysis.version` and the `analysis/a<N>` directory (§4.2). */
 export const ANALYSIS_VERSION = 1;
 /**
- * `Analysis.revision` (§4.7): the analysis code's results changed without a format change.
- * Stage A and `an/regrid` write it. An analysis by the app's own models with an older revision (or none, = 1)
- * is re-run on open with `an/regrid` from the cached Beat This! logits (grid,
- * sub-frame beats, LinkSeg sections, then stage B and the follower reference; never separation), so songs
- * imported before a revision get its beats and sections. 2: sub-frame beats and the merge of weak same-label boundaries (§A3.4 step 3b).
- */
-export const ANALYSIS_REVISION = 2;
-/**
- * Follower reference feature version (§4.4); any change to the gate, low-res recipe or features bumps it.
- * 2: every reference carries the onset-scale floor; version-1 files may
- * lack it, so songs whose reference is version 1 get it rebuilt on open (the repair path, §4.7).
+ * Follower reference feature version (§4.4); any change to the gate, low-res recipe or features bumps it,
+ * and songs get their reference rebuilt on open (the repair path, §4.7).
  */
 export const FEATURE_VERSION = 2;
 /** int16 file value × PCM_SCALE = float sample: a fixed 6 dB of headroom in `.s16` files (§4.3). */

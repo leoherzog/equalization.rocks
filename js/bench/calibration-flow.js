@@ -7,8 +7,7 @@
 //                               then the engine offset (the same sweep through a Signalsmith node);
 //   estimateBleed({seconds})    plays the open song's backing (your part's stem muted) and asks the follower
 //                               worker for the bleed gain (`fol/estimate-bleed`) [GF §3.1], stored for your
-//                               instrument (guitar: the top-level fields; any other: `parts[instrument]` with the
-//                               Follow input channel, D33);
+//                               instrument with the Follow input channel (`parts[instrument]`, D33);
 //   useEstimate()               the uncalibrated estimate (baseLatency + outputLatency + input latency);
 //   saveBias(ms, instrument)    the follow controller's learned bias for the current key and the instrument (§8.5);
 //   cancel()                    aborts the running job (leaving the Session Musician tab calls it); true when one ran;
@@ -17,7 +16,7 @@
 // null) whenever that changes.
 // The output in the key is the one the AudioContext really plays to (`ac.sinkId`, once the context
 // exists; the Settings value only before that, or when the saved device was not available and the context fell back
-// to the default output), and every new measurement records the output's name as `outputLabel` (additive field), so
+// to the default output), and every new measurement records the output's name as `outputLabel`, so
 // follow mode can tell when "System default" has become another device (`currentOutputLabel()`,
 // follow-service's `outputMismatch`).
 //
@@ -67,11 +66,11 @@ const BLEED_ASK = Object.freeze({
 
 /**
  * The status line while the bleed test plays the backing.
- * @param {unknown} instrument an Instrument; 'piano' is keys, anything else guitar
+ * @param {Instrument} instrument
  * @param {number} seconds
  */
 export function bleedPrompt(instrument, seconds) {
-  return `${BLEED_ASK[normalizeInstrument(instrument) ?? 'guitar']}: playing the backing for ${seconds} s…`;
+  return `${BLEED_ASK[instrument]}: playing the backing for ${seconds} s…`;
 }
 
 /**
@@ -107,8 +106,7 @@ function partStems(ctx, instrument) {
  *   stores the bleed for `instrument` (default: the open song's instrument, else the setting); refuses an
  *   instrument whose stem is not the one the open song mutes
  * @property {() => Promise<Calibration>} useEstimate
- * @property {(ms: number, instrument?: Instrument) => Calibration|null} saveBias the learned bias for `instrument`
- *   (default guitar: the top-level biasMs)
+ * @property {(ms: number, instrument: Instrument) => Calibration|null} saveBias the learned bias for `instrument`
  * @property {(partial: Partial<Calibration>) => Calibration|null} updateCurrent merge fields into the current
  *   key's calibration (null when there is none)
  * @property {Calibration|null} current the calibration for the current input/output/render size
@@ -373,12 +371,12 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
 
   /**
    * The speaker-bleed gain [GF §3.1]: play the open song's backing (the instrument stem muted) and let
-   * the follower worker estimate G[b] over `seconds` of capture on the Follow input. It is stored for the
-   * player's instrument (D33): guitar's in the top-level fields, any other's in its `parts` slot
-   * together with the Follow input channel it was measured on. The muted stem is always the open song's
-   * instrument stem (`engine.mixer.instrumentStem`), so an `instrument` whose stem is another one (a caller's,
-   * or the session's while a reopen for another part has already swapped the engine's stem) is refused before
-   * anything plays: its bleed would be measured with the wrong part playing and stored in the wrong slot.
+   * the follower worker estimate G[b] over `seconds` of capture on the Follow input. It is stored in the
+   * player's instrument's `parts` slot, together with the Follow input channel it was measured on (D33).
+   * The muted stem is always the open song's instrument stem (`engine.mixer.instrumentStem`), so an `instrument`
+   * whose stem is another one (a caller's, or the session's while a reopen for another part has already swapped the
+   * engine's stem) is refused before anything plays: its bleed would be measured with the wrong part playing and
+   * stored in the wrong slot.
    * @type {CalibrationService['estimateBleed']}
    */
   async function estimateBleed({ seconds = BLEED_SECONDS, signal, instrument = instrumentOf(ctx) } = {}) {
@@ -436,7 +434,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       // The parts of the record as stored now (not as at the start), so nothing written meanwhile is lost.
       const stored = loadCalibration(keyOf(cal), opts) ?? cal;
       const channel = ctx.store?.get('input')?.channel ?? null;
-      const next = updateCalibration(keyOf(cal), partPatch(stored, instrument, { bleedG: res.bleedG, noiseFloorDb: res.noiseFloorDb, channel }), opts);
+      const next = updateCalibration(keyOf(cal), partPatch(stored, id, { bleedG: res.bleedG, noiseFloorDb: res.noiseFloorDb, channel }), opts);
       refresh();
       return /** @type {Calibration} */ (next);
     } finally {
@@ -504,12 +502,11 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
 
   /**
    * Store the controller's learned bias for the current key (§10.1 step 4) and the instrument it was learned
-   * with (D33): guitar's is the top-level biasMs, any other instrument's lives in its `parts` slot. Null when
-   * the current input/output has no calibration yet.
+   * with (D33). Null when the current input/output has no calibration yet.
    * @param {number} ms
-   * @param {Instrument} [instrument]
+   * @param {Instrument} instrument
    */
-  function saveBias(ms, instrument = 'guitar') {
+  function saveBias(ms, instrument) {
     if (typeof ms !== 'number' || !Number.isFinite(ms)) throw new TypeError(`calibration.saveBias: expected a finite number of ms, got ${String(ms)}`);
     return updateCurrent(partPatch(loadCalibration(currentKey(), opts), instrument, { biasMs: ms }));
   }
@@ -591,27 +588,21 @@ function onInput(channel) {
 }
 
 /**
- * The status line under the card. Guitar's bias and bleed are the top-level fields;
- * any other instrument's are its own (partCalibration), named with the part and the Follow input.
+ * The status line under the card. The bias and the bleed are the instrument's own (partCalibration), named with the
+ * part and the Follow input.
  * @param {Calibration|null} cal
  * @param {boolean} hp settings.headphones
- * @param {unknown} [instrument] the player's Instrument ('piano' is keys, anything else guitar)
+ * @param {Instrument} instrument the player's instrument
  * @param {0|1|'sum'|null} [channel] the Follow input channel
  */
-export function statusText(cal, hp, instrument = 'guitar', channel = null) {
+export function statusText(cal, hp, instrument, channel = null) {
   if (!cal) return 'Not calibrated for this input and output yet. Follow mode needs a round-trip measurement.';
   const when = new Date(cal.date);
   const date = Number.isNaN(when.getTime()) ? cal.date : when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const parts = [`Calibrated with ${methodText(cal)} (${date}): round trip ${fmtMs(cal.rttMs)}.`];
   if (cal.polarity === -1) parts.push('The loopback is inverted (polarity −1).');
-  const id = normalizeInstrument(instrument) ?? 'guitar';
-  if (id === 'guitar') {
-    parts.push(cal.biasMs !== 0 ? `Learned timing bias: ${fmtMs(cal.biasMs, 0)}.` : 'No timing bias learned yet.');
-    if (!hp) parts.push(cal.bleedG ? 'Speaker bleed measured.' : 'Speaker bleed not measured yet.');
-    return parts.join(' ');
-  }
-  const p = partCalibration(cal, id, channel);
-  const yours = `your ${INSTRUMENT_LABELS[id].toLowerCase()}`;
+  const p = partCalibration(cal, instrument, channel);
+  const yours = `your ${INSTRUMENT_LABELS[instrument].toLowerCase()}`;
   parts.push(p.biasMs !== 0 ? `Learned timing bias for ${yours}: ${fmtMs(p.biasMs, 0)}.` : `No timing bias learned for ${yours} yet.`);
   if (!hp) parts.push(p.bleedG ? `Speaker bleed measured for ${yours}${onInput(channel)}.` : `Speaker bleed not measured for ${yours}${onInput(channel)} yet.`);
   return parts.join(' ');
@@ -769,8 +760,7 @@ function bindLatencyCard(ctx, svc, doc) {
       const g = (partCalibration(cal, instrument, channel).bleedG ?? []).slice().sort((x, y) => x - y);
       const med = g.length ? g[g.length >> 1] : 0;
       const db = med > 0 ? `${(10 * Math.log10(med)).toFixed(1).replace('-', '−')} dB` : '−∞ dB';
-      const whose = instrument === 'guitar' ? '' : ` for your ${INSTRUMENT_LABELS[instrument].toLowerCase()}${onInput(channel)}`;
-      const say = `Speaker bleed measured${whose}: median gain ${db}.`;
+      const say = `Speaker bleed measured for your ${INSTRUMENT_LABELS[instrument].toLowerCase()}${onInput(channel)}: median gain ${db}.`;
       return { say, keep: say };
     });
   });

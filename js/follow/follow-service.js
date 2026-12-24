@@ -5,14 +5,14 @@
 // engine events to the follower (`run-start` → `fol/start`, `timemap` → `fol/timemap`, `edge-committed` →
 // `fol/edge`, pause/stop → `fol/stop`, κ̂ → `fol/tempo` at 10 Hz), mid-run enable (a synthetic `fol/start` from
 // the engine's position plus the current time map), and the way back (rate source removed, learned bias saved
-// as Calibration.biasMs, input released).
+// in the calibration, input released).
 //
 // Per instrument (§8.6, D27, D31, D33): Follow mode follows the player's instrument, the one the open song was
 // opened with (`session.instrument`, else the setting). The reference is the one of the session's instrument stem
-// (`findFollowerRef`, `followerRef(sr, modelId, stem)`); a non-legacy stem that holds almost none of the part
-// blocks it ('part-missing'). The bleed, noise floor and learned bias are the instrument's own calibration slot
-// (`partCalibration`, `followConfigureArgs`, `saveBias(ms, instrument)`), and a microphone part on speakers without
-// a bleed measured for it raises the 'bleed-unmeasured' warning. Guitar's texts and values are unchanged.
+// (`findFollowerRef`, `followerRef(sr, modelId, stem)`); a stem that holds almost none of the part blocks it
+// ('part-missing'). The bleed, noise floor and learned bias are the instrument's own calibration slot
+// (`partCalibration`, `followConfigureArgs`, `saveBias(ms, instrument)`), and a microphone part on speakers without a
+// bleed measured for it raises the 'bleed-unmeasured' warning.
 //
 // It writes `store.follow` (≤ 10 Hz while running, at once on state changes) and emits EV.FOLLOW_STATE. Follower
 // updates (50 Hz) and levels (10 Hz) never go on the bus: `onUpdate`, `onLevel` and `latest()` serve them to the
@@ -45,8 +45,8 @@ import { TempoController, CONTROL, knobParams } from './controller.js';
 
 /**
  * Why follow mode is unavailable (the `#follow-warning` text) or what it warns about while it runs.
- * Typographic apostrophes as in all UI copy. The texts that name the player's part are the guitar ones here
- * ('part-missing' the keys one, 'bleed-unmeasured' the vocal one); `followText` gives every instrument's.
+ * Typographic apostrophes as in all UI copy. The texts that name the player's part are one instrument's here;
+ * `followText` gives every instrument's.
  */
 export const FOLLOW_TEXT = Object.freeze({
   'no-song': 'Open a song to use Follow mode.',
@@ -71,23 +71,21 @@ export const FOLLOW_TEXT = Object.freeze({
 });
 
 /**
- * A FOLLOW_TEXT entry for the player's instrument (anything that is not one counts as guitar): 'no-reference'
- * names the part's reference (byte-identical to FOLLOW_TEXT for guitar), 'part-missing' the instrument's stem,
- * and 'bleed-unmeasured' a drummer's mics or a singer's mic. Every other code is FOLLOW_TEXT's; null for an
+ * A FOLLOW_TEXT entry for the player's instrument: 'no-reference' names the part's reference,
+ * 'part-missing' the instrument's stem, and 'bleed-unmeasured' a drummer's mics or a singer's mic. Every other code is FOLLOW_TEXT's; null for an
  * unknown code.
  * @param {string} code
- * @param {unknown} [instrument] an Instrument; 'piano' is keys, anything else guitar
+ * @param {Instrument} instrument
  * @returns {string|null}
  */
-export function followText(code, instrument = 'guitar') {
-  const id = normalizeInstrument(instrument) ?? 'guitar';
+export function followText(code, instrument) {
   switch (code) {
     case 'no-reference':
-      return `Follow mode needs the song’s ${PART_NOUNS[id]} reference, which is not ready yet. Reopen the song to prepare it.`;
+      return `Follow mode needs the song’s ${PART_NOUNS[instrument]} reference, which is not ready yet. Reopen the song to prepare it.`;
     case 'part-missing':
-      return `This song’s separated ${INSTRUMENT_LABELS[id]} stem holds almost none of your part, so Follow mode has nothing to follow. Play along with Follow mode off, or choose another instrument in Settings.`;
+      return `This song’s separated ${INSTRUMENT_LABELS[instrument]} stem holds almost none of your part, so Follow mode has nothing to follow. Play along with Follow mode off, or choose another instrument in Settings.`;
     case 'bleed-unmeasured':
-      return id === 'drums'
+      return instrument === 'drums'
         ? 'Your drum mics also hear the band from the speakers, and that bleed has not been measured: Follow mode may take the band for you. Use headphones, or measure the speaker bleed on the Test bench.'
         : FOLLOW_TEXT['bleed-unmeasured'];
     default:
@@ -135,7 +133,7 @@ export const OUTPUT_LATENCY_TOL_S = 0.03;
  * Does the calibration still describe the output in use? The calibration key holds the chosen
  * output (`sinkId`), but "System default" stays '' when the system's default output changes (wired → Bluetooth), so
  * the calibration of the old device would be used silently. The calibration records the output's reported delay
- * (`outputLatency`) and, when measured by this version, the output's name (`outputLabel`); either one differing from
+ * (`outputLatency`) and the output's name (`outputLabel`); either one differing from
  * the output now is a different output. Unknown values (a delay of 0 before audio flowed, an empty name) never count.
  * @param {any} cal the Calibration
  * @param {{ outputLatency?: number|null, label?: string|null }} now `outputLatency` only once it can be trusted
@@ -148,7 +146,7 @@ export function outputMismatch(cal, { outputLatency = null, label = null } = {})
     && Math.abs(outputLatency - then) > OUTPUT_LATENCY_TOL_S) {
     return { why: 'latency', then, now: outputLatency };
   }
-  const was = typeof cal.outputLabel === 'string' ? cal.outputLabel.trim() : '';
+  const was = cal.outputLabel.trim();
   const is = typeof label === 'string' ? label.trim() : '';
   if (was && is && was !== is) return { why: 'device', then: was, now: is };
   return null;
@@ -343,7 +341,7 @@ export function createFollowService(ctx, deps = {}) {
 
   const session = () => services.session ?? null;
   const calibration = () => services.calibration?.current ?? store.get('calibration') ?? null;
-  /** The Follow input channel (the bleed of a non-guitar part applies only on its own channel, D33). */
+  /** The Follow input channel (a bleed applies only on the channel it was measured on, D33). */
   const inputChannel = () => store.get('input')?.channel ?? null;
 
   /**
@@ -365,12 +363,10 @@ export function createFollowService(ctx, deps = {}) {
     if (stageB !== 'done') return no(stageB === 'failed' ? 'analysis-failed' : 'no-analysis');
     const m = s.manifest;
     const modelId = m?.separation?.modelId;
-    // Null = the legacy stem; on a model that is not a separation model no reference matches (below).
-    const stem = s.instrumentStem ?? null;
-    // D31: a stem other than the legacy one that holds almost none of the part gives the follower nothing to lock
-    // on (it relocates falsely instead), whether or not its reference exists. partMissing exempts the legacy
-    // stem, so guitar (and keys on a 4-stem model) are never refused for it.
-    if (partMissing(s.analysis?.intensity, stem, modelId)) return no('part-missing');
+    const stem = s.instrumentStem;
+    // D31: a stem that holds almost none of the part gives the follower nothing to lock on (it relocates falsely
+    // instead), whether or not its reference exists.
+    if (partMissing(s.analysis?.intensity, stem)) return no('part-missing');
     if (!findFollowerRef(m?.followerRefs, modelId, stem)) return no(s.busy ? 'no-analysis' : 'no-reference');
     if (!services.input) return no('no-input-service');
     if (!store.get('input')?.granted) return no('no-permission');
@@ -687,11 +683,11 @@ export function createFollowService(ctx, deps = {}) {
   const kappaRef = (engine) => (Number(engine?.tempoPct) || 100) / 100;
 
   /**
-   * Latency inputs from the calibration and Settings (§8.5). With `bias`, the learned bias's start value is the
-   * instrument's own (D33: guitar's is the top-level biasMs; another part starts warm from 0 until it has one).
-   * @param {any} cal @param {{ bias?: boolean, instrument?: Instrument }} [o]
+   * Latency inputs from the calibration and Settings (§8.5). With `bias`, the learned bias's start value is that of
+   * the instrument `bias` names (D33; 0 until it has one).
+   * @param {any} cal @param {{ bias?: Instrument|null }} [o]
    */
-  function applyLatency(cal, { bias = false, instrument = 'guitar' } = {}) {
+  function applyLatency(cal, { bias = null } = {}) {
     const sr = Number(cal.sampleRate) || SAMPLE_RATE;
     controller.setLatency({
       rtS: Number(cal.rttFrames) / sr,
@@ -699,7 +695,7 @@ export function createFollowService(ctx, deps = {}) {
       feelS: (Number(settings.get('feelOffsetMs')) || 0) / 1000,
       bAlgS: 0,
       measured: cal.method !== 'estimate',
-      ...(bias ? { biasS: partCalibration(cal, instrument).biasMs / 1000 } : {}),
+      ...(bias ? { biasS: partCalibration(cal, bias).biasMs / 1000 } : {}),
     });
   }
 
@@ -756,14 +752,13 @@ export function createFollowService(ctx, deps = {}) {
       r.inited = true;
       r.cap.start();
       const m = s.manifest;
-      // The reference of the session's instrument stem (D27: the legacy stem keeps today's file name).
       const refPath = services.songs.paths(songId).followerRef(SAMPLE_RATE, m.separation.modelId, s.instrumentStem);
       await r.client.call(OP.FOL_LOAD, { refPath, grid: s.grid.toFollowerGrid() });
       await r.client.call(OP.FOL_CONFIGURE, configureArgs(cal, headphones, instrument));
       if (!enabled || session()?.songId !== songId) throw new Error('the song changed while Follow mode was starting');
       controller.setKnob(Number(settings.get('followKnob') ?? CONTROL.knob));
       controller.setMeter(s.grid.meter);
-      applyLatency(cal, { bias: true, instrument });
+      applyLatency(cal, { bias: instrument });
       controller.reset({ kappa: kappaRef(engine) });
       r.unsubs.push(r.client.on(EVT.FOL_UPDATE, onFolUpdate));
       r.unsubs.push(r.client.on(EVT.FOL_LEVEL, onFolLevel));

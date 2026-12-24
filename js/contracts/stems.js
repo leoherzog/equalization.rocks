@@ -22,11 +22,8 @@ export const STEM_LABELS = Object.freeze({
   piano: 'Keys',
 });
 
-/**
- * Instrument names accepted besides stem names, and the stem each stands for (instrument → stem; the reverse of
- * STEM_ALIASES in js/contracts/instruments.js).
- */
-const INSTRUMENT_ALIASES = Object.freeze({ keys: 'piano' });
+/** The instruments whose stem has another name (instrument → stem). */
+const INSTRUMENT_STEMS = Object.freeze({ keys: 'piano' });
 
 /**
  * @param {unknown} s
@@ -52,15 +49,14 @@ export function stemsForModel(modelId) {
 /**
  * The stem that holds the player's instrument: the instrument itself when the model separates it, otherwise
  * `'other'`. On 6-stem models keys → `'piano'`; on 4-stem models guitar and keys → `'other'` (guitar plus keys
- * and synths, §5.3); bass, vocals and drums are stems of every model. 'guitar' is the default instrument, and
- * `instrumentStem(modelId, 'guitar')` is the legacy follower-reference stem (js/contracts/instruments.js).
+ * and synths, §5.3); bass, vocals and drums are stems of every model.
  * @param {ModelId} modelId
  * @param {string} [instrument] an instrument id (INSTRUMENTS in js/contracts/instruments.js) or a stem name
  * @returns {StemName}
  */
 export function instrumentStem(modelId, instrument = 'guitar') {
   const stems = stemsForModel(modelId);
-  const name = /** @type {StemName} */ (INSTRUMENT_ALIASES[instrument] ?? instrument);
+  const name = /** @type {StemName} */ (INSTRUMENT_STEMS[instrument] ?? instrument);
   return stems.includes(name) ? name : 'other';
 }
 

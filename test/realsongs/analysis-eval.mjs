@@ -14,7 +14,6 @@
 
 import { decodeSegments, linksegBeatTimes, psame, sameSegmentProb, LINKSEG_LABELS } from '../../js/analysis/linkseg.js';
 import { barLines, beatRange, isWeakBoundary, lowerBound, meanBlock, SAME_SEGMENT_BARS, toSections } from '../../js/analysis/structure.js';
-import { withDerivedTempo } from '../../js/storage/song-store.js';
 import { truthBpm } from './songs.mjs';
 
 /** Beat-matching tolerance (s), as the MIREX beat F-measure. */
@@ -82,7 +81,6 @@ export function beatMetrics(analysis, truth) {
   const offs = est.map((t) => 1000 * (t - clicks[nearestIndex(clicks, t)]));
   const bpm = truthBpm(truth);
   const stored = Number(analysis.tempo?.songBpm);
-  const derived = Number(withDerivedTempo(structuredClone(analysis)).tempo?.songBpm);
   // downbeats
   const meter = Number(analysis.meter) || 4;
   const phases = new Array(meter).fill(0);
@@ -107,8 +105,6 @@ export function beatMetrics(analysis, truth) {
     medianBeatToClickMs: median(offs),
     songBpm: stored,
     songBpmErrPct: (100 * Math.abs(stored - bpm)) / bpm,
-    songBpmOnLoad: derived,
-    songBpmOnLoadErrPct: (100 * Math.abs(derived - bpm)) / bpm,
     meter,
     downbeats: nDown,
     downbeatsOnClick: onClick,

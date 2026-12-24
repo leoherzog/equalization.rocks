@@ -20,14 +20,14 @@
 //   own `store.song.instrument` (the setting it was opened with; `songPartNote`), grounded on a real multitrack:
 //   HTDemucs's keys stem is mostly acoustic piano (a Rhodes and vibes went 52–60 % to Guitar), the bass stem takes a
 //   synth bass too, the drums stem the percussion (a tambourine 88–97 %), the vocals stem every voice (harmonies
-//   76–93 %). A part that is almost absent from its stem (`partMissing`) gets the empty-part note instead; the
-//   legacy stem (guitar, or SCNet's "Other") keeps its text.
+//   76–93 %). A part that is almost absent from its stem (`partMissing`) gets the empty-part note
+//   instead.
 // - Level meters read the engine's per-stem analysers in requestAnimationFrame while the Play view shows.
 // The footer's intensity controls belong to the improviser. No DOM access at import time.
 
 import { STEM_LABELS } from '../contracts/stems.js';
 import { MODELS } from '../contracts/models.js';
-import { legacyRefStem, partMissing, partPresence } from '../contracts/instruments.js';
+import { partMissing, partPresence } from '../contracts/instruments.js';
 import { fmtDb } from './format.js';
 import { onViewChange } from './router.js';
 import { setInnerAria, setText } from './wa.js';
@@ -50,7 +50,7 @@ const MODEL_NAMES = Object.freeze({ htdemucs6s: 'HTDemucs', htdemucs6s_full: 'HT
  * stem: the instrument stem is "Other", which is the instrument together with every instrument that is not drums,
  * bass or vocals. A 6-stem model (HTDemucs) separates the instrument, but its stem can also carry some of the
  * instruments that play in the same range (keys, other guitars, harmonica …). The bass, drums, vocals and keys
- * stems say what else they hold; a part almost absent from a stem other than the legacy one
+ * stems say what else they hold; a part almost absent from its stem
  * (`present` false) gets the empty-part text, with the share of bars where it reaches the stem.
  * @param {string|null|undefined} modelId the song's separation model
  * @param {StemName|null|undefined} stem the instrument stem
@@ -63,14 +63,11 @@ export function partNote(modelId, stem, instrument = 'guitar', { present = true,
   const spec = modelId && Object.hasOwn(MODELS, modelId) ? /** @type {any} */ (MODELS)[modelId] : null;
   const name = /** @type {Record<string, string>} */ (MODEL_NAMES)[/** @type {string} */ (modelId)] ?? 'The separation model';
   const label = STEM_LABELS[stem] ?? stem;
-  // The legacy stem (guitar, SCNet's "Other") never gets the empty-part text, as it is exempt from part-missing.
-  // The view decides with `partMissing` (`songPartNote`); this keeps a raw presence from any caller to that rule.
-  const legacy = spec?.kind === 'separation' ? legacyRefStem(/** @type {any} */ (modelId)) : null;
-  if (present === false && legacy !== null && stem !== legacy) {
+  if (present === false) {
     const pct = Math.round((Number.isFinite(share) ? Number(share) : 0) * 100);
     return `This song’s ${label} stem is almost silent (your part reaches it in only ${pct}% of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
   }
-  const keys = instrument === 'keys' || instrument === 'piano';
+  const keys = instrument === 'keys';
   if (stem === 'other') {
     const four = spec?.stems === 4;
     const mine = keys ? 'keys' : instrument === 'guitar' || !instrument ? 'guitar' : instrument;
@@ -103,8 +100,8 @@ export function partNote(modelId, stem, instrument = 'guitar', { present = true,
 export function songPartNote(song, setting, intensity) {
   const instrument = song.instrument ?? setting ?? 'guitar';
   const stem = song.instrumentStem;
-  if (!partMissing(intensity, stem, /** @type {any} */ (song.modelId))) return partNote(song.modelId, stem, instrument);
-  const { share } = partPresence(intensity, /** @type {StemName} */ (stem));
+  if (!stem || !partMissing(intensity, stem)) return partNote(song.modelId, stem, instrument);
+  const { share } = partPresence(intensity, stem);
   return partNote(song.modelId, stem, instrument, { present: false, share });
 }
 

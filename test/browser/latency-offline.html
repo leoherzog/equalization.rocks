@@ -426,7 +426,7 @@
       assert(cal.loopChannel === 1 && cal.method === 'cable', `loopChannel ${cal.loopChannel}, method ${cal.method}`);
       assert(Math.abs(cal.rttFrames - DELAY_FRAMES) <= 0.1, `stored rttFrames ${cal.rttFrames}`);
       assert(cal.inputLabel === 'Test source' && cal.sinkId === '' && cal.runs === 5, `label ${cal.inputLabel}, sink ${cal.sinkId}, runs ${cal.runs}`);
-      assert(cal.biasMs === 0 && cal.headphones === false, `biasMs ${cal.biasMs}`);
+      assert(JSON.stringify(cal.parts) === '{}' && cal.headphones === false, `parts ${JSON.stringify(cal.parts)}`);
       assert(directOffsetMs !== null && Math.abs(cal.engineOffsetMs - directOffsetMs) < 0.3,
         `stored engineOffsetMs ${cal.engineOffsetMs}, measured directly ${directOffsetMs}`);
       assert(JSON.stringify(chainCalls) === '[1]', `input chains opened with channels ${JSON.stringify(chainCalls)}, expected [1]`);
@@ -444,23 +444,23 @@
       const svc = ctx.services.calibration;
       const key = svc.key;
       const before = JSON.parse(localStorage.getItem(LS.latency))[key];
-      const saved = svc.saveBias(-12);
-      assert(saved && saved.biasMs === -12, `saveBias returned ${JSON.stringify(saved)}`);
-      assert(JSON.parse(localStorage.getItem(LS.latency))[key].biasMs === -12, 'biasMs −12 stored');
+      const saved = svc.saveBias(-12, 'guitar');
+      assert(saved && saved.parts.guitar.biasMs === -12, `saveBias returned ${JSON.stringify(saved)}`);
+      assert(JSON.parse(localStorage.getItem(LS.latency))[key].parts.guitar.biasMs === -12, 'biasMs −12 stored');
       assert(loadCalibration(key).rttFrames === before.rttFrames, 'other fields kept');
       await sleep(20);
-      assert(/bias: −12 ms/.test($('calibration-status').textContent), `#calibration-status: ${$('calibration-status').textContent}`);
+      assert(/bias for your guitar: −12 ms/.test($('calibration-status').textContent), `#calibration-status: ${$('calibration-status').textContent}`);
       // A new measurement (through the card) keeps it.
       await sleep(5);
       $('measure-latency').click();
       await untilIdle(svc);
       const after = JSON.parse(localStorage.getItem(LS.latency))[key];
-      metric('bias.afterNewMeasurement', after.biasMs, 'ms');
+      metric('bias.afterNewMeasurement', after.parts.guitar?.biasMs, 'ms');
       metric('bias.secondRttMs', round(after.rttMs), 'ms');
-      assert(after.biasMs === -12, `biasMs after a new measurement: ${after.biasMs}`);
+      assert(after.parts.guitar?.biasMs === -12, `parts after a new measurement: ${JSON.stringify(after.parts)}`);
       assert(after.date !== before.date, 'a new measurement was stored');
       assert(Math.abs(after.rttMs - DELAY_S * 1000) <= 0.1, `second rtt ${after.rttMs}`);
-      assert(/bias: −12 ms/.test($('calibration-status').textContent), 'status still shows the bias');
+      assert(/bias for your guitar: −12 ms/.test($('calibration-status').textContent), 'status still shows the bias');
     });
 
     test('calibration card: the bleed estimate plays the backing and stores G from fol/estimate-bleed', async () => {
@@ -510,20 +510,21 @@
       clearInterval(watch);
       const cal = svc.current;
       metric('bleed.seconds', round((performance.now() - t0) / 1000, 2), 's');
-      assert(Array.isArray(cal.bleedG) && cal.bleedG.length === 77, `bleedG ${JSON.stringify(cal.bleedG)?.slice(0, 80)}`);
-      const g = median(cal.bleedG);
+      const slot = cal.parts.guitar;
+      assert(slot.bleedG?.length === 77, `bleedG ${JSON.stringify(slot.bleedG)?.slice(0, 80)}`);
+      const g = median(slot.bleedG);
       const expected = 1.5 * 0.05 ** 2;
       metric('bleed.medianG', round(g, 6));
       metric('bleed.expectedG', expected);
-      metric('bleed.noiseFloorDb', round(cal.noiseFloorDb, 1), 'dB');
+      metric('bleed.noiseFloorDb', round(slot.noiseFloorDb, 1), 'dB');
       assert(g > expected / 2 && g < expected * 2, `median G ${g}, expected ≈ ${expected}`);
-      assert(Number.isFinite(cal.noiseFloorDb), `noiseFloorDb ${cal.noiseFloorDb}`);
-      assert(cal.biasMs === -12 && Math.abs(cal.rttFrames - cal0.rttFrames) < 1e-9, 'the bleed estimate keeps the round trip and the bias');
+      assert(Number.isFinite(slot.noiseFloorDb), `noiseFloorDb ${slot.noiseFloorDb}`);
+      assert(slot.biasMs === -12 && Math.abs(cal.rttFrames - cal0.rttFrames) < 1e-9, 'the bleed estimate keeps the round trip and the bias');
       assert(validateCalibration(cal).length === 0, validateCalibration(cal).join('; '));
       assert(mutedDuring.includes(true), 'the guitar was muted while the backing played');
       assert(engine.mixer.getStem('guitar').mute === false, 'the guitar mute was restored');
       assert(engine.state === 'paused' || engine.state === 'stopped', `engine state ${engine.state} after the test`);
-      assert(/Speaker bleed measured: median gain \u221224\.\d dB/.test($('calibration-status').textContent), $('calibration-status').textContent);
+      assert(/Speaker bleed measured for your guitar[^:]*: median gain \u221224\.\d dB/.test($('calibration-status').textContent), $('calibration-status').textContent);
       assert(JSON.stringify(chainCalls.slice(nCalls)) === '["follow"]', `bleed chain ${JSON.stringify(chainCalls.slice(nCalls))}: the Follow (instrument) channel`);
       // Back to the loopback (the key stays 'Test source': with no test source the label, and so the
       // key, would change).
@@ -563,7 +564,7 @@
       metric('estimate.outputLatencyMs', round(ac.outputLatency * 1000), 'ms');
       assert(cal.method === 'estimate' && cal.loopChannel === null && cal.runs === 0, JSON.stringify(cal));
       approx(cal.rttMs, (cal.baseLatency + cal.outputLatency) * 1000, 1e-9, 'estimate = base + output (no input track for a test source)');
-      assert(cal.biasMs === -12 && Array.isArray(cal.bleedG), 'the estimate keeps the bias and the bleed');
+      assert(cal.parts.guitar?.biasMs === -12 && Array.isArray(cal.parts.guitar.bleedG), 'the estimate keeps the bias and the bleed');
       assert(/\(estimate\)/.test($('rtt').textContent) && $('engine-offset').textContent === '—', `#rtt ${$('rtt').textContent}`);
       assert(/estimate/.test($('calibration-status').textContent), $('calibration-status').textContent);
       assert(errors.length === 0, `EV.ERROR: ${JSON.stringify(errors.map((e) => e.message))}`);
@@ -610,8 +611,8 @@
       let bad = null;
       try { await svc.measure({ channel: 'sum' }); } catch (e) { bad = e; }
       assert(bad instanceof TypeError, 'bad channel refused');
-      assert(svc.saveBias(-12).biasMs === -12, 'saveBias on the current key');
-      try { svc.saveBias(NaN); bad = null; } catch (e) { bad = e; }
+      assert(svc.saveBias(-12, 'guitar').parts.guitar.biasMs === -12, 'saveBias on the current key');
+      try { svc.saveBias(NaN, 'guitar'); bad = null; } catch (e) { bad = e; }
       assert(bad instanceof TypeError, 'saveBias(NaN) refused');
       // The card reports a failed measurement on the bus and in the status line.
       const n = errors.length;

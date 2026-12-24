@@ -14,11 +14,11 @@ const STEMS = ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'];
 const BAR = 2;
 const close = (a, b, tol, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b} ± ${tol}, got ${a}`);
 
-/** An analysis with `n` 2-s bars and optional per-bar reference rates/activity. */
-function analysis(n, { rate = null, active = null } = {}) {
+/** An analysis with `n` 2-s bars and optional per-bar guitar reference rates and activity. */
+function analysis(n, { rate = null, active = () => 1 } = {}) {
   return {
     bars: Array.from({ length: n }, (_, i) => ({ i, start: i * BAR, end: (i + 1) * BAR, firstBeat: 4 * i, beatCount: 4 })),
-    intensity: rate ? { instrumentOnsetRate: Array.from({ length: n }, (_, b) => rate(b)), instrumentActiveFrac: active ? Array.from({ length: n }, (_, b) => active(b)) : null } : null,
+    intensity: rate ? { parts: { guitar: { onsetRate: Array.from({ length: n }, (_, b) => rate(b)), activeFrac: Array.from({ length: n }, (_, b) => active(b)) } } } : null,
   };
 }
 
@@ -285,7 +285,7 @@ describe('IntensityFollower', () => {
     close(f.intensity, raw, Math.abs(before - raw) + 1e-12, 'I only continues toward the held I_raw');
   });
 
-  test('with instrumentOnsetRate null, dense is 0.5 whatever the onset rate', () => {
+  test('without reference rates, dense is 0.5 whatever the onset rate', () => {
     const f = new IntensityFollower({ analysis: analysis(20), stems: STEMS, instrumentStem: 'guitar' });
     const clock = { t: 0 };
     feed(f, { from: 0, bars: 4, db: -20, rate: 2, clock });
@@ -414,7 +414,7 @@ describe('measured on the Karplus-Strong guitar fixture through the real LiveFro
     const ref = computeReference(fx.ref, { sr: SR, grid: g });
     // As stage B builds it: per-bar onset rate and activity from the reference, barDb from the instrument stem.
     const refDb = barLevelsDb(fx.ref, { bars: g.bars, duration: fx.ref.length / SR }, { sampleRate: SR });
-    const a = { bars: g.bars, intensity: { stems: STEMS, barDb: STEMS.map((s) => (s === 'guitar' ? refDb : refDb.map(() => -30))), instrumentOnsetRate: Array.from(ref.instrumentOnsetRate), instrumentActiveFrac: Array.from(ref.instrumentActiveFrac) } };
+    const a = { bars: g.bars, intensity: { stems: STEMS, barDb: STEMS.map((s) => (s === 'guitar' ? refDb : refDb.map(() => -30))), parts: { guitar: { onsetRate: Array.from(ref.instrumentOnsetRate), activeFrac: Array.from(ref.instrumentActiveFrac) } } } };
     const guitar = Float32Array.from(fx.live, (v, k) => v - fx.liveBleed[k]);
     /** Bars 8–15 (the chorus) at `gainDb`; returns per bar the level the band takes at its bar line, and stats. */
     const take = (gainDb) => {

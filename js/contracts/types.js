@@ -152,20 +152,16 @@
 /**
  * Per-bar intensity data (§4.5, §9.5).
  * @typedef {{ stems: StemName[], barDb: number[][], drumOnsetsPerBeat: number[],
- *             instrumentOnsetRate: number[]|null, instrumentActiveFrac: number[]|null,
  *             parts?: Partial<Record<StemName, PartRates>> }} Intensity
  *  barDb[k][bar] = RMS dB of stems[k] in that bar (finite; silence floored by the writer);
- *  instrumentOnsetRate (onsets/s) and instrumentActiveFrac (0–1) per bar, from the legacy stem's follower
- *  reference (instrumentStem(modelId, 'guitar')); parts (optional, D29) holds the same rates
- *  for any other stem whose reference was built, never for the legacy stem.
+ *  parts (D29) holds the rates of every stem whose follower reference was built (absent when none was).
  */
 
 /** @typedef {{ stemsModelId: SeparationModelId|'truth'|null, models: { beatthis: string, linkseg: string|null, chordmini: string|null } }} AnalysisInputs  model SHA-256s, or 'truth' in synthetic fixtures */
 
 /**
- * `analysis.json` (§4.5), validated by `validateAnalysis`. `revision` (optional): the
- * `ANALYSIS_REVISION` of the code that wrote it; absent = 1, re-run on open (§4.7).
- * @typedef {{ schema: 1, version: number, revision?: number, songId: string, durationS: number, inputs: AnalysisInputs,
+ * `analysis.json` (§4.5), validated by `validateAnalysis`.
+ * @typedef {{ schema: 1, version: number, songId: string, durationS: number, inputs: AnalysisInputs,
  *             beats: number[], beatInBar: number[], beatConf: number[], meter: 3|4, pickupBeats: number,
  *             bars: Bar[], tempo: Tempo, gridFlags: GridFlags,
  *             sections: Section[], sectionsSource: 'linkseg'|'foote'|'truth',
@@ -177,9 +173,8 @@
 /** Result of stage B, merged into analysis.json. @typedef {{ chords: Chords|null, key: Key|null, jump: Jump|null, intensity: Intensity|null }} AnalysisB */
 
 /**
- * @typedef {{ sr: number, featureVersion: number, modelId: SeparationModelId, file: string, stem?: StemName }} FollowerRef
- *  manifest `followerRefs` entry; file relative to the song dir; stem absent = the legacy stem,
- *  instrumentStem(modelId, 'guitar') (D27)
+ * @typedef {{ sr: number, featureVersion: number, modelId: SeparationModelId, stem: StemName, file: string }} FollowerRef
+ *  manifest `followerRefs` entry (D27); file relative to the song dir
  */
 
 // ============================================================================================
@@ -191,19 +186,19 @@
  *             modelSha256: string|null, backend: Backend|null, stems: { name: StemName, file: string }[],
  *             segmentsDone: number, segments: number, seconds: number|null, rtf: number|null, error?: string }} SeparationState
  */
-/** @typedef {{ status: 'none'|'running'|'stage-a'|'done'|'failed', version: number, dir: string, stageB: 'pending'|'running'|'done'|'failed'|'skipped', error?: string }} AnalysisState */
+/** @typedef {{ status: 'none'|'running'|'stage-a'|'done'|'failed', version: number, dir: string, stageB: 'pending'|'running'|'done'|'failed', error?: string }} AnalysisState */
 /**
  * @typedef {{ meter: 3|4|null, tempoScale: 1|2|0.5, downbeatShift: number, tempoPct: number,
  *             mix: Partial<Record<StemName, StemMix>>|null, lastX: number, countIn: CountIn|null,
- *             mixPart?: StemName }} SongUserPrefs
- *  countIn null = use the Settings defaults; mixPart = the player's stem when `mix` was saved, written only
- *  for a non-legacy stem (absent = the legacy stem, D32). Like the `mix` keys it may name a
+ *             mixPart: StemName|null }} SongUserPrefs
+ *  countIn null = use the Settings defaults; mixPart = the player's stem when `mix` was saved (D32), null
+ *  while `mix` is null. Like the `mix` keys it may name a
  *  stem the current model lacks (the song was separated again with another model since, and `user` was
  *  kept); it still names the part the mix was saved for, so it differs from the current part's stem and the
  *  mix is read as saved for another part (songMix: that part's and the current part's rows take defaults).
  */
 /**
- * @typedef {{ schema: 1, songId: string, title: string, fileName: string, fileSize: number, fileType: string,
+ * @typedef {{ schema: 2, songId: string, title: string, fileName: string, fileSize: number, fileType: string,
  *             createdAt: string, updatedAt: string, durationS: number, frames: number, sampleRate: 44100,
  *             source: { sampleRate: number, channels: number }, mix: { file: string },
  *             separation: SeparationState, analysis: AnalysisState, followerRefs: FollowerRef[],
@@ -322,32 +317,30 @@
 // ============================================================================================
 
 /**
- * One non-guitar instrument's calibration slot (D33).
+ * One instrument's calibration slot (D33).
  * @typedef {{ bleedG: number[]|null, noiseFloorDb: number|null, channel: 0|1|'sum'|null, biasMs: number }} PartCalibration
- *  channel = the input channel the bleed was measured on (the bleed applies only there); biasMs as in Calibration
+ *  channel = the input channel the bleed was measured on (the bleed applies only there);
+ *  biasMs = the controller's learned player/algorithm offset (§8.5), 0 until learned
  */
 
 /**
  * @typedef {{ rttFrames: number, rttMs: number, jitterMs: number, polarity: 1|-1, psr: number, runs: number,
  *              sampleRate: number, renderQuantumSize: number, baseLatency: number, outputLatency: number,
- *              engineOffsetMs: number, bleedG: number[]|null, noiseFloorDb: number|null, headphones: boolean,
- *              biasMs: number, loopChannel: 0|1|null,
+ *              engineOffsetMs: number, headphones: boolean, loopChannel: 0|1|null,
  *              inputLabel: string, sinkId: string, date: string, method: 'cable'|'acoustic'|'estimate',
- *              outputLabel?: string, parts?: Partial<Record<'bass'|'keys'|'vocals'|'drums', PartCalibration>> }} Calibration
- *  biasMs = the controller's learned player/algorithm offset (§8.5), 0 until learned; loopChannel = input channel
+ *              outputLabel: string, parts: Partial<Record<Instrument, PartCalibration>> }} Calibration
+ *  loopChannel = input channel
  *  that carried the loopback sweep (§10.1); outputLabel = the output device's name when it was measured ('' when
- *  unknown; additive: follow-service compares it with the output in use, §8.6). The top-level
- *  bleedG, noiseFloorDb and biasMs are guitar's; parts (optional, D33) holds every other
- *  instrument's, keyed by instrument.
+ *  unknown; follow-service compares it with the output in use, §8.6); parts (D33) = what belongs to an
+ *  instrument rather than to the round trip.
  */
 
 /**
  * Take `meta.json` (§10.2).
  * @typedef {{ takeId: string, songId: string, createdAt: string, mode: 'fixed'|'follow', rate0: number,
  *             calibration: Calibration|null, sampleRate: number, firstFrame: number, frames: number,
- *             gaps: [number, number][], settings: SettingsValues, appVersion: string, refStem?: StemName }} TakeMeta
- *  refStem = the stem of the follower reference the take was recorded against, written only for a non-legacy
- *  stem (absent = the legacy stem of the meta's refModelId, D35)
+ *             gaps: [number, number][], settings: SettingsValues, appVersion: string, refModelId: SeparationModelId, refStem: StemName }} TakeMeta
+ *  refModelId and refStem name the follower reference the take was recorded against (D35)
  */
 
 /** Per-beat features of the jump graph (js/analysis/jumpgraph.js, [ANA §5.1]). @typedef {{ timbre: Float32Array, chroma: Float32Array, loud: Float32Array, conf: Float32Array, nBeats: number }} BeatFeatures */
@@ -394,11 +387,11 @@
 // ---- analysis-worker ----
 /** @typedef {{ modelSource: ModelSource, numThreads: number }} AnInitArgs */
 /** @typedef {{ songId: string, pcm: Pcm, frames: number, dir: string[], user: GridUser }} AnStageAArgs */
-/** @typedef {{ songId: string, modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, dir: string[], stem?: StemName }} AnStageBArgs  stem = the player's stem for the reference and rates (absent = the legacy stem) */
+/** @typedef {{ songId: string, modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, dir: string[], stem: StemName }} AnStageBArgs  stem = the player's stem for the reference and rates */
 /** @typedef {AnalysisB & { followerRef: FollowerRef|null }} AnStageBResult */
-/** @typedef {{ songId: string, dir: string[], modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, mixPath: string[], user: GridUser, stem?: StemName }} AnRegridArgs  stem as in AnStageBArgs */
+/** @typedef {{ songId: string, dir: string[], modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, mixPath: string[], user: GridUser, stem: StemName }} AnRegridArgs  stem as in AnStageBArgs */
 /** @typedef {Analysis & { followerRef: FollowerRef|null }} AnRegridResult */
-/** @typedef {{ songId: string, modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, sr: number, dir: string[], stem?: StemName }} AnFollowerRefArgs  stem as in AnStageBArgs */
+/** @typedef {{ songId: string, modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, sr: number, dir: string[], stem: StemName }} AnFollowerRefArgs  stem as in AnStageBArgs */
 /** @typedef {{ followerRef: FollowerRef, stem: StemName, instrumentOnsetRate: number[], instrumentActiveFrac: number[] }} AnFollowerRefResult  stem = the stem the reference was built from */
 /** @typedef {{ stage: 'download'|'beats'|'dbn'|'sections'|'chords'|'jump'|'intensity'|'follower-ref', value: number, max: number }} AnProgress */
 

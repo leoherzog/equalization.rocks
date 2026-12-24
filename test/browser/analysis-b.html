@@ -12,10 +12,10 @@
     <code>cm_logits.f32</code>), the registry CQT plan on a 440 Hz sine, then stage A and stage B in the analysis worker
     on the synthetic song <code>basic</code> with its <strong>truth stems</strong> mapped to model names (drums, bass,
     keys → other, vocals, guitar, piano = silence), checked against its truth; the follower reference with and without
-    <code>js/follow/reference.js</code>; <code>an/follower-ref</code>, for the default stem and for the bass stem
+    <code>js/follow/reference.js</code>; <code>an/follower-ref</code>, for the guitar stem and for the bass stem
     (its own reference file, entry, profile and <code>intensity.parts.bass</code>, with the guitar data untouched); and
-    <code>an/regrid</code>, for the default stem and for the bass stem (the bass reference and part only, with the
-    default run's chords, key and jump graph).
+    <code>an/regrid</code>, for the guitar stem and for the bass stem (the bass reference and part only, with the
+    guitar run's chords, key and jump graph).
     Run it with <code>node tools/run-browser-tests.mjs analysis-b</code>.</p>
   <output id="status">running…</output>
   <script type="module">
@@ -148,7 +148,7 @@
         analysisA = await client.call(OP.AN_STAGE_A, { songId, pcm: pcmFromChannels(mix.channels), frames, dir: p.analysisDir, user: USER });
         metric('basic.stageAMs', round(performance.now() - tA, 0), 'ms');
         const t0 = performance.now();
-        res = await client.call(OP.AN_STAGE_B, { songId, modelId: MODEL, stemPaths, frames, dir: p.analysisDir }, {
+        res = await client.call(OP.AN_STAGE_B, { songId, modelId: MODEL, stem: 'guitar', stemPaths, frames, dir: p.analysisDir }, {
           onEvent: (d) => stages.add(d.stage),
         });
         msB = performance.now() - t0;
@@ -232,21 +232,22 @@
       metric('basic.intensity.drumOnsetsPerBeat.mean', round(t.drumOnsetsPerBeat.reduce((s, v) => s + v, 0) / t.drumOnsetsPerBeat.length, 3));
 
       // Follower reference.
-      const name = followerRefFile(44100, MODEL);
-      assert(JSON.stringify(res.followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, file: `analysis/a1/${name}` }), `followerRef ${JSON.stringify(res.followerRef)}`);
-      assert(JSON.stringify(p.file(res.followerRef.file)) === JSON.stringify(p.followerRef(44100, MODEL)), 'the file is songs.paths().followerRef()');
-      const bin = await readFile(p.followerRef(44100, MODEL));
+      const name = followerRefFile(44100, MODEL, 'guitar');
+      assert(JSON.stringify(res.followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, stem: 'guitar', file: `analysis/a1/${name}` }), `followerRef ${JSON.stringify(res.followerRef)}`);
+      assert(JSON.stringify(p.file(res.followerRef.file)) === JSON.stringify(p.followerRef(44100, MODEL, 'guitar')), 'the file is songs.paths().followerRef()');
+      const bin = await readFile(p.followerRef(44100, MODEL, 'guitar'));
       const ref = decodeRef(bin);
       metric('basic.followerRef.bytes', bin.byteLength);
       assert(ref.nRef === Math.ceil(frames / 882) && ref.meta.modelId === MODEL && ref.meta.stem === 'guitar' && ref.meta.songId === songId, `ref header ${JSON.stringify(ref.meta)}`);
-      assert(Array.isArray(t.instrumentOnsetRate) && t.instrumentOnsetRate.length === nBars, 'instrumentOnsetRate per bar');
-      assert(Array.isArray(t.instrumentActiveFrac) && t.instrumentActiveFrac.length === nBars, 'instrumentActiveFrac per bar');
-      assert(JSON.stringify(ref.instrumentOnsetRate) === JSON.stringify(t.instrumentOnsetRate), 'merged rates equal the .bin header');
-      const intro = t.instrumentActiveFrac.slice(0, 4);
-      const verse = t.instrumentActiveFrac.slice(4, 12);
-      metric('basic.instrumentActiveFrac.intro', JSON.stringify(intro));
-      metric('basic.instrumentActiveFrac.verseMean', round(verse.reduce((s, v) => s + v, 0) / verse.length));
-      metric('basic.instrumentOnsetRate.verseMean', round(t.instrumentOnsetRate.slice(4, 12).reduce((s, v) => s + v, 0) / 8));
+      assert(JSON.stringify(Object.keys(t.parts)) === '["guitar"]', `parts ${JSON.stringify(Object.keys(t.parts))}`);
+      const { onsetRate, activeFrac } = t.parts.guitar;
+      assert(onsetRate.length === nBars && activeFrac.length === nBars, 'parts.guitar per bar');
+      assert(JSON.stringify(ref.instrumentOnsetRate) === JSON.stringify(onsetRate), 'merged rates equal the .bin header');
+      const intro = activeFrac.slice(0, 4);
+      const verse = activeFrac.slice(4, 12);
+      metric('basic.activeFrac.intro', JSON.stringify(intro));
+      metric('basic.activeFrac.verseMean', round(verse.reduce((s, v) => s + v, 0) / verse.length));
+      metric('basic.onsetRate.verseMean', round(onsetRate.slice(4, 12).reduce((s, v) => s + v, 0) / 8));
       assert(intro.every((v) => v < 0.1), 'guitar tacet in the intro');
       assert(verse.every((v) => v > 0.5), 'guitar active in the verse');
       assert(msB <= 15000, `stage B took ${msB} ms > 15 s`);
@@ -255,16 +256,16 @@
     test('an/follower-ref recomputes the reference and its per-bar values', async () => {
       assert(song, 'stage B did not run');
       const { songId, p, stemPaths, frames, analysis } = song;
-      await remove(p.followerRef(44100, MODEL));
+      await remove(p.followerRef(44100, MODEL, 'guitar'));
       const client = freshWorker('analysis');
       try {
         await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
         const t0 = performance.now();
-        const r = await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stemPaths, frames, sr: 44100, dir: p.analysisDir });
+        const r = await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stem: 'guitar', stemPaths, frames, sr: 44100, dir: p.analysisDir });
         metric('followerRefOp.ms', round(performance.now() - t0, 0), 'ms');
-        assert(r.followerRef && r.followerRef.file === `analysis/a1/${followerRefFile(44100, MODEL)}`, `result ${JSON.stringify(r.followerRef)}`);
-        assert(JSON.stringify(r.instrumentOnsetRate) === JSON.stringify(analysis.intensity.instrumentOnsetRate), 'same per-bar onset rate as stage B');
-        assert(await exists(p.followerRef(44100, MODEL)), '.bin written');
+        assert(r.followerRef && r.followerRef.file === `analysis/a1/${followerRefFile(44100, MODEL, 'guitar')}`, `result ${JSON.stringify(r.followerRef)}`);
+        assert(JSON.stringify(r.instrumentOnsetRate) === JSON.stringify(analysis.intensity.parts.guitar.onsetRate), 'same per-bar onset rate as stage B');
+        assert(await exists(p.followerRef(44100, MODEL, 'guitar')), '.bin written');
         const after = await readJson([...p.analysisDir, 'analysis.json']);
         assert(validateAnalysis(after).length === 0 && JSON.stringify(after.intensity) === JSON.stringify(analysis.intensity), 'analysis.json intensity unchanged');
       } finally {
@@ -278,9 +279,9 @@
       const name = followerRefFile(44100, MODEL, 'bass');
       assert(name === `follower-44100-f${FEATURE_VERSION}-${MODEL}-bass.bin`, `name ${name}`);
       assert(!(await exists(p.followerRef(44100, MODEL, 'bass'))), 'no bass reference before');
-      const guitarSha = await sha256Hex(await readFile(p.followerRef(44100, MODEL)));
+      const guitarSha = await sha256Hex(await readFile(p.followerRef(44100, MODEL, 'guitar')));
       const before = await readJson([...p.analysisDir, 'analysis.json']);
-      assert(before.intensity && before.intensity.parts === undefined, 'no parts before');
+      assert(JSON.stringify(Object.keys(before.intensity.parts)) === '["guitar"]', 'only the guitar part before');
       const client = freshWorker('analysis');
       let r;
       let again;
@@ -291,19 +292,19 @@
         metric('followerRefOp.bass.ms', round(performance.now() - t0, 0), 'ms');
         // The reference, its entry and its header.
         assert(r.stem === 'bass', `result stem ${r.stem}`);
-        assert(JSON.stringify(r.followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, file: `analysis/a1/${name}`, stem: 'bass' }), `followerRef ${JSON.stringify(r.followerRef)}`);
+        assert(JSON.stringify(r.followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, stem: 'bass', file: `analysis/a1/${name}` }), `followerRef ${JSON.stringify(r.followerRef)}`);
         assert(JSON.stringify(p.file(r.followerRef.file)) === JSON.stringify(p.followerRef(44100, MODEL, 'bass')), 'the file is songs.paths().followerRef(…, bass)');
         const bin = await readFile(p.followerRef(44100, MODEL, 'bass'));
         const ref = decodeRef(bin);
         metric('bass.followerRef.bytes', bin.byteLength);
         assert(ref.nRef === Math.ceil(frames / 882) && ref.meta.modelId === MODEL && ref.meta.stem === 'bass' && ref.meta.songId === songId, `ref header ${JSON.stringify({ nRef: ref.nRef, modelId: ref.meta.modelId, stem: ref.meta.stem })}`);
-        assert(ref.meta.profile?.id === 'bass' && ref.meta.onsetRawF === true && ref.onsetRawF?.length === ref.nRef, `profile ${JSON.stringify(ref.meta.profile)}, onsetRawF ${ref.onsetRawF?.length}`);
-        // analysis.json: parts.bass per bar; the legacy pair and the rest of the table unchanged (same JSON).
+        assert(ref.meta.profile.id === 'bass' && ref.meta.onsetRawF === true && ref.onsetRawF?.length === ref.nRef, `profile ${JSON.stringify(ref.meta.profile)}, onsetRawF ${ref.onsetRawF?.length}`);
+        // analysis.json: parts.bass per bar; parts.guitar and the rest of the table unchanged (same JSON).
         const after = await readJson([...p.analysisDir, 'analysis.json']);
         assert(validateAnalysis(after).length === 0, `validateAnalysis: ${validateAnalysis(after).slice(0, 3).join('; ')}`);
         const nBars = after.bars.length;
-        const { parts, ...rest } = after.intensity;
-        assert(JSON.stringify(Object.keys(parts ?? {})) === '["bass"]', `parts ${JSON.stringify(Object.keys(parts ?? {}))}`);
+        const { parts } = after.intensity;
+        assert(JSON.stringify(Object.keys(parts ?? {})) === '["guitar","bass"]', `parts ${JSON.stringify(Object.keys(parts ?? {}))}`);
         assert(parts.bass.onsetRate.length === nBars && parts.bass.activeFrac.length === nBars, 'parts.bass per bar');
         assert(JSON.stringify(parts.bass.onsetRate) === JSON.stringify(r.instrumentOnsetRate) && JSON.stringify(parts.bass.onsetRate) === JSON.stringify(ref.instrumentOnsetRate), 'parts.bass = the result = the .bin header');
         const intro = parts.bass.activeFrac.slice(0, 4);
@@ -311,16 +312,15 @@
         metric('bass.onsetRate.introMean', round(parts.bass.onsetRate.slice(0, 4).reduce((sum, v) => sum + v, 0) / 4));
         assert(intro.every((v) => v > 0.5), 'the bass plays the intro');
         song.bassParts = parts.bass; // compared with an/regrid's on the same grid below
-        assert(JSON.stringify(rest) === JSON.stringify(before.intensity), 'the legacy pair and the rest of the intensity table are unchanged');
+        assert(JSON.stringify({ ...after.intensity, parts: { guitar: parts.guitar } }) === JSON.stringify(before.intensity), 'the guitar part and the rest of the intensity table are unchanged');
         const { intensity: _a, ...otherAfter } = after;
         const { intensity: _b, ...otherBefore } = before;
         assert(JSON.stringify(otherAfter) === JSON.stringify(otherBefore), 'only intensity changed in analysis.json');
-        assert((await sha256Hex(await readFile(p.followerRef(44100, MODEL)))) === guitarSha, 'the guitar .bin bytes are unchanged');
-        // The default stem again (no stem) keeps the bass part.
-        await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stemPaths, frames, sr: 44100, dir: p.analysisDir });
+        assert((await sha256Hex(await readFile(p.followerRef(44100, MODEL, 'guitar')))) === guitarSha, 'the guitar .bin bytes are unchanged');
+        // The guitar stem again keeps the bass part.
+        await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stem: 'guitar', stemPaths, frames, sr: 44100, dir: p.analysisDir });
         again = await readJson([...p.analysisDir, 'analysis.json']);
-        assert(JSON.stringify(again.intensity.parts) === JSON.stringify(parts), 'a default-stem an/follower-ref keeps intensity.parts.bass');
-        assert(JSON.stringify(again.intensity.instrumentOnsetRate) === JSON.stringify(before.intensity.instrumentOnsetRate), 'the same legacy pair');
+        assert(JSON.stringify(again.intensity.parts) === JSON.stringify(parts), 'an/follower-ref for guitar keeps intensity.parts.bass and gives the same guitar rates');
       } finally {
         terminateWorker('analysis');
       }
@@ -336,7 +336,7 @@
       try {
         await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
         const t0 = performance.now();
-        r = await client.call(OP.AN_REGRID, { songId, dir: p.analysisDir, modelId: MODEL, stemPaths, frames, mixPath: p.mix, user: USER });
+        r = await client.call(OP.AN_REGRID, { songId, dir: p.analysisDir, modelId: MODEL, stem: 'guitar', stemPaths, frames, mixPath: p.mix, user: USER });
         metric('regrid.withStageBMs', round(performance.now() - t0, 0), 'ms');
       } finally {
         terminateWorker('analysis');
@@ -346,19 +346,18 @@
       assert(a.stageB === 'done' && a.chords && a.key && a.jump && a.intensity, 'stage-B fields present after regrid');
       assert(JSON.stringify(a.beats) === JSON.stringify(analysis.beats), 'tempoScale 1 keeps the grid');
       assert(JSON.stringify(a.chords) === JSON.stringify(analysis.chords) && JSON.stringify(a.jump) === JSON.stringify(analysis.jump), 'same stage-B result on the same grid');
-      assert(followerRef && followerRef.file === `analysis/a1/${followerRefFile(44100, MODEL)}`, `followerRef ${JSON.stringify(followerRef)}`);
-      assert(Array.isArray(a.intensity.instrumentOnsetRate), 'reference rates merged');
-      // Stage B on the new grid keeps only the job's stem (here the default): the bass part is dropped (D29).
-      assert(a.intensity.parts === undefined, `parts after regrid ${JSON.stringify(Object.keys(a.intensity.parts ?? {}))}`);
+      assert(followerRef && followerRef.file === `analysis/a1/${followerRefFile(44100, MODEL, 'guitar')}`, `followerRef ${JSON.stringify(followerRef)}`);
+      // Stage B on the new grid keeps only the job's stem (here the guitar): the bass part is dropped (D29).
+      assert(JSON.stringify(Object.keys(a.intensity.parts)) === '["guitar"]', `parts after regrid ${JSON.stringify(Object.keys(a.intensity.parts ?? {}))}`);
     });
 
-    test('an/regrid with stem bass: stage B on the rebuilt grid builds only the bass reference and part; chords, key and jump as the default run', async () => {
+    test('an/regrid with stem bass: stage B on the rebuilt grid builds only the bass reference and part; chords, key and jump as the guitar run', async () => {
       assert(song, 'stage B did not run');
       const { songId, p, stemPaths, frames, analysis } = song;
       const name = followerRefFile(44100, MODEL, 'bass');
       await remove(p.followerRef(44100, MODEL, 'bass'));
       assert(!(await exists(p.followerRef(44100, MODEL, 'bass'))), 'no bass reference before');
-      const guitarSha = await sha256Hex(await readFile(p.followerRef(44100, MODEL)));
+      const guitarSha = await sha256Hex(await readFile(p.followerRef(44100, MODEL, 'guitar')));
       const client = freshWorker('analysis');
       let r;
       try {
@@ -373,30 +372,28 @@
       assert(validateAnalysis(a).length === 0, `regrid bass: ${validateAnalysis(a).slice(0, 3).join('; ')}`);
       assert(JSON.stringify(await readJson([...p.analysisDir, 'analysis.json'])) === JSON.stringify(a), 'analysis.json holds the RPC result');
       assert(a.stageB === 'done', `stageB ${a.stageB}`);
-      // The job stem's reference: the -bass file, the entry with stem, the bass header; the guitar file is not rewritten.
-      assert(JSON.stringify(followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, file: `analysis/a1/${name}`, stem: 'bass' }), `followerRef ${JSON.stringify(followerRef)}`);
+      // The job stem's reference: the -bass file, its entry, the bass header; the guitar file is not rewritten.
+      assert(JSON.stringify(followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, stem: 'bass', file: `analysis/a1/${name}` }), `followerRef ${JSON.stringify(followerRef)}`);
       assert(JSON.stringify(p.file(followerRef.file)) === JSON.stringify(p.followerRef(44100, MODEL, 'bass')), 'the file is songs.paths().followerRef(…, bass)');
       const ref = decodeRef(await readFile(p.followerRef(44100, MODEL, 'bass')));
       assert(ref.nRef === Math.ceil(frames / 882) && ref.meta.modelId === MODEL && ref.meta.stem === 'bass' && ref.meta.songId === songId, `ref header ${JSON.stringify({ nRef: ref.nRef, modelId: ref.meta.modelId, stem: ref.meta.stem })}`);
-      assert(ref.meta.profile?.id === 'bass' && ref.meta.onsetRawF === true, `profile ${JSON.stringify(ref.meta.profile)}, onsetRawF ${ref.meta.onsetRawF}`);
-      assert((await sha256Hex(await readFile(p.followerRef(44100, MODEL)))) === guitarSha, 'the guitar .bin bytes are unchanged');
-      // The intensity table holds the bass part only (D29): stage B rebuilds it for the job's stem, whose rates go
-      // into parts.bass, and the legacy pair stays null (it belongs to the legacy stem, guitar).
+      assert(ref.meta.profile.id === 'bass' && ref.meta.onsetRawF === true, `profile ${JSON.stringify(ref.meta.profile)}, onsetRawF ${ref.meta.onsetRawF}`);
+      assert((await sha256Hex(await readFile(p.followerRef(44100, MODEL, 'guitar')))) === guitarSha, 'the guitar .bin bytes are unchanged');
+      // The intensity table holds the bass part only (D29): stage B rebuilds it for the job's stem.
       const nBars = a.bars.length;
-      const { parts, instrumentOnsetRate, instrumentActiveFrac, ...rest } = a.intensity;
-      assert(instrumentOnsetRate === null && instrumentActiveFrac === null, `legacy pair ${JSON.stringify([instrumentOnsetRate, instrumentActiveFrac]).slice(0, 80)}`);
+      const { parts, ...rest } = a.intensity;
       assert(JSON.stringify(Object.keys(parts ?? {})) === '["bass"]', `parts ${JSON.stringify(Object.keys(parts ?? {}))}`);
       assert(parts.bass.onsetRate.length === nBars && parts.bass.activeFrac.length === nBars, 'parts.bass per bar');
       assert(JSON.stringify(parts.bass.onsetRate) === JSON.stringify(ref.instrumentOnsetRate) && JSON.stringify(parts.bass.activeFrac) === JSON.stringify(ref.instrumentActiveFrac), 'parts.bass = the .bin header');
       assert(parts.bass.activeFrac.slice(0, 4).every((v) => v > 0.5), 'the bass plays the intro');
-      // The instrument changes nothing else (the seam backing is pinned, D28): the default run's grid, chords, key,
+      // The instrument changes nothing else (the seam backing is pinned, D28): the guitar run's grid, chords, key,
       // jump graph and the rest of the intensity table; on this grid the bass rates are an/follower-ref's.
       assert(JSON.stringify(a.beats) === JSON.stringify(analysis.beats) && JSON.stringify(a.bars) === JSON.stringify(analysis.bars) && a.durationS === analysis.durationS, 'tempoScale 1 keeps the grid');
-      assert(JSON.stringify(a.chords) === JSON.stringify(analysis.chords), 'same chords as the default run');
-      assert(JSON.stringify(a.key) === JSON.stringify(analysis.key), 'same key as the default run');
-      assert(JSON.stringify(a.jump) === JSON.stringify(analysis.jump), 'same jump graph as the default run');
-      const { instrumentOnsetRate: _o, instrumentActiveFrac: _f, ...restDefault } = analysis.intensity;
-      assert(JSON.stringify(rest) === JSON.stringify(restDefault), 'stems, barDb and drumOnsetsPerBeat as the default run');
+      assert(JSON.stringify(a.chords) === JSON.stringify(analysis.chords), 'same chords as the guitar run');
+      assert(JSON.stringify(a.key) === JSON.stringify(analysis.key), 'same key as the guitar run');
+      assert(JSON.stringify(a.jump) === JSON.stringify(analysis.jump), 'same jump graph as the guitar run');
+      const { parts: _p, ...restGuitar } = analysis.intensity;
+      assert(JSON.stringify(rest) === JSON.stringify(restGuitar), 'stems, barDb and drumOnsetsPerBeat as the guitar run');
       assert(JSON.stringify(parts.bass) === JSON.stringify(song.bassParts), 'parts.bass = an/follower-ref\'s on the same grid');
     });
 
