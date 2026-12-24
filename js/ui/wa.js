@@ -7,7 +7,6 @@
 // No DOM access at import time: every function works on the elements it is given.
 
 const BOOLEAN_HOSTS = new Set(['wa-switch', 'wa-checkbox']);
-const TEXT_HOSTS = new Set(['wa-input', 'wa-number-input', 'wa-textarea']);
 const CHOICE_HOSTS = new Set(['wa-select', 'wa-radio-group']);
 /**
  * What a wa-* host keeps inside for the keyboard: wa-button, wa-input and friends, wa-slider; for wa-dialog the
@@ -16,35 +15,15 @@ const CHOICE_HOSTS = new Set(['wa-select', 'wa-radio-group']);
 const INNER = 'dialog, button, a, input, textarea, [role="slider"]';
 
 /**
- * Resolve once every wa-* tag under root is defined, or after timeoutMs.
- * @param {ParentNode} root
- * @param {number} [timeoutMs]
- * @returns {Promise<void>}
- */
-export function whenDefinedUnder(root, timeoutMs = 2000) {
-  const tags = new Set();
-  for (const el of root.querySelectorAll(':not(:defined)')) if (el.localName.startsWith('wa-')) tags.add(el.localName);
-  if (tags.size === 0) return Promise.resolve();
-  /** @type {ReturnType<typeof setTimeout>|undefined} */
-  let timer;
-  return Promise.race([
-    Promise.all([...tags].map((t) => customElements.whenDefined(t))),
-    new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
-  ]).then(() => { clearTimeout(timer); });
-}
-
-/**
  * A <wa-option value> with its text; replaces `new Option(label, value)` (a wa-select ignores <option>).
  * @param {Document} doc
  * @param {string|number} value
  * @param {string} label
- * @param {{ disabled?: boolean }} [opts]
  */
-export function createOption(doc, value, label, { disabled = false } = {}) {
+function createOption(doc, value, label) {
   const option = doc.createElement('wa-option');
   option.setAttribute('value', String(value));
   option.textContent = label;
-  if (disabled) option.setAttribute('disabled', '');
   return option;
 }
 
@@ -54,15 +33,15 @@ export function createOption(doc, value, label, { disabled = false } = {}) {
  * The value is assigned at once and again after the select has rendered its new options: a value assigned before
  * its option exists does not show.
  * @param {any} select a wa-select
- * @param {{ value: string|number, label: string, disabled?: boolean }[]} items
+ * @param {{ value: string|number, label: string }[]} items
  * @param {string|number|null} [value]
  * @returns {Promise<string|null>} the value then selected
  */
 export async function setOptions(select, items, value) {
-  const key = JSON.stringify(items.map((i) => [String(i.value), i.label, Boolean(i.disabled)]));
+  const key = JSON.stringify(items.map((i) => [String(i.value), i.label]));
   if (select.dataset.options !== key) {
     const doc = select.ownerDocument;
-    select.replaceChildren(...items.map((i) => createOption(doc, i.value, i.label, { disabled: i.disabled })));
+    select.replaceChildren(...items.map((i) => createOption(doc, i.value, i.label)));
     select.dataset.options = key;
   }
   const has = (/** @type {unknown} */ v) => v !== null && v !== undefined && items.some((i) => String(i.value) === String(v));
@@ -77,15 +56,14 @@ export async function setOptions(select, items, value) {
 }
 
 /**
- * Read a control: a boolean for wa-switch, wa-checkbox and a native checkbox or radio (`checked`); a number for
- * wa-slider; a string for everything else, or null when a wa-select or wa-radio-group has nothing selected.
+ * Read a control: a boolean for wa-switch and wa-checkbox (`checked`); a number for wa-slider; a string for
+ * everything else, or null when a wa-select or wa-radio-group has nothing selected.
  * @param {any} el
  * @returns {boolean|number|string|null}
  */
 export function readControl(el) {
   const tag = el.localName;
   if (BOOLEAN_HOSTS.has(tag)) return Boolean(el.checked);
-  if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) return Boolean(el.checked);
   if (tag === 'wa-slider') return Number(el.value);
   if (el.value === null || el.value === undefined) return CHOICE_HOSTS.has(tag) ? null : '';
   return String(el.value);
@@ -98,14 +76,12 @@ export function readControl(el) {
  */
 export function writeControl(el, value) {
   const tag = el.localName;
-  if (BOOLEAN_HOSTS.has(tag) || (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio'))) {
+  if (BOOLEAN_HOSTS.has(tag)) {
     el.checked = Boolean(value);
   } else if (tag === 'wa-slider') {
     el.value = Number(value);
   } else if (CHOICE_HOSTS.has(tag)) {
     el.value = value === null || value === undefined ? null : String(value);
-  } else if (TEXT_HOSTS.has(tag)) {
-    el.value = value === null || value === undefined ? '' : String(value);
   } else {
     el.value = String(value ?? '');
   }
@@ -186,31 +162,15 @@ export function applyInnerAria(root) {
 }
 
 /**
- * Take the live region out of a wa-badge. The badge wraps its text in a `role="status"` span in its shadow root, so
- * every change of a status badge would be spoken; where the announcer already speaks the outcome (self-tests) or
- * the table is meant to be silent (footswitch devices), `aria-live="off"` on that span overrides the role's
- * implicit polite live region. The span is static in the badge's template, so setting it once is enough.
- * @param {any} badge a wa-badge
- * @returns {Promise<void>}
- */
-export async function quietBadge(badge) {
-  await customElements.whenDefined(badge.localName);
-  await badge.updateComplete;
-  badge.shadowRoot?.querySelector('[role="status"]')?.setAttribute('aria-live', 'off');
-}
-
-/**
  * Pressed-state toggle. A wa-button has no pressed state, so the look goes on the host (variant, appearance) and
  * aria-pressed on the button inside, as the host Mixer's Mute and Solo do.
  * @param {any} button a wa-button
  * @param {boolean} on
- * @param {{ onLook?: [string, string], offLook?: [string, string] }} [looks] [variant, appearance] for each state
  * @returns {Promise<void>}
  */
-export function setPressed(button, on, { onLook = ['brand', 'accent'], offLook = ['brand', 'outlined'] } = {}) {
-  const [variant, appearance] = on ? onLook : offLook;
-  button.setAttribute('variant', variant);
-  button.setAttribute('appearance', appearance);
+export function setPressed(button, on) {
+  button.setAttribute('variant', 'brand');
+  button.setAttribute('appearance', on ? 'accent' : 'outlined');
   return setInnerAria(button, { 'aria-pressed': on ? 'true' : 'false' });
 }
 
@@ -229,39 +189,6 @@ export function setProgress(bar, fraction) {
   bar.indeterminate = false;
   bar.value = Math.min(1, Math.max(0, fraction)) * 100;
   bar.removeAttribute('aria-hidden');
-}
-
-/**
- * Attach one wa-tooltip to each element matching `selector` under `container`, the first time the pointer or the
- * focus reaches it. A tooltip per row up front would double the elements of a long table.
- * textFor(el) returns the text, or null for no tooltip. The anchor needs an id (a wa-tooltip finds it by `for`).
- * @param {HTMLElement} container
- * @param {string} selector
- * @param {(el: HTMLElement) => string|null} textFor
- * @param {{ placement?: string }} [opts]
- * @returns {() => void} detach
- */
-export function lazyTooltip(container, selector, textFor, { placement = 'bottom' } = {}) {
-  /** @type {WeakSet<Element>} */
-  const done = new WeakSet();
-  const onReach = (/** @type {Event} */ e) => {
-    const el = /** @type {HTMLElement|null} */ (/** @type {any} */ (e.target)?.closest?.(selector));
-    if (!el || !el.id || done.has(el) || !container.contains(el)) return;
-    const text = textFor(el);
-    if (text === null || text === undefined || text === '') return;
-    done.add(el);
-    const tip = container.ownerDocument.createElement('wa-tooltip');
-    tip.setAttribute('for', el.id);
-    tip.setAttribute('placement', placement);
-    tip.textContent = text;
-    container.append(tip);
-  };
-  container.addEventListener('pointerover', onReach);
-  container.addEventListener('focusin', onReach);
-  return () => {
-    container.removeEventListener('pointerover', onReach);
-    container.removeEventListener('focusin', onReach);
-  };
 }
 
 /**

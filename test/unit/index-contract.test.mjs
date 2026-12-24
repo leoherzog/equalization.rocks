@@ -22,7 +22,7 @@ const KEPT_IDS = `
   library-table library-title loop loop-from loop-to mapping mapping-card mapping-rows mapping-title measure-bleed
   measure-latency meter-select midi-why mixer-card mixer-rows mixer-title open-settings output-device play play-empty
   play-left play-main play-pause play-right play-song-title play-status play-title position position-readout
-  raw-monitor raw-monitor-card raw-monitor-title reconnect-ble result-detail results-card results-rows results-title
+  raw-monitor reconnect-ble result-detail results-card results-rows results-title
   rtt rtt-reported rtt-spread section-list selftest-rows selftests selftests-title settings settings-form
   settings-storage settings-storage-text song-file song-file-help song-sections stems stop storage-use
   storage-use-text take-card take-form take-progress take-rate take-readout take-record take-song take-title tempo
@@ -34,10 +34,12 @@ const KEPT_IDS = `
 const NEW_IDS = `
   main-content session-root session-loading session-overlays session-dialogs tpl-session tpl-session-gate
   gate-get-browser-row session-views about cue-buttons mixer-footer band-intensity-row bench-top raw-monitor-scroller
-  storage-use-label band-intensity-label input-level-label settings-storage-label take-mode`.trim().split(/\s+/);
+  storage-use-label band-intensity-label input-level-label settings-storage-label take-mode
+  practice practice-title bleed-why developer-tools`.trim().split(/\s+/);
 const REMOVED_IDS = `
   nav-menu nav-menu-toggle settings-title confirm-title error-title confirm-form error-form mute-h solo-h vol-h lvl-h
-  action-h render-size-help latency-offset-help hold-ms-help default-xfade-help`.trim().split(/\s+/);
+  action-h render-size-help latency-offset-help hold-ms-help default-xfade-help
+  click-volume-readout raw-monitor-card raw-monitor-title`.trim().split(/\s+/);
 
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
@@ -199,7 +201,7 @@ describe('index.html: Session Musician templates', () => {
     assert.deepEqual(tpl.children.map((e) => [e.tag, e.attrs.id]), [['div', 'app'], ['div', 'session-dialogs']]);
     assert.ok('hidden' in one('app').attrs);
     assert.equal(one('app').attrs['data-wa-preload'],
-      'wa-button-group wa-progress-bar wa-badge wa-tooltip wa-option wa-checkbox wa-slider wa-spinner wa-callout wa-icon wa-details');
+      'wa-button-group wa-progress-bar wa-badge wa-tag wa-tooltip wa-option wa-checkbox wa-slider wa-spinner wa-callout wa-icon wa-details');
     for (const id of ['settings', 'confirm-dialog', 'error-dialog']) assert.equal(one(id).parent, one('session-dialogs'), id);
     assert.equal(one('session-dialogs').children.length, 3);
   });

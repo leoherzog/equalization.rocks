@@ -324,11 +324,3 @@ td wa-button-group::part(button-group) {
 #mapping-rows wa-select {
   min-inline-size: 10rem;
 }
-
-/* wa-badge's attention="pulse" loops for as long as a self-test runs or a pedal reconnects, and the kit's badge
-   style has no reduced-motion rule. */
-@media (prefers-reduced-motion: reduce) {
-  wa-badge[attention] {
-    animation: none;
-  }
-}

@@ -19,7 +19,7 @@
 // and shows their rows; no alerts or EV.ERROR.
 // Web Awesome (DESIGN F.9): the controls are wa-select / wa-radio-group / wa-button hosts, set through wa.mjs
 // (setValue, enabled); #take-progress counts 0 to 100; a running take can be cancelled (takes.cancel, which leaving
-// the tab calls) and leaves no files; a self-test shows a wa-spinner on its button and a wa-badge status, and a
+// the tab calls) and leaves no files; a self-test shows a wa-spinner on its button and a wa-tag status, and a
 // second click while it runs still arrives and gives a "Refused" row.
 // Fix round 4 (T4):
 //   - a follow-mode take of 3 minutes (sections 1–4 of `basic` looped, the "player" looping the same span in time
@@ -34,7 +34,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { openSession, wantStep, setValue, enabled } from '../wa.mjs';
+import { openSession, wantStep, setValue, enabled, toggleDetails } from '../wa.mjs';
 
 export const timeout = 900;
 
@@ -650,6 +650,7 @@ export default async ({ page, baseURL, log }) => {
   // ---- 4. Self-tests card: istft and a one-row benchmark ------------------------------------------------------
   await step('Self-tests: istft (button, spinner, a refused second click) and a one-row benchmark', async () => {
     const BTN = '#selftests wa-button[data-selftest="istft"]';
+    await toggleDetails(page, '#developer-tools', true);
     await page.click(BTN);
     const running = await page.evaluate((b) => document.querySelectorAll(`${b} > wa-spinner[slot="end"]`).length, BTN);
     // A second click while it runs must still arrive (no `loading` on these buttons) and give a "Refused" row.
@@ -657,7 +658,7 @@ export default async ({ page, baseURL, log }) => {
     await until(() => [...document.querySelectorAll('#selftest-rows tr')].some((tr) => tr.dataset.selftest === 'iSTFT exactness' && tr.dataset.status === 'Refused'), null, 10000, 'the refused row');
     const refused = await page.evaluate((b) => {
       const tr = [...document.querySelectorAll('#selftest-rows tr')].find((x) => x.dataset.selftest === 'iSTFT exactness' && x.dataset.status === 'Refused');
-      const badge = tr.querySelector('[data-field="status"] wa-badge');
+      const badge = tr.querySelector('[data-field="status"] wa-tag');
       return {
         detail: tr.querySelector('[data-field="detail"]').textContent, badge: badge ? { text: badge.textContent, variant: badge.getAttribute('variant') } : null,
         spinners: document.querySelectorAll(`${b} > wa-spinner`).length, announced: document.getElementById('announcer').textContent,
@@ -675,15 +676,15 @@ export default async ({ page, baseURL, log }) => {
     const ist = await page.evaluate((b) => {
       const tr = [...document.querySelectorAll('#selftest-rows tr')].find((x) => x.dataset.selftest === 'iSTFT exactness' && ['Passed', 'Failed'].includes(x.dataset.status));
       const f = (k) => tr.querySelector(`[data-field="${k}"]`).textContent;
-      const badge = tr.querySelector('[data-field="status"] wa-badge');
+      const badge = tr.querySelector('[data-field="status"] wa-tag');
       return {
-        status: f('status'), result: f('result'), detail: f('detail'), variant: badge?.getAttribute('variant') ?? null, attention: badge?.getAttribute('attention') ?? null,
+        status: f('status'), result: f('result'), detail: f('detail'), variant: badge?.getAttribute('variant') ?? null,
         spinners: document.querySelectorAll(`${b} > wa-spinner`).length,
       };
     }, BTN);
     metric('selftest.istft', ist);
     check(ist.status === 'Passed', `istft ${JSON.stringify(ist)}`);
-    check(ist.variant === 'success' && ist.attention === 'none', `istft badge ${JSON.stringify(ist)}`);
+    check(ist.variant === 'success', `istft badge ${JSON.stringify(ist)}`);
     // The spinner is removed in a finally after the row is written: wait a moment for it.
     await until((b) => !document.querySelector(`${b} > wa-spinner`), BTN, 5000, 'the spinner to go when the self-test settles');
     const bench = await page.evaluate(async () => {

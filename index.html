@@ -165,7 +165,7 @@
   <!-- Session Musician's markup: cloned by js/boot.js the first time its tab is shown. #app goes into
        #session-root, #session-dialogs into #session-overlays. -->
   <template id="tpl-session">
-    <div id="app" hidden data-wa-preload="wa-button-group wa-progress-bar wa-badge wa-tooltip wa-option wa-checkbox wa-slider wa-spinner wa-callout wa-icon wa-details">
+    <div id="app" hidden data-wa-preload="wa-button-group wa-progress-bar wa-badge wa-tag wa-tooltip wa-option wa-checkbox wa-slider wa-spinner wa-callout wa-icon wa-details">
       <div class="wa-stack wa-gap-m">
         <!-- Non-blocking errors: wa-callout cards added by js/ui/errors.js. -->
         <div id="alerts" class="wa-stack wa-gap-s"></div>
@@ -260,8 +260,8 @@
                 <wa-scroller>
                   <table id="library-table" class="wa-zebra-rows wa-hover-rows wa-tabular-nums" aria-labelledby="library-list-title">
                     <thead><tr>
-                      <th scope="col">Song</th><th scope="col">Length</th><th scope="col">Tempo</th>
-                      <th scope="col">Stems</th><th scope="col">On this computer</th><th scope="col">Actions</th>
+                      <th scope="col">Song</th><th scope="col">Actions</th><th scope="col">Length</th>
+                      <th scope="col">Tempo</th><th scope="col">Stems</th><th scope="col">On this computer</th>
                     </tr></thead>
                     <tbody id="library-rows"></tbody>
                   </table>
@@ -277,7 +277,6 @@
             <template id="tpl-library-row">
               <tr>
                 <th scope="row" data-field="title"></th>
-                <td data-field="length"></td><td data-field="tempo"></td><td data-field="stems"></td><td data-field="size"></td>
                 <td>
                   <wa-button-group label="Song actions">
                     <wa-button size="s" variant="brand" data-action="open">Play</wa-button>
@@ -285,6 +284,7 @@
                     <wa-button size="s" appearance="outlined" data-action="delete">Delete</wa-button>
                   </wa-button-group>
                 </td>
+                <td data-field="length"></td><td data-field="tempo"></td><td data-field="stems"></td><td data-field="size"></td>
               </tr>
             </template>
           </div></section></wa-tab-panel>
@@ -502,7 +502,7 @@
             <wa-card id="connect" hidden>
               <h3 slot="header" id="connect-title" class="wa-heading-m">Connect a pedal</h3>
               <div class="wa-stack wa-gap-m">
-                <p>Pedals that type keys (most page turners) work without connecting. Press one to test it below.</p>
+                <p>Pedals that type keys (most page turners) work without connecting. Press one and watch Last input under Devices.</p>
                 <div class="wa-grid wa-gap-s">
                   <div class="wa-stack wa-gap-2xs"><wa-button variant="brand" data-connect="midi">MIDI (USB or paired Bluetooth)</wa-button><span id="midi-why" class="wa-caption-s"></span></div>
                   <div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="ble-midi">Bluetooth MIDI (direct)</wa-button><span id="ble-why" class="wa-caption-s"></span></div>
@@ -515,15 +515,23 @@
 
             <wa-card id="devices-card" hidden>
               <h3 slot="header" id="devices-title" class="wa-heading-m">Devices</h3>
-              <wa-scroller>
-                <table class="wa-tabular-nums" aria-labelledby="devices-title">
-                  <thead><tr>
-                    <th scope="col">Device</th><th scope="col">Connection</th><th scope="col">Status</th>
-                    <th scope="col">Last input</th><th scope="col">Actions</th>
-                  </tr></thead>
-                  <tbody id="devices-rows"></tbody>
-                </table>
-              </wa-scroller>
+              <div class="wa-stack wa-gap-m">
+                <wa-scroller>
+                  <table class="wa-tabular-nums" aria-labelledby="devices-title">
+                    <thead><tr>
+                      <th scope="col">Device</th><th scope="col">Connection</th><th scope="col">Status</th>
+                      <th scope="col">Last input</th><th scope="col">Actions</th>
+                    </tr></thead>
+                    <tbody id="devices-rows"></tbody>
+                  </table>
+                </wa-scroller>
+                <wa-details summary="Raw input monitor" appearance="plain">
+                  <div class="wa-stack wa-gap-s">
+                    <p class="wa-caption-s">The last 20 messages from pedals and keys.</p>
+                    <wa-scroller id="raw-monitor-scroller" orientation="vertical"><ol id="raw-monitor"></ol></wa-scroller>
+                  </div>
+                </wa-details>
+              </div>
               <template id="tpl-device-row">
                 <tr>
                   <th scope="row" data-field="name"></th>
@@ -541,7 +549,7 @@
                 <wa-scroller>
                   <table class="wa-zebra-rows" aria-labelledby="mapping-title">
                     <thead><tr>
-                      <th scope="col">Cue</th><th scope="col">Bound to</th><th scope="col">Pedal action</th><th scope="col">Change</th>
+                      <th scope="col">Cue</th><th scope="col">Bound to</th><th scope="col">Change</th><th scope="col">Pedal action</th>
                     </tr></thead>
                     <tbody id="mapping-rows"></tbody>
                   </table>
@@ -551,30 +559,17 @@
                     <th scope="row" data-field="cue"></th>
                     <td data-field="binding"></td>
                     <td>
-                      <wa-select name="action" size="s" class="wa-visually-hidden-label" value="press">
-                        <wa-option value="press">Press</wa-option>
-                        <wa-option value="release">Release</wa-option>
-                      </wa-select>
-                    </td>
-                    <td>
                       <wa-button-group>
                         <wa-button size="s" data-learn>Learn</wa-button>
                         <wa-button size="s" appearance="outlined" data-clear>Clear</wa-button>
                       </wa-button-group>
                     </td>
+                    <td><wa-select name="action" size="s" class="wa-visually-hidden-label"></wa-select></td>
                   </tr>
                 </template>
                 <wa-number-input id="hold-ms" name="holdMs" label="Hold time (ms)" min="200" max="1000" step="10" value="450"
                   hint="How long a pedal stays down before a press counts as a hold."></wa-number-input>
               </form>
-            </wa-card>
-
-            <wa-card id="raw-monitor-card" hidden>
-              <h3 slot="header" id="raw-monitor-title" class="wa-heading-m">Raw input monitor</h3>
-              <div class="wa-stack wa-gap-s">
-                <p class="wa-caption-s">The last 20 messages from pedals and keys.</p>
-                <wa-scroller id="raw-monitor-scroller" orientation="vertical"><ol id="raw-monitor"></ol></wa-scroller>
-              </div>
             </wa-card>
           </div></section></wa-tab-panel>
 
@@ -625,7 +620,7 @@
                 <h3 slot="header" id="take-title" class="wa-heading-m">Record a take</h3>
                 <div class="wa-stack wa-gap-m">
                   <form id="take-form" class="wa-stack wa-gap-m">
-                    <wa-select id="take-song" name="song" label="Song"></wa-select>
+                    <wa-select id="take-song" name="song" label="Song" placeholder="Import a song first"></wa-select>
                     <wa-radio-group id="take-mode" name="mode" label="Mode" value="fixed" orientation="vertical">
                       <wa-radio value="fixed">Fixed rate (gives exact ground truth)</wa-radio>
                       <wa-radio value="follow">Follow me (closed loop)</wa-radio>
@@ -685,32 +680,34 @@
               </div>
             </wa-card>
 
-            <wa-card id="selftests" hidden>
-              <h3 slot="header" id="selftests-title" class="wa-heading-m">Self-tests</h3>
-              <div class="wa-stack wa-gap-m">
-                <div class="wa-cluster wa-gap-s">
-                  <wa-button appearance="outlined" data-selftest="benchmark">Separation speed</wa-button>
-                  <wa-button appearance="outlined" data-selftest="istft">iSTFT exactness</wa-button>
-                  <wa-button appearance="outlined" data-selftest="gpu-vs-cpu">GPU against CPU</wa-button>
-                  <wa-button appearance="outlined" data-selftest="full-parity">Full-graph parity</wa-button>
-                  <wa-button appearance="outlined" data-selftest="tier-b">Follower tier B</wa-button>
+            <wa-details id="developer-tools" summary="Developer tools" appearance="plain">
+              <wa-card id="selftests" hidden>
+                <h3 slot="header" id="selftests-title" class="wa-heading-m">Self-tests</h3>
+                <div class="wa-stack wa-gap-m">
+                  <div class="wa-cluster wa-gap-s">
+                    <wa-button appearance="outlined" data-selftest="benchmark">Separation speed</wa-button>
+                    <wa-button appearance="outlined" data-selftest="istft">iSTFT exactness</wa-button>
+                    <wa-button appearance="outlined" data-selftest="gpu-vs-cpu">GPU against CPU</wa-button>
+                    <wa-button appearance="outlined" data-selftest="full-parity">Full-graph parity</wa-button>
+                    <wa-button appearance="outlined" data-selftest="tier-b">Follower tier B</wa-button>
+                  </div>
+                  <wa-scroller>
+                    <table class="wa-zebra-rows" aria-labelledby="selftests-title">
+                      <thead><tr><th scope="col">Test</th><th scope="col">Status</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead>
+                      <tbody id="selftest-rows"></tbody>
+                    </table>
+                  </wa-scroller>
+                  <template id="tpl-selftest-row">
+                    <tr>
+                      <th scope="row" data-field="name"></th>
+                      <td data-field="status"></td>
+                      <td data-field="result"></td>
+                      <td data-field="detail"></td>
+                    </tr>
+                  </template>
                 </div>
-                <wa-scroller>
-                  <table class="wa-zebra-rows" aria-labelledby="selftests-title">
-                    <thead><tr><th scope="col">Test</th><th scope="col">Status</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead>
-                    <tbody id="selftest-rows"></tbody>
-                  </table>
-                </wa-scroller>
-                <template id="tpl-selftest-row">
-                  <tr>
-                    <th scope="row" data-field="name"></th>
-                    <td data-field="status"></td>
-                    <td data-field="result"></td>
-                    <td data-field="detail"></td>
-                  </tr>
-                </template>
-              </div>
-            </wa-card>
+              </wa-card>
+            </wa-details>
           </div></section></wa-tab-panel>
         </wa-tab-group>
 

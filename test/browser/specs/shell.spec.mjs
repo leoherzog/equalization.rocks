@@ -40,7 +40,7 @@ const IDS = [
   // footswitch
   'footswitch-title', 'connect', 'connect-title', 'reconnect-ble', 'midi-why', 'ble-why', 'hid-why', 'usb-why',
   'devices-card', 'devices-title', 'devices-rows', 'tpl-device-row', 'mapping-card', 'mapping-title', 'mapping', 'mapping-rows',
-  'tpl-mapping-row', 'hold-ms', 'raw-monitor-card', 'raw-monitor-title', 'raw-monitor-scroller', 'raw-monitor',
+  'tpl-mapping-row', 'hold-ms', 'raw-monitor-scroller', 'raw-monitor',
   // bench: latency
   'bench-top', 'latency-card', 'latency-title', 'latency-allow-input', 'latency-input', 'latency-channel', 'latency-method', 'measure-latency', 'rtt',
   'rtt-reported', 'rtt-spread', 'engine-offset', 'headphones', 'measure-bleed', 'bleed-why', 'latency-offset', 'use-estimate',
@@ -49,7 +49,7 @@ const IDS = [
   'take-card', 'take-title', 'take-form', 'take-song', 'take-mode', 'take-rate', 'take-record', 'take-progress', 'take-readout', 'results-card',
   'results-title', 'error-plot', 'results-rows', 'tpl-result-row', 'result-detail',
   // bench: self-tests
-  'selftests', 'selftests-title', 'selftest-rows', 'tpl-selftest-row',
+  'developer-tools', 'selftests', 'selftests-title', 'selftest-rows', 'tpl-selftest-row',
   // settings, confirm, error
   'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume',
   'default-count-in-bars', 'default-xfade', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
@@ -155,10 +155,10 @@ const HOOKS = {
   '#connect wa-button[data-connect="usb"] + span#usb-why': 1,
   '#connect wa-button[variant="brand"]': 1,
   'wa-button#reconnect-ble[hidden]': 1,
-  'wa-card#devices-card > wa-scroller > table[aria-labelledby="devices-title"] > tbody#devices-rows': 1,
+  'wa-card#devices-card wa-scroller > table[aria-labelledby="devices-title"] > tbody#devices-rows': 1,
   'wa-card#mapping-card > form#mapping wa-scroller > table[aria-labelledby="mapping-title"] > tbody#mapping-rows': 1,
   'form#mapping > wa-number-input#hold-ms[name="holdMs"]': 1,
-  'wa-card#raw-monitor-card wa-scroller#raw-monitor-scroller[orientation="vertical"] > ol#raw-monitor': 1,
+  'wa-card#devices-card wa-details[summary="Raw input monitor"]:not([open]) wa-scroller#raw-monitor-scroller[orientation="vertical"] > ol#raw-monitor': 1,
   // Test bench
   '#bench-top.wa-grid > wa-card#latency-card + wa-card#take-card': 1,
   'wa-button#latency-allow-input': 1,
@@ -171,7 +171,7 @@ const HOOKS = {
   'wa-number-input#latency-offset[name="latencyOffset"]': 1,
   'wa-button#use-estimate': 1,
   '#latency-card output#calibration-status:not([aria-live])': 1,
-  'form#take-form > wa-select#take-song[name="song"][label="Song"]': 1,
+  'form#take-form > wa-select#take-song[name="song"][label="Song"][placeholder="Import a song first"]': 1,
   'form#take-form > wa-radio-group#take-mode[name="mode"][label="Mode"][value="fixed"] > wa-radio': 2,
   'form#take-form > wa-select#take-rate[name="rate"][label="Rate"][value="1"]': 1,
   'form#take-form > wa-button#take-record[variant="brand"]': 1,
@@ -180,6 +180,7 @@ const HOOKS = {
   'wa-card#results-card figure > canvas#error-plot[aria-hidden="true"]': 1,
   'wa-card#results-card wa-scroller > table[aria-labelledby="results-title"] > tbody#results-rows': 1,
   'dl#result-detail.wa-stack': 1,
+  'wa-details#developer-tools[summary="Developer tools"]:not([open]) > wa-card#selftests': 1,
   'wa-card#selftests[hidden]': 1,
   '#selftests wa-button[data-selftest="benchmark"]': 1,
   '#selftests wa-button[data-selftest="istft"]': 1,
@@ -475,11 +476,10 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       const map = tpl('tpl-mapping-row');
       out.templates.mapping = [
         map.querySelectorAll('th[data-field="cue"]').length, map.querySelectorAll('[data-field="binding"]').length,
-        map.querySelectorAll('wa-select[name="action"][size="s"][value="press"].wa-visually-hidden-label').length,
+        map.querySelectorAll('wa-select[name="action"][size="s"].wa-visually-hidden-label:empty').length,
         map.querySelectorAll('wa-button-group > wa-button[size="s"][data-learn]').length,
         map.querySelectorAll('wa-button-group > wa-button[size="s"][data-clear]').length,
       ];
-      out.templates.mappingOptions = [...map.querySelectorAll('wa-select[name="action"] > wa-option')].map((o) => o.getAttribute('value'));
       const dev = tpl('tpl-device-row');
       out.templates.device = [...['name', 'source', 'status', 'last'].map((f) => dev.querySelectorAll(`[data-field="${f}"]`).length),
         dev.querySelectorAll('wa-button[size="s"][data-action="disconnect"]').length];
@@ -505,8 +505,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(JSON.stringify(r.rangeEnds) === '["Leads","Follows"]', `range ends: ${r.rangeEnds}`);
     check(JSON.stringify(r.mainChildren) === '["play-left","play-right"]', `#play-main children: ${r.mainChildren}`);
     check(r.followFooter?.endsWith('Session Musician never plays your input back.'), `Follow card footer: ${r.followFooter}`);
-    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Stems', 'Follow me',
-      'Connect a pedal', 'Devices', 'Pedal mapping', 'Raw input monitor', 'Latency calibration', 'Record a take', 'Results',
+    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Tempo, count-in and loop', 'Stems', 'Follow me',
+      'Connect a pedal', 'Devices', 'Pedal mapping', 'Latency calibration', 'Record a take', 'Results',
       'Self-tests']), `card titles: ${r.cardTitles}`);
     check(JSON.stringify(r.leftCards) === '["transport","cues","practice"]', `#play-left cards: ${r.leftCards}`);
     check(JSON.stringify(r.rightCards) === '["mixer-card","follow"]', `#play-right cards: ${r.rightCards}`);
@@ -520,7 +520,6 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(t.mixer.every((n) => n === 1), `mixer row: ${t.mixer}`);
     check(JSON.stringify(t.vol) === '["-60","6","0.5","0"]', `mixer vol attrs: ${t.vol}`);
     check(t.mapping.every((n) => n === 1), `mapping row: ${t.mapping}`);
-    check(JSON.stringify(t.mappingOptions) === '["press","release"]', `mapping row options: ${t.mappingOptions}`);
     check(t.device.every((n) => n === 1), `device row: ${t.device}`);
     check(t.result.every((n) => n === 1), `result row: ${t.result}`);
     check(t.selftest.every((n) => n === 1), `self-test row: ${t.selftest}`);
@@ -613,7 +612,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     });
     metrics.warmMountMs = m.mountMs === null ? null : Math.round(m.mountMs);
     check(m.tooltip, 'wa-tooltip is not defined after the mount (data-wa-preload on the late-added #app was not honoured)');
-    check(m.preload === 11 && m.undefinedTags.length === 0, `preload tags not defined: ${JSON.stringify(m)}`);
+    check(m.preload === 12 && m.undefinedTags.length === 0, `preload tags not defined: ${JSON.stringify(m)}`);
     check(m.notDefined === 0, `${m.notDefined} undefined elements after the mount`);
     // mountSession() gives up waiting after 2 s; a warm mount near that means a tag never became defined.
     check(m.mountMs !== null && m.mountMs < 1500, `warm mountSession() took ${m.mountMs} ms`);
