@@ -4,7 +4,8 @@
 // (MIT, Copyright (c) 2020-2026 Vladlen Popelenkov), cross-checked against openmirlab beat-this-infer
 // src/beat_this_infer/bar_tracking/{tracker,state_space,hmm}.py @ d8bc726b8778a4d0d7082085495db0e015a54311
 // (MIT). Both port madmom's DBNDownBeatTrackingProcessor (BSD-2-Clause); the notices are in
-// vendor/VENDOR.md. Where the two differ, this file follows the Python reference, which generated test/fixtures/analysis-a/dbn-golden.json:
+// vendor/VENDOR.md. Where the two differ, this file follows the Python reference, which generated
+// test/fixtures/analysis-a/dbn-golden.json:
 //   - the Viterbi maximum is taken over `previous + log P(transition)` and the observation density is
 //     added afterwards (musetric adds the density inside the comparison);
 //   - transition rows are normalised with numpy's pairwise summation (np.sum along a row);
