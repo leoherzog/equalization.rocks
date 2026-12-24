@@ -65,16 +65,12 @@ describe('tabs.js grammar', () => {
   });
 
   test('tabs and Session views parse', () => {
-    for (const tab of TABS) assert.deepEqual(parseHash(`#${tab}`), { tab, sub: null, legacy: false });
-    for (const view of SESSION_VIEWS) assert.deepEqual(parseHash(`#session/${view}`), { tab: 'session', sub: view, legacy: false });
-  });
-
-  test('the old bare view names parse as legacy', () => {
-    for (const view of SESSION_VIEWS) assert.deepEqual(parseHash(`#${view}`), { tab: 'session', sub: view, legacy: true });
+    for (const tab of TABS) assert.deepEqual(parseHash(`#${tab}`), { tab, sub: null });
+    for (const view of SESSION_VIEWS) assert.deepEqual(parseHash(`#session/${view}`), { tab: 'session', sub: view });
   });
 
   test('everything else is foreign', () => {
-    for (const hash of ['', '#', '#main-content', '#x/y', '#session/nope', '#mixer/x', '#Session', '#session/', '#session/play/x',
+    for (const hash of ['', '#', '#main-content', '#play', '#library', '#x/y', '#session/nope', '#mixer/x', '#Session', '#session/', '#session/play/x',
       '#signal-chain/play', 'mixer', 'session/play', '#/play', '# mixer', undefined, null]) {
       assert.equal(parseHash(hash), null, String(hash));
     }
@@ -88,7 +84,6 @@ describe('tabs.js grammar', () => {
     for (const hash of ['#session', '#signal-chain', '#mixer', ...SESSION_VIEWS.map((v) => `#session/${v}`)]) {
       assert.equal(formatHash(parseHash(hash)), hash);
     }
-    for (const view of SESSION_VIEWS) assert.equal(formatHash(parseHash(`#${view}`)), `#session/${view}`);
   });
 
   test('with no location the route is the default tab', () => {
@@ -151,15 +146,6 @@ describe('tabs.js at load', () => {
     assert.equal(t.doc.title, 'Mixer · Equalization Rocks!');
   });
 
-  test('a legacy hash is rewritten', async () => {
-    const t = await load('#play');
-    t.init();
-    assert.deepEqual(t.mod.route(), { tab: 'session', sub: 'play' });
-    assert.deepEqual(t.writes, ['#session/play']);
-    t.mod.setSubLabel('Play');
-    assert.equal(t.doc.title, 'Play · Session Musician · Equalization Rocks!');
-  });
-
   test('a foreign hash is left alone and the default tab shows', async () => {
     const t = await load('#main-content');
     t.init();
@@ -218,14 +204,6 @@ describe('tabs.js route changes', () => {
     assert.deepEqual(calls, [['#session', 'init'], ['#session/bench', 'url'], ['#mixer', 'url']]);
     assert.deepEqual(t.writes, []);
     assert.equal(t.doc.title, 'Mixer · Equalization Rocks!');
-  });
-
-  test('a hashchange to a legacy name is rewritten', async () => {
-    const t = await load('#mixer');
-    t.init();
-    t.go('#footswitch');
-    assert.deepEqual(t.mod.route(), { tab: 'session', sub: 'footswitch' });
-    assert.deepEqual(t.writes, ['#session/footswitch']);
   });
 
   test('a hashchange to the empty hash is the default route: cause "url", no URL write, the static title back', async () => {

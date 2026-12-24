@@ -262,12 +262,12 @@ export default async ({ page, baseURL, log }) => {
     check(b.history === before.history, `history grew: ${before.history} → ${b.history}`);
   });
 
-  await step('legacy hash and back', async () => {
-    await open('/#play');
+  await step('a view hash and back', async () => {
+    await open('/#session/play');
     await ready();
     const s = await state();
-    check(s.hash === '#session/play', `legacy #play became ${s.hash}`);
-    check(s.tab === 'session' && JSON.stringify(s.shown) === '["play"]' && s.view === 'play', `after #play: ${JSON.stringify(s)}`);
+    check(s.hash === '#session/play', `#session/play became ${s.hash}`);
+    check(s.tab === 'session' && JSON.stringify(s.shown) === '["play"]' && s.view === 'play', `after #session/play: ${JSON.stringify(s)}`);
     check(s.title === `Play · Session Musician · ${SITE}`, `title ${s.title}`);
     check(s.focus === 'body', `focus moved on load: ${s.focus}`);
 

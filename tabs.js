@@ -32,23 +32,17 @@ let win = null;
 const subscribers = new Set();
 
 /**
- * '#session/play' → {tab:'session', sub:'play', legacy:false}; '#play' → {…, legacy:true}; foreign or empty → null.
+ * '#session/play' → {tab:'session', sub:'play'}; '#mixer' → {tab:'mixer', sub:null}; foreign or empty → null.
  * @param {string} hash
- * @returns {(Route & { legacy: boolean })|null}
+ * @returns {Route|null}
  */
 export function parseHash(hash) {
   const text = String(hash ?? '');
   if (!text.startsWith('#')) return null;
   const [name, sub, ...rest] = text.slice(1).split('/');
   if (rest.length) return null;
-  if (sub === undefined) {
-    if (TABS.includes(name)) return { tab: name, sub: null, legacy: false };
-    // The old Session site used the bare view names; its links and bookmarks keep working.
-    if (SESSION_VIEWS.includes(name)) return { tab: 'session', sub: name, legacy: true };
-    return null;
-  }
-  if (name === 'session' && SESSION_VIEWS.includes(sub)) return { tab: 'session', sub, legacy: false };
-  return null;
+  if (sub === undefined) return TABS.includes(name) ? { tab: name, sub: null } : null;
+  return name === 'session' && SESSION_VIEWS.includes(sub) ? { tab: 'session', sub } : null;
 }
 
 /**
@@ -115,10 +109,8 @@ function onHashChange() {
   const hash = win.location.hash;
   const empty = hash === '' || hash === '#';
   // Back to the landing URL is the default route; the URL is left as it is.
-  const h = empty ? { tab: 'session', sub: null, legacy: false } : parseHash(hash);
-  if (!h) return; // a foreign fragment such as the skip link's #main-content names no state
-  if (h.legacy) win.history.replaceState(win.history.state, '', formatHash(h));
-  const next = { tab: h.tab, sub: h.sub };
+  const next = empty ? { tab: 'session', sub: null } : parseHash(hash);
+  if (!next) return; // a foreign fragment such as the skip link's #main-content names no state
   if (state && same(next, state)) {
     // A link to the current route changes nothing but the hash, so only the title may be stale.
     if (empty) docRef.title = staticTitle;
@@ -173,11 +165,9 @@ export function initTabs(doc = document, view = doc.defaultView ?? globalThis) {
   win = view;
   tabsEl = doc.getElementById('tabs');
   staticTitle = doc.title;
-  const h = parseHash(win.location.hash);
-  state = h ? { tab: h.tab, sub: h.sub } : { tab: 'session', sub: null };
-  lastSub.session = state.tab === 'session' ? state.sub : null;
   // A foreign or empty hash is left exactly as it is: it names no state.
-  if (h?.legacy) win.history.replaceState(win.history.state, '', formatHash(state));
+  state = parseHash(win.location.hash) ?? { tab: 'session', sub: null };
+  lastSub.session = state.tab === 'session' ? state.sub : null;
   // Session Musician is the first tab, so it needs nothing. Before the group's first update the attribute
   // selects without events, after it with events; no consumer depends on which.
   if (state.tab !== 'session') tabsEl?.setAttribute('active', state.tab);
