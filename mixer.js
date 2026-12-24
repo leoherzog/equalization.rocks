@@ -826,9 +826,10 @@ function buildMaster(m, trackCount) {
   m.delayIn.connect(m.delay).connect(m.bus);
   m.delay.connect(m.feedback).connect(m.delay);
 
+  // A name's tooltip appends its id to the heading's aria-labelledby, so each name refers to itself first.
   masterSlot.innerHTML = `
     <wa-card class="strip" role="group" aria-labelledby="mx-master-name">
-      <div slot="header" class="wa-text-truncate"><strong id="mx-master-name">Master</strong></div>
+      <h2 slot="header" id="mx-master-name" class="wa-heading-m wa-text-truncate" tabindex="0" aria-labelledby="mx-master-name">Master</h2>
       <wa-tooltip for="mx-master-name">${TIPS.masterName}</wa-tooltip>
       <div class="wa-stack wa-gap-s">
         <wa-slider id="mx-master-decay" label="Reverb decay" ${hintAttr('decay')} size="xs" min="0.1" max="5" step="0.1" value="${m.decay}" with-tooltip></wa-slider>
@@ -916,7 +917,7 @@ function stripHtml(t) {
   const knobs = KNOBS.map(({ key, label, min, max }) => `
     <wa-slider id="mx-${i}-${key}" data-tip="${key}" label="${label}" ${hintAttr(key)} size="xs" min="${min}" max="${max}" value="${t.values[key]}"${min < 0 && max > 0 ? ' indicator-offset="0"' : ''}></wa-slider>`).join('');
   return `
-    <div slot="header" class="wa-text-truncate"><strong id="mx-${i}-name" data-tip="name">${escapeHtml(t.name)}</strong></div>
+    <h2 slot="header" id="mx-${i}-name" data-tip="name" class="wa-heading-m wa-text-truncate" tabindex="0" aria-labelledby="mx-${i}-name">${escapeHtml(t.name)}</h2>
     <div class="wa-stack wa-gap-s">${knobs}
       <div class="wa-cluster wa-flex-nowrap wa-gap-xs">
         <wa-button id="mx-${i}-mute" data-tip="mute" size="xs">Mute</wa-button>
