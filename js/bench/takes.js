@@ -474,7 +474,7 @@ export function createTakesService(ctx, deps = {}) {
         manifest, modelId, cal, headphones, followerGrid, title: manifest.title ?? '',
         updates: /** @type {FollowerUpdate[]} */ ([]), controller: /** @type {any[]} */ ([]), cues: /** @type {any[]} */ ([]),
         xsegs: /** @type {any[]} */ ([]), runs: /** @type {any[]} */ ([]), diag: { relocate: 0, gap: 0, overflow: 0, suggest: 0, lost: 0, bleed: 0 },
-        dropped: 0, unsubs: /** @type {(() => void)[]} */ ([]), recording: false, chain: null, cap: null, prevTempo: null,
+        dropped: 0, unsubs: /** @type {(() => void)[]} */ ([]), recordSent: false, recording: false, chain: null, cap: null, prevTempo: null,
         runId: /** @type {number|null} */ (null), tStartCtx: 0, stopping: false, endTimer: /** @type {any} */ (null),
         statsStart: null, createdAt: new Date().toISOString(), lastUpdate: /** @type {FollowerUpdate|null} */ (null),
         trimmer: new TimemapTrimmer(), instrument, instrumentStem: stem, legacyStem: legacy,
@@ -515,6 +515,7 @@ export function createTakesService(ctx, deps = {}) {
       rec = r;
       // meta.json first (incomplete), so deleting the song removes the take even if the page goes away mid-take.
       await step(writeTakeJson(takeId, TAKE_FILES.meta, metaOf(r, null), opfs));
+      r.recordSent = true; // the worker may be recording from here on, even if a cancel() ends this step
       await step(client.call(OP.FOL_RECORD, { takeId, paths: { dir } }));
       r.recording = true;
       busy = false;
@@ -705,7 +706,7 @@ export function createTakesService(ctx, deps = {}) {
     for (const u of r.unsubs.splice(0)) {
       try { u(); } catch { /* gone */ }
     }
-    if (aborted && r.recording) await r.client.call(OP.FOL_RECORD, { takeId: null }).catch(() => {});
+    if (aborted && r.recordSent) await r.client.call(OP.FOL_RECORD, { takeId: null }).catch(() => {});
     if (r.mode === 'fixed') {
       if (r.client) await r.client.call(OP.FOL_STOP, {}).catch(() => {});
       try { r.cap?.dispose(); } catch { /* gone */ }

@@ -291,8 +291,10 @@ async function record({ takeId, paths }) {
     state.rec = null;
     state.failedRec = null;
     if (rec.error) throw rec.error;
-    for (const h of rec.handles) {
-      try { h.flush(); } finally { h.close(); }
+    try {
+      for (const h of rec.handles) h.flush();
+    } finally {
+      for (const h of rec.handles) h.close();
     }
     const control = state.follower ? state.follower.controlLog.slice(rec.logStart) : [];
     return { firstFrame: rec.firstFrame ?? 0, frames: rec.frames, gaps: rec.gaps, control, stateFile: rec.statePath };

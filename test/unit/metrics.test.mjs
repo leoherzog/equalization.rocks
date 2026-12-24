@@ -926,7 +926,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
       /** @type {string[]} what the take announced */
       const said = [];
       const ctx = {
-        store, settings, bus: new EventTarget(), announce: (/** @type {string} */ m) => { said.push(m); },
+        store, settings, worker: client, bus: new EventTarget(), announce: (/** @type {string} */ m) => { said.push(m); },
         services: { session, calibration: { current: CAL }, input: { openChain: async () => ({ mono: {}, close() {} }) } },
       };
       const svc = createTakesService(/** @type {any} */ (ctx), {
@@ -1113,6 +1113,33 @@ describe('the bench per instrument (instruments round, D35)', () => {
       const saved = await svc.stop();
       assert.equal(saved.takeId, next.takeId);
       assert.equal(said.at(-1), 'Take saved.');
+    });
+
+    test('cancel while fol/record is being answered ends the recording in the worker, so the next take can start', async () => {
+      const { svc, opfs, ctx } = takeRig();
+      // As in workers/follower-worker.js: a worker that records refuses fol/init and fol/load.
+      let recording = false;
+      /** @type {(() => void)|null} */ let answer = null;
+      const client = /** @type {any} */ (ctx).worker;
+      const call = client.call;
+      client.call = async (/** @type {string} */ op, /** @type {any} */ args) => {
+        if (recording && (op === OP.FOL_INIT || op === OP.FOL_LOAD)) throw new Error(`${op}: a take is recording`);
+        if (op === OP.FOL_RECORD) {
+          recording = args.takeId !== null;
+          if (recording && !answer) await new Promise((r) => { answer = () => r(undefined); });
+        }
+        return call(op, args);
+      };
+      const starting = svc.record({ songId: SONG, play: false });
+      for (let i = 0; i < 100 && !answer; i++) await new Promise((r) => setTimeout(r, 0));
+      const cancelling = svc.cancel();
+      /** @type {any} */ (answer)();
+      assert.equal(await cancelling, true);
+      await assert.rejects(starting, (e) => e instanceof TakeError && e.code === 'cancelled');
+      assert.equal(recording, false, 'the worker stopped recording');
+      assert.deepEqual(await opfs.list(['takes']), []);
+      const next = await svc.record({ songId: SONG, play: false });
+      assert.equal((await svc.stop()).takeId, next.takeId);
     });
 
     test('cancel: a take that is still starting stops before it records or plays, and closes what it opened', async () => {
