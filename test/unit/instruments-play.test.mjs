@@ -60,7 +60,7 @@ describe('the saved mix remembers its part (D32)', () => {
   });
 
   test('savedMixPart: a missing mixPart is the legacy stem; no saved mix means no swap', () => {
-    assert.equal(savedMixPart({ mix: saved }, 'htdemucs6s', 'bass'), 'guitar', 'every mix from before the round is a guitar mix');
+    assert.equal(savedMixPart({ mix: saved }, 'htdemucs6s', 'bass'), 'guitar', 'a mix saved without a part is a guitar mix');
     assert.equal(savedMixPart({ mix: saved }, 'htdemucs6s_full', 'vocals'), 'guitar');
     assert.equal(savedMixPart({ mix: saved }, 'scnet4', 'bass'), 'other', 'SCNet: the legacy stem is other');
     assert.equal(savedMixPart({ mix: saved, mixPart: 'bass' }, 'htdemucs6s', 'bass'), 'bass');

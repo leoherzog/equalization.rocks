@@ -1269,8 +1269,7 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
     coarse: 'lost-only',
   });
 
-  test('every FOLLOW_TEXT entry of before this round is unchanged; the guitar texts of followText are those entries', () => {
-    // At c4a06f3, byte for byte.
+  test('the FOLLOW_TEXT entries read as listed here; the guitar texts of followText are those entries', () => {
     const before = {
       'no-song': 'Open a song to use Follow mode.',
       loading: 'The song is still loading.',

@@ -403,7 +403,7 @@ describe('IntensityFollower', () => {
   });
 });
 
-describe('measured on R2’s Karplus-Strong fixture through the real LiveFrontEnd (§9.5)', () => {
+describe('measured on the Karplus-Strong guitar fixture through the real LiveFrontEnd (§9.5)', () => {
   test('as played: mid (≤ 2 bars off); −9 dB reads low and +6 dB high from the passage’s third bar line; an lp-based loud saturates', async () => {
     const { makeFixture, fixtureGrid, SR, BAR_S } = await import('../fixtures/ks-guitar.mjs');
     const { LiveFrontEnd } = await import('../../js/follow/follower.js');

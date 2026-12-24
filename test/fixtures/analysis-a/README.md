@@ -1,4 +1,4 @@
-# Analysis stage-A fixtures (S4)
+# Analysis stage-A fixtures
 
 Used by `test/unit/{beatthis,dbn,structure}.test.mjs`. Everything here is generated; regenerate with the
 commands below (both are deterministic and reproduce these bytes).

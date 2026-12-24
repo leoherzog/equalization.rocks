@@ -739,7 +739,7 @@ describe('stage B', () => {
     }
   });
 
-  test('the default stem keeps the legacy intensity: the pair in its place, no parts (same JSON as before this round)', async () => {
+  test('the default stem keeps the legacy intensity: the pair in its place, no parts', async () => {
     const g = await guitarStageB();
     assert.deepEqual(Object.keys(g.intensity), ['stems', 'barDb', 'drumOnsetsPerBeat', 'instrumentOnsetRate', 'instrumentActiveFrac']);
     assert.equal(g.info.instrument, 'guitar');

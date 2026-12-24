@@ -755,7 +755,7 @@ def chord_label(name):
 
 
 def analysis_version():
-    """ANALYSIS_VERSION from js/contracts/constants.js (F1), so truth-analysis.json follows a version bump."""
+    """ANALYSIS_VERSION from js/contracts/constants.js, so truth-analysis.json follows a version bump."""
     src = (REPO_ROOT / 'js' / 'contracts' / 'constants.js').read_text()
     m = re.search(r'export const ANALYSIS_VERSION\s*=\s*(\d+)\s*;', src)
     if not m:

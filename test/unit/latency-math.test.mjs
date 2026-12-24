@@ -443,7 +443,7 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
     assert.throws(() => partPatch(cal, 'banjo', { biasMs: 1 }), RangeError);
   });
 
-  test('followConfigureArgs: guitar gives exactly the fol/configure arguments of before this round; other instruments get their own bleed on its input', () => {
+  test('followConfigureArgs: guitar gives exactly the listed fol/configure arguments, no more; other instruments get their own bleed on its input', () => {
     const cals = [
       base(),
       { ...base(), bleedG: [0.1, 0.2], noiseFloorDb: -70, biasMs: 12 },

@@ -646,7 +646,7 @@ describe('the bench per instrument (D35)', () => {
     'not-recording': 'No take is recording.',
   };
 
-  test('refStemOf: a take meta without refStem (every take before this round) gives its model’s legacy stem', () => {
+  test('refStemOf: a take meta without refStem gives its model’s legacy stem', () => {
     assert.equal(refStemOf({ refModelId: 'htdemucs6s' }), 'guitar');
     assert.equal(refStemOf({ refModelId: 'htdemucs6s_full' }), 'guitar');
     assert.equal(refStemOf({ refModelId: 'scnet4' }), 'other');

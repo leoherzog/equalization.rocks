@@ -65,7 +65,7 @@ export default async ({ page, log }) => {
   metrics['jump-uncued'] = unc;
   check(unc.relocations >= 1, `uncued jump: ${unc.relocations} relocations`);
   check(typeof unc.recoverS === 'number' && unc.recoverS <= UNCUED_RECOVER_S, `uncued jump: recovered after ${unc.recoverS} s (target ≤ ${UNCUED_RECOVER_S} s)`);
-  metrics.stepTempo = { medianPct: v('step.tempo.medianPct'), settling: v('step.tempo.settling'), note: 'reported only (κ_meas gap after the step, see the T3 handback)' };
+  metrics.stepTempo = { medianPct: v('step.tempo.medianPct'), settling: v('step.tempo.settling'), note: 'reported only: κ_meas has a gap after the step' };
   metrics.referenceSource = v('referenceSource');
   return { ok: failures.length === 0, failures, metrics };
 };

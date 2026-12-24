@@ -411,12 +411,12 @@ describe('R1: extend the solo', () => {
 });
 
 describe('R1 per instrument (D34)', () => {
-  test('R1_POLICY: drums off, vocals inst sections only, every other stem as before', () => {
+  test('R1_POLICY: drums off, vocals inst sections only, every other stem by rate too', () => {
     assert.deepEqual(R1_POLICY, { drums: 'off', vocals: 'inst' });
     assert.ok(Object.isFrozen(R1_POLICY));
   });
 
-  test('sectionStats per policy: off → none, inst → only inst, inst+rate (the default) → as before; the R2 activity is the same', () => {
+  test('sectionStats per policy: off → none, inst → only inst, inst+rate (the default) → inst or by rate; the R2 activity is the same', () => {
     const solo = new BarGraph(soloSong());
     const chorus = new BarGraph(soloSong({ label: 'chorus' })); // qualifies by activity and top-quartile rate only
     const unknown = new BarGraph(soloSong({ label: 'unknown' }));
@@ -433,7 +433,7 @@ describe('R1 per instrument (D34)', () => {
     assert.deepEqual(sectionStats(new BarGraph(basicInst()), { r1: 'inst' }).qualifies, [false, false, true, false, false]);
   });
 
-  test('the improviser takes the policy of its stem: drums never extend; vocals only an inst section; bass and piano as before', async () => {
+  test('the improviser takes the policy of its stem: drums never extend; vocals only an inst section; bass and piano by the default', async () => {
     const extends_ = async (a, instrumentStem) => {
       const q = rig({ a, x0: 20, I: 0.71, instrumentStem });
       await q.run(18);
