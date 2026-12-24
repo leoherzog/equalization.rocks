@@ -1,13 +1,11 @@
 {
   "name": "equalization.rocks",
   "version": "1.0.0",
-  "description": "",
+  "private": true,
   "scripts": {
     "test": "node --test \"test/unit/*.test.mjs\""
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "module",
   "dependencies": {
     "@web.awesome.me/webawesome-pro": "^3.16.0"

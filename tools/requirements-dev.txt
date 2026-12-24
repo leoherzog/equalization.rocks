@@ -1,5 +1,0 @@
-# Python packages for the development tools (tools/make-test-song.py and test-data scripts).
-# Install into the scratch venv only, never under the project directory (ARCHITECTURE.md §13.2):
-#   python3 -m venv $S/venv && $S/venv/bin/pip install -r tools/requirements-dev.txt
-numpy==2.5.5
-scipy==1.18.1
