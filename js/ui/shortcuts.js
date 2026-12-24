@@ -47,7 +47,7 @@ const LETTER_CODES = new Set(Object.keys(CODE_COMMANDS).filter((code) => code !=
 const LETTER_HINTS = Object.freeze(['L', 'C', 'F', '[ ]']);
 
 /** Keys a focused control uses itself (§11.4). */
-export const NATIVE_KEYS = Object.freeze(['Space', 'Home', 'End']);
+const NATIVE_KEYS = Object.freeze(['Space', 'Home', 'End']);
 
 const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image', 'hidden']);
 const KEY_USING_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image']);

@@ -58,15 +58,15 @@ import { getWorker } from '../util/worker-pool.js';
 /** @typedef {{ min: Float32Array, max: Float32Array, peak: number, durationS: number }} Peaks */
 
 /** Number of min/max bins of the waveform overview (§2.10). */
-export const PEAK_BINS = 2000;
+const PEAK_BINS = 2000;
 /** The instrument stem's default guide volume (§7.5). */
 export const GUIDE_VOL_DB = -12;
 /** Manual tempo range in percent (§7.4). */
-export const TEMPO_RANGE = Object.freeze([50, 150]);
+const TEMPO_RANGE = Object.freeze([50, 150]);
 /** Below this tempo the transport shows a warning (§2.10). */
 export const TEMPO_WARN_PCT = 75;
 /** Taps further apart than this start a new tap-tempo sequence. */
-export const TAP_RESET_MS = 2000;
+const TAP_RESET_MS = 2000;
 /** store.transport refresh period (≤ 10 Hz, §2.3). */
 const TRANSPORT_MS = 100;
 /** Debounce of manifest writes (each patch rewrites the manifest, S1). */
@@ -83,7 +83,7 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
  * @param {{ countIn: boolean, countInBars: number }} defaults Settings values
  * @returns {CountIn}
  */
-export function effectiveCountIn(user, defaults) {
+function effectiveCountIn(user, defaults) {
   const o = user?.countIn;
   if (o && typeof o === 'object') return { enabled: Boolean(o.enabled), bars: o.bars === 2 ? 2 : 1 };
   return { enabled: Boolean(defaults.countIn), bars: defaults.countInBars === 2 ? 2 : 1 };
@@ -95,7 +95,7 @@ export function effectiveCountIn(user, defaults) {
  * @param {StemName|null} instrument
  * @returns {StemMix}
  */
-export function defaultStemMix(stem, instrument) {
+function defaultStemMix(stem, instrument) {
   return stem === instrument ? { mute: true, solo: false, volDb: GUIDE_VOL_DB } : { mute: false, solo: false, volDb: 0 };
 }
 
@@ -234,7 +234,7 @@ export function repairNeeds(manifest, analysis, stem) {
  * @param {{ bins?: number, yieldFn?: (() => Promise<void>) | null, isStale?: () => boolean }} [o]
  * @returns {Promise<Peaks|null>} null when `isStale()` became true
  */
-export async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = null, isStale = () => false } = {}) {
+async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = null, isStale = () => false } = {}) {
   const min = new Float32Array(bins);
   const max = new Float32Array(bins);
   let peak = 0;

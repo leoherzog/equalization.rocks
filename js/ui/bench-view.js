@@ -33,7 +33,7 @@ import { TakeError, takeText, partOfSession } from '../bench/takes.js';
 import { formEquivalence } from '../bench/ground-truth.js';
 
 /** S3's benchmark matrix (§12 S3 acceptance 1): each thread count in a fresh worker. */
-export const BENCHMARK_PLAN = Object.freeze({
+const BENCHMARK_PLAN = Object.freeze({
   threads: Object.freeze([ORT_THREADS, 6]),
   rows: Object.freeze([
     Object.freeze({ models: Object.freeze(['htdemucs6s']), backends: Object.freeze(['webgpu', 'wasm']) }),
@@ -43,7 +43,7 @@ export const BENCHMARK_PLAN = Object.freeze({
 });
 
 /** Self-test names (the `data-selftest` values). */
-export const SELFTESTS = Object.freeze(['benchmark', 'istft', 'gpu-vs-cpu', 'full-parity', 'tier-b']);
+const SELFTESTS = Object.freeze(['benchmark', 'istft', 'gpu-vs-cpu', 'full-parity', 'tier-b']);
 
 const TITLES = Object.freeze({
   benchmark: 'Separation speed', istft: 'iSTFT exactness', 'gpu-vs-cpu': 'GPU against CPU', 'full-parity': 'Full-graph parity',

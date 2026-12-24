@@ -24,7 +24,7 @@ import { innerTarget } from './key-target.js';
 import { readControl, setOptions, writeControl } from './wa.js';
 
 /** Settings keys that only take effect after a page reload. */
-export const RELOAD_KEYS = Object.freeze(['renderSize']);
+const RELOAD_KEYS = Object.freeze(['renderSize']);
 
 /**
  * The control of one settings key. A wa-radio-group is one element that carries the name, so a plain attribute

@@ -40,7 +40,7 @@ const BENCH_CODES = new Set(['no-calibration', 'sink-changed', 'output-changed',
  * accessible value text).
  * @param {number} f knob 0…1
  */
-export function knobText(f) {
+function knobText(f) {
   const pct = Math.round(f * 100);
   if (f < 0.15) return `The band keeps its own time (${pct} percent)`;
   if (f < 0.45) return `The band mostly leads (${pct} percent)`;

@@ -32,10 +32,10 @@ import { readControl, setInnerAria, setOptions, setText, writeControl } from './
 /** @typedef {import('../contracts/types.js').Cue} Cue */
 
 /** How many raw messages the monitor keeps. */
-export const RAW_MONITOR_SIZE = 20;
+const RAW_MONITOR_SIZE = 20;
 
 /** The caption under each Connect button that says what it is for, or why it cannot be used (§11.2 ids). */
-export const WHY_IDS = Object.freeze({ midi: 'midi-why', 'ble-midi': 'ble-why', hid: 'hid-why', usb: 'usb-why' });
+const WHY_IDS = Object.freeze({ midi: 'midi-why', 'ble-midi': 'ble-why', hid: 'hid-why', usb: 'usb-why' });
 
 /** @param {string} id */
 const $ = (id) => document.getElementById(id);

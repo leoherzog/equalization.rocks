@@ -38,13 +38,13 @@ import { Grid } from '../contracts/grid.js';
 /** Crossfade per quality tier (§9.2), seconds. */
 export const XFADE_S = Object.freeze({ seamless: 0.03, good: 0.06, explicit: 0.12 });
 /** Upper q bound of the seamless and good tiers (§9.2, [ANA §5.3]). */
-export const Q_TIER = Object.freeze({ seamless: 0.5, good: 1 });
+const Q_TIER = Object.freeze({ seamless: 0.5, good: 1 });
 /** q of a seam the graph does not list and no cue table covers (above 1: the explicit-cue tier). */
 export const Q_UNLISTED = 1.5;
 /** Bars per phrase for `nextQuantize: 'phrase'` (§9.1, [ANA §5.4]). */
 export const PHRASE_BARS = 4;
 /** Vamp lengths that have a `vampQ` table ([ANA §5.4]). */
-export const VAMP_BARS = Object.freeze([1, 2, 4]);
+const VAMP_BARS = Object.freeze([1, 2, 4]);
 /** Minimum distance in bars between cut and landing ([ANA §5.3] hard rule). */
 export const MIN_JUMP_BARS = 2;
 

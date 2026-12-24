@@ -114,7 +114,7 @@ export function songPartNote(song, setting, intensity) {
  * @param {StemName|null} instrument
  * @returns {StemName[]}
  */
-export function mixerOrder(stems, instrument) {
+function mixerOrder(stems, instrument) {
   return instrument && stems.includes(instrument) ? [instrument, ...stems.filter((s) => s !== instrument)] : [...stems];
 }
 

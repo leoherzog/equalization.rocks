@@ -20,11 +20,11 @@ export const LADDER_MS = Object.freeze([50, 100, 500, 1000, 2000]);
 /** Matchmaker's `TOLERANCES_IN_BEATS` [GF §9.3]. */
 export const BEAT_TOLERANCES = Object.freeze([0.05, 0.1, 0.3, 0.5, 1, 2]);
 /** Errors above this are excluded from AAE/MAE and counted as lost (Matchmaker's protocol). */
-export const LOST_S = 2;
+const LOST_S = 2;
 /** Time to recover: |e| must stay within tolerance this long [GF §9.3]. */
-export const HOLD_S = 2;
+const HOLD_S = 2;
 /** Tempo settling tolerance after a step (2 %). */
-export const SETTLE_TOL = 0.02;
+const SETTLE_TOL = 0.02;
 
 /**
  * @typedef {{ errs: Float64Array, times: Float64Array, pos: Float64Array, beats: Float64Array, frames: Int32Array,

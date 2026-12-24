@@ -64,7 +64,7 @@ export const TAKE_FILES = Object.freeze({
 });
 
 /** Recorded with every take, so a later re-score knows which code produced it. */
-export const APP_VERSION = `session-prototype; follower features f${FEATURE_VERSION}; analysis a${ANALYSIS_VERSION}; take format 1`;
+const APP_VERSION = `session-prototype; follower features f${FEATURE_VERSION}; analysis a${ANALYSIS_VERSION}; take format 1`;
 
 /** Seconds of engine history kept before the take starts (the run's segments in effect then). */
 const PRE_S = 5;
@@ -179,7 +179,7 @@ export function decodeJson(text) {
 }
 
 /** A new take id: `t<UTC yyyymmdd-hhmmss>-<4 hex>`, sortable by time. */
-export function newTakeId() {
+function newTakeId() {
   const d = new Date();
   const p = (/** @type {number} */ n, w = 2) => String(n).padStart(w, '0');
   const stamp = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
@@ -197,7 +197,7 @@ export function takeDir(takeId) {
  * Read one JSON file of a take (null when it does not exist).
  * @param {string} takeId @param {string} name @param {typeof realOpfs} [opfs]
  */
-export async function readTakeJson(takeId, name, opfs = realOpfs) {
+async function readTakeJson(takeId, name, opfs = realOpfs) {
   try {
     const buf = await opfs.readFile([...takeDir(takeId), name]);
     return decodeJson(new TextDecoder().decode(buf));
@@ -211,7 +211,7 @@ export async function readTakeJson(takeId, name, opfs = realOpfs) {
  * Write one JSON file of a take.
  * @param {string} takeId @param {string} name @param {any} obj @param {typeof realOpfs} [opfs]
  */
-export function writeTakeJson(takeId, name, obj, opfs = realOpfs) {
+function writeTakeJson(takeId, name, obj, opfs = realOpfs) {
   return opfs.writeFile([...takeDir(takeId), name], encodeJson(obj));
 }
 
@@ -227,7 +227,7 @@ export async function readTake(takeId, opfs = realOpfs) {
 }
 
 /** Round trip plus engine offset of a calibration (s): what the ground truth subtracts. @param {any} cal */
-export function truthDelayS(cal) {
+function truthDelayS(cal) {
   if (!cal) return 0;
   const sr = Number(cal.sampleRate) || SAMPLE_RATE;
   return (Number(cal.rttFrames) || 0) / sr + (Number(cal.engineOffsetMs) || 0) / 1000;

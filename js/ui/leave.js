@@ -15,7 +15,7 @@ import { onSessionTab, sessionActive } from './host-tab.js';
 import { closeModal } from './modal.js';
 
 /** How long after leaving the audio context is suspended. */
-export const SUSPEND_AFTER_MS = 2000;
+const SUSPEND_AFTER_MS = 2000;
 
 /** The dialogs that leaving closes; #error-dialog stays, its message still matters on return. */
 const CLOSE_ON_LEAVE = Object.freeze(['settings', 'confirm-dialog']);
