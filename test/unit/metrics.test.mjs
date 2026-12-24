@@ -33,7 +33,7 @@ import { INSTRUMENTS, INSTRUMENT_LABELS, partMissing } from '../../js/contracts/
 import { followConfigureArgs } from '../../js/audio/calibrate.js';
 import { songPaths } from '../../js/storage/song-store.js';
 import { computeReference, encodeRef } from '../../js/follow/reference.js';
-import { FOLLOW_DEFAULTS, profileOfRef } from '../../js/follow/profile.js';
+import { FOLLOW_DEFAULTS } from '../../js/follow/profile.js';
 import { pickOnsets } from '../../js/follow/onsets.js';
 import { bassPart, drumPart, partGrid } from '../fixtures/band-parts.mjs';
 
@@ -718,7 +718,7 @@ describe('the bench per instrument (D35)', () => {
     const drums = drumPart().ref.subarray(0, 20 * SAMPLE_RATE);
     for (const [stem, x] of [['bass', bass], ['drums', drums], ['vocals', drums], ['guitar', bass]]) {
       const ref = computeReference(x, { sr: SAMPLE_RATE, stem, modelId: 'htdemucs6s' });
-      const profile = profileOfRef(ref.meta);
+      const profile = ref.meta.profile;
       assert.equal(profile.id, stem === 'guitar' ? 'default' : stem);
       const f = liveFeatures(x, { sr: SAMPLE_RATE, profile });
       assert.equal(f.D, ref.D);
@@ -770,16 +770,16 @@ describe('the bench per instrument (D35)', () => {
     for (let k = 0; k < ref.picks.length; k++) if (ref.picks[k]) want.push(at(k));
     // After the first second (the reference's floor-rescaled flux) and before the zero-padded end.
     const mid = (/** @type {number[]} */ v) => v.filter((t) => t >= 1 && t < 19.9).map((t) => t.toFixed(6));
-    const withProfile = liveOnsets(x, SAMPLE_RATE, { profile: profileOfRef(ref.meta) });
+    const withProfile = liveOnsets(x, SAMPLE_RATE, { profile: ref.meta.profile });
     assert.deepEqual(mid(withProfile), mid(want));
     assert.ok(mid(want).length > 60, `${mid(want).length} onsets`);
     const plain = liveOnsets(x, SAMPLE_RATE);
     assert.ok(mid(plain).length < mid(want).length - 10, `default gate: ${mid(plain).length} of ${mid(want).length} onsets`);
     // frame0 still shifts the times, with the profile.
-    const shifted = liveOnsets(x, SAMPLE_RATE, { frame0: 882 * 100, profile: profileOfRef(ref.meta) });
+    const shifted = liveOnsets(x, SAMPLE_RATE, { frame0: 882 * 100, profile: ref.meta.profile });
     close(shifted[0] - withProfile[0], 2, 1e-9, 'frame0 offset');
     // The picker itself: liveOnsets is pickOnsets on liveFeatures' flux and gate.
-    const f = liveFeatures(x, { sr: SAMPLE_RATE, profile: profileOfRef(ref.meta) });
+    const f = liveFeatures(x, { sr: SAMPLE_RATE, profile: ref.meta.profile });
     const picks = pickOnsets(f.flux, f.active, { fps: 50 });
     const direct = [];
     for (let k = 0; k < picks.length; k++) if (picks[k]) direct.push(at(f.firstIdx + k));
@@ -799,7 +799,7 @@ describe('the bench per instrument (D35)', () => {
     };
     await opfs.writeFile([...takeDir(meta.takeId), TAKE_FILES.mic], mic.buffer);
     // The truth as the bench should compute it, and as it would without the profile.
-    const fp = liveFeatures(mic, { sr: SAMPLE_RATE, profile: profileOfRef(ref.meta) });
+    const fp = liveFeatures(mic, { sr: SAMPLE_RATE, profile: ref.meta.profile });
     const fd = liveFeatures(mic, { sr: SAMPLE_RATE });
     const gp = silverGt(fp.F, ref.F, { D: fp.D, firstIdx: fp.firstIdx, hop: fp.hop, sr: SAMPLE_RATE });
     const gd = silverGt(fd.F, ref.F, { D: fd.D, firstIdx: fd.firstIdx, hop: fd.hop, sr: SAMPLE_RATE });
@@ -838,7 +838,7 @@ describe('the bench per instrument (D35)', () => {
     await opfs.writeFile([...takeDir(meta.takeId), TAKE_FILES.mic], mic.buffer);
     // The engine played the song at rate 1 from 0 s, so every onset with a truth has an emission time.
     const engine = { xsegs: [{ t0: 0, t1: 30, x0: 0, a0: 0, rate: 1, active: true }], segments: [] };
-    const profile = profileOfRef(ref.meta);
+    const profile = ref.meta.profile;
     const f = liveFeatures(mic, { sr: SAMPLE_RATE, profile });
     const gt = silverGt(f.F, ref.F, { D: f.D, firstIdx: f.firstIdx, hop: f.hop, sr: SAMPLE_RATE });
     const want = asynchrony(liveOnsets(mic, SAMPLE_RATE, { profile }), engine, 0, { gt });

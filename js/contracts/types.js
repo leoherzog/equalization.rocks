@@ -310,11 +310,11 @@
  * Decoded follower reference (§4.4, js/follow/reference.js).
  * @typedef {{ F: Float32Array, active: Uint8Array, lowres: Float32Array, onsetRaw: Float32Array, onsetRawF?: Float32Array,
  *             nRef: number, nLR: number, D: number,
- *             meta: { profile?: Record<string, number|string|null>, onsetScaleFloorF?: number, onsetRawF?: boolean, [k: string]: any },
+ *             meta: { profile: Record<string, number|string|null>, onsetScaleFloor: number, onsetScaleFloorF?: number, onsetRawF?: boolean, [k: string]: any },
  *             instrumentOnsetRate?: number[], instrumentActiveFrac?: number[] }} RefFeatures
- *  D30: meta.profile = the resolved FollowProfile (js/follow/profile.js), written only for a
- *  non-default profile; meta.onsetScaleFloorF and meta.onsetRawF (true) only when that profile compresses F,
- *  and then onsetRawF holds the per-frame compressed onset sum that pre-seeds the live history.
+ *  D30: meta.profile = the resolved FollowProfile (js/follow/profile.js); meta.onsetScaleFloorF and meta.onsetRawF
+ *  (true) only when that profile compresses F, and then onsetRawF holds the per-frame compressed onset sum that
+ *  pre-seeds the live history.
  */
 
 // ============================================================================================
@@ -406,7 +406,7 @@
 /** @typedef {{ ring: SlotRingSabs, sampleRate: number }} FolInitArgs */
 /** @typedef {{ beats: number[], beatInBar: number[], meter: 3|4, bars: Bar[], sections: Section[], duration: number, beatConf?: number[] }} FolGrid  `Grid.toFollowerGrid()`; beatConf weights the Grid's tempo regression */
 /** @typedef {{ refPath: string[], grid: FolGrid }} FolLoadArgs */
-/** @typedef {{ nRef: number, D: number, profile?: string }} FolLoadResult  profile = the follow profile id of the reference header ('default' when it has none) */
+/** @typedef {{ nRef: number, D: number, profile?: string }} FolLoadResult  profile = the follow profile id of the reference header */
 /** @typedef {{ rtFrames: number, bleedG: number[]|null, noiseFloorDb: number|null, coarse: 'lost-only'|'monitor'|'off', tempoAdapt: boolean, adaptBleed: boolean }} FolConfigureArgs */
 /** @typedef {{ runId: number, x0: number, a0: number, tStart: number }} FolStartArgs  tStart = context time at which song position x0 is emitted */
 /** @typedef {{ runId: number, segs: XSegment[] }} FolTimemapArgs */

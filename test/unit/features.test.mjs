@@ -636,7 +636,7 @@ describe('reference features and the .bin format', () => {
 
 // =============================================================================================
 describe('onset-scale floor', () => {
-  test('a reference after a tacet stores its floor; a live extractor with that floor reproduces it exactly; no floor = SCALE_MIN', () => {
+  test('a reference after a tacet stores its floor; a live extractor with that floor reproduces it exactly', () => {
     const fx = makeFixture('steady', { headphones: true });
     const pre = 8 * SR;
     const x = new Float32Array(pre + fx.ref.length);
@@ -667,11 +667,11 @@ describe('onset-scale floor', () => {
     assert.ok(compared > 1000, `${compared} active frames compared`);
     assert.equal(maxDiff, 0, 'live features with the reference floor differ from the reference');
     assert.ok(clipped0 > 5 * Math.max(1, clipped1), `clipped bands in the first 0.5 s after the tacet: ${clipped0} without, ${clipped1} with the floor`);
-    // The header round trip keeps it; a missing or bad floor means SCALE_MIN (references written before the floor).
+    // The header round trip keeps it; the floor is never below SCALE_MIN.
     assert.equal(decodeRef(encodeRef(ref)).meta.onsetScaleFloor, floor);
     const fe2 = new FeatureExtractor({ sr: SR });
-    for (const v of [undefined, null, NaN, -3, 0]) {
-      fe2.setScaleFloor(/** @type {any} */ (v));
+    for (const v of [-3, 0, 1e-4]) {
+      fe2.setScaleFloor(v);
       assert.equal(fe2.scaleFloor, 1e-3, `setScaleFloor(${v})`);
     }
   });
@@ -702,8 +702,8 @@ describe('follower profiles: extractor, gates, coarse guard, dead reckoning', ()
     });
     assert.ok(after > 200);
     for (const bad of [0, -0.5, 1.5, NaN, Infinity]) assert.throws(() => e0.setOnsetPow(bad), RangeError, `setOnsetPow(${bad})`);
-    for (const bad of [undefined, null, NaN, -3, 0, 1e-4]) {
-      e0.setScaleFloorF(/** @type {any} */ (bad));
+    for (const bad of [undefined, -3, 0, 1e-4]) {
+      e0.setScaleFloorF(bad);
       assert.equal(e0.scaleFloorF, SCALE_MIN, `setScaleFloorF(${bad})`);
     }
     e0.setScaleFloorF(2.5);

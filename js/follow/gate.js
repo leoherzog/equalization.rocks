@@ -61,8 +61,8 @@ export class ActivityGate {
     this.release = GATE.releaseDbPerS / fps;
     this.lp = lp0Db;
     /**
-     * The playing level without its floor (lp = max(lpRaw, lpFloorDb)); null = lp (a fresh gate, or one restored
-     * from a snapshot written before the gate kept it). @type {number|null}
+     * The playing level without its floor (lp = max(lpRaw, lpFloorDb)); null = lp (a fresh gate).
+     * @type {number|null}
      */
     this.lpRaw = null;
     this.hyst = false;

@@ -29,7 +29,6 @@ import { ActivityGate } from './gate.js';
 import { OnsetPicker } from './onsets.js';
 import { FineTracker } from './oltw.js';
 import { CoarseTier } from './coarse.js';
-import { profileOfRef } from './profile.js';
 import { Grid } from '../contracts/grid.js';
 import { NAV_EDGE_KINDS } from '../contracts/events.js';
 import { COARSE_MODES } from '../contracts/messages.js';
@@ -261,11 +260,11 @@ export class Follower {
     this.frontEnd = frontEnd ?? new LiveFrontEnd({ sr });
     if (this.frontEnd.D !== ref.D) throw new RangeError(`Follower: reference D = ${ref.D}, live D = ${this.frontEnd.D} (sample rate mismatch?)`);
     /** The follower profile the reference was built with (the default for a header without one). */
-    this.profile = profileOfRef(ref.meta);
+    this.profile = /** @type {import('./profile.js').FollowProfile} */ (/** @type {any} */ (ref.meta.profile));
     this.frontEnd.applyProfile(this.profile);
     // The live onsets are scaled with the reference's floor (features.js ONSET_FLOOR_FRAC; SCALE_MIN for
     // references written without one), so both sides scale alike after a tacet; F's compressed onsets likewise.
-    this.frontEnd.live.setScaleFloor(/** @type {any} */ (ref.meta)?.onsetScaleFloor);
+    this.frontEnd.live.setScaleFloor(ref.meta.onsetScaleFloor);
     this.frontEnd.live.setScaleFloorF(/** @type {any} */ (ref.meta)?.onsetScaleFloorF);
     this.fps = FPS;
     this.hop = this.frontEnd.hop;
@@ -833,13 +832,11 @@ export class Follower {
   }
 
   /**
-   * Pre-seed the live onset-scale history at a run start [§8.3]. With a reference that has an onset-scale floor
-   * (`meta.onsetScaleFloor`), the history is exactly the reference's own at `jp`: its onsetRaw over the up to
-   * 500 frames before `jp`, none padded or borrowed from later. Extending the window forward
+   * Pre-seed the live onset-scale history at a run start [§8.3] with exactly the reference's own at `jp`: its
+   * onsetRaw over the up to 500 frames before `jp`, none padded or borrowed from later. Extending the window forward
    * when fewer than 500 frames precede `jp` would, near a song start, hand the live side the scale of strums
    * the reference has not reached yet: after `parts`' 4-bar intro at 180 BPM the live onsets were scaled ×1.7
-   * smaller than the reference's (floor-limited) ones and the fine tier locked one bar ahead for ≈ 5 s. A
-   * reference without a floor keeps the forward extension (with an empty history its scale would be SCALE_MIN).
+   * smaller than the reference's (floor-limited) ones and the fine tier locked one bar ahead for ≈ 5 s.
    * A reference with onset compression (`onsetRawF`) seeds F's compressed history over the same window.
    * @param {number} jp
    */
@@ -847,19 +844,10 @@ export class Follower {
     const raw = this.ref.onsetRaw;
     const rawF = /** @type {{onsetRawF?: Float32Array}} */ (this.ref).onsetRawF ?? null;
     const live = this.frontEnd.live;
-    if (Number.isFinite(/** @type {any} */ (this.ref.meta)?.onsetScaleFloor)) {
-      const lo = Math.max(0, Math.min(jp, raw.length) - ONSET_HISTORY);
-      const hi = Math.min(jp, raw.length);
-      live.seedOnsetHistory(raw.subarray(lo, hi));
-      if (rawF) live.seedOnsetHistoryF(rawF.subarray(lo, hi));
-      return;
-    }
-    const n = Math.min(ONSET_HISTORY, raw.length);
-    const lo = Math.max(0, Math.min(jp - ONSET_HISTORY, raw.length - n));
-    if (n > 0) {
-      live.seedOnsetHistory(raw.subarray(lo, lo + n));
-      if (rawF) live.seedOnsetHistoryF(rawF.subarray(lo, lo + n));
-    }
+    const hi = Math.min(jp, raw.length);
+    const lo = Math.max(0, hi - ONSET_HISTORY);
+    live.seedOnsetHistory(raw.subarray(lo, hi));
+    if (rawF) live.seedOnsetHistoryF(rawF.subarray(lo, hi));
   }
 
   /** @param {number} i */
@@ -1165,18 +1153,15 @@ export class Follower {
 
   /**
    * Restore a snapshot taken from a follower built on the same reference, grid and sample rate (and so the same
-   * follower profile; a snapshot without a profile id was taken with the default one).
+   * follower profile).
    * Queued, scheduled and logged controls are cleared (a replay re-applies them from the take's log).
-   * @param {{sr: number, nRef: number, D: number, profileId?: string, state: object}} snap
+   * @param {{sr: number, nRef: number, D: number, profileId: string, state: object}} snap
    */
   restoreSnapshot(snap) {
     if (snap.sr !== this.sr || snap.nRef !== this.N || snap.D !== this.ref.D) {
       throw new RangeError(`Follower.restoreSnapshot: snapshot is for sr ${snap.sr}, nRef ${snap.nRef}, D ${snap.D}`);
     }
-    const pid = snap.profileId ?? 'default';
-    if (pid !== this.profile.id) throw new RangeError(`Follower.restoreSnapshot: snapshot is for follower profile ${pid}, this follower runs ${this.profile.id}`);
-    // A snapshot written before the gate kept its unfloored level leaves it null (= its lp), not this front end's.
-    this.frontEnd.gate.lpRaw = null;
+    if (snap.profileId !== this.profile.id) throw new RangeError(`Follower.restoreSnapshot: snapshot is for follower profile ${snap.profileId}, this follower runs ${this.profile.id}`);
     restoreState(this, snap.state);
     this.queue = [];
     this.scheduled = [];

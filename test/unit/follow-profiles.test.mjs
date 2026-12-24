@@ -1,5 +1,5 @@
 // Follower profiles per stem (js/follow/profile.js, ARCHITECTURE.md D30): the profile table,
-// the reference header that carries a profile (and stays byte-identical for the default one), the live front end
+// the reference header that carries a profile, the live front end
 // that applies it, and the band-part fixtures (test/fixtures/band-parts.mjs) followed with each stem's profile.
 // Prints a JSON summary of the measured band-part results.
 //
@@ -9,7 +9,7 @@ import { describe, test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
-import { FOLLOW_DEFAULTS, FOLLOW_PROFILES, followProfile, profileOfRef } from '../../js/follow/profile.js';
+import { FOLLOW_DEFAULTS, FOLLOW_PROFILES, followProfile } from '../../js/follow/profile.js';
 import { computeReference, encodeRef, decodeRef, scaleFloorOf } from '../../js/follow/reference.js';
 import { FeatureExtractor, Framer } from '../../js/follow/features.js';
 import { Follower } from '../../js/follow/follower.js';
@@ -24,9 +24,9 @@ after(() => {
   process.stdout.write(`follow-profiles summary ${JSON.stringify(summary, null, 1)}\n`);
 });
 
-/** The header keys of a default-profile reference with per-bar values, in order (encodeRef's JSON). */
-const DEFAULT_HEADER_KEYS = Object.freeze(['version', 'sr', 'hop', 'nfft', 'NB', 'D', 'fps', 'nRef', 'nLR', 'lowresHop', 'lowresWin', 'lowresPhase',
-  'causal', 'gate', 'fZeroedWhenInactive', 'onsetScaleFloor', 'modelId', 'stem', 'songId', 'createdAt', 'instrumentOnsetRate', 'instrumentActiveFrac']);
+/** The header keys of a reference with per-bar values, in order (encodeRef's JSON); compression appends two. */
+const HEADER_KEYS = Object.freeze(['version', 'sr', 'hop', 'nfft', 'NB', 'D', 'fps', 'nRef', 'nLR', 'lowresHop', 'lowresWin', 'lowresPhase',
+  'causal', 'gate', 'fZeroedWhenInactive', 'onsetScaleFloor', 'profile', 'modelId', 'stem', 'songId', 'createdAt', 'instrumentOnsetRate', 'instrumentActiveFrac']);
 
 /**
  * The JSON header of an encoded reference.
@@ -55,7 +55,7 @@ function goldenInput() {
 
 // =============================================================================================
 describe('the profile table (profile.js)', () => {
-  test('defaults are today\'s follower; named profiles per stem; followProfile resolves and freezes; other stems get the default', () => {
+  test('the default profile; named profiles per stem; followProfile resolves and freezes; other stems get the default', () => {
     assert.deepEqual({ ...FOLLOW_DEFAULTS }, { id: 'default', onsetPow: 1, coarseIncMinActive: 0, gateOpenDb: GATE.openDb, gateCloseDb: GATE.closeDb, gateHoldS: 0, liveLpFloorDb: GATE.lpFloorDb, deadReckonOnsetMax: null });
     assert.deepEqual([GATE.openDb, GATE.closeDb, GATE.lpFloorDb], [-20, -26, -40]);
     assert.ok(Object.isFrozen(FOLLOW_DEFAULTS) && Object.isFrozen(FOLLOW_PROFILES));
@@ -71,22 +71,11 @@ describe('the profile table (profile.js)', () => {
     }
     assert.ok(Object.isFrozen(followProfile('bass')));
   });
-
-  test('profileOfRef: a header without a profile is the default; a profile round-trips', () => {
-    for (const meta of [undefined, null, {}, { version: 2, gate: { openDb: -20 }, onsetScaleFloor: 3 }]) assert.deepEqual({ ...profileOfRef(meta) }, { ...FOLLOW_DEFAULTS });
-    for (const stem of ['bass', 'drums', 'vocals']) {
-      const meta = JSON.parse(JSON.stringify({ profile: followProfile(stem) }));
-      assert.deepEqual({ ...profileOfRef(meta) }, { ...followProfile(stem) }, stem);
-    }
-    // A missing field takes the default.
-    assert.deepEqual({ ...profileOfRef({ profile: { id: 'drums', gateHoldS: 0.5 } }) }, { ...FOLLOW_DEFAULTS, id: 'drums', gateHoldS: 0.5 });
-    assert.ok(Object.isFrozen(profileOfRef({})));
-  });
 });
 
 // =============================================================================================
 describe('the reference header per profile', () => {
-  test('default profile: golden header keys; guitar, piano and other identical except `stem`; golden bytes of the round-start code', () => {
+  test('default profile: golden header keys; guitar, piano and other identical except `stem`; golden arrays', () => {
     const { x, grid } = goldenInput();
     /** @type {Record<string, {buf: ArrayBuffer, hdr: Record<string, any>, ref: any}>} */
     const by = {};
@@ -94,7 +83,7 @@ describe('the reference header per profile', () => {
       const ref = computeReference(x, { sr: SR, grid, modelId: 'htdemucs6s', stem, songId: 'golden', createdAt: '2026-12-06T00:00:00.000Z' });
       const buf = encodeRef(ref);
       by[stem] = { buf, hdr: headerOf(buf), ref };
-      assert.deepEqual(Object.keys(by[stem].hdr), DEFAULT_HEADER_KEYS, `${stem} header keys`);
+      assert.deepEqual(Object.keys(by[stem].hdr), HEADER_KEYS, `${stem} header keys`);
       assert.deepEqual(Object.keys(by[stem].hdr.gate), ['lp0Db', 'lpFloorDb', 'openDb', 'closeDb', 'relFloorDb', 'p95Db']);
       assert.ok(!('onsetRawF' in ref), `${stem}: no compressed onset array`);
       assert.equal(by[stem].hdr.stem, stem);
@@ -102,23 +91,22 @@ describe('the reference header per profile', () => {
     for (const stem of ['piano', 'other']) {
       assert.deepEqual({ ...by[stem].hdr, stem: 'guitar' }, by.guitar.hdr, `${stem} header = guitar's but for stem`);
       assert.equal(by[stem].buf.byteLength, by.guitar.buf.byteLength);
-      for (const k of ['F', 'active', 'lowres', 'onsetRaw']) assert.equal(sha1(by[stem].ref[k]), sha1(by.guitar.ref[k]), `${stem} ${k}`);
     }
-    // SHA-1 of the encoded default-profile references: any change to the default
-    // path changes these, and needs a FEATURE_VERSION bump (profile.js).
-    assert.equal(sha1(by.guitar.buf), 'b6d2d577ec60594d32346c6e73ba46d46b59eb9e', 'guitar .bin');
-    assert.equal(sha1(by.piano.buf), '744f2d8e8172c4017ded3e6b93da3c263b36abc1', 'piano .bin');
-    assert.equal(sha1(by.other.buf), '7bcd12884c883ed94922241f8ee29984ff84487d', 'other .bin');
+    // SHA-1 of the arrays after the header: any change to the default path changes it, and needs a FEATURE_VERSION
+    // bump (profile.js).
+    for (const [stem, { buf }] of Object.entries(by)) {
+      assert.equal(sha1(new Uint8Array(buf, 8 + new DataView(buf).getUint32(4, true))), 'ad59a06d5ad16248d8a2ab94271e6505a9da680f', `${stem} arrays`);
+    }
     // An explicit default profile is the same as none.
     const explicit = encodeRef(computeReference(x, { sr: SR, grid, modelId: 'htdemucs6s', stem: 'guitar', songId: 'golden', createdAt: '2026-12-06T00:00:00.000Z', profile: FOLLOW_DEFAULTS }));
     assert.equal(sha1(explicit), sha1(by.guitar.buf));
   });
 
-  test('named profiles: `profile` (and for bass onsetScaleFloorF, onsetRawF) appended after createdAt; the gate carries the profile\'s levels', () => {
+  test('named profiles: the header carries the profile (and for bass onsetScaleFloorF, onsetRawF after createdAt); the gate carries the profile\'s levels', () => {
     const { x, grid } = goldenInput();
-    const base = DEFAULT_HEADER_KEYS.slice(0, DEFAULT_HEADER_KEYS.indexOf('createdAt') + 1);
+    const base = HEADER_KEYS.slice(0, HEADER_KEYS.indexOf('createdAt') + 1);
     const tail = ['instrumentOnsetRate', 'instrumentActiveFrac'];
-    const want = { bass: ['profile', 'onsetScaleFloorF', 'onsetRawF'], drums: ['profile'], vocals: ['profile'] };
+    const want = { bass: ['onsetScaleFloorF', 'onsetRawF'], drums: [], vocals: [] };
     for (const stem of /** @type {const} */ (['bass', 'drums', 'vocals'])) {
       const ref = computeReference(x, { sr: SR, grid, modelId: 'htdemucs6s', stem, songId: 'golden', createdAt: '2026-12-06T00:00:00.000Z' });
       const hdr = headerOf(encodeRef(ref));
@@ -127,7 +115,7 @@ describe('the reference header per profile', () => {
       const p = followProfile(stem);
       assert.deepEqual(Object.keys(hdr.gate), ['lp0Db', 'lpFloorDb', 'openDb', 'closeDb', 'relFloorDb', 'p95Db']);
       assert.deepEqual([hdr.gate.lp0Db, hdr.gate.lpFloorDb, hdr.gate.openDb, hdr.gate.closeDb, hdr.gate.relFloorDb], [GATE.lp0Db, GATE.lpFloorDb, p.gateOpenDb, p.gateCloseDb, GATE.relFloorDb]);
-      assert.deepEqual({ ...profileOfRef(decodeRef(encodeRef(ref)).meta) }, { ...p }, `${stem}: the live side reads the same profile`);
+      assert.deepEqual(decodeRef(encodeRef(ref)).meta.profile, { ...p }, `${stem}: the live side reads the same profile`);
       if (stem === 'bass') {
         assert.equal(hdr.onsetRawF, true);
         assert.ok(Number.isFinite(hdr.onsetScaleFloorF) && hdr.onsetScaleFloorF > 1e-3, `onsetScaleFloorF ${hdr.onsetScaleFloorF}`);
@@ -159,10 +147,10 @@ describe('the reference header per profile', () => {
     // The flag without its array (or the wrong length) is refused when encoding.
     assert.throws(() => encodeRef({ ...ref, onsetRawF: undefined }), RangeError);
     assert.throws(() => encodeRef({ ...ref, onsetRawF: raw.subarray(1) }), RangeError);
-    // A default reference: no flag, no array, the old length.
+    // A default reference: no flag and no array.
     const def = computeReference(part.ref.subarray(0, 20 * SR), { sr: SR, stem: 'guitar', createdAt: 'x' });
     const dback = decodeRef(encodeRef(def));
-    assert.ok(!('onsetRawF' in dback) && !('onsetRawF' in dback.meta) && !('profile' in dback.meta));
+    assert.ok(!('onsetRawF' in dback) && !('onsetRawF' in dback.meta));
   });
 });
 

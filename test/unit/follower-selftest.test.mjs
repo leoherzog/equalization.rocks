@@ -265,17 +265,14 @@ describe('Tier A fixtures (GF §10.1 thresholds)', () => {
   test('fol/start pre-seeds the live onset scale with the reference\'s own history at x0 and never resets the extractors', () => {
     // The history is the reference's causal one at frames(x0) (≤ 500 frames, none borrowed from
     // later), so both sides scale alike right after an intro tacet.
-    // A reference without an onset-scale floor keeps the forward window.
     const fx = makeFixture('steady', { prefixS: 20 });
     const raw = shared.ref.onsetRaw;
     const floor = /** @type {any} */ (shared.ref.meta).onsetScaleFloor;
     assert.ok(Number.isFinite(floor) && floor > 1e-3, `the shared reference has a floor (${floor})`);
     /** @param {Float32Array|number[]} a */
     const p95 = (a) => Float64Array.from(a).sort()[Math.round(0.95 * (a.length - 1))];
-    const noFloorRef = { ...shared.ref, meta: { ...shared.ref.meta } };
-    delete /** @type {any} */ (noFloorRef.meta).onsetScaleFloor;
-    for (const [x0, ref] of /** @type {[number, any][]} */ ([[40, shared.ref], [3, shared.ref], [3, noFloorRef]])) {
-      const f = new Follower({ ref, grid: shared.grid, sr: SR });
+    for (const x0 of [40, 3]) {
+      const f = new Follower({ ref: shared.ref, grid: shared.grid, sr: SR });
       f.configure({ rtFrames: 0, bleedG: new Array(77).fill(1.5) });
       const pre = 20 * SR;
       for (let at = 0; at < pre; at += 882) f.push(at, fx.live.subarray(at, at + 882), fx.back.subarray(at, at + 882));
@@ -287,17 +284,16 @@ describe('Tier A fixtures (GF §10.1 thresholds)', () => {
       assert.equal(ups.length, 1);
       assert.equal(live.frames, framesBefore + 1, 'the extractor keeps running through the start');
       const j = frames(x0);
-      const withFloor = ref === shared.ref;
-      const win = j >= 500 ? raw.subarray(j - 500, j) : withFloor ? raw.subarray(0, j) : raw.subarray(0, 500);
+      const win = raw.subarray(Math.max(0, j - 500), j);
       // The seed replaces the history after the start frame was processed: the history is exactly `win`.
       assert.equal(live.hist.filled, win.length, `x0 ${x0}: ${live.hist.filled} history entries, want ${win.length}`);
       const rp = new RunningPercentile({ window: 500 });
       rp.seed(win);
-      const want = withFloor ? Math.max(rp.value(0.95), floor) : rp.value(0.95);
+      const want = Math.max(rp.value(0.95), floor);
       // The scale now comes from the reference window, not the 20 s of noise.
-      assert.ok(Math.abs(live.currentScale() / want - 1) < 1e-9, `x0 ${x0}${withFloor ? '' : ' (no floor)'}: scale ${live.currentScale()} vs ${want}`);
+      assert.ok(Math.abs(live.currentScale() / want - 1) < 1e-9, `x0 ${x0}: scale ${live.currentScale()} vs ${want}`);
       assert.ok(Math.abs(rp.value(0.95) / p95(win) - 1) < 0.08, `the histogram p95 of the window is its p95 (${rp.value(0.95)} vs ${p95(win)})`);
-      summary.fixtures[`preseedX0_${x0}${withFloor ? '' : '_noFloor'}`] = { idleScale, seededScale: live.currentScale(), want, window: [j >= 500 ? j - 500 : 0, j >= 500 || withFloor ? j : 500] };
+      summary.fixtures[`preseedX0_${x0}`] = { idleScale, seededScale: live.currentScale(), want, window: [Math.max(0, j - 500), j] };
     }
   });
 
@@ -1031,30 +1027,24 @@ describe('follower profiles', () => {
     }
     assert.ok(afterUps.length > 1500);
     assert.deepStrictEqual(out, afterUps);
-    // Another profile refuses it, a snapshot without a profile id is a default one (written before the profiles).
+    // Another profile refuses it, and so does any profile a snapshot without a profile id.
     const g = new Follower({ ref: guitarOnBass, grid: part.grid, sr: SR });
     assert.equal(g.N, f.N);
     assert.throws(() => g.restoreSnapshot(snap), (/** @type {any} */ e) => e instanceof RangeError && /profile bass/.test(e.message));
-    const old = { ...decodeSnapshot(/** @type {ArrayBuffer} */ (snapBytes)) };
-    delete old.profileId;
-    assert.throws(() => new Follower({ ref: bass, grid: part.grid, sr: SR }).restoreSnapshot(old), RangeError);
-    const gs = g.snapshot();
-    assert.equal(/** @type {any} */ (gs).profileId, 'default');
-    delete /** @type {any} */ (gs).profileId;
-    new Follower({ ref: guitarOnBass, grid: part.grid, sr: SR }).restoreSnapshot(/** @type {any} */ (gs));
-    // A snapshot written before the gate kept its unfloored level (no lpRaw) replays the same, also into a follower
-    // whose front end has run before (here 1 s of loud noise, which left its own lpRaw far above the take's level).
-    const pre = decodeSnapshot(/** @type {ArrayBuffer} */ (snapBytes));
-    const gateFields = pre.state.f.frontEnd.f.gate.f;
-    assert.ok(Number.isFinite(gateFields.lpRaw), 'a snapshot carries the unfloored level');
-    delete gateFields.lpRaw;
+    const gs = /** @type {any} */ (g.snapshot());
+    assert.equal(gs.profileId, 'default');
+    delete gs.profileId;
+    assert.throws(() => g.restoreSnapshot(gs), RangeError);
+    // It replays the same into a follower whose front end has run before (here 1 s of loud noise, which left its own
+    // unfloored gate level far above the take's).
     const used = new Follower({ ref: bass, grid: part.grid, sr: SR });
     used.configure({ rtFrames: 0, bleedG: null, coarse: 'lost-only' });
     const rng = makeRng(9);
     const loud = Float32Array.from({ length: SR }, () => 2 * rng.normal());
     used.push(0, loud, new Float32Array(SR));
-    assert.ok(/** @type {number} */ (used.frontEnd.gate.lpRaw) > gateFields.lp + 10, `lpRaw ${used.frontEnd.gate.lpRaw} after the noise, the take's lp ${gateFields.lp}`);
-    used.restoreSnapshot(pre);
+    const { lp } = snap.state.f.frontEnd.f.gate.f;
+    assert.ok(/** @type {number} */ (used.frontEnd.gate.lpRaw) > lp + 10, `lpRaw ${used.frontEnd.gate.lpRaw} after the noise, the take's lp ${lp}`);
+    used.restoreSnapshot(decodeSnapshot(/** @type {ArrayBuffer} */ (snapBytes)));
     for (const e of live.controlLog.slice(logAt)) used.applyAt(e.frame, e.op, e.args);
     const outPre = [];
     for (let at = S; at < part.live.length; at += 7777) {

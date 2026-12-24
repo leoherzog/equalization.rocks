@@ -230,8 +230,8 @@ export function formEquivalence(sections, { bars, periods = {} }) {
  * frames [(firstIdx + k)·hop, … + nfft).
  * @param {Float32Array} mono
  * @param {{ sr?: number, frame0?: number, profile?: Readonly<FollowProfile> }} [opts] `frame0` = context frame of
- *   mono[0]; `profile` = the reference's follower profile (`profileOfRef(ref.meta)`): F's onset compression and the
- *   gate's levels and hold, as computeReference applies them (default: today's recipe exactly)
+ *   mono[0]; `profile` = the reference's follower profile (`ref.meta.profile`): F's onset compression and the
+ *   gate's levels and hold, as computeReference applies them (default: the default profile)
  * @returns {{ F: Float32Array, n: number, D: number, NB: number, firstIdx: number, hop: number, nfft: number, sr: number,
  *             levelDb: Float32Array, flux: Float32Array, active: Uint8Array }}
  */

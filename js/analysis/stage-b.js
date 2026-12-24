@@ -178,8 +178,7 @@ async function followerReference(env, instrument44k, grid) {
   const { songId, modelId, dir } = env;
   const sr = env.sr ?? SAMPLE_RATE;
   if (sr !== SAMPLE_RATE) throw new RangeError(`follower reference: sample rate ${sr} is not supported (stems are ${SAMPLE_RATE} Hz)`);
-  const stem = resolveStem(env);
-  // reference.js picks the stem's follower profile and writes a named one into the header.
+  // reference.js picks the stem's follower profile and writes it into the header.
   const ref = computeReference(instrument44k, {
     sr,
     grid,

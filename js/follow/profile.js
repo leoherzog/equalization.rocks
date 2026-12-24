@@ -1,10 +1,10 @@
 // Follower profiles per instrument stem (ARCHITECTURE.md D30): the few follower settings that
-// differ between parts, as overrides of the default (today's guitar constants).
+// differ between parts, as overrides of the default.
 //
 // - Profiles are keyed by the reference's stem, not by the instrument: keys (the `piano` stem) uses the default,
 //   and SCNet's shared `other` reference fits guitar and keys alike.
-// - The live side reads the profile only from the reference header (`meta.profile`, written by computeReference
-//   for a named profile), through `profileOfRef`, as it already reads `meta.onsetScaleFloor`. Live and reference
+// - The live side reads the profile only from the reference header (`meta.profile`), as it reads
+//   `meta.onsetScaleFloor`. Live and reference
 //   therefore always agree, also while Settings change under a running song.
 // - A change to the default path (the `id: 'default'` values or the code they select) changes every guitar
 //   reference: it needs a FEATURE_VERSION bump.
@@ -42,7 +42,7 @@ import { GATE } from './gate.js';
  *   advances at the anchor tempo, as gated frames do (null = off)
  */
 
-/** The default profile: today's follower (guitar, keys, other). */
+/** The default profile (guitar, keys, other). */
 export const FOLLOW_DEFAULTS = Object.freeze({
   id: 'default',
   onsetPow: 1,
@@ -70,13 +70,4 @@ for (const p of Object.values(FOLLOW_PROFILES)) Object.freeze(p);
 export function followProfile(stem) {
   const own = typeof stem === 'string' && Object.hasOwn(FOLLOW_PROFILES, stem) ? /** @type {Record<string, object>} */ (FOLLOW_PROFILES)[stem] : null;
   return Object.freeze({ ...FOLLOW_DEFAULTS, ...(own ?? {}), id: own ? /** @type {string} */ (stem) : 'default' });
-}
-
-/**
- * The profile a reference was built with (its header's `profile`; a header without one is the default).
- * @param {any} meta  the decoded header (`ref.meta`)
- * @returns {Readonly<FollowProfile>}
- */
-export function profileOfRef(meta) {
-  return Object.freeze({ ...FOLLOW_DEFAULTS, ...(meta?.profile ?? {}) });
 }

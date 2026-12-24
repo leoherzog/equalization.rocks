@@ -6,8 +6,7 @@
 // instrumentActiveFrac with the shared onset picker. Called from stage B and `an/follower-ref` in the
 // analysis worker, and by tests.
 // Per instrument: the follower profile of the stem (profile.js) selects the onset compression and the
-// reference gate, and a named profile is written into the header (`profile`), so the live follower applies the
-// same one. The default profile (guitar, piano, other) writes exactly the header and arrays of before.
+// reference gate, and is written into the header (`profile`), so the live follower applies the same one.
 //
 // Pure module: no window, document, navigator or Web Audio at import time.
 
@@ -150,13 +149,12 @@ export function computeReference(instrumentMono, { sr, grid = null, onProgress, 
     gate: { lp0Db: GATE.lp0Db, lpFloorDb: GATE.lpFloorDb, openDb: profile.gateOpenDb, closeDb: profile.gateCloseDb, relFloorDb: GATE.relFloorDb, p95Db },
     fZeroedWhenInactive: true,
     onsetScaleFloor,
+    profile: { ...profile },
     modelId,
     stem,
     songId,
     createdAt: createdAt ?? new Date().toISOString(),
   };
-  // Appended only for a named profile, so a default-profile header keeps its keys, order and bytes.
-  if (profile.id !== 'default') meta.profile = { ...profile };
   if (onsetRawF) {
     meta.onsetScaleFloorF = onsetScaleFloorF;
     meta.onsetRawF = true;

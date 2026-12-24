@@ -314,12 +314,12 @@ export class FeatureExtractor {
   }
 
   /**
-   * Set the floor of F's compressed onset scale (the reference's `meta.onsetScaleFloorF`), with the rule of
-   * `setScaleFloor`: a missing or bad value means SCALE_MIN.
-   * @param {number|null|undefined} v
+   * Set the floor of F's compressed onset scale (the reference's `meta.onsetScaleFloorF`); undefined (a
+   * reference without onset compression) means SCALE_MIN.
+   * @param {number|undefined} v
    */
   setScaleFloorF(v) {
-    this.scaleFloorF = Number.isFinite(v) && /** @type {number} */ (v) > SCALE_MIN ? /** @type {number} */ (v) : SCALE_MIN;
+    this.scaleFloorF = Math.max(SCALE_MIN, v ?? 0);
   }
 
   /**
@@ -332,12 +332,11 @@ export class FeatureExtractor {
   }
 
   /**
-   * Set the onset-scale floor (the reference's `meta.onsetScaleFloor`); a missing or bad value means
-   * SCALE_MIN (references written without a floor).
-   * @param {number|null|undefined} v
+   * Set the onset-scale floor (the reference's `meta.onsetScaleFloor`), at least SCALE_MIN.
+   * @param {number} v
    */
   setScaleFloor(v) {
-    this.scaleFloor = Number.isFinite(v) && /** @type {number} */ (v) > SCALE_MIN ? /** @type {number} */ (v) : SCALE_MIN;
+    this.scaleFloor = Math.max(SCALE_MIN, v);
   }
 
   /**

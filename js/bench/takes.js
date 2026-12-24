@@ -45,7 +45,6 @@ import { getWorker } from '../util/worker-pool.js';
 import { createCapture } from '../follow/capture.js';
 import { TimemapTrimmer } from '../follow/follow-service.js';
 import { decodeRef } from '../follow/reference.js';
-import { profileOfRef } from '../follow/profile.js';
 import { followConfigureArgs } from '../audio/calibrate.js';
 import * as realOpfs from '../storage/opfs.js';
 import { songPaths } from '../storage/song-store.js';
@@ -260,7 +259,7 @@ export async function scoreParts(parts, { opfs = realOpfs, updates, relocations 
     const sr = meta.sampleRate || SAMPLE_RATE;
     const ref = decodeRef(await opfs.readFile(songPaths(meta.songId).followerRef(SAMPLE_RATE, meta.refModelId, refStemOf(meta))));
     // The mic's features with the reference's own profile (onset compression, gate), as the follower computed them.
-    const profile = profileOfRef(ref.meta);
+    const profile = /** @type {any} */ (ref.meta.profile);
     const f = liveFeatures(mic, { sr, frame0: meta.firstFrame, profile });
     gt = silverGt(f.F, ref.F, { D: f.D, firstIdx: f.firstIdx, hop: f.hop, sr });
     gtSource = 'silver';
