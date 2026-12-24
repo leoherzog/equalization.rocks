@@ -21,29 +21,6 @@ wa-page > header h1 {
   margin: var(--wa-space-l) auto;
 }
 
-#chain wa-card {
-  width: 100%;
-}
-
-.connector {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  height: 40px;
-}
-
-.connector::before {
-  content: '';
-  width: 2px;
-  flex: 1;
-  background: var(--wa-color-border-normal);
-}
-
-.connector wa-icon {
-  color: var(--wa-color-border-normal);
-  font-size: var(--wa-font-size-s);
-}
-
 /* The kit gives a heading that has a following sibling a bottom margin, which would push a card title off center. */
 wa-card > h2[slot="header"] {
   margin: 0;
@@ -58,10 +35,14 @@ wa-card > h2[slot="header"] {
   display: none;
 }
 
-.eq-sliders {
-  height: 250px;
-  padding-bottom: var(--wa-space-m);
-  min-width: max-content;
+/* Four icon buttons share the header row with the Equalization title down to a 360px screen. */
+#effects-container [slot="header-actions"] {
+  --wa-form-control-height: 2.25rem;
+}
+
+/* Effect cards are filled, and the scroller's edge fade defaults to the plain surface color. */
+#chain wa-scroller {
+  --shadow-color: var(--wa-color-neutral-fill-quiet);
 }
 
 .eq-sliders wa-slider {

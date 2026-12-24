@@ -213,6 +213,11 @@ function disconnectNodeGroup(group) {
 function addEffect(type) {
   chain.push({ id: crypto.randomUUID(), type, params: { ...EFFECTS[type].defaults } });
   render();
+  // The new card reaches its full height once its components have rendered.
+  requestAnimationFrame(() => {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    effectsContainer.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+  });
 }
 
 function removeEffect(id) {
@@ -232,8 +237,8 @@ function moveEffect(id, dir) {
 
 function createConnector() {
   const div = document.createElement('div');
-  div.className = 'connector';
-  div.innerHTML = '<wa-icon name="arrow-down"></wa-icon>';
+  div.className = 'wa-stack wa-gap-0 wa-align-items-center';
+  div.innerHTML = '<wa-divider orientation="vertical"></wa-divider><wa-icon name="arrow-down" class="wa-caption-s"></wa-icon>';
   return div;
 }
 
@@ -288,10 +293,7 @@ function createSourceCard() {
 function createOutputCard() {
   const card = document.createElement('wa-card');
 
-  const header = document.createElement('div');
-  header.slot = 'header';
-  header.className = 'wa-cluster wa-gap-xs';
-  header.innerHTML = '<wa-icon name="volume-high"></wa-icon><span>Output</span>';
+  card.innerHTML = '<h2 slot="header" class="wa-heading-m wa-cluster wa-gap-xs"><wa-icon name="volume-high"></wa-icon>Output</h2>';
 
   const slider = makeSlider({
     label: 'Volume',
@@ -308,7 +310,6 @@ function createOutputCard() {
     },
   });
 
-  card.appendChild(header);
   card.appendChild(slider);
   return card;
 }
@@ -342,14 +343,13 @@ function createEqControls(effect) {
     { key: 'brilliance', label: '8 kHz', tooltip: 'Brilliance — the sparkle and shimmer of cymbals and strings.' },
     { key: 'air', label: '16 kHz', tooltip: 'Air — the very top, adds openness and space.' },
   ];
-  let eqUid = 0;
   const scroller = document.createElement('wa-scroller');
   const container = document.createElement('div');
-  container.className = 'eq-sliders wa-split';
+  container.className = 'eq-sliders wa-split wa-flex-nowrap wa-gap-xs';
   const dbFormatter = v => `${v > 0 ? '+' : ''}${v} dB`;
   for (const band of bands) {
     const slider = makeSlider({
-      label: band.label,
+      label: band.label, hint: band.tooltip,
       min: -12, max: 12, value: effect.params[band.key], step: 1,
       orientation: 'vertical',
       indicatorOffset: 0,
@@ -361,10 +361,10 @@ function createEqControls(effect) {
         }
       },
     });
-    const id = `eq-band-${effect.id}-${eqUid++}`;
-    slider.id = id;
+    slider.id = `eq-band-${effect.id}-${band.key}`;
+    slider.classList.add('wa-visually-hidden-hint');
     const tip = document.createElement('wa-tooltip');
-    tip.setAttribute('for', id);
+    tip.setAttribute('for', slider.id);
     tip.textContent = band.tooltip;
     container.appendChild(slider);
     container.appendChild(tip);
@@ -424,50 +424,44 @@ function createControls(effect) {
   return container;
 }
 
+function actionButton(action, icon, label, attrs = '') {
+  return `<wa-button size="xs" appearance="plain" data-action="${action}" ${attrs}><wa-icon name="${icon}" label="${label}"></wa-icon></wa-button>`;
+}
+
 function createEffectCard(effect, index, total) {
   const meta = EFFECTS[effect.type];
   const card = document.createElement('wa-card');
   card.setAttribute('appearance', 'filled-outlined');
 
-  const header = document.createElement('div');
-  header.slot = 'header';
-  header.className = 'wa-cluster wa-gap-xs';
-  const headerId = `effect-header-${effect.id}`;
-  header.innerHTML = `<span id="${headerId}" class="wa-cluster wa-gap-xs"><wa-icon name="${meta.icon}"></wa-icon><span>${meta.label}</span></span><wa-tooltip for="${headerId}">${meta.description}</wa-tooltip>`;
+  const titleId = `effect-title-${effect.id}`;
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-labelledby', titleId);
 
-  const actions = document.createElement('div');
-  actions.slot = 'header-actions';
-  actions.className = 'wa-cluster wa-gap-2xs';
-  actions.innerHTML = `
-    ${effect.type === 'equalization' ? `<wa-button size="s" appearance="plain" data-action="reset" data-id="${effect.id}"><wa-icon name="arrow-rotate-left"></wa-icon></wa-button>` : ''}
-    <wa-button size="s" appearance="plain" data-action="move-up" data-id="${effect.id}" ${index === 0 ? 'disabled' : ''}>
-      <wa-icon name="arrow-up"></wa-icon>
-    </wa-button>
-    <wa-button size="s" appearance="plain" data-action="move-down" data-id="${effect.id}" ${index === total - 1 ? 'disabled' : ''}>
-      <wa-icon name="arrow-down"></wa-icon>
-    </wa-button>
-    <wa-button size="s" appearance="plain" variant="danger" data-action="delete" data-id="${effect.id}">
-      <wa-icon name="xmark"></wa-icon>
-    </wa-button>
+  // The tooltip appends its id to the title's aria-labelledby, so the title names itself first to keep its own text.
+  card.innerHTML = `
+    <h2 slot="header" id="${titleId}" class="wa-heading-m wa-cluster wa-flex-nowrap wa-gap-xs" tabindex="0" aria-labelledby="${titleId}"><wa-icon name="${meta.icon}"></wa-icon>${meta.label}</h2>
+    <div slot="header-actions" class="wa-cluster wa-flex-nowrap wa-gap-0">
+      ${effect.type === 'equalization' ? actionButton('reset', 'arrow-rotate-left', `Reset ${meta.label}`) : ''}
+      ${actionButton('move-up', 'arrow-up', `Move ${meta.label} up`, index === 0 ? 'disabled' : '')}
+      ${actionButton('move-down', 'arrow-down', `Move ${meta.label} down`, index === total - 1 ? 'disabled' : '')}
+      ${actionButton('delete', 'xmark', `Remove ${meta.label}`, 'variant="danger"')}
+    </div>
+    <wa-tooltip for="${titleId}">${meta.description}</wa-tooltip>
   `;
+  for (const button of card.querySelectorAll('wa-button')) button.dataset.id = effect.id;
 
-  const controls = effect.type === 'equalization' ? createEqControls(effect) : createControls(effect);
-
-  card.appendChild(header);
-  card.appendChild(actions);
-  card.appendChild(controls);
+  card.appendChild(effect.type === 'equalization' ? createEqControls(effect) : createControls(effect));
   return card;
 }
 
 // --- Render (effects only) ---
 
 function render() {
-  const ec = document.getElementById('effects-container');
-  ec.innerHTML = '';
+  effectsContainer.replaceChildren();
 
   for (let i = 0; i < chain.length; i++) {
-    ec.appendChild(createConnector());
-    ec.appendChild(createEffectCard(chain[i], i, chain.length));
+    effectsContainer.appendChild(createConnector());
+    effectsContainer.appendChild(createEffectCard(chain[i], i, chain.length));
   }
 
   buildAudioGraph();
@@ -482,7 +476,7 @@ container.appendChild(sourceCard);
 
 const effectsContainer = document.createElement('div');
 effectsContainer.id = 'effects-container';
-effectsContainer.className = 'wa-stack wa-align-items-center wa-gap-0 wa-align-self-stretch';
+effectsContainer.className = 'wa-stack wa-gap-0';
 container.appendChild(effectsContainer);
 
 container.appendChild(createConnector());
@@ -496,18 +490,30 @@ document.getElementById('add-dropdown').addEventListener('wa-select', (e) => {
   addEffect(e.detail.item.value);
 });
 
-document.getElementById('chain').addEventListener('click', (e) => {
+/** Puts focus back after render() replaced the button that had it. */
+async function focusAction(action, index) {
+  const card = effectsContainer.querySelectorAll('wa-card')[Math.min(index, chain.length - 1)];
+  let button = card?.querySelector(`[data-action="${action}"]`) ?? document.querySelector('#add-dropdown wa-button');
+  if (button.disabled) button = card.querySelector(`[data-action="${action === 'move-up' ? 'move-down' : 'move-up'}"]`);
+  // A new wa-button has no inner <button> to focus until its first update lands.
+  await button.updateComplete;
+  button.focus();
+}
+
+container.addEventListener('click', (e) => {
   const button = e.target.closest('wa-button[data-action]');
   if (!button) return;
 
   const { action, id } = button.dataset;
+  const index = chain.findIndex(effect => effect.id === id);
   if (action === 'delete') removeEffect(id);
   else if (action === 'move-up') moveEffect(id, -1);
   else if (action === 'move-down') moveEffect(id, 1);
   else if (action === 'reset') {
-    const effect = chain.find(e => e.id === id);
-    if (effect) { Object.assign(effect.params, EFFECTS[effect.type].defaults); render(); }
+    Object.assign(chain[index].params, EFFECTS[chain[index].type].defaults);
+    render();
   }
+  focusAction(action, action === 'delete' ? index : chain.findIndex(effect => effect.id === id));
 });
 
 // --- Tab visibility ---
