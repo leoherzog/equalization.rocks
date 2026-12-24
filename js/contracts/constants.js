@@ -124,7 +124,7 @@ export function appUrl(path) {
 }
 
 /**
- * Are test hooks allowed here (`navigator.webdriver === true` on localhost, §12)?
+ * Are test hooks allowed here (`navigator.webdriver === true` on a loopback host, §12)?
  * @returns {boolean}
  */
 export function testHooksEnabled() {
