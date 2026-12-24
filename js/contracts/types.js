@@ -71,7 +71,7 @@
  *             countIn: boolean, countInBars: 1|2, followKnob: number, feelOffsetMs: number,
  *             headphones: boolean, vampBars: 1|2|4, nextQuantize: 'bar'|'phrase', defaultXfadeMs: number,
  *             improvise: boolean, intensityFollow: boolean, pauseSeparationWhilePlaying: boolean,
- *             debugOverlay: boolean }} SettingsValues
+ *             letterShortcuts: boolean, debugOverlay: boolean }} SettingsValues
  */
 
 /**

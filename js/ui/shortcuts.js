@@ -12,6 +12,7 @@
 //   would be a shortcut emits nothing but is still preventDefault()ed (a held Space must not scroll).
 // - Space, Home and End are left to a focused button, checkbox, radio, range, select, summary, tab, combobox
 //   or menu item.
+// - `settings.letterShortcuts` off leaves the single-character keys alone (WCAG 2.1.4); Space and Home stay.
 // - Every handled key is preventDefault()ed; the keyup of a handled Space is swallowed too, otherwise a
 //   button that gained focus meanwhile would "click" on keyup.
 // The helpers are pure (no browser globals at import) so other modules (N1's keyboard source) can share
@@ -19,6 +20,7 @@
 
 import { COMMANDS, EV, emit } from '../contracts/events.js';
 import { dialogOpen as anyDialogOpen, inPopup, innerTarget } from './key-target.js';
+import { setInnerAria } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').Command} Command */
 
@@ -37,6 +39,12 @@ const CODE_COMMANDS = Object.freeze({
 for (const pair of Object.values(CODE_COMMANDS)) {
   for (const c of pair) if (!COMMANDS.includes(c)) throw new Error(`shortcuts: unknown command ${c}`);
 }
+
+/** The keys that `settings.letterShortcuts` switches off: every shortcut that types a character. */
+const LETTER_CODES = new Set(Object.keys(CODE_COMMANDS).filter((code) => code !== 'Space' && code !== 'Home'));
+
+/** The `data-aria-keyshortcuts` values of the controls that those keys drive. */
+const LETTER_HINTS = Object.freeze(['L', 'C', 'F', '[ ]']);
 
 /** Keys a focused control uses itself (§11.4). */
 export const NATIVE_KEYS = Object.freeze(['Space', 'Home', 'End']);
@@ -102,6 +110,20 @@ export function shouldIgnore(e, { dialogOpen = false } = {}) {
 }
 
 /**
+ * Announce the letter keys on their controls only while they work. Call it after the views have mounted, because
+ * they copy every declared key hint to its inner control.
+ * @param {import('../contracts/types.js').AppContext} ctx
+ */
+export function installShortcutHints(ctx) {
+  const hosts = LETTER_HINTS.flatMap((keys) => [...document.querySelectorAll(`#app [data-aria-keyshortcuts="${keys}"]`)]);
+  const sync = (/** @type {boolean} */ on) => {
+    for (const host of hosts) void setInnerAria(host, { 'aria-keyshortcuts': on ? host.getAttribute('data-aria-keyshortcuts') : null });
+  };
+  ctx.settings.subscribe('letterShortcuts', sync);
+  if (!ctx.settings.get('letterShortcuts')) sync(false);
+}
+
+/**
  * Install the shortcut listeners on `window`.
  * @param {import('../contracts/types.js').AppContext} ctx
  * @param {{ active?: () => boolean }} [opts] `active()`: whether Session Musician's tab is the selected one
@@ -113,6 +135,7 @@ export function installShortcuts(ctx, { active = () => true } = {}) {
     if (!active()) return;
     const command = commandForKey(e);
     if (!command) return;
+    if (LETTER_CODES.has(e.code) && !ctx.settings.get('letterShortcuts')) return;
     const dialogOpen = anyDialogOpen(document);
     if (e.repeat) {
       // Auto-repeat of a key that would be a shortcut: no second command, but still preventDefault() so

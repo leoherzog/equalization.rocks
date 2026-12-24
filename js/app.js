@@ -13,7 +13,7 @@ import { sessionActive } from './ui/host-tab.js';
 import { installLeave } from './ui/leave.js';
 import { startRouter } from './ui/router.js';
 import { installSettingsView } from './ui/settings-view.js';
-import { installShortcuts } from './ui/shortcuts.js';
+import { installShortcutHints, installShortcuts } from './ui/shortcuts.js';
 import { installWakeLock } from './ui/wake-lock.js';
 
 /**
@@ -184,6 +184,7 @@ function start() {
         reportBroken(ctx, path, 'mount', err);
       }
     }
+    installShortcutHints(ctx);
     document.getElementById('session-loading')?.remove();
     installLeave(ctx);
   })();

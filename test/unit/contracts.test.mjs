@@ -119,7 +119,7 @@ describe('constants', () => {
     assert.deepEqual({ ...C.DEFAULT_SETTINGS }, {
       modelPolicy: 'auto', instrument: 'guitar', sinkId: '', clickVolume: 0.6, renderSize: 'default',
       countIn: true, countInBars: 1, followKnob: 0.6, feelOffsetMs: 0, headphones: false, vampBars: 2, nextQuantize: 'bar',
-      defaultXfadeMs: 30, improvise: false, intensityFollow: false, pauseSeparationWhilePlaying: true, debugOverlay: false,
+      defaultXfadeMs: 30, improvise: false, intensityFollow: false, pauseSeparationWhilePlaying: true, letterShortcuts: true, debugOverlay: false,
     });
     assert.ok(Object.isFrozen(C.DEFAULT_SETTINGS) && Object.isFrozen(C.TIMING) && Object.isFrozen(C.LS));
     assert.equal(C.ORT_DIR, 'vendor/onnxruntime-web/1.31.1/');

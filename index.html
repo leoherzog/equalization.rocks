@@ -408,7 +408,7 @@
                           <div class="wa-split"><dt class="wa-caption-m">Out</dt><dd><kbd>End</kbd></dd></div>
                           <div class="wa-split"><dt class="wa-caption-m">Tap tempo</dt><dd><kbd>T</kbd></dd></div>
                         </dl>
-                        <p class="wa-caption-s">The Footswitch view can change the keys for Again, Next, Vamp, Out and Tap tempo.</p>
+                        <p class="wa-caption-s">The Footswitch view can change the keys for Again, Next, Vamp, Out and Tap tempo. Settings can switch the keys L, C, M, F, [&nbsp;and&nbsp;] off.</p>
                       </div>
                     </wa-details>
                   </div>
@@ -785,6 +785,10 @@
                 hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem.">
                 <wa-radio value="auto">Automatic (HTDemucs, 6 stems; on the graphics processor when possible)</wa-radio>
                 <wa-radio value="htdemucs6s">HTDemucs, 6 stems</wa-radio>
+          <wa-divider></wa-divider>
+          <h3 class="wa-heading-s">Keyboard</h3>
+          <wa-switch name="letterShortcuts" hint="Switch this off if dictation or another tool sends these keys. Space and Home keep working.">Letter shortcuts (L, C, M, F, [&nbsp;and&nbsp;])</wa-switch>
+
                 <wa-radio value="scnet4">SCNet, 4 stems (faster on the CPU)</wa-radio>
               </wa-radio-group>
               <wa-radio-group name="renderSize" label="Audio block size" orientation="vertical" hint="Applies after a reload." value="default">

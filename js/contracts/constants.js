@@ -99,6 +99,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   improvise: false,
   intensityFollow: false,
   pauseSeparationWhilePlaying: true,
+  letterShortcuts: true,
   debugOverlay: false,
 });
 

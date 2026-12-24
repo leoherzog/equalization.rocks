@@ -733,6 +733,16 @@ describe('shortcuts helpers', () => {
     assert.equal(press('keyup', 'Space'), true, 'the keyup of a handled Space is swallowed');
     assert.deepEqual(cmds, ['play-pause']);
     off();
+    cmds.length = 0;
+    settings.set('letterShortcuts', false);
+    for (const code of ['KeyL', 'KeyC', 'KeyM', 'KeyF', 'BracketLeft', 'BracketRight']) assert.equal(press('keydown', code), false, code);
+    assert.deepEqual(cmds, [], 'the letter shortcuts are off');
+    assert.equal(press('keydown', 'Space'), true);
+    assert.equal(press('keydown', 'Home'), true);
+    assert.deepEqual(cmds, ['play-pause', 'to-start'], 'Space and Home stay');
+    settings.set('letterShortcuts', true);
+    assert.equal(press('keydown', 'KeyL'), true);
+    assert.equal(cmds.at(-1), 'loop-section');
   });
 });
 

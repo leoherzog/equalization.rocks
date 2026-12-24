@@ -200,7 +200,7 @@ const HOOKS = {
   'wa-select#output-device[name="sinkId"][value=""] > wa-option[value=""]': 1,
   '#settings-form wa-slider#click-volume[name="clickVolume"][with-tooltip]': 1,
   '#settings-form wa-number-input#default-xfade[name="defaultXfadeMs"]': 1,
-  '#settings-form wa-switch[name]': 3,
+  '#settings-form wa-switch[name]': 4,
   '#settings-form meter#settings-storage[aria-labelledby="settings-storage-label"]': 1,
   'wa-dialog#confirm-dialog[light-dismiss] wa-button[data-choice="cancel"]': 1,
   'wa-dialog#confirm-dialog wa-button[data-choice="ok"]': 1,
@@ -272,7 +272,7 @@ const RADIOS = [
   ['nextQuantize', ['bar', 'phrase']],
 ];
 const SETTINGS_FIELDS = ['modelPolicy', 'instrument', 'sinkId', 'clickVolume', 'renderSize', 'countIn', 'countInBars',
-  'vampBars', 'nextQuantize', 'defaultXfadeMs', 'pauseSeparationWhilePlaying', 'debugOverlay'];
+  'vampBars', 'nextQuantize', 'defaultXfadeMs', 'pauseSeparationWhilePlaying', 'letterShortcuts', 'debugOverlay'];
 
 // ---- §11.3 exact gate strings ----
 const GATE = {
