@@ -6,64 +6,14 @@
 //   `aria-live="off"` to avoid a second announcement of the same change.
 // - The Vamp button is the one toggle: its pressed state follows `store.cues.vamping` through `setPressed`, which
 //   puts the look on the wa-button host and `aria-pressed` on the button inside its shadow root.
-// - The buttons' events belong to N1's on-screen source (`wa-button[data-cue]`, §2.12) when
-//   `ctx.services.footswitch` exists. Without it this view emits `EV.CUE` taps itself: `pointerdown` (primary
-//   button) is the press, and a `click` counts only when `event.detail === 0` (keyboard or assistive
-//   technology), so one mouse click is one cue; key auto-repeat is ignored. Events from inside a wa-button are
-//   retargeted to the host, so the delegated lookup names the host tag.
+// - The buttons' events belong to the on-screen footswitch source (js/input/sources/screen.js).
 // - `#improvise` (the switch inside the card) is N3's. While nothing cue-related is shown and the improviser is
 //   on, `#cue-status` shows N3's `store.improv.lastDecision` ("Band: repeating the solo section", §9.4).
 // No DOM access at import time.
 
-import { EV, NAV_CUES, emit } from '../contracts/events.js';
 import { applyInnerAria, setPressed } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
-
-/**
- * Emit `EV.CUE` taps from the card's buttons (only used when the footswitch service is missing).
- * @param {AppContext} ctx
- * @param {HTMLElement} card
- * @returns {() => void} detach
- */
-export function attachFallbackButtons(ctx, card) {
-  /** @param {EventTarget|null} target @returns {any} a wa-button host, or null */
-  const buttonOf = (target) => {
-    const el = /** @type {any} */ (target);
-    const btn = el && typeof el.closest === 'function' ? el.closest('wa-button[data-cue]') : null;
-    if (!btn || btn.disabled || !card.contains(btn) || !NAV_CUES.includes(btn.dataset.cue)) return null;
-    return btn;
-  };
-  /** @param {any} btn @param {number} time */
-  const tap = (btn, time) => emit(ctx.bus, EV.CUE, { cue: btn.dataset.cue, phase: 'tap', time, source: 'screen', deviceKey: 'screen' });
-  let repeating = false;
-  const onPointerDown = (/** @type {PointerEvent} */ e) => {
-    if (e.button !== 0 || e.isPrimary === false) return;
-    const btn = buttonOf(e.target);
-    if (btn) tap(btn, e.timeStamp);
-  };
-  const onClick = (/** @type {MouseEvent} */ e) => {
-    if (e.detail !== 0 || repeating) return;
-    const btn = buttonOf(e.target);
-    if (btn) tap(btn, e.timeStamp);
-  };
-  const onKeyDown = (/** @type {KeyboardEvent} */ e) => {
-    if (!e.repeat || !buttonOf(e.target)) return;
-    repeating = true;
-    e.preventDefault();
-  };
-  const onKeyUp = () => { repeating = false; };
-  card.addEventListener('pointerdown', onPointerDown);
-  card.addEventListener('click', onClick);
-  card.addEventListener('keydown', onKeyDown);
-  card.addEventListener('keyup', onKeyUp);
-  return () => {
-    card.removeEventListener('pointerdown', onPointerDown);
-    card.removeEventListener('click', onClick);
-    card.removeEventListener('keydown', onKeyDown);
-    card.removeEventListener('keyup', onKeyUp);
-  };
-}
 
 /**
  * Bind the Cues card.
@@ -99,7 +49,6 @@ export function mount(ctx) {
   store.subscribe('cues', render);
   store.subscribe('improv', render);
   store.subscribe('song', show);
-  if (!/** @type {any} */ (ctx.services).footswitch) attachFallbackButtons(ctx, card);
   render();
   show(store.get('song'));
 }

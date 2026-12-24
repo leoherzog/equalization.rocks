@@ -19,9 +19,6 @@
 //  6. Vamp coexistence (§9.1): with phrase quantize and 1-bar vamps, Next pressed while vamping in Verse 1 cuts
 //     at the phrase boundary after the loop end; it stays queued while the vamp loops and fires after the
 //     vamp is turned off (nothing cancels it).
-//  7. Without N1's footswitch service (its module replaced by an empty one in a fresh tab), the Cues card emits the taps
-//     itself: one mouse click is one cue, Enter on a focused button is one cue, and a held Enter (auto-repeat)
-//     is still one cue.
 // The cue buttons are four across at 1280 px and two by two at 400 px, each filling its grid cell (DESIGN L row 10;
 // shots $S/shots/z3-cues-*.png).
 // The improviser's controls (the Improvise switch in this card, the Stems footer with Follow my intensity and
@@ -33,7 +30,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { enabled, importSong as importFromFile, innerAttr, isChecked, openSession, openSong, setChecked, wantStep } from '../wa.mjs';
+import { importSong as importFromFile, innerAttr, isChecked, openSession, openSong, setChecked, wantStep } from '../wa.mjs';
 
 export const timeout = 600;
 
@@ -44,7 +41,7 @@ const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).dige
 const SHOTS = scratch ? path.join(scratch, 'n2', 'shots') : null;
 const SHOTS_Z3 = scratch ? path.join(scratch, 'shots') : null;
 
-export default async ({ page, context, baseURL, log }) => {
+export default async ({ page, baseURL, log }) => {
   const failures = [];
   const metrics = {};
   const metric = (name, value, unit) => { metrics[name] = unit ? { value, unit } : { value }; };
@@ -629,72 +626,6 @@ export default async ({ page, context, baseURL, log }) => {
     check(r.alerts.length === 0, `alerts: ${JSON.stringify(r.alerts)}`);
     check(r.errors.length === 0, `EV.ERROR: ${JSON.stringify(r.errors)}`);
     check(r.processorErrors === 0, `processor errors: ${r.processorErrors}`);
-  });
-
-  // ---- 7. Without the footswitch service --------------------------------------------------------------
-  await step('without the footswitch service the Cues card emits the taps itself (one cue per click)', async () => {
-    await page.close();                                  // Session runs in one tab at a time (Web Lock)
-    const p2 = await context.newPage();
-    await p2.route('**/js/input/footswitch-service.js', (r) => r.fulfill({ contentType: 'text/javascript', body: 'export {};' }));
-    await openSession(p2, baseURL, 'library');
-    check(await p2.evaluate(() => !window.__session.services.footswitch), 'the footswitch service is installed');
-    await p2.evaluate(() => {
-      window.__cues = [];
-      window.__q = [];
-      window.__clicks = [];
-      // What screen.js sees: the click retargeted to the wa-button host, with its detail (0 from the keyboard).
-      document.addEventListener('click', (e) => {
-        const b = e.target.closest?.('wa-button[data-cue]');
-        if (b) window.__clicks.push({ cue: b.dataset.cue, detail: e.detail, host: e.target === b });
-      });
-      window.__session.bus.addEventListener('cue', (e) => window.__cues.push({ cue: e.detail.cue, phase: e.detail.phase, source: e.detail.source }));
-      window.__session.bus.addEventListener('cue-queued', (e) => window.__q.push({ cue: e.detail.cue, atBar: e.detail.atBar }));
-    });
-    // The second page has no Play view to wait for (its features are cut down), so it clicks the row itself.
-    await p2.waitForSelector(`#library-rows tr[data-song-id="${songId}"] wa-button[data-action="open"]`, { timeout: 30000 });
-    await enabled(p2, `#library-rows tr[data-song-id="${songId}"] wa-button[data-action="open"]`);
-    await p2.click(`#library-rows tr[data-song-id="${songId}"] wa-button[data-action="open"]`);
-    await p2.waitForFunction(() => window.__session.services.session.loaded && !document.getElementById('cues').hidden, null, { timeout: 60000 });
-    const x0 = await p2.evaluate(() => window.__session.services.session.grid.barStart(5) + 0.2);
-    await p2.evaluate((x) => window.__session.services.session.seek(x, { quantize: 'none' }), x0);
-    await p2.evaluate(() => window.__session.services.session.play({ countIn: false }));
-    await p2.waitForFunction((m) => {
-      const e = window.__session.services.session.engine;
-      return e.state === 'playing' && e.audibleState().x >= m;
-    }, x0 + 0.3, { timeout: 15000, polling: 10 });
-    await enabled(p2, '#cues wa-button[data-cue="next"]');
-    await p2.click('#cues wa-button[data-cue="next"]');
-    await p2.waitForTimeout(150);
-    const click = await p2.evaluate(() => ({ cues: window.__cues.slice(), q: window.__q.slice() }));
-    // Enter on the inner button fires a click with detail 0 that is retargeted to the wa-button host and counts as
-    // exactly one cue (the keyboard-versus-pointer rule; DESIGN L row 5, seen in Z3).
-    // wa-button delegates focus, so focusing the host puts the focus on its inner <button>.
-    await p2.focus('#cues wa-button[data-cue="again"]');
-    await p2.keyboard.press('Enter');
-    await p2.waitForTimeout(150);
-    const all = await p2.evaluate(() => ({ cues: window.__cues.slice(), q: window.__q.slice(), clicks: window.__clicks.slice() }));
-    metric('fallback', JSON.stringify(all));
-    check(all.clicks.length === 2 && all.clicks.every((c) => c.host) && all.clicks[0].cue === 'next' && all.clicks[0].detail >= 1
-      && all.clicks[1].cue === 'again' && all.clicks[1].detail === 0, `clicks as screen.js sees them: ${JSON.stringify(all.clicks)}`);
-    check(JSON.stringify(click.cues) === JSON.stringify([{ cue: 'next', phase: 'tap', source: 'screen' }]), `one click gave ${JSON.stringify(click.cues)}`);
-    check(click.q.length === 1 && click.q[0].cue === 'next', `queued after the click: ${JSON.stringify(click.q)}`);
-    check(JSON.stringify(all.cues.slice(1)) === JSON.stringify([{ cue: 'again', phase: 'tap', source: 'screen' }]), `Enter gave ${JSON.stringify(all.cues.slice(1))}`);
-    check(all.q.map((x) => x.cue).join() === 'next,again', `queued ${JSON.stringify(all.q)}`);
-    // A held Enter auto-repeats (Playwright sends repeat: true for a second keydown of a key that is down); the
-    // repeats are swallowed, so the hold is one cue, not one per repeat (DESIGN L row 5, seen in Z3).
-    const n0 = all.cues.length;
-    await p2.focus('#cues wa-button[data-cue="next"]');
-    await p2.keyboard.down('Enter');
-    for (let i = 0; i < 4; i++) {
-      await p2.waitForTimeout(40);
-      await p2.keyboard.down('Enter');
-    }
-    await p2.keyboard.up('Enter');
-    await p2.waitForTimeout(150);
-    const held = await p2.evaluate((n) => window.__cues.slice(n), n0);
-    metric('fallback.held', JSON.stringify(held));
-    check(JSON.stringify(held) === JSON.stringify([{ cue: 'next', phase: 'tap', source: 'screen' }]), `a held Enter gave ${JSON.stringify(held)}`);
-    await p2.evaluate(() => window.__session.services.session.pause());
   });
 
   return { ok: failures.length === 0, failures, metrics };

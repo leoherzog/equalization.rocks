@@ -15,7 +15,7 @@ export const EV = Object.freeze({
   EDGE_CANCELLED: 'edge-cancelled',    // {edge} (edge.reason: too-late | superseded | budget)  S8
   SINK_CHANGED: 'sink-changed',        // {sinkId}                               S6 context.js
   COMMAND: 'command',                  // {command: Command}                     F4
-  CUE: 'cue',                          // CueEvent                               N1 (or N2's screen fallback)
+  CUE: 'cue',                          // CueEvent                               N1
   CUE_QUEUED: 'cue-queued',            // {cue, edgeId, label, atBar}            N2
   CUE_REJECTED: 'cue-rejected',        // {cue, reason}                          N2
   FOLLOW_STATE: 'follow-state',        // {state, conf, enabled}                 R3
