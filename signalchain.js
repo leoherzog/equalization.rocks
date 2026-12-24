@@ -94,9 +94,7 @@ function createDelayNodes(effect) {
 
   delay.delayTime.value = effect.params.time / 1000;
   feedback.gain.value = Math.min(effect.params.feedback / 100, 0.95);
-  const mixVal = effect.params.mix / 100;
-  dry.gain.value = 1 - mixVal;
-  wet.gain.value = mixVal;
+  setMix({ dry, wet }, effect.params.mix);
 
   input.connect(dry);
   dry.connect(output);
@@ -118,9 +116,7 @@ function createReverbNodes(effect) {
   const dry = audioCtx.createGain();
   const wet = audioCtx.createGain();
 
-  const mixVal = effect.params.mix / 100;
-  dry.gain.value = 1 - mixVal;
-  wet.gain.value = mixVal;
+  setMix({ dry, wet }, effect.params.mix);
 
   input.connect(dry);
   dry.connect(output);
@@ -141,9 +137,7 @@ function createDistortionNodes(effect) {
   const dry = audioCtx.createGain();
   const wet = audioCtx.createGain();
 
-  const mixVal = effect.params.mix / 100;
-  dry.gain.value = 1 - mixVal;
-  wet.gain.value = mixVal;
+  setMix({ dry, wet }, effect.params.mix);
 
   input.connect(dry);
   dry.connect(output);
@@ -197,9 +191,15 @@ function createGateNodes(effect) {
 
 function createPannerNodes(effect) {
   const panner = audioCtx.createStereoPanner();
-  panner.pan.value = effect.params.pan;
+  panner.pan.value = effect.params.pan / 100;
   effect._audioNodes = { type: 'panner', panner };
   return { input: panner, output: panner };
+}
+
+/** Sets the dry and wet gains from a mix of 0 to 100. */
+function setMix({ dry, wet }, mix) {
+  dry.gain.value = 1 - mix / 100;
+  wet.gain.value = mix / 100;
 }
 
 function disconnectNodeGroup(group) {
@@ -319,9 +319,7 @@ function makeSlider(opts) {
   if (opts.hint) slider.setAttribute('hint', opts.hint);
   if (opts.orientation) slider.setAttribute('orientation', opts.orientation);
   if (opts.indicatorOffset != null) slider.setAttribute('indicator-offset', opts.indicatorOffset);
-  customElements.whenDefined('wa-slider').then(() => {
-    if (opts.formatter) slider.valueFormatter = opts.formatter;
-  });
+  if (opts.formatter) slider.valueFormatter = opts.formatter;
   slider.addEventListener('input', () => { opts.onInput(slider.value); });
   return slider;
 }
@@ -369,167 +367,56 @@ function createEqControls(effect) {
   return scroller;
 }
 
-function createCompressorControls(effect) {
-  const container = document.createElement('div');
-  container.className = 'wa-stack wa-gap-s';
-  const params = [
-    { key: 'threshold', label: 'Threshold', min: -60, max: 0, step: 1, formatter: v => `${v} dB`, hint: 'How loud a sound has to be before it gets turned down.' },
-    { key: 'ratio', label: 'Ratio', min: 1, max: 20, step: 0.5, formatter: v => `${v}:1`, hint: 'How much the loud parts get squished down.' },
-    { key: 'attack', label: 'Attack', min: 0, max: 200, step: 1, formatter: v => `${v} ms`, hint: 'How quickly the compressor kicks in after a loud sound.' },
-    { key: 'release', label: 'Release', min: 10, max: 1000, step: 10, formatter: v => `${v} ms`, hint: 'How quickly the compressor lets go after the sound gets quiet.' },
-  ];
-  for (const p of params) {
-    container.appendChild(makeSlider({
-      label: p.label, hint: p.hint,
-      min: p.min, max: p.max, value: effect.params[p.key], step: p.step,
-      formatter: p.formatter,
-      onInput: v => {
-        effect.params[p.key] = v;
-        const nodes = effect._audioNodes;
-        if (!nodes) return;
-        if (p.key === 'threshold') nodes.comp.threshold.value = v;
-        else if (p.key === 'ratio') nodes.comp.ratio.value = v;
-        else if (p.key === 'attack') nodes.comp.attack.value = v / 1000;
-        else if (p.key === 'release') nodes.comp.release.value = v / 1000;
-      },
-    }));
-  }
-  return container;
-}
+const decibels = v => `${v} dB`;
+const milliseconds = v => `${v} ms`;
+const percent = v => `${v}%`;
 
-function createDelayControls(effect) {
-  const container = document.createElement('div');
-  container.className = 'wa-stack wa-gap-s';
-  const params = [
-    { key: 'time', label: 'Time', min: 1, max: 2000, step: 1, formatter: v => `${v} ms`, hint: 'How long before each echo repeats.' },
-    { key: 'feedback', label: 'Feedback', min: 0, max: 100, step: 1, formatter: v => `${v}%`, hint: 'How many times the echo repeats — higher means more echoes.' },
-    { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, formatter: v => `${v}%`, hint: 'How much echo you hear compared to the original sound.' },
-  ];
-  for (const p of params) {
-    container.appendChild(makeSlider({
-      label: p.label, hint: p.hint,
-      min: p.min, max: p.max, value: effect.params[p.key], step: p.step,
-      formatter: p.formatter,
-      onInput: v => {
-        effect.params[p.key] = v;
-        const nodes = effect._audioNodes;
-        if (!nodes) return;
-        if (p.key === 'time') nodes.delay.delayTime.value = v / 1000;
-        else if (p.key === 'feedback') nodes.feedback.gain.value = Math.min(v / 100, 0.95);
-        else if (p.key === 'mix') {
-          nodes.dry.gain.value = 1 - (v / 100);
-          nodes.wet.gain.value = v / 100;
-        }
-      },
-    }));
-  }
-  return container;
-}
-
-function createReverbControls(effect) {
-  const container = document.createElement('div');
-  container.className = 'wa-stack wa-gap-s';
-  const params = [
-    { key: 'decay', label: 'Decay', min: 0.1, max: 5, step: 0.1, formatter: v => `${v} s`, hint: 'How long the reverb tail lasts — longer feels like a bigger room.' },
-    { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, formatter: v => `${v}%`, hint: 'How much reverb you hear compared to the original sound.' },
-  ];
-  for (const p of params) {
-    container.appendChild(makeSlider({
-      label: p.label, hint: p.hint,
-      min: p.min, max: p.max, value: effect.params[p.key], step: p.step,
-      formatter: p.formatter,
-      onInput: v => {
-        effect.params[p.key] = v;
-        const nodes = effect._audioNodes;
-        if (!nodes) return;
-        if (p.key === 'decay') nodes.convolver.buffer = makeImpulseResponse(audioCtx, v);
-        else if (p.key === 'mix') {
-          nodes.dry.gain.value = 1 - (v / 100);
-          nodes.wet.gain.value = v / 100;
-        }
-      },
-    }));
-  }
-  return container;
-}
-
-function createDistortionControls(effect) {
-  const container = document.createElement('div');
-  container.className = 'wa-stack wa-gap-s';
-  const params = [
-    { key: 'drive', label: 'Drive', min: 0, max: 100, step: 1, formatter: v => `${v}%`, hint: 'How much the sound gets crunched and distorted.' },
-    { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, formatter: v => `${v}%`, hint: 'How much distortion you hear compared to the original sound.' },
-  ];
-  for (const p of params) {
-    container.appendChild(makeSlider({
-      label: p.label, hint: p.hint,
-      min: p.min, max: p.max, value: effect.params[p.key], step: p.step,
-      formatter: p.formatter,
-      onInput: v => {
-        effect.params[p.key] = v;
-        const nodes = effect._audioNodes;
-        if (!nodes) return;
-        if (p.key === 'drive') nodes.shaper.curve = makeDistortionCurve(v);
-        else if (p.key === 'mix') {
-          nodes.dry.gain.value = 1 - (v / 100);
-          nodes.wet.gain.value = v / 100;
-        }
-      },
-    }));
-  }
-  return container;
-}
-
-function createGateControls(effect) {
-  const container = document.createElement('div');
-  container.className = 'wa-stack wa-gap-s';
-  const params = [
-    { key: 'threshold', label: 'Threshold', min: -80, max: 0, step: 1, formatter: v => `${v} dB`, hint: 'Sounds quieter than this get silenced.' },
-    { key: 'attack', label: 'Attack', min: 0, max: 100, step: 1, formatter: v => `${v} ms`, hint: 'How quickly the gate opens when sound is detected.' },
-    { key: 'release', label: 'Release', min: 5, max: 500, step: 5, formatter: v => `${v} ms`, hint: 'How quickly the gate closes after the sound stops.' },
-  ];
-  for (const p of params) {
-    container.appendChild(makeSlider({
-      label: p.label, hint: p.hint,
-      min: p.min, max: p.max, value: effect.params[p.key], step: p.step,
-      formatter: p.formatter,
-      onInput: v => { effect.params[p.key] = v; },
-    }));
-  }
-  return container;
-}
-
-function createPannerControls(effect) {
-  const container = document.createElement('div');
-  container.className = 'wa-stack wa-gap-s';
-  container.appendChild(makeSlider({
-    label: 'Pan', hint: 'Move the sound between the left and right speakers.',
-    min: -100, max: 100, value: effect.params.pan * 100, step: 1,
-    formatter: v => {
-      const val = v / 100;
-      if (val < -0.01) return `${Math.round(Math.abs(val) * 100)}% L`;
-      if (val > 0.01) return `${Math.round(val * 100)}% R`;
-      return 'Center';
-    },
-    onInput: v => {
-      effect.params.pan = v / 100;
-      if (effect._audioNodes?.panner) {
-        effect._audioNodes.panner.pan.value = v / 100;
-      }
-    },
-  }));
-  return container;
-}
-
-const CONTROLS_BUILDER = {
-  equalization: createEqControls,
-  compressor: createCompressorControls,
-  delay: createDelayControls,
-  reverb: createReverbControls,
-  distortion: createDistortionControls,
-  gate: createGateControls,
-  panner: createPannerControls,
+// The gate reads effect.params on every poll, so its rows need no `apply`.
+const CONTROLS = {
+  compressor: [
+    { key: 'threshold', label: 'Threshold', min: -60, max: 0, step: 1, formatter: decibels, hint: 'How loud a sound has to be before it gets turned down.', apply: (nodes, v) => { nodes.comp.threshold.value = v; } },
+    { key: 'ratio', label: 'Ratio', min: 1, max: 20, step: 0.5, formatter: v => `${v}:1`, hint: 'How much the loud parts get squished down.', apply: (nodes, v) => { nodes.comp.ratio.value = v; } },
+    { key: 'attack', label: 'Attack', min: 0, max: 200, step: 1, formatter: milliseconds, hint: 'How quickly the compressor kicks in after a loud sound.', apply: (nodes, v) => { nodes.comp.attack.value = v / 1000; } },
+    { key: 'release', label: 'Release', min: 10, max: 1000, step: 10, formatter: milliseconds, hint: 'How quickly the compressor lets go after the sound gets quiet.', apply: (nodes, v) => { nodes.comp.release.value = v / 1000; } },
+  ],
+  delay: [
+    { key: 'time', label: 'Time', min: 1, max: 2000, step: 1, formatter: milliseconds, hint: 'How long before each echo repeats.', apply: (nodes, v) => { nodes.delay.delayTime.value = v / 1000; } },
+    { key: 'feedback', label: 'Feedback', min: 0, max: 100, step: 1, formatter: percent, hint: 'How many times the echo repeats — higher means more echoes.', apply: (nodes, v) => { nodes.feedback.gain.value = Math.min(v / 100, 0.95); } },
+    { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, formatter: percent, hint: 'How much echo you hear compared to the original sound.', apply: setMix },
+  ],
+  reverb: [
+    { key: 'decay', label: 'Decay', min: 0.1, max: 5, step: 0.1, formatter: v => `${v} s`, hint: 'How long the reverb tail lasts — longer feels like a bigger room.', apply: (nodes, v) => { nodes.convolver.buffer = makeImpulseResponse(audioCtx, v); } },
+    { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, formatter: percent, hint: 'How much reverb you hear compared to the original sound.', apply: setMix },
+  ],
+  distortion: [
+    { key: 'drive', label: 'Drive', min: 0, max: 100, step: 1, formatter: percent, hint: 'How much the sound gets crunched and distorted.', apply: (nodes, v) => { nodes.shaper.curve = makeDistortionCurve(v); } },
+    { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, formatter: percent, hint: 'How much distortion you hear compared to the original sound.', apply: setMix },
+  ],
+  gate: [
+    { key: 'threshold', label: 'Threshold', min: -80, max: 0, step: 1, formatter: decibels, hint: 'Sounds quieter than this get silenced.' },
+    { key: 'attack', label: 'Attack', min: 0, max: 100, step: 1, formatter: milliseconds, hint: 'How quickly the gate opens when sound is detected.' },
+    { key: 'release', label: 'Release', min: 5, max: 500, step: 5, formatter: milliseconds, hint: 'How quickly the gate closes after the sound stops.' },
+  ],
+  panner: [
+    { key: 'pan', label: 'Pan', min: -100, max: 100, step: 1, formatter: v => (v === 0 ? 'Center' : `${Math.abs(v)}% ${v < 0 ? 'L' : 'R'}`), hint: 'Move the sound between the left and right speakers.', apply: (nodes, v) => { nodes.panner.pan.value = v / 100; } },
+  ],
 };
+
+function createControls(effect) {
+  const container = document.createElement('div');
+  container.className = 'wa-stack wa-gap-s';
+  for (const { key, apply, ...opts } of CONTROLS[effect.type]) {
+    container.appendChild(makeSlider({
+      ...opts,
+      value: effect.params[key],
+      onInput: v => {
+        effect.params[key] = v;
+        if (effect._audioNodes) apply?.(effect._audioNodes, v);
+      },
+    }));
+  }
+  return container;
+}
 
 function createEffectCard(effect, index, total) {
   const meta = EFFECTS[effect.type];
@@ -558,7 +445,7 @@ function createEffectCard(effect, index, total) {
     </wa-button>
   `;
 
-  const controls = CONTROLS_BUILDER[effect.type](effect);
+  const controls = effect.type === 'equalization' ? createEqControls(effect) : createControls(effect);
 
   card.appendChild(header);
   card.appendChild(actions);
