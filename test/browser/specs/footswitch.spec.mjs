@@ -574,6 +574,17 @@ export default async ({ page, context, baseURL, log }) => {
     await page.waitForTimeout(150);
     const space = await cues();
     check(JSON.stringify(space.map((x) => [x.cue, x.phase, x.source])) === JSON.stringify([['again', 'tap', 'screen']]), `Space gave ${JSON.stringify(space)}`);
+    // A held Enter auto-repeats (a second keydown of a key that is down has repeat: true) and is still one cue.
+    await resetCues();
+    await page.keyboard.down('Enter');
+    for (let i = 0; i < 4; i++) {
+      await page.waitForTimeout(40);
+      await page.keyboard.down('Enter');
+    }
+    await page.keyboard.up('Enter');
+    await page.waitForTimeout(150);
+    const held = await cues();
+    check(JSON.stringify(held.map((x) => [x.cue, x.phase, x.source])) === JSON.stringify([['again', 'tap', 'screen']]), `a held Enter gave ${JSON.stringify(held)}`);
     // The detail rule itself: a click event with detail ≥ 1 (a pointer click) adds nothing, even when it
     // is not paired with pointer events; detail 0 (keyboard or assistive technology) is one cue.
     await resetCues();
