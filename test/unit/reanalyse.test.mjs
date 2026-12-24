@@ -35,7 +35,6 @@ function analysis(revision) {
     inputs: { stemsModelId: 'htdemucs6s', models: { beatthis: MODELS.beatthis.sha256, linkseg: MODELS.linkseg.sha256, chordmini: MODELS.chordmini.sha256 } },
   });
 }
-const ALL = { stageB: true, reference: true, regrid: true };
 
 describe('outdated analyses are re-analysed on open (§4.7, integration round 4)', () => {
   test('ANALYSIS_REVISION is 2 (fix round 4); an analysis without a revision is revision 1', () => {
@@ -52,14 +51,24 @@ describe('outdated analyses are re-analysed on open (§4.7, integration round 4)
     assert.equal(analysisOutdated({ ...analysis(undefined), inputs: { stemsModelId: 'truth', models: { beatthis: 'truth', linkseg: 'truth', chordmini: 'truth' } } }), false);
   });
 
-  test('repairNeeds: reanalyse only for a separated song with an outdated analysis and a regrid job available', () => {
-    assert.deepEqual(repairNeeds(manifest(), analysis(undefined), ALL), { stageB: false, followerRef: false, reanalyse: true });
-    assert.deepEqual(repairNeeds(manifest(), analysis(ANALYSIS_REVISION), ALL), { stageB: false, followerRef: false, reanalyse: false });
-    assert.equal(repairNeeds(manifest(), analysis(undefined), { ...ALL, regrid: false }).reanalyse, false, 'no regrid job (an older importer)');
-    assert.equal(repairNeeds(manifest({ separation: { status: 'running', modelId: 'htdemucs6s' } }), analysis(undefined), ALL).reanalyse, false, 'never while separation is unfinished');
+  test('repairNeeds: reanalyse only for a separated song with an outdated analysis', () => {
+    assert.deepEqual(repairNeeds(manifest(), analysis(undefined)), { stageB: false, followerRef: false, reanalyse: true });
+    assert.deepEqual(repairNeeds(manifest(), analysis(ANALYSIS_REVISION)), { stageB: false, followerRef: false, reanalyse: false });
+    assert.equal(repairNeeds(manifest({ separation: { status: 'running', modelId: 'htdemucs6s' } }), analysis(undefined)).reanalyse, false, 'never while separation is unfinished');
     // The other repairs are unchanged: an outdated analysis that also lacks stage B and a current reference.
-    const both = repairNeeds(manifest({ analysis: { status: 'stage-a', version: 1, dir: 'analysis/a1', stageB: 'pending' }, followerRefs: [] }), analysis(undefined), ALL);
+    const both = repairNeeds(manifest({ analysis: { status: 'stage-a', version: 1, dir: 'analysis/a1', stageB: 'pending' }, followerRefs: [] }), analysis(undefined));
     assert.deepEqual(both, { stageB: true, followerRef: true, reanalyse: true });
+  });
+
+  test('repairNeeds: reanalyse when the analysis lacks the song\'s stored grid edits', () => {
+    const applied = { meter: null, tempoScale: 1, downbeatShift: 0 };
+    const need = (user, over = {}) => repairNeeds(manifest({ user }), { ...analysis(ANALYSIS_REVISION), gridFlags: { user: applied }, ...over }).reanalyse;
+    assert.equal(need({ ...applied, tempoPct: 90, lastX: 3 }), false);
+    assert.equal(need({}), false, 'no stored edits');
+    assert.equal(need({ ...applied, tempoScale: 2 }), true);
+    assert.equal(need({ ...applied, meter: 3 }), true);
+    assert.equal(need({ ...applied, downbeatShift: -1 }), true);
+    assert.equal(need({ ...applied, tempoScale: 2 }, { sectionsSource: 'truth' }), false, 'a truth analysis is never re-run');
   });
 
   test('repairNeeds per stem (instruments round): the reference and the rates of the player\'s stem', () => {
@@ -74,7 +83,7 @@ describe('outdated analyses are re-analysed on open (§4.7, integration round 4)
         instrumentOnsetRate: [3, 4], instrumentActiveFrac: [1, 1], ...(parts ? { parts } : {}),
       },
     });
-    const need = (m, a, stem) => repairNeeds(m, a, ALL, stem).followerRef;
+    const need = (m, a, stem) => repairNeeds(m, a, stem).followerRef;
 
     // The legacy entry (stem-less) serves the legacy stem: guitar on HTDemucs, other on SCNet (guitar and keys).
     const ht = manifest(sep('htdemucs6s'));
@@ -113,20 +122,19 @@ describe('outdated analyses are re-analysed on open (§4.7, integration round 4)
     assert.equal(need(old, withRates('htdemucs6s', bassRates), 'bass'), true);
     assert.equal(need(manifest({ ...sep('htdemucs6s'), followerRefs: [{ ...legacyEntry('htdemucs6s'), sr: 48000 }] }), htA, 'guitar'), true);
 
-    // The three-argument call is the check from before the instruments round (the legacy stem), whatever the rates.
+    // The call without a stem is the check from before the instruments round (the legacy stem), whatever the rates.
     for (const [m, a] of [[ht, htA], [htBass, htA], [old, htA], [sc, scA], [manifest(), analysis(undefined)], [manifest({ followerRefs: [] }), htA]]) {
-      assert.deepEqual(repairNeeds(m, a, ALL), repairNeeds(m, a, ALL, m.separation.modelId === 'scnet4' ? 'other' : 'guitar'));
+      assert.deepEqual(repairNeeds(m, a), repairNeeds(m, a, m.separation.modelId === 'scnet4' ? 'other' : 'guitar'));
       const hasRef = m.followerRefs.some((r) => r.sr === SAMPLE_RATE && r.featureVersion === FEATURE_VERSION && r.modelId === m.separation.modelId);
-      assert.equal(repairNeeds(m, a, ALL).followerRef, !hasRef);
+      assert.equal(repairNeeds(m, a).followerRef, !hasRef);
     }
-    assert.equal(repairNeeds(ht, htA, ALL, null).followerRef, false, 'null = the legacy stem');
+    assert.equal(repairNeeds(ht, htA, null).followerRef, false, 'null = the legacy stem');
     // Without a separation model only the model-only match applies (no stem to resolve), as before.
     const none = manifest({ separation: { status: 'running', modelId: null }, followerRefs: [] });
-    assert.equal(repairNeeds(none, null, ALL).followerRef, true);
-    assert.equal(repairNeeds(none, null, ALL, 'bass').followerRef, true);
-    assert.equal(repairNeeds(none, null, { ...ALL, reference: false }, 'bass').followerRef, false, 'no reference module');
+    assert.equal(repairNeeds(none, null).followerRef, true);
+    assert.equal(repairNeeds(none, null, 'bass').followerRef, true);
     // The other two needs do not depend on the stem.
-    assert.deepEqual(repairNeeds(ht, analysis(undefined), ALL, 'bass'), { stageB: false, followerRef: true, reanalyse: true });
+    assert.deepEqual(repairNeeds(ht, analysis(undefined), 'bass'), { stageB: false, followerRef: true, reanalyse: true });
   });
 
   test('stage A (and an/regrid, which shares analyseFromLogits) writes the current revision', async () => {

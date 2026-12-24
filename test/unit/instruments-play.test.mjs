@@ -374,7 +374,6 @@ registerHooks({
   },
 });
 const { SongSession } = await import(HARNESS_SESSION);
-/** @type {any} */ (globalThis).__SESSION_TEST_ENV__ = { modules: ['js/analysis/stage-b.js', 'js/follow/reference.js'] };
 
 /** Each stem's samples are one constant (powers of two, exact in float32), so an overview tells whose stems it sums. */
 const LEVEL = { drums: 1 / 64, bass: 1 / 32, other: 1 / 16, vocals: 1 / 8, guitar: 1 / 4, piano: 1 / 2 };

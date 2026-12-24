@@ -7,6 +7,7 @@
 // regrid job and reloads the session with the new grid. No DOM access at import time.
 
 import { EV, emit } from '../contracts/events.js';
+import { wasReported } from '../import/pipeline.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../play/session.js').SongSession} SongSession */
@@ -121,7 +122,7 @@ class GridTools {
     try {
       await this.session.regrid(patch);
     } catch (e) {
-      emit(this.ctx.bus, EV.ERROR, {
+      if (!wasReported(e)) emit(this.ctx.bus, EV.ERROR, {
         message: `The beat grid could not be updated: ${e instanceof Error ? e.message : String(e)}`,
         detail: e instanceof Error ? e : String(e), fatal: false,
       });

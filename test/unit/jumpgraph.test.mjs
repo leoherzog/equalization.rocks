@@ -13,7 +13,7 @@ import {
 } from '../../js/analysis/jumpgraph.js';
 import { barLevelsDb, drumOnsets, onsetsPerBeat, stemIntensity, spectralFlux, fluxPeaks } from '../../js/analysis/intensity.js';
 import {
-  runStageB, runFollowerRef, reduceStems, followerRefName, songRelative, levelEnvelopeDb, REFERENCE_MODULE, resolveStem, mergeFollowerRefResult,
+  runStageB, runFollowerRef, reduceStems, followerRefName, songRelative, levelEnvelopeDb, resolveStem, mergeFollowerRefResult,
 } from '../../js/analysis/stage-b.js';
 import { monoMean, decimate2 } from '../../js/dsp/resample.js';
 import { validateAnalysis } from '../../js/contracts/schema.js';
@@ -23,9 +23,11 @@ import { decodeRef } from '../../js/follow/reference.js';
 import { OP } from '../../js/contracts/messages.js';
 import { MODELS } from '../../js/contracts/models.js';
 import { stemsForModel, STEM_NAMES } from '../../js/contracts/stems.js';
+import { EV } from '../../js/contracts/events.js';
+import { repairNeeds } from '../../js/play/session.js';
 import { createStore } from '../../js/state/store.js';
 import { SongStore } from '../../js/storage/song-store.js';
-import { ImportPipeline } from '../../js/import/pipeline.js';
+import { ImportPipeline, wasReported } from '../../js/import/pipeline.js';
 import { percentile, median, mad } from '../../js/dsp/stats.js';
 
 const FIXTURE = JSON.parse(readFileSync(new URL('../fixtures/analysis-basic.json', import.meta.url), 'utf8'));
@@ -592,7 +594,6 @@ describe('stage B', () => {
       },
       writeFile: async (path, data) => { log.writes.push({ path, bytes: data.byteLength, data }); },
       onProgress: (stage, value, max) => log.progress.push(`${stage}:${value}/${max}`),
-      loadReference: () => import('../../js/follow/reference.js'),
       ...over,
     };
     return { e, log };
@@ -630,23 +631,6 @@ describe('stage B', () => {
     const merged = { ...analysisA, chords: r.chords, key: r.key, jump: r.jump, intensity: r.intensity, stageB: 'done' };
     assert.deepEqual(validateAnalysis(JSON.parse(JSON.stringify(merged))), []);
     assert.ok(r.info.vocalPhrases.length === 1 && Math.abs(r.info.vocalPhrases[0][0] - 4) < 0.05, JSON.stringify(r.info.vocalPhrases));
-  });
-
-  test('without the reference module: followerRef null and both intensity fields null', async () => {
-    const { e, log } = env({ loadReference: async () => null });
-    const r = await runStageB(e);
-    assert.equal(r.followerRef, null);
-    assert.equal(r.intensity.instrumentOnsetRate, null);
-    assert.equal(r.intensity.instrumentActiveFrac, null);
-    assert.equal(log.writes.length, 0);
-    // The module list of the test runner decides without an import when it lacks reference.js.
-    const { e: e2, log: log2 } = env({ loadReference: undefined, modules: ['js/analysis/stage-b.js'] });
-    const r2 = await runStageB(e2);
-    assert.equal(r2.followerRef, null);
-    assert.equal(log2.writes.length, 0);
-    const { e: e3, log: log3 } = env({ loadReference: undefined, modules: ['js/analysis/stage-b.js', REFERENCE_MODULE] });
-    const r3 = await runStageB(e3);
-    assert.ok(r3.followerRef && log3.writes.length === 1, 'the dynamic import is used when the module is listed');
   });
 
   test('stems that are not in stemPaths are not read; a short stem is an error', async () => {
@@ -696,8 +680,6 @@ describe('stage B', () => {
     assert.equal(r.instrumentOnsetRate.length, 16);
     assert.equal(r.followerRef.file, `analysis/a1/follower-44100-f${FEATURE_VERSION}-htdemucs6s.bin`);
     assert.equal(log.writes.length, 1);
-    const { e: none } = env({ loadReference: async () => null });
-    assert.deepEqual(await runFollowerRef(none), { skipped: true });
     const { e: e48 } = env({ sr: 48000 });
     await assert.rejects(runFollowerRef(e48), /48000/);
   });
@@ -931,11 +913,11 @@ describe('stage B', () => {
     const pair = JSON.stringify([g.intensity.instrumentOnsetRate, g.intensity.instrumentActiveFrac]);
 
     const rv = await follow('vocals');
-    const t1 = mergeFollowerRefResult(g.intensity, rv, { modelId, stem: 'vocals' });
+    const t1 = mergeFollowerRefResult(g.intensity, rv, { modelId });
     assert.equal(JSON.stringify([t1.instrumentOnsetRate, t1.instrumentActiveFrac]), pair, 'legacy pair untouched');
     assert.deepEqual(t1.parts, { vocals: { onsetRate: rv.instrumentOnsetRate, activeFrac: rv.instrumentActiveFrac } });
     const rb = await follow('bass');
-    const t2 = mergeFollowerRefResult(t1, rb, { modelId, stem: 'bass' });
+    const t2 = mergeFollowerRefResult(t1, rb, { modelId });
     assert.deepEqual(Object.keys(t2.parts), ['vocals', 'bass']);
     assert.deepEqual(t2.parts.vocals, t1.parts.vocals, 'the vocals part is kept');
     assert.deepEqual(t2.parts.bass, { onsetRate: rb.instrumentOnsetRate, activeFrac: rb.instrumentActiveFrac });
@@ -945,20 +927,7 @@ describe('stage B', () => {
     const old = (intensity, res) => ({ ...intensity, instrumentOnsetRate: res.instrumentOnsetRate ?? null, instrumentActiveFrac: res.instrumentActiveFrac ?? null });
     assert.equal(JSON.stringify(mergeFollowerRefResult(g.intensity, rg, { modelId })), JSON.stringify(old(g.intensity, rg)));
     assert.equal(JSON.stringify(mergeFollowerRefResult(t2, rg, { modelId })), JSON.stringify(old(t2, rg)), 'parts kept');
-    // A skipped result has no stem; the request's stands in. A skipped non-legacy request leaves the table as it is
-    // (the legacy pair and the parts); a skipped legacy request, with or without the stem named, nulls the pair as
-    // the old worker line did and keeps the parts.
-    for (const stem of ['bass', 'vocals', 'drums']) assert.equal(mergeFollowerRefResult(t2, { skipped: true }, { modelId, stem }), t2, `skipped ${stem}`);
-    for (const stem of [undefined, null, 'guitar']) {
-      const s = mergeFollowerRefResult(t2, { skipped: true }, { modelId, stem });
-      assert.equal(JSON.stringify(s), JSON.stringify(old(t2, {})), `skipped legacy request (stem ${stem})`);
-      assert.equal(s.instrumentOnsetRate, null);
-      assert.equal(s.instrumentActiveFrac, null);
-      assert.equal(s.parts, t2.parts);
-    }
-    assert.equal(mergeFollowerRefResult(t2, { skipped: true }, { modelId: 'scnet4', stem: 'vocals' }), t2, 'scnet4: vocals is not the legacy stem');
-    assert.equal(mergeFollowerRefResult(t2, { skipped: true }, { modelId: 'scnet4' }).instrumentOnsetRate, null, 'scnet4: other is');
-    assert.equal(mergeFollowerRefResult(null, rb, { modelId, stem: 'bass' }), null, 'no table, nothing to merge');
+    assert.equal(mergeFollowerRefResult(null, rb, { modelId }), null, 'no table, nothing to merge');
     const merged = { ...analysisA, chords: g.chords, key: g.key, jump: g.jump, intensity: t2, stageB: 'done' };
     assert.deepEqual(validateAnalysis(JSON.parse(JSON.stringify(merged))), []);
     // The worker cannot run in Node (it serves `self`); its source shows that followerRef() writes exactly this merge.
@@ -966,7 +935,7 @@ describe('stage B', () => {
     const at = src.indexOf('async function followerRef(');
     assert.ok(at > 0);
     const body = src.slice(at, src.indexOf('\n}\n', at));
-    assert.match(body, /\n {4}analysis\.intensity = mod\.mergeFollowerRefResult\(analysis\.intensity, res, args\);\n {4}await writeJson\(inDir\(dir, 'analysis\.json'\), analysis\);\n/);
+    assert.match(body, /\n {4}analysis\.intensity = mergeFollowerRefResult\(analysis\.intensity, res, args\);\n {4}await writeJson\(inDir\(dir, 'analysis\.json'\), analysis\);\n/);
     assert.equal(body.match(/analysis\.intensity =/g)?.length, 1, 'no other write of the intensity table');
     assert.doesNotMatch(src, /mergePartRates|instrumentOnsetRate:/, 'no merge of its own');
   });
@@ -997,8 +966,8 @@ describe('stage B', () => {
       async dirSize() { return 0; },
       async remove(p) { const k = key(p); for (const f of [...files.keys()]) if (f === k || f.startsWith(`${k}/`)) files.delete(f); return true; },
       async usage() { return { usage: 0, quota: 0 }; },
-      // The pipeline's regrid checks mix.s16 and the cached beat logits by size only.
-      async fileSize(p) { const k = key(p); return k.endsWith('mix.s16') ? frames * 4 : k.endsWith('beat-logits.f32') ? 4 : null; },
+      // The pipeline checks the mix, the stems and the cached beat logits by size only.
+      async fileSize(p) { const k = key(p); return k.endsWith('.s16') ? frames * 4 : k.endsWith('beat-logits.f32') ? 4 : null; },
     };
   }
 
@@ -1061,7 +1030,7 @@ describe('stage B', () => {
     };
     const pipeline = new ImportPipeline(ctx, { opfs, workers: { freshWorker: () => fakeWorker(opfs, calls, hooks), terminateWorker: () => {} } });
     const ops = () => calls.filter((c) => c.op !== OP.AN_INIT).map((c) => `${c.op}:${c.stem}`);
-    return { opfs, songs, settings, calls, hooks, ops, pipeline, analysis: () => songs.loadAnalysis(songId), refs: async () => (await songs.get(songId)).followerRefs };
+    return { ctx, opfs, songs, settings, calls, hooks, ops, pipeline, analysis: () => songs.loadAnalysis(songId), refs: async () => (await songs.get(songId)).followerRefs };
   }
 
   test('pipeline repair with stem bass: only an/follower-ref for bass, the entry merged next to guitar\'s; repeated repairs run nothing', async () => {
@@ -1149,6 +1118,85 @@ describe('stage B', () => {
     reads.length = 0;
     assert.deepEqual((await t.pipeline.repair(songId, { stem: 'bass' })).ran, []);
     assert.deepEqual(reads, []);
+  });
+
+  /** The page after a reload: a new store and pipeline on the same files. */
+  function reload({ opfs, ctx }) {
+    const songs = new SongStore({ opfs });
+    const calls = [];
+    const pipeline = new ImportPipeline({ ...ctx, store: createStore({ transport: { state: 'stopped' } }), services: { songs } },
+      { opfs, workers: { freshWorker: () => fakeWorker(opfs, calls), terminateWorker: () => {} } });
+    return { songs, calls, pipeline, status: async () => (await songs.list())[0].status };
+  }
+
+  test('a page that closes during a regrid leaves the song playable, with its grid edits stored', async () => {
+    const t = await pipelineSong();
+    await t.songs.patch(songId, { user: { tempoScale: 2 } });
+    const started = new Promise((resolve) => {
+      t.hooks.onCall = (op) => { if (op === OP.AN_REGRID) { resolve(); return new Promise(() => {}); } };
+    });
+    t.pipeline.regrid(songId);
+    await started;
+    const after = reload(t);
+    assert.equal(await after.status(), 'ready');
+    assert.deepEqual(validateAnalysis(await after.songs.loadAnalysis(songId)), []);
+    const m = await after.songs.get(songId);
+    assert.equal(m.user.tempoScale, 2);
+    assert.equal(repairNeeds(m, { ...await after.songs.loadAnalysis(songId), sectionsSource: 'linkseg', inputs: null }).reanalyse, true, 'opening the song applies the edit');
+  });
+
+  test('Resume repairs a manifest that an interrupted or failed analysis job left behind a valid analysis', async () => {
+    for (const status of ['running', 'none', 'failed']) {
+      for (const stageB of ['done', 'pending']) {
+        const t = await pipelineSong({ stageB });
+        await t.songs.patch(songId, { analysis: { status, stageB: 'running', error: 'x' } });
+        const before = JSON.stringify(await t.analysis());
+        const after = reload(t);
+        assert.notEqual(await after.status(), 'ready', status);
+        after.pipeline.resume(songId);
+        await after.pipeline.whenIdle();
+        assert.equal(await after.status(), 'ready', status);
+        const { analysis: a } = await after.songs.get(songId);
+        assert.deepEqual([a.status, a.stageB, a.error], [stageB === 'done' ? 'done' : 'stage-a', stageB, undefined], status);
+        assert.equal(JSON.stringify(await after.songs.loadAnalysis(songId)), before, 'the analysis is not rewritten');
+        assert.deepEqual(after.calls, [], 'no worker runs');
+      }
+    }
+  });
+
+  test('a cancelled or failed regrid keeps the song ready, is reported once, and leaves one card until the next job', async () => {
+    const t = await pipelineSong();
+    const alerts = [];
+    t.ctx.bus.addEventListener(EV.ERROR, (e) => alerts.push(e.detail.message));
+    const status = async () => (await t.songs.list())[0].status;
+    // Cancelled while it runs, and while it waits in the queue.
+    let hang = true;
+    t.hooks.onCall = async (op) => {
+      if (op !== OP.AN_REGRID) return;
+      if (!hang) throw new Error('spec failure');
+      const [running, queued] = t.pipeline.jobs();
+      t.pipeline.cancel(queued.jobId);
+      t.pipeline.cancel(running.jobId);
+      throw new DOMException('Cancelled', 'AbortError');
+    };
+    const errors = await Promise.all([t.pipeline.regrid(songId), t.pipeline.regrid(songId)].map((p) => p.catch((e) => e)));
+    for (const e of errors) assert.ok(e.name === 'AbortError' && wasReported(e), String(e));
+    assert.deepEqual(alerts, []);
+    assert.equal(await status(), 'ready');
+    hang = false;
+    for (let i = 1; i <= 2; i++) {
+      const e = await t.pipeline.regrid(songId).catch((err) => err);
+      assert.ok(/spec failure/.test(e.message) && wasReported(e));
+      assert.equal(alerts.length, i, 'one alert per failure');
+      assert.deepEqual(t.pipeline.jobs().map((j) => j.status), ['failed'], 'one card per song');
+      assert.equal(await status(), 'ready');
+    }
+    t.hooks.onCall = null;
+    await t.pipeline.regrid(songId);
+    assert.deepEqual(t.pipeline.jobs(), []);
+    assert.equal(wasReported(new DOMException('Aborted', 'AbortError')), false, 'only job errors are marked');
+    const taskError = await t.pipeline.exclusive('spec', async () => { throw new Error('task'); }).catch((e) => e);
+    assert.equal(wasReported(taskError), false, 'the caller of a task reports its failure');
   });
 });
 

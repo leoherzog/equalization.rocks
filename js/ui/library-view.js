@@ -17,7 +17,7 @@ import { confirmDialog } from './modal.js';
 import { fmtBpm, fmtBytes, fmtIsoDuration, fmtPct, fmtTime } from './format.js';
 import { EV, emit } from '../contracts/events.js';
 import { stemsForModel } from '../contracts/stems.js';
-import { MODEL_NAMES } from '../import/pipeline.js';
+import { MODEL_NAMES, wasReported } from '../import/pipeline.js';
 import { setInnerAria, setProgress, setText } from './wa.js';
 
 /** "6 · HTDemucs" @param {string} modelId */
@@ -233,6 +233,7 @@ class LibraryView {
       else if (btn.dataset.action === 'delete') await this.remove(songId, title);
       else if (btn.dataset.action === 'resume') await this.resume(songId);
     } catch (err) {
+      if (wasReported(err)) return;
       emit(this.ctx.bus, EV.ERROR, { message: `“${title}”: ${err instanceof Error ? err.message : String(err)}`, detail: err instanceof Error ? err : String(err), fatal: false });
     }
   }
