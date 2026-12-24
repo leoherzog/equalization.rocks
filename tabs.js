@@ -120,7 +120,7 @@ function onHashChange() {
   if (h.legacy) win.history.replaceState(win.history.state, '', formatHash(h));
   const next = { tab: h.tab, sub: h.sub };
   if (state && same(next, state)) {
-    // navigate() with push arrives here with the state already set; only the title may be stale.
+    // A link to the current route changes nothing but the hash, so only the title may be stale.
     if (empty) docRef.title = staticTitle;
     else writeTitle();
     return;
@@ -130,19 +130,16 @@ function onHashChange() {
 }
 
 /**
- * Go to a tab (and Session view). Writes the URL with replaceState, or adds an entry when push is true. Cause 'code'.
- * @param {string} tab @param {string|null} [sub] @param {{ push?: boolean }} [opts]
+ * Go to a tab (and Session view). Writes the URL with replaceState, so no history entry is added. Cause 'code'.
+ * @param {string} tab @param {string|null} [sub]
  */
-export function navigate(tab, sub = null, { push = false } = {}) {
+export function navigate(tab, sub = null) {
   if (!TABS.includes(tab)) throw new TypeError(`unknown tab: ${String(tab)}`);
   if (sub !== null && !(tab === 'session' && SESSION_VIEWS.includes(sub))) throw new TypeError(`unknown view: ${String(sub)}`);
   if (!state) throw new Error('navigate() before initTabs()');
   const next = { tab, sub };
-  const hash = formatHash(next);
-  if (!push) win.history.replaceState(win.history.state, '', hash);
+  win.history.replaceState(win.history.state, '', formatHash(next));
   apply(next, 'code');
-  // The hashchange this causes finds the state already equal and does nothing.
-  if (push && win.location.hash !== hash) win.location.hash = hash;
 }
 
 /**

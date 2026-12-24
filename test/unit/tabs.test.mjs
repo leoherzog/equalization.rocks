@@ -277,16 +277,14 @@ describe('tabs.js route changes', () => {
     assert.throws(() => t.mod.navigate('mixer', 'play'), TypeError);
   });
 
-  test('navigate() with push sets the hash; the hashchange that follows is a no-op', async () => {
-    const t = await load('');
+  test('a hashchange to the current route is a no-op', async () => {
+    const t = await load('#session/bench');
     t.init();
     const calls = [];
     t.mod.onRoute((r, _prev, cause) => calls.push([formatHash(r), cause]));
-    t.mod.navigate('session', 'bench', { push: true });
-    assert.deepEqual(t.writes, [], 'no replaceState');
-    assert.equal(t.win.location.hash, '#session/bench');
     t.go('#session/bench');
-    assert.deepEqual(calls, [['#session', 'init'], ['#session/bench', 'code']]);
+    assert.deepEqual(t.writes, [], 'no replaceState');
+    assert.deepEqual(calls, [['#session/bench', 'init']]);
   });
 
   test('a subscriber that joins late is told the cause of the latest change', async () => {
