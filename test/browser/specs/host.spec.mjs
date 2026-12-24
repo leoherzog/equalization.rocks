@@ -501,8 +501,17 @@ export default async ({ page, baseURL, log }) => {
     }
 
     // A song the GPU cannot split is refused before the session opens, or before the open one closes.
+    await page.setViewportSize({ width: 390, height: 660 });
     await pick('#mx-split', 'song.wav', silentWav(1));
     await page.waitForSelector('#mx-empty wa-callout', { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => {
+      const r = document.querySelector('#mx-empty wa-callout').getBoundingClientRect();
+      return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 1;
+    }, null, { timeout: 3000 }).catch(async () => check(false, `a refused split left its message off screen on a phone: ${JSON.stringify(await page.evaluate(() => {
+      const r = document.querySelector('#mx-empty wa-callout').getBoundingClientRect();
+      return [r.top, r.bottom, scrollY, innerHeight];
+    }))}`));
+    await page.setViewportSize({ width: 1280, height: 800 });
     const early = await mixer();
     check(await page.locator('#mx-empty').isVisible() && /no graphics processor/.test(early.notices.join()), `a refused split showed ${JSON.stringify(early)}`);
     await pick('#mx-load', 'a.wav', silentWav(1));

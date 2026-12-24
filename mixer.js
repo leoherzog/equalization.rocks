@@ -549,7 +549,12 @@ async function canSplit(file) {
       message = SPLIT_ERRORS[gpu.code] ?? SPLIT_ERRORS.failed;
     }
   }
-  if (message) refusal = notice('danger', message);
+  if (message) {
+    const callout = notice('danger', message);
+    refusal = callout;
+    // The kit loads wa-callout on first use, and it reaches its full height only once it has rendered.
+    customElements.whenDefined('wa-callout').then(() => callout.updateComplete).then(() => callout.scrollIntoView({ block: 'nearest' }));
+  }
   return !message;
 }
 
