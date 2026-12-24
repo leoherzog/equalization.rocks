@@ -222,7 +222,7 @@ test('VENDOR.md has the three tables, the LinkSeg CC-BY attribution and the port
     'elicwhite/linkseg-7c-onnx']) {
     assert.ok(md.includes(s), `LinkSeg attribution lacks "${s}"`);
   }
-  for (const s of ['LinkSeg-web', '694d273', 'packages/cqt', 'packages/ai', 'beat-this-infer', 'd8bc726',
+  for (const s of ['LinkSeg-web', '694d273', 'packages/cqt', 'packages/ai', 'beat-this-infer', 'd8bc726', 'torchaudio',
     'InfiniteJukeboxAlgorithm', 'ideas only, no code', 'match-vamp', 'GPL-2.0', 'parameters only, no code']) {
     assert.ok(md.includes(s), `ported-code table lacks "${s}"`);
   }
@@ -230,7 +230,8 @@ test('VENDOR.md has the three tables, the LinkSeg CC-BY attribution and the port
   for (const s of ['Copyright (c) 2026 LinkSeg-web contributors', 'Copyright (c) 2020-2026 Vladlen Popelenkov',
     'Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria', 'Copyright (c) 2026 Paul (openmirlab)',
     'Permission is hereby granted, free of charge', 'The above copyright notice and this permission notice shall be included',
-    'Copyright (c) 2012-2014 Department of Computational Perception', 'Redistributions in binary form must reproduce']) {
+    'Copyright (c) 2012-2014 Department of Computational Perception', 'Redistributions in binary form must reproduce',
+    'Copyright (c) 2017 Facebook Inc. (Soumith Chintala)']) {
     assert.ok(notices.includes(s), `licence notices lack "${s}"`);
   }
   assert.ok(md.includes('ringbuf.js'), 'VENDOR.md should say ringbuf.js is not vendored (D5)');
@@ -343,13 +344,8 @@ test('the patched SignalsmithStretch.mjs imports in Node without touching global
   assert.deepEqual(added, []);
 });
 
-test('VENDOR.md model table matches js/contracts/models.json', (t) => {
-  const path = join(ROOT, 'js/contracts/models.json');
-  if (!existsSync(path)) {
-    t.skip('js/contracts/models.json not written yet (package F1)');
-    return;
-  }
-  const models = JSON.parse(readFileSync(path, 'utf8'));
+test('VENDOR.md model table matches js/contracts/models.json', () => {
+  const models = JSON.parse(readFileSync(join(ROOT, 'js/contracts/models.json'), 'utf8'));
   const md = vendorMd();
   const section = md.slice(md.indexOf('## 2. Runtime-fetched models'), md.indexOf('## 3. Ported code'));
   const ids = Object.keys(models);

@@ -105,7 +105,7 @@ Libraries, vendored in `vendor/`:
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 1.3.2, © Signalsmith Audio, MIT License, with five local patches, in `vendor/signalsmith-stretch/`
 - [fft.js](https://github.com/indutny/fft.js) 4.0.4, © Fedor Indutny, MIT License, in `vendor/fft.js/`
 
-Session Musician also ports MIT code from LinkSeg-web, musetric (constant-Q transform, chord smoothing and downbeat tracker) and openmirlab's Beat This! inference; the downbeat tracker descends from madmom (BSD-2-Clause). `vendor/VENDOR.md` lists the commits and carries the license notices. The Foote segmentation follows msaf's design, and the jump graph takes ideas from InfiniteJukeboxAlgorithm (both MIT). Its follower restates parameters of the GPL-2 MATCH Vamp plugin but copies none of its code.
+Session Musician also ports MIT code from LinkSeg-web, musetric (constant-Q transform, chord smoothing and downbeat tracker) and openmirlab's Beat This! inference; the downbeat tracker descends from madmom and the mel filterbanks restate torchaudio's (both BSD-2-Clause). `vendor/VENDOR.md` lists the commits and carries the license notices. The Foote segmentation follows msaf's design, and the jump graph takes ideas from InfiniteJukeboxAlgorithm (both MIT). Its follower restates parameters of the GPL-2 MATCH Vamp plugin but copies none of its code.
 
 ## License
 

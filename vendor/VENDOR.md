@@ -135,6 +135,7 @@ Every Session file that ports code or recipes starts with a comment naming the s
 | musetric `packages/cqt` (`planDecode.es.ts`, CQT transform; `github.com/musetric/musetric`) | `594472c277ebdb5bb5bce3f19a9c53b3eb744eec` | MIT | `js/analysis/cqt.js` | port |
 | musetric `packages/ai` (`rhythm/downbeatTracker.ts`; `runtime/chords/smoothArgmax.wgsl.ts`, `chords/chordSegments.ts`) | `594472c277ebdb5bb5bce3f19a9c53b3eb744eec` | MIT | `js/analysis/dbn.js`; `js/analysis/chords.js` (smoothing) | port |
 | openmirlab beat-this-infer (front end, peak picking, `bar_tracking`) | `d8bc726b8778a4d0d7082085495db0e015a54311` | MIT | `js/analysis/beatthis.js`, `js/analysis/dbn.js` (cross-check) | port |
+| torchaudio `functional/functional.py` (`melscale_fbanks`, `_hz_to_mel`, `_mel_to_hz`, `_create_triangular_filterbank`; `github.com/pytorch/audio`) | 2.11.0 | BSD-2-Clause | `js/dsp/mel.js` | port |
 | InfiniteJukeboxAlgorithm (`github.com/rigdern/InfiniteJukeboxAlgorithm`, itself derived from EternalJukebox, MIT) | — | MIT | `js/analysis/jumpgraph.js` | jump-graph ideas only, no code |
 | msaf `foote.py` (`github.com/urinieto/msaf`) | `ddc57156cb14ec0ca23438322e0aedfc449fb178` | MIT | `js/analysis/foote.js` | design reference for the Foote fallback (§A3.5) |
 | MATCH Vamp plugin (`github.com/c4dm/match-vamp`) | — | GPL-2.0 | `js/follow/features.js` | **parameters only, no code**: values and algorithm descriptions restated [GF §12.10] |
@@ -196,3 +197,29 @@ The downbeat tracker in `js/analysis/dbn.js` reaches this repository through mus
 > ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 > (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 > SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The filterbanks in `js/dsp/mel.js` restate functions of **torchaudio** (`github.com/pytorch/audio`, BSD-2-Clause). Its `LICENSE` file at v2.11.0 carries this notice:
+
+> Copyright (c) 2017 Facebook Inc. (Soumith Chintala),
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions are met:
+>
+> * Redistributions of source code must retain the above copyright notice, this
+>   list of conditions and the following disclaimer.
+>
+> * Redistributions in binary form must reproduce the above copyright notice,
+>   this list of conditions and the following disclaimer in the documentation
+>   and/or other materials provided with the distribution.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+> AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+> IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+> DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+> FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+> DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+> SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+> CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+> OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+> OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
