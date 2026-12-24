@@ -140,20 +140,13 @@ function blockingMissing() {
  * @returns {Promise<boolean>} true when this page holds the lock
  */
 function acquireLock() {
-  const hold = (/** @type {(v: boolean) => void} */ resolve) => (/** @type {Lock|null} */ lock) => {
-    if (!lock) {
-      resolve(false);
-      return null;
-    }
-    resolve(true);
-    return new Promise(() => {}); // never settles: the lock is released when the page goes away
-  };
   return new Promise((resolve) => {
-    navigator.locks.request(LOCK_NAME, { ifAvailable: true }, hold(resolve)).catch(() => resolve(false));
-  }).then((got) => got || new Promise((resolve) => {
-    navigator.locks.request(LOCK_NAME, { signal: AbortSignal.timeout(LOCK_GRACE_MS) }, hold(resolve))
-      .catch(() => resolve(false));
-  }));
+    // The signal ends only a pending request; a granted lock is not affected by it.
+    navigator.locks.request(LOCK_NAME, { signal: AbortSignal.timeout(LOCK_GRACE_MS) }, () => {
+      resolve(true);
+      return new Promise(() => {}); // never settles: the lock is released when the page goes away
+    }).catch(() => resolve(false));
+  });
 }
 
 async function boot() {
