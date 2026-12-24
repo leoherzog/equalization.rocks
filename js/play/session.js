@@ -41,6 +41,7 @@ import { OP } from '../contracts/messages.js';
 import { SEPARATION_MODEL_IDS } from '../contracts/models.js';
 import { createPcm, pcmViews } from '../contracts/sab-layouts.js';
 import { STEMS_6, STEM_LABELS, instrumentStem as instrumentStemFor, stemsForModel } from '../contracts/stems.js';
+import { median } from '../dsp/stats.js';
 import { PlaybackEngine } from '../engine/engine.js';
 import { wasReported } from '../import/pipeline.js';
 import { getWorker } from '../util/worker-pool.js';
@@ -75,13 +76,6 @@ const REPAIRABLE_STAGE_B = new Set(['pending', 'skipped', 'failed']);
 
 /** @param {number} v @param {number} lo @param {number} hi */
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-
-/** @param {number[]} values */
-function median(values) {
-  const s = [...values].sort((a, b) => a - b);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m] : 0.5 * (s[m - 1] + s[m]);
-}
 
 /**
  * The effective count-in (§7.6): the song's override when set, else the Settings defaults.

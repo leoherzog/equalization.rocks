@@ -25,6 +25,7 @@
 
 import { SAMPLE_RATE } from '../contracts/constants.js';
 import { createPcm, pcmViews } from '../contracts/sab-layouts.js';
+import { median } from '../dsp/stats.js';
 import { StretchBank } from '../engine/stretch-bank.js';
 import { Follower } from '../follow/follower.js';
 import { FeatureExtractor, Framer, FPS } from '../follow/features.js';
@@ -579,12 +580,4 @@ export async function tierB({
     };
   }
   return { offset, variants: out, refFrames: ref.nRef };
-}
-
-/** @param {number[]} a */
-function median(a) {
-  if (!a.length) return NaN;
-  const s = [...a].sort((p, q) => p - q);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }

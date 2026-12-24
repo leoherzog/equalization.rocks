@@ -18,6 +18,7 @@ import { EVT, OP, SEP_PHASE, SEP_POLICIES, SEP_SELFTEST } from '../js/contracts/
 import { MODELS } from '../js/contracts/models.js';
 import { SAMPLE_RATE } from '../js/contracts/constants.js';
 import { pcmViews } from '../js/contracts/sab-layouts.js';
+import { median } from '../js/dsp/stats.js';
 import { ensureModel } from '../js/storage/model-cache.js';
 import { openSync, readJson, writeJson } from '../js/storage/opfs.js';
 import { S16Writer } from '../js/storage/pcm-file.js';
@@ -463,13 +464,6 @@ async function selftest({ tests, pcm }, ctx) {
   }
   return { results };
 }
-
-/** @param {number[]} a */
-const median = (a) => {
-  const s = [...a].sort((p, q) => p - q);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-};
 
 /**
  * sep/benchmark: for every model × backend, create a fresh session (timed) and time `segments`
