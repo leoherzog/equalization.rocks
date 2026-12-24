@@ -466,6 +466,59 @@ export default async ({ page, baseURL, log }) => {
     await press('Remove Equalization', 'Add effect');
   });
 
+  await step('mixer picks', async () => {
+    await open('/#mixer');
+    await page.evaluate(() => {
+      window.__said = [];
+      const el = document.getElementById('announcer');
+      new MutationObserver(() => window.__said.push(el.textContent)).observe(el, { childList: true });
+      navigator.gpu.requestAdapter = async () => null;
+    });
+    /** Picks a file the way the keyboard does, with the focus in the picker. */
+    const pick = async (id, name, buffer) => {
+      const input = page.locator(`${id} input[type=file]`);
+      await input.focus();
+      await input.setInputFiles({ name, mimeType: 'audio/wav', buffer });
+    };
+    const mixer = () => page.evaluate(() => ({
+      said: window.__said.splice(0),
+      focus: document.activeElement?.id,
+      tip: document.getElementById('mx-reload-tip').open,
+      strips: document.querySelectorAll('#mx-strips .strip').length,
+      notices: [...document.querySelectorAll('#mx-root wa-callout')].map((c) => c.textContent.trim()),
+      offer: Boolean(document.getElementById('mx-offer-split')),
+    }));
+    for (const name of ['Load a session: Drop files here or click to browse', 'Split a song into stems: Drop a file here or click to browse']) {
+      check(await page.getByRole('button', { name, exact: true }).count() === 1, `no file picker is named "${name}"`);
+    }
+
+    // A song the GPU cannot split is refused before the session opens, or before the open one closes.
+    await pick('#mx-split', 'song.wav', silentWav(1));
+    await page.waitForSelector('#mx-empty wa-callout', { timeout: 5000 }).catch(() => {});
+    const early = await mixer();
+    check(await page.locator('#mx-empty').isVisible() && /no graphics processor/.test(early.notices.join()), `a refused split showed ${JSON.stringify(early)}`);
+    await pick('#mx-load', 'a.wav', silentWav(1));
+    await page.waitForFunction(() => !document.getElementById('mx-start').disabled, null, { timeout: 20000 });
+    const loaded = await mixer();
+    check(JSON.stringify(loaded.said) === '["Loading the session","The session is ready."]', `a load announced ${JSON.stringify(loaded.said)}`);
+    check(loaded.focus === 'mx-reload' && !loaded.tip, `after a load the focus is on ${loaded.focus}, tooltip open: ${loaded.tip}`);
+    check(loaded.offer, 'one loose song got no offer to split it');
+    await pick('#mx-resplit', 'song.wav', silentWav(1));
+    await page.waitForSelector('#mx-notices wa-callout[variant="danger"]', { timeout: 5000 }).catch(() => {});
+    const refused = await mixer();
+    check(refused.strips === 1 && /no graphics processor/.test(refused.notices.join()), `a refused split left ${JSON.stringify(refused)}`);
+
+    await pick('#mx-reload', 'bad.mp3', Buffer.from('not audio'));
+    await page.waitForSelector('#mx-strips wa-callout', { timeout: 10000 }).catch(() => {});
+    const bad = await mixer();
+    check(/cannot play/.test(bad.notices.join()) && !bad.offer, `an unreadable song showed ${JSON.stringify(bad)}`);
+
+    await page.evaluate(() => { AudioWorklet.prototype.addModule = () => Promise.reject(new Error('test')); });
+    await pick('#mx-reload', 'a.wav', silentWav(1));
+    await page.waitForSelector('#mx-notices wa-callout[variant="danger"]', { timeout: 10000 }).catch(() => {});
+    check(await page.evaluate(() => document.getElementById('mx-unpack').hidden), 'the status line kept moving after the audio engine failed');
+  });
+
   await step('leaving a host tab stops its audio', async () => {
     await open('/#signal-chain');
     await page.locator('.source-file-input input[type=file]').setInputFiles({ name: 'long.wav', mimeType: 'audio/wav', buffer: silentWav(60) });

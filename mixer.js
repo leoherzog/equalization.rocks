@@ -230,8 +230,9 @@ seek.valueFormatter = clock;
  * that goes stale can be removed.
  */
 function notice(variant, message, icon) {
-  noticesEl.insertAdjacentHTML('beforeend', calloutHtml(variant, 's', message, icon));
-  return noticesEl.lastElementChild;
+  const parent = mix ? noticesEl : emptyNoticesEl;
+  parent.insertAdjacentHTML('beforeend', calloutHtml(variant, 's', message, icon));
+  return parent.lastElementChild;
 }
 
 /**
@@ -263,17 +264,17 @@ function announce(text) {
 // --- Session ---
 
 let loadId = 0;
-let mix = null;
 // Counts picks apart from loadId: a split checks the GPU before it opens a session, and only the latest pick goes on.
 let pickId = 0;
 let refusal = null;
+let mix = null;
 
 /** Closes the current session and opens an empty one with its own worker, shared by `load()` and `split()`. */
 function startSession() {
   const session = ++loadId;
-  teardown();
   const focused = document.activeElement;
   const focusLost = [emptyEl, noticesEl, stripsEl, masterSlot].some((el) => el.contains(focused));
+  teardown();
   const worker = new Worker('mixer-worker.js', { type: 'module' });
   const m = {
     id: session, worker, ctx: null, rate: 0, strips: [], state: 'opening',
@@ -301,7 +302,6 @@ function startSession() {
   announce('');
   updateClock(m, true);
   updateTransport();
-  return m;
   // The control that held the focus is hidden or gone, and this one is always enabled.
   if (focusLost) {
     // Opened by this focus, the tooltip would cover the toolbar until the next click.
@@ -309,9 +309,9 @@ function startSession() {
     reloadInput.focus();
     reloadTip.trigger = 'hover focus';
   }
+  return m;
 }
 
-function load(files) {
 /** Ends a session that cannot go on: hides the status line, stops a split and says why. */
 function failSession(m, message) {
   unpackEl.hidden = true;
@@ -320,10 +320,11 @@ function failSession(m, message) {
   notice('danger', message);
 }
 
-  const m = startSession();
+function load(files) {
   pickId++;
-  m.files = Array.from(files);
+  const m = startSession();
   announce('Loading the session');
+  m.files = Array.from(files);
   m.worker.postMessage({ type: 'open', files });
 }
 
@@ -465,8 +466,8 @@ function onProgress(m, frontier, done) {
     setStatus('Unpacking', `Unpacking ${pct}%`, pct);
   }
   updateTransport();
-}
   if (done && !livePlayers(m).length) announce('No track could be read.');
+}
 
 function onError(m, msg) {
   if (msg.id !== null) {
@@ -525,18 +526,41 @@ noticesEl.addEventListener('click', (e) => {
 // MessagePort, which stores them as streaming tracks. Main only decodes the song and relays control messages.
 
 /**
- * Opens a split session: probes the GPU, decodes the song at the model's rate, then connects the separation worker to
- * mixer-worker, which answers with six stem tracks. Playback can start once the first ranges are stored.
+ * Checks the file size and the GPU before the current session closes, and shows why a song is refused.
+ * @returns {Promise<boolean>} false too when a newer pick has replaced this one.
+ */
+async function canSplit(file) {
+  const pick = ++pickId;
+  refusal?.remove();
+  refusal = null;
+  let message = null;
+  if (file.size > SPLIT_MAX_BYTES) {
+    message = 'This file is too large to split. Songs up to 15 minutes long can be split.';
+  } else {
+    let gpu;
+    try {
+      gpu = await (await import('./separation-runtime.js')).probe();
+    } catch (err) {
+      gpu = { ok: false, code: 'runtime', detail: err };
+    }
+    if (pick !== pickId) return false;
+    if (!gpu.ok) {
+      console.warn('Stem split refused', gpu.code, gpu.detail);
+      message = SPLIT_ERRORS[gpu.code] ?? SPLIT_ERRORS.failed;
+    }
+  }
+  if (message) refusal = notice('danger', message);
+  return !message;
+}
+
+/**
+ * Opens a split session once the song passes canSplit(): decodes it at the model's rate, then connects the separation
+ * worker to mixer-worker, which answers with six stem tracks. Playback can start once the first ranges are stored.
  * @param {File} file One finished song.
  */
 async function split(file) {
+  if (!await canSplit(file)) return;
   const m = startSession();
-  unpackEl.classList.add('split');
-  if (file.size > SPLIT_MAX_BYTES) {
-    unpackEl.hidden = true;
-    notice('danger', 'This file is too large to split. Songs up to 15 minutes long can be split.');
-    return;
-  }
   const separator = new Worker('separation-worker.js', { type: 'module' });
   m.separator = separator;
   separator.onmessage = (e) => {
@@ -1018,6 +1042,8 @@ function failStrip(m, t, message) {
   if (t.failed) return;
   t.failed = true;
   t.card.querySelector('wa-progress-bar')?.remove();
+  // A song the browser cannot read cannot be split either.
+  document.getElementById('mx-offer-split')?.closest('wa-callout').remove();
   t.stack.insertAdjacentHTML('afterbegin', calloutHtml('danger', 'xs', message));
   for (const el of t.card.querySelectorAll('wa-slider, wa-button')) el.disabled = true;
   settlePrime(m, t);
@@ -1164,6 +1190,11 @@ function updateTransport() {
   const focused = document.activeElement;
   startButton.disabled = !(m?.state === 'stopped' && canStart(m));
   startButton.loading = m?.state === 'priming';
+  // Start turns on again after every stop, but the session becomes ready only once; a split reads out its own phases.
+  if (m && !m.ready && !startButton.disabled) {
+    m.ready = true;
+    if (!m.split) announce('The session is ready.');
+  }
   stopButton.disabled = !(m?.state === 'playing' || m?.state === 'priming');
   seek.disabled = !(m?.ctx && m.duration && m.frontier > 0);
   // Disabling the focused button drops focus to <body>, so it moves to the control that takes over.
@@ -1189,11 +1220,6 @@ function isDragging(slider) {
     return slider.matches(':state(dragging)');
   } catch {
     return false;
-  }
-  // Start turns on again after every stop, but the session becomes ready only once; a split reads out its own phases.
-  if (m && !m.ready && !startButton.disabled) {
-    m.ready = true;
-    if (!m.split) announce('The session is ready.');
   }
 }
 
