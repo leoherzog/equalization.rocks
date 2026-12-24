@@ -17,7 +17,6 @@ How this was checked:
 | signalsmith-stretch | 1.3.2 (2025-06-27) | MIT | `SignalsmithStretch.mjs` (one file, WASM embedded), **with a 2-hunk scheduling patch** (section 2.4) | 114 KB |
 | fft.js | 4.0.4 | MIT | `lib/fft.js` saved as `fft.mjs`, with one line changed to `export default FFT;` | 13 KB |
 | ringbuf.js | 0.4.0 | MPL-2.0 | `dist/index.mjs` + `LICENSE`, unmodified | 18.9 KB + 16.7 KB |
-| femto (`@leoherzog/femto`) | 3.0.0-beta.2 | MIT | `dist/femto.min.css`, `LICENSE.md`, optionally one `css/themes/<color>.css` | 91 KB |
 
 Write these ourselves rather than vendoring: the WAV encoder, chroma/mel/onset features, any pitch detector, the BLE-MIDI packet parser, the WebUSB/WebHID drivers and the OPFS cache. Each is small, and the off-the-shelf options are either copyleft or much bigger than needed (section 3).
 
@@ -30,7 +29,6 @@ vendor/
   signalsmith-stretch/ SignalsmithStretch.mjs (patched)  LICENSE
   fft.js/            fft.mjs  LICENSE
   ringbuf.js/        index.mjs  LICENSE
-  femto/             femto.min.css  LICENSE.md  themes/<color>.css
 ```
 
 Rows for `VENDOR.md` (sha256 of the files as shipped upstream; the patched files are noted):
@@ -45,7 +43,6 @@ Rows for `VENDOR.md` (sha256 of the files as shipped upstream; the patched files
 | fft.js | 4.0.4 | https://registry.npmjs.org/fft.js/-/fft.js-4.0.4.tgz (`lib/fft.js`) | MIT | fft.js (upstream) | 4092b92cec888377666265b724d676628d377d4d5f56b03b76d9c2c27fd061ea |
 | | | | | fft.mjs (ESM shim) | 8d2fd1f37385f571fbc8ea7cf43f967fc9f4349ef466f7ab5ca88b3b6a32536d |
 | ringbuf.js | 0.4.0 | https://registry.npmjs.org/ringbuf.js/-/ringbuf.js-0.4.0.tgz (`dist/index.mjs`) | MPL-2.0 | index.mjs | 7e7d18cf45872b3c45bbd600b721daeeae0c80dab1b1a5b95b7a9d52c5716beb |
-| femto | 3.0.0-beta.2 | `/Users/leoherzog/Projects/femto/dist/` at tag `v3.0.0-beta.2` (same as npm `latest`) | MIT | femto.min.css | 1da688dc76121a3d794b27b0fcdbc45f19d0beab257dca03ca0b40caeae5d494 |
 
 ## 1. onnxruntime-web 1.31.1
 
@@ -326,36 +323,6 @@ Fetching models from Hugging Face under our headers (tested with curl, 2026-12-0
 - `https://huggingface.co/<repo>/resolve/main/<file>` answers `302`, with `access-control-allow-origin` echoing the Origin and exposing `X-Linked-Size`, `ETag` and `Content-Range`.
 - It redirects to `us.aws.cdn.hf.co` (Xet bridge), which answers `200` with `access-control-allow-origin: *`.
 - A CORS `fetch(url, { mode: 'cors', credentials: 'omit' })` therefore works from a COOP/COEP page.
-
-## 4. femto (vendored from `/Users/leoherzog/Projects/femto/`)
-
-- The local checkout is at tag `v3.0.0-beta.2` (commit 2ede685f, 2026-12-04), which matches npm's `latest`/`beta` of `@leoherzog/femto`. The `dist/` banner reads `femto 3.0.0-beta.2`.
-- **Copy:**
-  - `dist/femto.min.css` (90,950 B; the README recommends it, about 13 KB gzipped);
-  - `LICENSE.md` (MIT: Pico 2019–2024 and Leo Herzog 2026);
-  - **optionally one theme**, `css/themes/<color>.css` (about 1 KB each; there are 20 colors and azure is built in, so azure needs no file);
-  - **optionally** `dist/femto.colors.min.css` (77,842 B), if we want palette tokens such as `--femto-color-jade-500` or `.femto-background-*` classes for per-stem colors.
-  - There is no need for the `css/` module tree.
-- **Applying a theme without a build:** a theme file is one `:root, :host` rule that sets nine tokens. Load it **right after** femto and **before** our own CSS. There are no prebuilt themed copies.
-
-```html
-<meta name="color-scheme" content="light dark">
-<link rel="stylesheet" href="vendor/femto/femto.min.css">
-<link rel="stylesheet" href="vendor/femto/themes/jade.css">   <!-- optional -->
-<link rel="stylesheet" href="css/app.css">
-```
-
-- **Color scheme:** femto follows the system scheme by default. `data-theme="dark"` on `<html>` forces dark, which may suit a stage or practice UI, and `data-theme` also works on one element. Options in `css/options/` (`fixed-typography`, `no-transitions`, `responsive-spacings`) load the same way as themes.
-- **Classes and attributes femto reads** that fit this app:
-  - `.container`, `.grid`;
-  - `role="group"` (transport button rows), `role="switch"` on a checkbox (mute/solo/follow);
-  - `aria-busy="true"` (separation progress), `<progress>`;
-  - `<dialog><article>` (device-learn modal, browser-unsupported notice);
-  - `<details class="dropdown">`, `data-tooltip`, `aria-current`, `aria-invalid`;
-  - `.secondary`, `.contrast`, `.outline` buttons;
-  - `<table class="striped">` (test-bench results).
-- **Minimum browsers:** femto's minimum is Chrome/Edge 125, which is fine for a Chrome/Edge-only app.
-- **Beta caveat:** the README warns that a later beta may rename things. Pinning the vendored copy is exactly right.
 
 ## 5. Dev server with COOP/COEP (tested)
 
