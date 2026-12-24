@@ -3,7 +3,7 @@
 // mixer-worklet.js; every node starts on the same context frame, so the tracks stay sample-aligned. A split session
 // instead takes one finished song, which separation-worker.js splits into six stems on the GPU while they play.
 
-import { EFFECTS, makeImpulseResponse, makeDistortionCurve } from './effects.js';
+import { EFFECTS, makeImpulseResponse, makeDistortionCurve, signedDb } from './effects.js';
 import { onRoute } from './tabs.js';
 
 const FLOOR_DB = -60;
@@ -92,12 +92,11 @@ const SPLIT_ERRORS = {
   crash: 'The stem splitter stopped unexpectedly. Reload the page and try again.',
 };
 
-const signedDb = (v) => `${v > 0 ? '+' : ''}${v} dB`;
 const percent = (v) => `${v}%`;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const FORMATS = {
-  gate: (v) => (v <= GATE_OFF ? 'Off' : `${v} dB`),
+  gate: (v) => (v <= GATE_OFF ? 'Off' : signedDb(v)),
   comp: percent,
   low: signedDb,
   mid: signedDb,

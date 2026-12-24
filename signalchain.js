@@ -1,6 +1,6 @@
 // Signal Chain tab: one audio file played through a reorderable chain of effect cards, built on Web Audio.
 
-import { EFFECTS, makeImpulseResponse, makeDistortionCurve } from './effects.js';
+import { EFFECTS, makeImpulseResponse, makeDistortionCurve, signedDb } from './effects.js';
 import { onRoute } from './tabs.js';
 
 const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 8000, 16000];
@@ -353,7 +353,7 @@ function createEqControls(effect) {
       min: -12, max: 12, value: effect.params[band.key], step: 1,
       orientation: 'vertical',
       indicatorOffset: 0,
-      formatter: dbFormatter,
+      formatter: signedDb,
       onInput: v => {
         effect.params[band.key] = v;
         if (effect._audioNodes?.filterMap?.[band.key]) {
@@ -373,14 +373,13 @@ function createEqControls(effect) {
   return scroller;
 }
 
-const decibels = v => `${v} dB`;
 const milliseconds = v => `${v} ms`;
 const percent = v => `${v}%`;
 
 // The gate reads effect.params on every poll, so its rows need no `apply`.
 const CONTROLS = {
   compressor: [
-    { key: 'threshold', label: 'Threshold', min: -60, max: 0, step: 1, formatter: decibels, hint: 'How loud a sound has to be before it gets turned down.', apply: (nodes, v) => { nodes.comp.threshold.value = v; } },
+    { key: 'threshold', label: 'Threshold', min: -60, max: 0, step: 1, formatter: signedDb, hint: 'How loud a sound has to be before it gets turned down.', apply: (nodes, v) => { nodes.comp.threshold.value = v; } },
     { key: 'ratio', label: 'Ratio', min: 1, max: 20, step: 0.5, formatter: v => `${v}:1`, hint: 'How much the loud parts get squished down.', apply: (nodes, v) => { nodes.comp.ratio.value = v; } },
     { key: 'attack', label: 'Attack', min: 0, max: 200, step: 1, formatter: milliseconds, hint: 'How quickly the compressor kicks in after a loud sound.', apply: (nodes, v) => { nodes.comp.attack.value = v / 1000; } },
     { key: 'release', label: 'Release', min: 10, max: 1000, step: 10, formatter: milliseconds, hint: 'How quickly the compressor lets go after the sound gets quiet.', apply: (nodes, v) => { nodes.comp.release.value = v / 1000; } },
@@ -399,7 +398,7 @@ const CONTROLS = {
     { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, formatter: percent, hint: 'How much distortion you hear compared to the original sound.', apply: setMix },
   ],
   gate: [
-    { key: 'threshold', label: 'Threshold', min: -80, max: 0, step: 1, formatter: decibels, hint: 'Sounds quieter than this get silenced.' },
+    { key: 'threshold', label: 'Threshold', min: -80, max: 0, step: 1, formatter: signedDb, hint: 'Sounds quieter than this get silenced.' },
     { key: 'attack', label: 'Attack', min: 0, max: 100, step: 1, formatter: milliseconds, hint: 'How quickly the gate opens when sound is detected.' },
     { key: 'release', label: 'Release', min: 5, max: 500, step: 5, formatter: milliseconds, hint: 'How quickly the gate closes after the sound stops.' },
   ],

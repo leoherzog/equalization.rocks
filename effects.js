@@ -1,4 +1,4 @@
-// Effect metadata and DSP helpers shared by the Signal Chain and Mixer tabs.
+// Effect metadata, the decibel format and DSP helpers shared by the Signal Chain and Mixer tabs.
 
 export const EFFECTS = {
   equalization: {
@@ -44,6 +44,9 @@ export const EFFECTS = {
     defaults: { pan: 0 },
   },
 };
+
+/** Formats decibels with a plus sign or a true minus sign, which is as wide as the plus. */
+export const signedDb = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} dB`;
 
 /**
  * Builds a stereo reverb impulse response: noise under a (1 - t/decay)^decay envelope, silent at `decay` seconds.
