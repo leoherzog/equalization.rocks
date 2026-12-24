@@ -35,7 +35,7 @@ const NEW_IDS = `
   main-content session-root session-loading session-overlays session-dialogs tpl-session tpl-session-gate
   gate-get-browser-row session-views about cue-buttons mixer-footer band-intensity-row bench-top raw-monitor-scroller
   storage-use-label band-intensity-label input-level-label settings-storage-label take-mode
-  practice practice-title bleed-why developer-tools`.trim().split(/\s+/);
+  practice practice-title bleed-why developer-tools gate-other-tabs import-instrument follow-bench-link`.trim().split(/\s+/);
 const REMOVED_IDS = `
   nav-menu nav-menu-toggle settings-title confirm-title error-title confirm-form error-form mute-h solo-h vol-h lvl-h
   action-h render-size-help latency-offset-help hold-ms-help default-xfade-help

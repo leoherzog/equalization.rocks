@@ -41,7 +41,7 @@ import { STEM_LABELS, instrumentStem } from '../contracts/stems.js';
 import { peekSharedContext } from '../audio/context.js';
 import { createCapture } from '../follow/capture.js';
 import { getWorker } from '../util/worker-pool.js';
-import { inputOptions } from '../audio/input-service.js';
+import { inputErrorText, inputOptions } from '../audio/input-service.js';
 import { readControl, setInnerAria, setOptions, setText } from '../ui/wa.js';
 
 /** @typedef {import('../contracts/types.js').Calibration} Calibration */
@@ -768,9 +768,7 @@ function bindLatencyCard(ctx, svc, doc) {
   allowBtn?.addEventListener('click', () => {
     if (!input) return;
     input.allow().then(() => fillDevices(), (err) => {
-      const refused = err?.name === 'NotAllowedError';
-      const message = refused ? 'Audio input was refused. Allow the microphone for this site in the browser, then try again.' : `Audio input failed: ${err?.message ?? err}`;
-      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message, detail: err instanceof Error ? err : String(err), fatal: false });
+      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: inputErrorText(err), detail: err instanceof Error ? err : String(err), fatal: false });
     }).finally(render);
   });
 
@@ -779,7 +777,7 @@ function bindLatencyCard(ctx, svc, doc) {
     if (!input || typeof deviceId !== 'string') return; // nothing selected: the select has no options
     input.select({ deviceId }).catch((err) => {
       fillDevices(); // the previous input stays selected: show it again
-      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: `Could not open that input: ${err?.message ?? err}`, detail: err instanceof Error ? err : String(err), fatal: false });
+      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: inputErrorText(err), detail: err instanceof Error ? err : String(err), fatal: false });
     });
   });
 

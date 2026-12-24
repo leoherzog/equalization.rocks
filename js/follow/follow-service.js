@@ -256,7 +256,7 @@ export class TimemapTrimmer {
 }
 
 /**
- * @typedef {{ ok: boolean, code: string|null, reason: string|null, warning: string|null }} Availability
+ * @typedef {{ ok: boolean, code: string|null, reason: string|null, warning: string|null, warningCodes: string[] }} Availability
  */
 
 /**
@@ -290,9 +290,9 @@ export function createFollowService(ctx, deps = {}) {
   /** 'off' | 'starting' | 'on' | 'stopping' */
   let phase = 'off';
   /** @type {Availability} */
-  let avail = { ok: false, code: 'no-song', reason: FOLLOW_TEXT['no-song'], warning: null };
+  let avail = { ok: false, code: 'no-song', reason: FOLLOW_TEXT['no-song'], warning: null, warningCodes: [] };
   /** A persistent warning raised while running (spiral guard) or by switching off (sink/input/bluetooth). */
-  let notice = /** @type {string|null} */ (null);
+  let notice = /** @type {keyof typeof FOLLOW_TEXT|null} */ (null);
   /** Bluetooth verdict for the current output: null (unknown yet), true or false. */
   let bluetooth = /** @type {boolean|null} */ (null);
   /** The calibration does not describe the output in use (fix round 4, `outputMismatch`), or null. */
@@ -359,7 +359,7 @@ export function createFollowService(ctx, deps = {}) {
   function check() {
     const s = session();
     const instrument = instrumentOf(s);
-    const no = (/** @type {string} */ code) => ({ ok: false, code, reason: followText(code, instrument), warning: null });
+    const no = (/** @type {string} */ code) => ({ ok: false, code, reason: followText(code, instrument), warning: null, warningCodes: [] });
     if (!s || !s.songId) return no('no-song');
     if (!s.loaded || !s.engine?.song) return no('loading');
     const stageB = s.analysis?.stageB;
@@ -379,25 +379,29 @@ export function createFollowService(ctx, deps = {}) {
     if (!cal) return no('no-calibration');
     if (bluetooth === true) return no('bluetooth');
     if (outputChanged) return no('output-changed');
-    const warnings = [];
-    if (cal.method === 'estimate') warnings.push(FOLLOW_TEXT.estimate);
+    const warningCodes = [];
+    if (cal.method === 'estimate') warningCodes.push('estimate');
     // A microphone part on speakers hears the band too; without a bleed measured for it on this input the
     // follower may lock onto the band (D33). Non-blocking: the band stays usable.
     if (MIC_INSTRUMENTS.includes(instrument) && !settings.get('headphones') && partCalibration(cal, instrument, inputChannel()).bleedG == null) {
-      warnings.push(followText('bleed-unmeasured', instrument));
+      warningCodes.push('bleed-unmeasured');
     }
-    return { ok: true, code: null, reason: null, warning: warnings.length ? warnings.join(' ') : null };
+    const warning = warningCodes.map((c) => followText(c, instrument)).join(' ') || null;
+    return { ok: true, code: null, reason: null, warning, warningCodes };
   }
 
   /**
-   * The `#follow-warning` text. A notice hides the availability warning, as before this round, except the
+   * The `#follow-warning` text and the FOLLOW_TEXT codes it is made of. A notice hides the availability warning, as before this round, except the
    * instrument change's: it is about the part just left, so the new part's own warnings follow it (a singer or a
    * drummer on speakers sees the 'bleed-unmeasured' advice before switching Follow mode on again).
-   * @returns {string|null}
+   * @returns {{ warning: string|null, warningCodes: string[] }}
    */
-  function warningText() {
-    if (notice === FOLLOW_TEXT['instrument-changed'] && avail.warning) return `${notice} ${avail.warning}`;
-    return notice ?? avail.warning;
+  function warnings() {
+    if (!notice) return { warning: avail.warning, warningCodes: avail.warningCodes };
+    if (notice === 'instrument-changed' && avail.warning) {
+      return { warning: `${FOLLOW_TEXT[notice]} ${avail.warning}`, warningCodes: [notice, ...avail.warningCodes] };
+    }
+    return { warning: FOLLOW_TEXT[notice], warningCodes: [notice] };
   }
 
   /** Re-evaluate the preconditions and publish them. */
@@ -444,7 +448,7 @@ export function createFollowService(ctx, deps = {}) {
       available: avail.ok,
       reason: avail.ok ? null : avail.reason,
       code: avail.ok ? null : avail.code,
-      warning: warningText(),
+      ...warnings(),
       phase,
       state,
       display: st,
@@ -507,7 +511,7 @@ export function createFollowService(ctx, deps = {}) {
     }
     const next = outputMismatch(cal, { outputLatency: typeof ac?.outputLatency === 'number' ? ac.outputLatency : null, label });
     // Back on the calibrated output: the switch-off notice no longer applies.
-    if (!next && notice === FOLLOW_TEXT['output-changed']) {
+    if (!next && notice === 'output-changed') {
       notice = null;
       publish(true);
     }
@@ -532,7 +536,7 @@ export function createFollowService(ctx, deps = {}) {
     lastDiag = out.diag;
     if (out.seek && r) r.pendingSeek = { deltaS: out.seek.deltaS, t: tc.now };
     // The latency guard (fix round 4) fires with `spiral` set too; its warning is the more specific one and stays.
-    const warn = out.diag.latency ? FOLLOW_TEXT.latency : out.diag.spiral && notice !== FOLLOW_TEXT.latency ? FOLLOW_TEXT.spiral : null;
+    const warn = out.diag.latency ? 'latency' : out.diag.spiral && notice !== 'latency' ? 'spiral' : null;
     if (warn && notice !== warn) {
       notice = warn;
       ctx.announce(warn);
@@ -842,7 +846,7 @@ export function createFollowService(ctx, deps = {}) {
     refresh();
     publish(true);
     if (reason === 'user') ctx.announce('Follow mode off: the band keeps the set tempo.');
-    else if (notice) ctx.announce(notice);
+    else if (notice) ctx.announce(FOLLOW_TEXT[notice]);
   }
 
   /** @param {() => Promise<any>} fn */
@@ -864,7 +868,7 @@ export function createFollowService(ctx, deps = {}) {
     // overwrite "the output changed" with "the input changed" before the switch-off has run (fix round 4).
     if (forcing) return;
     forcing = why;
-    if (why !== 'song') notice = FOLLOW_TEXT[why];
+    if (why !== 'song') notice = why;
     serial(() => doDisable({ reason: why })).catch((e) => console.warn('follow: disable failed', e));
   }
 
@@ -983,11 +987,11 @@ export function createFollowService(ctx, deps = {}) {
     toggle: () => (enabled ? svc.disable() : svc.enable()),
     /** Re-check the preconditions now. */
     refresh,
-    /** `{enabled, phase, available, code, reason, warning, state}` */
+    /** `{enabled, phase, available, code, reason, warning, warningCodes, state}` */
     get status() {
       return {
         enabled, phase, available: avail.ok, code: avail.ok ? null : avail.code, reason: avail.ok ? null : avail.reason,
-        warning: warningText(), state: displayState(),
+        ...warnings(), state: displayState(),
       };
     },
     get enabled() { return enabled; },

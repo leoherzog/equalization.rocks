@@ -5,7 +5,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createInputService, inputOptions } from '../../js/audio/input-service.js';
+import { createInputService, inputErrorText, inputOptions } from '../../js/audio/input-service.js';
 import { EV, on } from '../../js/contracts/events.js';
 
 class StandInNode {
@@ -133,6 +133,15 @@ describe('an interface that drops out', () => {
     r.mediaDevices.dispatchEvent(new Event('devicechange'));
     await sleep(5);
     assert.equal(r.opened.length, 2, 'no chain needs it now');
+  });
+});
+
+describe('inputErrorText', () => {
+  test('a refused permission names the fix; any other failure keeps the browser’s reason', () => {
+    assert.equal(inputErrorText(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })),
+      'Audio input was blocked. Allow the microphone for this site in the browser’s address bar, then try again.');
+    assert.equal(inputErrorText(new Error('Device in use')), 'The audio input could not be opened: Device in use');
+    assert.equal(inputErrorText('gone'), 'The audio input could not be opened: gone');
   });
 });
 

@@ -458,8 +458,10 @@
                   <div class="wa-stack wa-gap-m">
                     <wa-callout id="follow-warning" variant="warning" role="alert" hidden>
                       <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
-                      <p id="follow-warning-text"></p>
-                      <p><a href="#session/bench">Open the test bench</a></p>
+                      <div class="wa-stack wa-gap-s">
+                        <p id="follow-warning-text"></p>
+                        <p id="follow-bench-link"><a href="#session/bench">Open the Test bench</a></p>
+                      </div>
                     </wa-callout>
                     <form id="follow-form" class="wa-stack wa-gap-m">
                       <wa-switch id="follow-toggle" name="follow" data-aria-keyshortcuts="F">Follow my tempo and position</wa-switch>

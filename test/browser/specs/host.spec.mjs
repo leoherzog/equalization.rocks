@@ -578,8 +578,8 @@ export default async ({ page, baseURL, log }) => {
     });
     await until(() => Boolean(window.__session.store.get('input')?.label), null, 10000, 'the test input');
     if (view === 'play') {
-      // Without a calibration Follow me is unavailable: the switch is described by the warning's text.
-      await until(() => !document.getElementById('follow-warning').hidden, null, 10000, 'the Follow me warning');
+      // Without a calibration Follow mode is unavailable: the switch is described by the warning's text.
+      await until(() => !document.getElementById('follow-warning').hidden, null, 10000, 'the Follow mode warning');
       const warning = await page.evaluate(() => document.getElementById('follow-warning-text').textContent);
       const desc = await axDescription('switch', 'Follow my tempo and position');
       metrics.followDescription = desc;

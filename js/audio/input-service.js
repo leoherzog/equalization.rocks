@@ -85,6 +85,17 @@ export function inputOptions(state, devices) {
 }
 
 /**
+ * What to tell the player when allow() or a device choice was rejected.
+ * @param {unknown} err the getUserMedia error
+ * @returns {string}
+ */
+export function inputErrorText(err) {
+  const { name, message } = /** @type {any} */ (err) ?? {};
+  if (name === 'NotAllowedError') return 'Audio input was blocked. Allow the microphone for this site in the browser’s address bar, then try again.';
+  return `The audio input could not be opened: ${message ?? err}`;
+}
+
+/**
  * Register `ctx.services.input` and publish `store.input`. Resolves after the microphone
  * permission state has been read (a persisted grant counts as granted).
  * @param {import('../contracts/types.js').AppContext} ctx

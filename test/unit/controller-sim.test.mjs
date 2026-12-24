@@ -1186,6 +1186,7 @@ describe('follow-service: the latency warning and the output check (fix round 4,
     svc.controller.command = real;
     await svc.disable();
     assert.equal(store.get('follow').warning, FOLLOW_TEXT.latency, 'the warning stays after switching off');
+    assert.deepEqual(store.get('follow').warningCodes, ['latency']);
   });
 
   test('outputMismatch: a different output delay (beyond 30 ms) or a different output name; unknown values never count', () => {
@@ -1532,6 +1533,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
       await flush();
       const f = store.get('follow');
       assert.deepEqual([f.enabled, f.warning, f.available], [false, FOLLOW_TEXT['instrument-changed'], true]);
+      assert.deepEqual(f.warningCodes, ['instrument-changed']);
       assert.deepEqual(biasSaves, [[9, 'guitar']], 'the bias learned on guitar is saved for guitar');
       assert.equal(await svc.enable(), true, 'available again for keys');
       assert.equal(store.get('follow').warning, null, 'a new run clears the notice');
