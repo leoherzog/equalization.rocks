@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { DEFAULT_SETTINGS, LS } from '../../js/contracts/constants.js';
 import { EV, COMMANDS, on } from '../../js/contracts/events.js';
-import { FEATURES, VIEW_OWNERS } from '../../js/features.js';
+import { FEATURES } from '../../js/features.js';
 import { createStore } from '../../js/state/store.js';
 import { createSettings, mergeSettings, normalizeSetting } from '../../js/state/settings.js';
 import { fmtTime, fmtIsoDuration, fmtDb, fmtBytes, fmtBpm, fmtPct, barBeat } from '../../js/ui/format.js';
@@ -251,11 +251,6 @@ describe('FEATURES', () => {
     assert.deepEqual([...FEATURES], SPEC);
     for (const f of FEATURES) assert.match(f, /^\.\/[a-z]+\/[a-z-]+\.js$/);
     assert.ok(Object.isFrozen(FEATURES));
-  });
-
-  test('every view owner is a FEATURES entry', () => {
-    assert.deepEqual(Object.keys(VIEW_OWNERS), ['library', 'play', 'footswitch', 'bench']);
-    for (const owner of Object.values(VIEW_OWNERS)) assert.ok(FEATURES.includes(owner), owner);
   });
 });
 

@@ -93,7 +93,6 @@ export default async ({ page, context, baseURL, log }) => {
 
   await step('view mounted', async () => {
     const s = await page.evaluate(() => ({
-      placeholder: Boolean(document.querySelector('#footswitch [data-placeholder]')),
       hidden: ['connect', 'devices-card', 'mapping-card', 'raw-monitor-card'].filter((id) => document.getElementById(id).hidden),
       rows: [...document.querySelectorAll('#mapping-rows tr')].map((tr) => tr.querySelector('[data-field="cue"]').textContent),
       devices: [...document.querySelectorAll('#devices-rows tr [data-field="name"]')].map((th) => th.textContent),
@@ -111,7 +110,6 @@ export default async ({ page, context, baseURL, log }) => {
       nativeControls: document.querySelectorAll('#footswitch :is(button, select, option, input)').length,
     }));
     check(s.feature === 'loaded' && s.view === 'loaded', `features: service ${s.feature}, view ${s.view}`);
-    check(!s.placeholder, 'placeholder still there');
     check(s.hidden.length === 0, `cards still hidden: ${s.hidden}`);
     check(JSON.stringify(s.rows) === JSON.stringify(['Again', 'Next', 'Previous', 'Vamp', 'Out', 'Play / pause', 'Tap tempo', 'Count-in']), `mapping rows ${s.rows}`);
     check(s.devices[0] === 'Computer keyboard' && s.devices[1] === 'On-screen cue buttons', `devices ${s.devices}`);

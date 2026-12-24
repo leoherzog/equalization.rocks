@@ -1,7 +1,6 @@
 // The fixed list of feature modules that js/app.js loads (ARCHITECTURE.md §2.1).
-// Pure data: also imported in Node by tools/run-browser-tests.mjs (the 404 whitelist) and the unit tests.
-// Paths are relative to js/app.js. A module that does not exist yet (a later phase) is skipped by app.js;
-// see the missing-versus-broken rule in §2.1.
+// Pure data: js/boot.js reads it to preload the modules, and the unit tests import it in Node.
+// Paths are relative to js/app.js.
 
 /** Feature modules in install order. Each may export `install(ctx)` and `mount(ctx)`. */
 export const FEATURES = Object.freeze([
@@ -24,14 +23,3 @@ export const FEATURES = Object.freeze([
   './ui/footswitch-view.js',        // N1  mount: Footswitch view
   './ui/bench-view.js',             // B2  mount: Test bench view
 ]);
-
-/**
- * The feature module that owns each view's placeholder (`<p data-placeholder>`): its `mount()` removes it.
- * Keys are view ids (`#library`, …), values are FEATURES entries.
- */
-export const VIEW_OWNERS = Object.freeze({
-  library: './ui/library-view.js',
-  play: './ui/play-view.js',
-  footswitch: './ui/footswitch-view.js',
-  bench: './ui/bench-view.js',
-});

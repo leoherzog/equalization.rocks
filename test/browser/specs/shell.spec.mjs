@@ -1,11 +1,10 @@
 // F4 shell spec: node tools/run-browser-tests.mjs shell
 // Checks the §11.2 id and attribute contract, routing, the Web Awesome dialogs and alerts, shortcuts, the composition root's
-// missing-versus-broken handling and every §11.3 gate case (ARCHITECTURE.md §12 F4). Session Musician is the
+// broken feature modules and every §11.3 gate case (ARCHITECTURE.md §12 F4). Session Musician is the
 // first tab of the host page: its views are a nested tab group, and its gate shows inside its own panel.
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { VIEW_OWNERS } from '../../../js/features.js';
 import {
   choose, chooseOption, dialogHidden, dialogShown, innerAttr, isChecked, openSession, selectTab, selectView, setChecked, toggleDetails,
   typeInto, valueOf, wantStep,
@@ -206,10 +205,6 @@ const HOOKS = {
   // No submit button anywhere in Session: Enter is handled where it is wanted (DESIGN F.0 rule 5).
   '#session-overlays [type="submit"]': 0,
   '#session-overlays dialog, #session-overlays select, #session-overlays details, #session-overlays fieldset': 0,
-  '#library [data-placeholder]': 1,
-  '#play [data-placeholder]': 1,
-  '#footswitch [data-placeholder]': 1,
-  '#bench [data-placeholder]': 1,
 };
 
 // Hooks for cards that are `hidden` until their owner's mount() shows them (§11.2): expected 0 once that owner has
@@ -400,7 +395,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
 
   // ------------------------------------------------------------------ §11.2 contract
   await step('id contract', async () => {
-    const r = await page.evaluate(({ IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER }) => {
+    const r = await page.evaluate(({ IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, HIDDEN_UNTIL_OWNER }) => {
       const out = { idCounts: {}, hooks: {}, attrs: [], options: [], radios: [], fields: [], templates: {} };
       for (const id of IDS) out.idCounts[id] = document.querySelectorAll(`#${CSS.escape(id)}`).length;
       const gateTpl = document.getElementById('tpl-session-gate').content;
@@ -410,9 +405,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       for (const el of document.querySelectorAll('[id]')) all.set(el.id, (all.get(el.id) ?? 0) + 1);
       out.duplicates = [...all].filter(([, n]) => n > 1).map(([id]) => id);
       for (const [sel, want] of Object.entries(HOOKS)) {
-        // A view's placeholder is removed by its owner's mount() once that module exists (§11.2).
-        const view = /^#(\w+) \[data-placeholder\]$/.exec(sel)?.[1];
-        const owner = view ? VIEW_OWNERS[view] : HIDDEN_UNTIL_OWNER[sel];
+        const owner = HIDDEN_UNTIL_OWNER[sel];
         const ownerLoaded = Boolean(owner && window.__session?.features?.[owner] === 'loaded');
         out.hooks[sel] = [document.querySelectorAll(sel).length, ownerLoaded ? 0 : want];
       }
@@ -493,7 +486,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       out.templates.idsInside = ['tpl-import-job', 'tpl-library-row', 'tpl-section-item', 'tpl-mixer-row', 'tpl-device-row',
         'tpl-mapping-row', 'tpl-result-row', 'tpl-selftest-row'].filter((id) => tpl(id).querySelector('[id]'));
       return out;
-    }, { IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER });
+    }, { IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, HIDDEN_UNTIL_OWNER });
 
     for (const [id, n] of Object.entries(r.idCounts)) check(n === 1, `#${id} occurs ${n} times`);
     check(r.duplicates.length === 0, `duplicate ids: ${r.duplicates.join(', ')}`);
@@ -1340,40 +1333,34 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(await page.locator('#alerts > wa-callout').count() === 0, 'alerts not dismissed');
   });
 
-  // ------------------------------------------------------------------ missing vs broken features
+  // ------------------------------------------------------------------ feature modules
   await step('feature modules', async () => {
     const r = await page.evaluate(async () => {
-      const { FEATURES, VIEW_OWNERS } = await import('/js/features.js');
+      const { FEATURES } = await import('/js/features.js');
       const status = window.__session.features;
-      const heads = {};
-      for (const f of FEATURES) {
-        heads[f] = (await fetch(new URL(f, new URL('/js/app.js', location.href)), { method: 'HEAD', cache: 'no-store' })).status;
-      }
-      const placeholders = Object.fromEntries(Object.entries(VIEW_OWNERS)
-        .map(([view, owner]) => [view, { owner: status[owner], placeholder: Boolean(document.querySelector(`#${view} [data-placeholder]`)) }]));
-      return { FEATURES, status, heads, placeholders, services: Object.keys(window.__session.services) };
+      const preloads = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => new URL(l.href).pathname);
+      const wanted = ['./app.js', ...FEATURES].map((f) => new URL(f, new URL('/js/app.js', location.href)).pathname);
+      return {
+        FEATURES, status, preloads, wanted, services: Object.keys(window.__session.services),
+        starting: Boolean(document.getElementById('session-loading')),
+      };
     });
     check(Object.keys(r.status).length === 18, `feature statuses: ${Object.keys(r.status).length}`);
     for (const f of r.FEATURES) {
-      const st = r.status[f];
-      check(st === 'missing' || st === 'loaded', `${f} is ${st}`);
-      if (st === 'missing') check(r.heads[f] === 404, `${f} missing but HEAD ${r.heads[f]}`);
-      if (st === 'loaded') check(r.heads[f] === 200, `${f} loaded but HEAD ${r.heads[f]}`);
+      check(r.status[f] === 'loaded', `${f} is ${r.status[f]}`);
     }
-    for (const [view, v] of Object.entries(r.placeholders)) {
-      if (v.owner === 'missing') check(v.placeholder, `#${view}: owner missing but its placeholder is gone`);
-    }
-    metrics.featuresMissing = Object.values(r.status).filter((s) => s === 'missing').length;
+    check(JSON.stringify(r.preloads) === JSON.stringify(r.wanted), `module preloads: ${JSON.stringify(r.preloads)}`);
+    check(!r.starting, 'the starting line is still there after the views mounted');
     metrics.featuresLoaded = Object.values(r.status).filter((s) => s === 'loaded').length;
     log(`features: ${JSON.stringify(r.status)}; services: ${r.services}`);
   });
 
-  // ------------------------------------------------------------------ broken versus missing (own browser)
+  // ------------------------------------------------------------------ broken feature modules (own browser)
   // Feature modules are served through page.route: one whose install throws, one with a syntax error, one
-  // answering 500, one whose mount throws, and one that works. Broken ones must log console.error and
+  // answering 500, one answering 404, one whose mount throws, and one that works. Broken ones must log console.error and
   // raise EV.ERROR alerts; the working one must install before any mount runs. This runs in its own
   // browser with its own console check, because broken modules log errors on purpose.
-  await step('feature modules: broken versus missing', async () => {
+  await step('feature modules: broken', async () => {
     const c = await launch({ consoleCheck: false, contextOptions: { baseURL } });
     const p = c.pages()[0] ?? await c.newPage();
     const consoleErrors = [];
@@ -1384,13 +1371,11 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       '/js/bench/takes.js': js("export function install() { throw new Error('spec: install failed'); }"),
       '/js/nav/improviser.js': js('export const = ;'),
       '/js/ui/bench-view.js': { status: 500, contentType: 'text/plain', body: 'spec: server error' },
+      '/js/ui/grid-tools.js': { status: 404, contentType: 'text/plain', body: 'spec: not found' },
       '/js/ui/cues-view.js': js("export function mount() { throw new Error('spec: mount failed'); }"),
       '/js/ui/footswitch-view.js': js(`
         export function install(ctx) { (window.__order ??= []).push('install'); ctx.services.specProbe = true; }
-        export function mount() {
-          (window.__order ??= []).push('mount');
-          document.querySelector('#footswitch [data-placeholder]')?.remove();
-        }`),
+        export function mount() { (window.__order ??= []).push('mount'); }`),
     };
     for (const [pathname, response] of Object.entries(routes)) {
       await p.route((url) => url.pathname === pathname, (route) => route.fulfill(response));
@@ -1403,20 +1388,16 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       order: window.__order,
       probe: window.__session.services.specProbe === true,
       alerts: [...document.querySelectorAll('#alerts > wa-callout[role="alert"]')].map((a) => a.querySelector('[data-field="message"]').textContent),
-      footswitchPlaceholder: Boolean(document.querySelector('#footswitch [data-placeholder]')),
-      benchPlaceholder: Boolean(document.querySelector('#bench [data-placeholder]')),
     }));
     const want = {
       './bench/takes.js': 'broken', './nav/improviser.js': 'broken', './ui/bench-view.js': 'broken',
-      './ui/cues-view.js': 'broken', './ui/footswitch-view.js': 'loaded',
+      './ui/grid-tools.js': 'broken', './ui/cues-view.js': 'broken', './ui/footswitch-view.js': 'loaded',
     };
     for (const [f, st] of Object.entries(want)) check(r.status[f] === st, `${f}: ${r.status[f]} (expected ${st})`);
     check(JSON.stringify(r.order) === '["install","mount"]' && r.probe, `good module: order ${JSON.stringify(r.order)}, probe ${r.probe}`);
-    check(!r.footswitchPlaceholder, 'the working view module did not remove its placeholder');
-    check(r.benchPlaceholder, 'a broken view lost its placeholder');
-    const phases = ['takes.js, install', 'improviser.js, import', 'bench-view.js, import', 'cues-view.js, mount'];
+    const phases = ['takes.js, install', 'improviser.js, import', 'bench-view.js, import', 'grid-tools.js, import', 'cues-view.js, mount'];
     for (const ph of phases) check(r.alerts.some((a) => a.includes(ph)), `no EV.ERROR alert for ${ph}: ${JSON.stringify(r.alerts)}`);
-    check(r.alerts.length === 4, `alerts: ${JSON.stringify(r.alerts)}`);
+    check(r.alerts.length === 5, `alerts: ${JSON.stringify(r.alerts)}`);
     const { FEATURES } = await import(pathToFileURL(path.join(repoRoot, 'js/features.js')).href);
     const featurePaths = new Set(FEATURES.map((f) => new URL(f, 'http://x/js/app.js').pathname));
     const allowed = (e) => {
@@ -1429,7 +1410,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const unexpected = consoleErrors.filter((e) => !allowed(e));
     check(unexpected.length === 0, `unexpected console errors: ${JSON.stringify(unexpected)}`);
     const brokenLogs = consoleErrors.filter((e) => /^Session: feature/.test(e.text)).length;
-    check(brokenLogs === 4, `console.error for broken features: ${brokenLogs} (expected 4)`);
+    check(brokenLogs === 5, `console.error for broken features: ${brokenLogs} (expected 5)`);
     metrics.brokenFeatureLogs = brokenLogs;
     await c.close();
   });

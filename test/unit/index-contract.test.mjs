@@ -228,7 +228,6 @@ describe('index.html: Session Musician templates', () => {
       const title = one(`${name}-title`);
       assert.ok(inside(title, section));
       assert.equal(title.attrs.tabindex, '-1');
-      assert.equal(els.filter((e) => 'data-placeholder' in e.attrs && inside(e, section)).length, 1, `${name} placeholder`);
     }
     assert.equal(stack.children.at(-1), one('about'));
     assert.ok('hidden' in one('debug-overlay').attrs);

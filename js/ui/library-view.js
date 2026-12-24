@@ -386,8 +386,8 @@ class LibraryView {
 }
 
 /**
- * Feature mount (js/features.js): shows the import and library cards, removes the view placeholder and
- * binds the library, the job cards, the filter and the storage meter.
+ * Feature mount (js/features.js): shows the import and library cards and binds the library, the job cards,
+ * the filter and the storage meter.
  * @param {AppContext} ctx
  */
 export function mount(ctx) {
@@ -395,7 +395,6 @@ export function mount(ctx) {
     const el = document.getElementById(id);
     if (el) el.hidden = false;
   }
-  document.querySelector('#library [data-placeholder]')?.remove();
   const view = new LibraryView(ctx);
   view.rowsEl.addEventListener('click', (e) => view.onRowClick(e));
   view.filter?.addEventListener('input', () => view.renderRows());

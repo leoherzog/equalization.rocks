@@ -53,6 +53,17 @@ function showGate({ title, reason, missing = [], getBrowser = false }) {
 }
 
 /**
+ * Start fetching ./app.js and every feature module while the components load. app.js imports the features only
+ * once its own imports have run, so without this they are requested last.
+ */
+async function preloadModules() {
+  const { FEATURES } = await import('./features.js');
+  document.head.append(...['./app.js', ...FEATURES].map((path) => Object.assign(document.createElement('link'), {
+    rel: 'modulepreload', href: new URL(path, import.meta.url).href,
+  })));
+}
+
+/**
  * Clone Session's markup into the page; resolves when its components are defined or after 2 s.
  * The app goes into the panel; the dialogs go to the body-level overlay container, because a dialog inside
  * an inactive tab panel cannot show.
@@ -64,7 +75,8 @@ async function mountSession() {
   const app = /** @type {HTMLElement} */ (frag.getElementById('app'));
   const dialogs = /** @type {HTMLElement} */ (frag.getElementById('session-dialogs'));
   /** @type {HTMLElement} */ (document.getElementById('session-overlays')).append(dialogs);
-  /** @type {HTMLElement} */ (document.getElementById('session-root')).replaceChildren(app); // #app is still hidden
+  // #app is still hidden. The starting line stays below it until js/app.js has mounted the views.
+  /** @type {HTMLElement} */ (document.getElementById('session-root')).prepend(app);
   // The tags to wait for: those in the live clone, plus those that occur only in row templates or are made by JS.
   const pending = new Set();
   for (const root of [app, dialogs]) {
@@ -174,7 +186,7 @@ async function boot() {
     return;
   }
   try {
-    await mountSession();
+    await Promise.all([preloadModules(), mountSession()]);
     await import('./app.js');
   } catch (err) {
     console.error('Session Musician: js/app.js failed to load', err);

@@ -380,7 +380,6 @@ export function mount(ctx) {
   const $ = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
   const view = $('bench');
   if (!view) return;
-  view.querySelector('p[data-placeholder]')?.remove();
   const takes = ctx.services.takes ?? null;
   const { store, bus } = ctx;
   const takeCard = $('take-card');

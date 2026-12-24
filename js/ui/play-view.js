@@ -124,7 +124,6 @@ class PlayView {
   }
 
   mount() {
-    this.view?.querySelector('[data-placeholder]')?.remove();
     if (this.canvas) {
       this.timeline = new TimelineCanvas(this.canvas, { onSeek: (x) => this.session.seek(x, { quantize: 'beat' }) });
     }
@@ -570,6 +569,6 @@ class PlayView {
  */
 export function mount(ctx) {
   const session = /** @type {any} */ (ctx.services).session;
-  if (!session) return; // js/play/session.js failed: the placeholder stays
+  if (!session) return; // js/play/session.js failed to load or install
   new PlayView(ctx, session).mount();
 }

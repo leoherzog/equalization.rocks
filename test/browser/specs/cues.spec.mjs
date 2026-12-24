@@ -19,7 +19,7 @@
 //  6. Vamp coexistence (§9.1): with phrase quantize and 1-bar vamps, Next pressed while vamping in Verse 1 cuts
 //     at the phrase boundary after the loop end; it stays queued while the vamp loops and fires after the
 //     vamp is turned off (nothing cancels it).
-//  7. Without N1's footswitch service (its module answered 404 in a fresh tab), the Cues card emits the taps
+//  7. Without N1's footswitch service (its module replaced by an empty one in a fresh tab), the Cues card emits the taps
 //     itself: one mouse click is one cue, Enter on a focused button is one cue, and a held Enter (auto-repeat)
 //     is still one cue.
 // The cue buttons are four across at 1280 px and two by two at 400 px, each filling its grid cell (DESIGN L row 10;
@@ -635,10 +635,9 @@ export default async ({ page, context, baseURL, log }) => {
   await step('without the footswitch service the Cues card emits the taps itself (one cue per click)', async () => {
     await page.close();                                  // Session runs in one tab at a time (Web Lock)
     const p2 = await context.newPage();
-    await p2.route('**/js/input/footswitch-service.js', (r) => r.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' }));
+    await p2.route('**/js/input/footswitch-service.js', (r) => r.fulfill({ contentType: 'text/javascript', body: 'export {};' }));
     await openSession(p2, baseURL, 'library');
-    const v = await p2.evaluate(() => ({ fs: window.__session.features['./input/footswitch-service.js'], svc: Boolean(window.__session.services.footswitch) }));
-    check(v.fs === 'missing' && !v.svc, `footswitch service: ${JSON.stringify(v)}`);
+    check(await p2.evaluate(() => !window.__session.services.footswitch), 'the footswitch service is installed');
     await p2.evaluate(() => {
       window.__cues = [];
       window.__q = [];

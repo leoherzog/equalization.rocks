@@ -249,13 +249,12 @@ export default async ({ page, baseURL, log }) => {
     const v = await page.evaluate(() => ({
       features: Object.fromEntries(['./play/session.js', './ui/play-view.js', './ui/mixer-view.js', './ui/grid-tools.js'].map((f) => [f, window.__session.features[f]])),
       service: Boolean(window.__session.services.session),
-      placeholder: Boolean(document.querySelector('#play [data-placeholder]')),
       empty: !document.getElementById('play-empty').hidden,
       transportHidden: document.getElementById('transport').hidden,
       mixerHidden: document.getElementById('mixer-card').hidden,
     }));
     check(Object.values(v.features).every((s) => s === 'loaded') && v.service, `features: ${JSON.stringify(v)}`);
-    check(!v.placeholder && v.empty && v.transportHidden && v.mixerHidden, `empty Play view: ${JSON.stringify(v)}`);
+    check(v.empty && v.transportHidden && v.mixerHidden, `empty Play view: ${JSON.stringify(v)}`);
   });
 
   await step('import short', async () => {

@@ -41,14 +41,13 @@ export const WHY_IDS = Object.freeze({ midi: 'midi-why', 'ble-midi': 'ble-why', 
 const $ = (id) => document.getElementById(id);
 
 /**
- * Bind the Footswitch view. Leaves the placeholder in place when the footswitch service is missing.
+ * Bind the Footswitch view. Its cards stay hidden when the footswitch service is missing.
  * @param {import('../contracts/types.js').AppContext} ctx
  */
 export function mount(ctx) {
   const svc = /** @type {any} */ (ctx.services).footswitch;
   const section = $('footswitch');
   if (!svc || !section) return;
-  section.querySelector('[data-placeholder]')?.remove();
   for (const id of ['connect', 'devices-card', 'mapping-card', 'raw-monitor-card']) {
     const el = $(id);
     if (el) el.hidden = false;

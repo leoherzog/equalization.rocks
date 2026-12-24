@@ -1,4 +1,4 @@
-// Composition root (ARCHITECTURE.md §2.1, §2.4). Never changes after Phase 0.
+// Composition root (ARCHITECTURE.md §2.1, §2.4).
 // Builds one AppContext, wires the shell (errors, dialogs, settings, shortcuts, router) and then loads
 // every feature module in js/features.js: all `install(ctx)` in order, then all `mount(ctx)` in order.
 // boot.js imports this module only after the browser gate has passed.
@@ -18,10 +18,8 @@ import { installWakeLock } from './ui/wake-lock.js';
 
 /**
  * @typedef {import('./contracts/types.js').AppContext} AppContext
- * @typedef {'loaded'|'missing'|'broken'} FeatureStatus
+ * @typedef {'loaded'|'broken'} FeatureStatus
  */
-
-const MISSING_MODULE = /^Failed to fetch dynamically imported module/;
 
 /** Absolute URL prefixes of Session's own code. A bare '/js/' substring is not enough: the kit's and CDN stack
  *  frames contain it too. */
@@ -43,7 +41,7 @@ function isSessionError(filename, stack) {
 
 /**
  * Neutral starting values for every store path (§2.3), so readers never see `undefined` for a path
- * whose writer is not built yet. Each path still has exactly one writer.
+ * nothing has written yet. Each path still has exactly one writer.
  * @param {import('./contracts/types.js').SettingsValues} settings
  */
 function initialState(settings) {
@@ -83,23 +81,14 @@ function reportBroken(ctx, path, phase, err) {
 }
 
 /**
- * Import one feature module, telling "not built yet" (404) apart from a real failure (§2.1).
+ * Import one feature module.
  * @param {string} path FEATURES entry
- * @returns {Promise<{status: 'loaded', mod: any} | {status: 'missing'} | {status: 'broken', error: unknown}>}
+ * @returns {Promise<{status: 'loaded', mod: any} | {status: 'broken', error: unknown}>}
  */
 async function loadFeature(path) {
-  const url = new URL(path, import.meta.url);
   try {
-    return { status: 'loaded', mod: await import(url.href) };
+    return { status: 'loaded', mod: await import(new URL(path, import.meta.url).href) };
   } catch (error) {
-    if (error instanceof TypeError && MISSING_MODULE.test(error.message)) {
-      try {
-        const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
-        if (res.status === 404) return { status: 'missing' };
-      } catch (probeError) {
-        return { status: 'broken', error: probeError };
-      }
-    }
     return { status: 'broken', error };
   }
 }
@@ -121,7 +110,7 @@ function start() {
     settings,
     announce,
     getAudioContext: () => import('./audio/context.js').then((m) => m.getSharedContext(ctx.settings.snapshot())),
-    /** status of every FEATURES entry once known: 'loaded' | 'missing' | 'broken' */
+    /** status of every FEATURES entry once known: 'loaded' | 'broken' */
     features,
     /** @type {Promise<void>} settles when every feature's install and mount have run */
     ready: /** @type {Promise<void>} */ (Promise.resolve()),
@@ -174,8 +163,7 @@ function start() {
     FEATURES.forEach((path, i) => {
       const r = loaded[i];
       features[path] = r.status;
-      if (r.status === 'missing') console.info(`Session: ${path} is not built yet; its placeholder stays.`);
-      else if (r.status === 'broken') reportBroken(ctx, path, 'import', r.error);
+      if (r.status === 'broken') reportBroken(ctx, path, 'import', r.error);
       else mods.push({ path, mod: r.mod });
     });
     const installed = [];
@@ -196,6 +184,7 @@ function start() {
         reportBroken(ctx, path, 'mount', err);
       }
     }
+    document.getElementById('session-loading')?.remove();
     installLeave(ctx);
   })();
   // Test hook (§12): automation on localhost only. `ctx.ready` settles once every install and mount has run.

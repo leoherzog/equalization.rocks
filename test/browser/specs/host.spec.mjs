@@ -216,7 +216,7 @@ export default async ({ page, baseURL, log }) => {
       undefinedTags: [...new Set([...document.querySelectorAll('#app :not(:defined), #session-overlays :not(:defined)')].map((e) => e.localName))],
       features: Object.entries(window.__session.features).filter(([, v]) => v !== 'loaded'),
       alerts: document.getElementById('alerts').childElementCount,
-      placeholders: document.querySelectorAll('#app [data-placeholder]').length,
+      starting: Boolean(document.getElementById('session-loading')),
       mainPadding: getComputedStyle(document.getElementById('main-content')).padding,
       nestedWidth: document.querySelector('#session-views > wa-tab-panel[name="library"]').getBoundingClientRect().width,
       brand: (() => { const r = document.querySelector('header h1').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })(),
@@ -228,7 +228,7 @@ export default async ({ page, baseURL, log }) => {
     check(dom.undefinedTags.length === 0, `undefined components: ${dom.undefinedTags}`);
     check(dom.features.length === 0, `features not loaded: ${JSON.stringify(dom.features)}`);
     check(dom.alerts === 0, `${dom.alerts} alert(s) after start`);
-    check(dom.placeholders === 0, `${dom.placeholders} view placeholder(s) left`);
+    check(!dom.starting, 'the starting line is still there');
     check(dom.mainPadding === '0px', `main padding ${dom.mainPadding}`);
     check(dom.nestedWidth > 1000, `the nested panel is ${dom.nestedWidth}px wide: it inherited the 600px column`);
     metrics.header = { brand: dom.brand, height: dom.header, h1Margin: dom.h1Margin };

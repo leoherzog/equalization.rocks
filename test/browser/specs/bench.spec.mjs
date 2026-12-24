@@ -90,12 +90,11 @@ export default async ({ page, baseURL, log }) => {
 
   await step('the bench view is bound', async () => {
     const r = await page.evaluate(() => ({
-      placeholder: Boolean(document.querySelector('#bench p[data-placeholder]')),
       take: document.getElementById('take-card').hidden, results: document.getElementById('results-card').hidden,
       selftests: document.getElementById('selftests').hidden, features: window.__session.features,
     }));
-    metric('view', { placeholder: r.placeholder, takeHidden: r.take, resultsHidden: r.results, selftestsHidden: r.selftests });
-    check(!r.placeholder && !r.take && !r.results && !r.selftests, `bench cards: ${JSON.stringify(r)}`);
+    metric('view', { takeHidden: r.take, resultsHidden: r.results, selftestsHidden: r.selftests });
+    check(!r.take && !r.results && !r.selftests, `bench cards: ${JSON.stringify(r)}`);
     check(r.features['./bench/takes.js'] === 'loaded' && r.features['./ui/bench-view.js'] === 'loaded', `features ${JSON.stringify(r.features)}`);
   });
 
