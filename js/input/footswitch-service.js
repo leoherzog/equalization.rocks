@@ -215,7 +215,9 @@ export function createFootswitchService(ctx, {
       detach.push(() => { mgr.removeEventListener('cue', onCue); mgr.removeEventListener('raw', onRaw); mgr.removeEventListener('change', syncDecoders); });
       if (win) {
         const off = attachKeyboard(mgr, {
-          target: win, doc, monitor: viewVisible, active,
+          target: win, doc, monitor: viewVisible,
+          // With no song there is nothing to cue, so PageUp, PageDown and End keep scrolling the page.
+          active: () => active() && (Boolean(ctx.store?.get('song')) || viewVisible()),
           onCancelLearn: () => { if (svc.cancelLearn()) ctx.announce?.('Learning cancelled.'); },
         });
         releaseKeyboard = off.releaseKeys;

@@ -985,6 +985,7 @@ describe('footswitch service: bus, store and availability', { timeout: 10_000 },
     const store = fakeStore();
     const { win, doc, fire } = fakeWindow();
     doc.getElementById = () => null;
+    store.set('song', { songId: 'x' });
     const announced = [];
     const svc = createFootswitchService({ bus, store, announce: (m) => announced.push(m) }, { storage: mapStorage(), nav: {}, win, doc });
     svc.start();
@@ -1024,7 +1025,9 @@ describe('footswitch service: bus, store and availability', { timeout: 10_000 },
     let active = true;
     const clock = new FakeClock();
     const manager = new FootswitchManager({ storage: mapStorage(), timers: clock, now: () => clock.now });
-    const svc = createFootswitchService({ bus, store: fakeStore() }, { storage: mapStorage(), nav: {}, win, doc, manager, active: () => active });
+    const store = fakeStore();
+    store.set('song', { songId: 'x' });
+    const svc = createFootswitchService({ bus, store }, { storage: mapStorage(), nav: {}, win, doc, manager, active: () => active });
     svc.start();
     const cues = [];
     bus.addEventListener(EV.CUE, (e) => cues.push([e.detail.cue, e.detail.phase, e.detail.source]));
@@ -1053,6 +1056,27 @@ describe('footswitch service: bus, store and availability', { timeout: 10_000 },
     clock.advance(3000 - clock.now);
     app.dispatchEvent(click);
     assert.deepEqual(cues.at(-1), ['out', 'tap', 'screen']);
+    svc.stop();
+  });
+
+  test('keys are claimed only while a song is open or the Footswitch view shows', () => {
+    const { win, doc, fire } = fakeWindow();
+    const view = { hidden: true };
+    doc.getElementById = (id) => (id === 'footswitch' ? view : null);
+    const store = fakeStore();
+    const svc = createFootswitchService({ bus: new EventTarget(), store }, { storage: mapStorage(), nav: {}, win, doc, active: () => true });
+    svc.start();
+    const claimed = (code, time) => {
+      const down = fire('keydown', code, { time }).defaultPrevented;
+      fire('keyup', code, { time: time + 50 });
+      return down;
+    };
+    for (const code of ['PageUp', 'PageDown', 'End']) assert.equal(claimed(code, 100), false, `${code} without a song`);
+    view.hidden = false;
+    assert.equal(claimed('PageDown', 1000), true, 'on the Footswitch view');
+    view.hidden = true;
+    store.set('song', { songId: 'x' });
+    assert.equal(claimed('PageDown', 2000), true, 'with a song open');
     svc.stop();
   });
 

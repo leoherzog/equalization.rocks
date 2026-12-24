@@ -141,7 +141,7 @@ export const LEARN_CONTROLS = '#mapping, [data-learn], [data-clear]';
  * @param {{ target?: EventTarget, doc?: Document, monitor?: () => boolean, learnControls?: string,
  *           onCancelLearn?: () => void, active?: () => boolean }} [opts]
  *   `monitor()`: report unbound keys to the raw monitor; `onCancelLearn`: called on Escape during learn
- *   (default: manager.cancelLearn()); `active()`: whether Session Musician's tab is the selected one.
+ *   (default: manager.cancelLearn()); `active()`: whether keys are for Session Musician now.
  * @returns {(() => void) & { releaseKeys: () => void }} detach, carrying `releaseKeys()` (release every held key)
  */
 export function attachKeyboard(manager, {

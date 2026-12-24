@@ -459,6 +459,10 @@ export default async ({ page, baseURL, log }) => {
   await step('theme menu and cue keys', async () => {
     await open('/');
     await ready();
+    // With no song open, cue keys are claimed on the Footswitch view only.
+    await page.keyboard.press('PageDown');
+    await until(() => window.scrollY > 0 || document.documentElement.scrollHeight <= innerHeight, null, 3000, 'PageDown to scroll Songs with no song open');
+    await selectView(page, 'footswitch');
     await recordBus();
     const start = await page.evaluate(async () => {
       const { onThemeChange } = await import('/js/ui/token-color.js');

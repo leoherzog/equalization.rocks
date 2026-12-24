@@ -1101,6 +1101,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     });
     if (check(cueProbe, 'PageDown is not bound to a cue (default bindings expected)')) {
       await page.click('#theme-dropdown > wa-button[slot="trigger"]');
+      await go('footswitch'); // with no song open, cue keys are claimed on this view only
       await page.waitForFunction(() => document.getElementById('theme-dropdown').open === true, null, { timeout: 5000 });
       await page.keyboard.press('PageDown');
       await page.keyboard.press('KeyL');
@@ -1115,6 +1116,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       const afterMenu = await page.evaluate(() => window.__cues.splice(0));
       check(afterMenu.length > 0, 'PageDown after the theme menu closed fired no cue (the check above proves nothing)');
     }
+      await go('library');
     await cmds();
 
     // Space on <body>: one play-pause, no scroll. A tall spacer makes the page scrollable.
