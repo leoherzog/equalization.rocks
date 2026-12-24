@@ -149,6 +149,7 @@
       <div class="wa-stack wa-gap-s">
         <h2 id="gate-title" class="wa-heading-m"></h2>
         <p id="gate-reason"></p>
+        <p id="gate-other-tabs">The <a href="#signal-chain">Signal Chain</a> and <a href="#mixer">Mixer</a> tabs work in this browser.</p>
         <wa-details summary="What this browser is missing" appearance="plain">
           <ul id="gate-missing"></ul>
         </wa-details>
@@ -185,6 +186,7 @@
           <!-- ============================== Songs ============================== -->
           <wa-tab-panel name="library"><section id="library"><div class="wa-stack wa-gap-l">
             <h2 id="library-title" class="wa-heading-l" tabindex="-1">Songs</h2>
+            <p>Add a song, and Session Musician plays the band without your part.</p>
 
             <!-- A native file input on purpose (DESIGN F.3): wa-file-input has no showPicker() and no cancel event,
                  drops files outside accept without a word, and stops drops from reaching the card. -->
@@ -193,7 +195,8 @@
               <form id="import-form" class="wa-stack wa-gap-xs">
                 <label for="song-file" class="wa-form-control-label">Audio file</label>
                 <input type="file" id="song-file" name="song" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" aria-describedby="song-file-help">
-                <small id="song-file-help" class="wa-form-control-hint">Or drop a file on this card. The song is separated on this computer and never uploaded.</small>
+                <small id="song-file-help" class="wa-form-control-hint">Or drop a file on this card. The song is separated on this computer and never uploaded. The first song also downloads about 250 MB of models.</small>
+                <p class="wa-caption-s">Your instrument: <strong id="import-instrument">Guitar</strong>. You can change it in Settings.</p>
               </form>
             </wa-card>
 
@@ -339,6 +342,7 @@
                         <wa-button size="xl" variant="neutral" appearance="accent" data-cue="out" data-aria-keyshortcuts="End">Out</wa-button>
                       </div>
                     </div>
+                    <p class="wa-caption-s">Again repeats the section when it ends. Next goes to the following section and Out to the ending, at the next bar line or the end of the phrase, as set in Settings. Vamp loops the current bars until you press it again.</p>
                     <p><output id="cue-status"></output></p>
                     <wa-switch id="improvise" name="improvise" hidden>Improvise (light arrangement changes)</wa-switch>
                   </div>

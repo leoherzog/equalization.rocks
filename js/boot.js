@@ -15,8 +15,8 @@ const TEXT = Object.freeze({
   insecureTitle: 'Open Session Musician from its dev server',
   insecureReason: `Session Musician needs a secure origin. Open ${DEV_URL} on this computer.`,
   brandTitle: 'Session Musician runs in Google Chrome or Microsoft Edge',
-  brandReason: 'It uses WebGPU, Web MIDI, WebUSB, Web Bluetooth and WebHID together, which only '
-    + 'Chrome and Edge ship. Open this page in one of them to continue.',
+  brandReason: 'Session Musician is built and tested for Chrome and Edge only. Open this page in one of them to continue. '
+    + 'Browsers on iPhone and iPad cannot run it, Chrome and Edge included.',
   isolationTitle: 'The server is misconfigured',
   isolationReason: 'Session Musician needs cross-origin isolation. Start it with the project’s dev server (tools/serve.py).',
   // The same two gates on the published site, where the dev server means nothing to a visitor.
@@ -35,9 +35,10 @@ const TEXT = Object.freeze({
 /**
  * Show the gate in the Session Musician panel instead of the app. The header, the other tabs and the title
  * are the host's and stay as they are.
- * @param {{ title: string, reason: string, missing?: string[], getBrowser?: boolean }} opts
+ * @param {{ title: string, reason: string, missing?: string[], getBrowser?: boolean, otherTabs?: boolean }} opts
+ *   `otherTabs`: say that Signal Chain and the Mixer work here
  */
-function showGate({ title, reason, missing = [], getBrowser = false }) {
+function showGate({ title, reason, missing = [], getBrowser = false, otherTabs = true }) {
   const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
   if (!$('gate')) {
     const tpl = /** @type {HTMLTemplateElement} */ ($('tpl-session-gate'));
@@ -45,6 +46,7 @@ function showGate({ title, reason, missing = [], getBrowser = false }) {
   }
   $('gate-title').textContent = title;
   $('gate-reason').textContent = reason;
+  $('gate-other-tabs').hidden = !otherTabs;
   $('gate-missing').replaceChildren(...missing.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
   const details = /** @type {HTMLElement|null} */ ($('gate-missing').closest('wa-details'));
   if (details) details.hidden = missing.length === 0;
@@ -163,9 +165,10 @@ function acquireLock() {
 
 async function boot() {
   if (!globalThis.isSecureContext) {
+    // Splitting a song in the Mixer needs a secure origin too, so nothing is promised for the other tabs.
     showGate(isDevServer()
-      ? { title: TEXT.insecureTitle, reason: TEXT.insecureReason }
-      : { title: TEXT.insecureTitlePublic, reason: TEXT.insecureReasonPublic });
+      ? { title: TEXT.insecureTitle, reason: TEXT.insecureReason, otherTabs: false }
+      : { title: TEXT.insecureTitlePublic, reason: TEXT.insecureReasonPublic, otherTabs: false });
     return;
   }
   if (!brandOk()) {

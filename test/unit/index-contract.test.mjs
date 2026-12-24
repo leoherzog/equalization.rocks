@@ -239,7 +239,7 @@ describe('index.html: Session Musician templates', () => {
     const tpl = one('tpl-session-gate');
     assert.equal(tpl.children.length, 1);
     assert.equal(tpl.children[0], one('gate'));
-    for (const id of ['gate-title', 'gate-reason', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser']) assert.ok(inside(one(id), one('gate')), id);
+    for (const id of ['gate-title', 'gate-reason', 'gate-other-tabs', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser']) assert.ok(inside(one(id), one('gate')), id);
     const row = one('gate-get-browser-row');
     assert.ok(!('class' in row.attrs), 'the row that takes `hidden` is class-less');
     assert.equal(one('gate-get-browser').parent, row);
@@ -256,11 +256,11 @@ describe('index.html: Session Musician templates', () => {
     assert.equal(els.filter((e) => e.tag === 'nav' && e.attrs['aria-label'] === 'Main').length, 0);
   });
 
-  test('in-content links name the Session routes', () => {
+  test('in-content links name real routes', () => {
     assert.match(html, /<a href="#session\/library">Songs<\/a>/);
     assert.match(html, /<a href="#session\/bench">Open the test bench<\/a>/);
     const fragments = els.filter((e) => e.tag === 'a' && (e.attrs.href ?? '').startsWith('#')).map((e) => e.attrs.href);
-    assert.deepEqual(fragments.sort(), ['#session/bench', '#session/library']);
+    assert.deepEqual(fragments.sort(), ['#mixer', '#session/bench', '#session/library', '#signal-chain']);
   });
 
   test('row templates carry no id', () => {

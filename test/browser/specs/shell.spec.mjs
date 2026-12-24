@@ -56,7 +56,7 @@ const IDS = [
   'confirm-dialog', 'confirm-body', 'error-dialog', 'error-body', 'open-settings', 'about',
 ];
 // The gate is a template, cloned into #session-root only when a check fails: its ids are checked in the template.
-const GATE_IDS = ['gate', 'gate-title', 'gate-reason', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser'];
+const GATE_IDS = ['gate', 'gate-title', 'gate-reason', 'gate-other-tabs', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser'];
 
 // ---- §11.2: elements identified by attributes (selector → exact count in the document) ----
 const HOOKS = {
@@ -352,6 +352,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       rowShown: gate ? getComputedStyle(document.getElementById('gate-get-browser-row')).display !== 'none' : null,
       detailsShown: gate ? getComputedStyle(document.getElementById('gate-missing').closest('wa-details')).display !== 'none' : null,
       links: [...document.querySelectorAll('#gate-get-browser > wa-button')].map((b) => [b.textContent.trim(), b.getAttribute('href')]),
+      otherTabs: [...document.querySelectorAll('#gate-other-tabs:not([hidden]) a')].map((a) => a.getAttribute('href')),
       loading: Boolean(document.getElementById('session-loading')),
       hasSession: Boolean(window.__session),
     };
@@ -1438,6 +1439,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(s.reason.includes('Chrome and Edge'), `brand: reason ${s.reason}`);
     log(`brand gate: requests ${JSON.stringify(urls)}; missing list ${JSON.stringify(s.missing)}`);
     await otherTabsWork('brand', p);
+    check(JSON.stringify(s.otherTabs) === '["#signal-chain","#mixer"]', `brand: links to the other tabs ${JSON.stringify(s.otherTabs)}`);
     await p.close();
 
     // The brand rule itself, without the automation exception (navigator.webdriver overridden to false).
