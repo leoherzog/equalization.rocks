@@ -55,8 +55,6 @@ export const CHORDMINI = Object.freeze({
   classes: CHORD_CLASSES,
   /** smoothing radius in frames (kernel 9) */
   smoothRadius: 4,
-  hop: 2048,
-  sampleRate: 22050,
   /** seconds per frame, 2048 / 22050 */
   frameS: 2048 / 22050,
 });
@@ -109,7 +107,7 @@ export async function runChordMini(session, F, frames, ort, { signal, onProgress
   const runFrames = batch * seqLen;
   const logits = new Float32Array(windows * seqLen * classes);
   for (let r = 0; r < runs; r++) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    signal?.throwIfAborted();
     const f0 = r * runFrames;
     const n = Math.min(runFrames, frames - f0);
     const input = new Float32Array(runFrames * bins);

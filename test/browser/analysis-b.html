@@ -19,7 +19,7 @@
     Run it with <code>node tools/run-browser-tests.mjs analysis-b</code>.</p>
   <output id="status">running…</output>
   <script type="module">
-    import { test, assert, metric, log, finish, loadF32, loadWav, fetchBytes, sha256Hex, testEnv } from './harness.js';
+    import { test, assert, metric, log, finish, loadF32, loadWav, fetchBytes, sha256Hex } from './harness.js';
     import { MODELS, modelUrl } from '../../js/contracts/models.js';
     import { FEATURE_VERSION } from '../../js/contracts/constants.js';
     import { importOrt } from '../../js/util/ort.js';
@@ -34,13 +34,13 @@
     import { loadCqtPlan, cqt } from '../../js/analysis/cqt.js';
     import { runChordMini, decodeChords, beatChords, CHORD_LABELS } from '../../js/analysis/chords.js';
     import { beatFeatures, jumpDetails, blockReasons } from '../../js/analysis/jumpgraph.js';
-    import { levelEnvelopeDb, followerRefName, REFERENCE_MODULE } from '../../js/analysis/stage-b.js';
+    import { levelEnvelopeDb } from '../../js/analysis/stage-b.js';
+    import { followerRefFile } from '../../js/contracts/instruments.js';
     import { decodeRef } from '../../js/follow/reference.js';
 
     const REF = '/_refdata/analysis/';
     const PARITY_TOL = 1e-3;
     const MODEL = 'htdemucs6s';
-    const modules = Array.isArray(testEnv?.modules) ? testEnv.modules : undefined;
     const USER = { meter: null, tempoScale: 1, downbeatShift: 0 };
     const STEM_FILES = { drums: 'drums', bass: 'bass', other: 'keys', vocals: 'vocals', guitar: 'guitar' }; // piano = silence
 
@@ -142,7 +142,7 @@
       let msB;
       const stages = new Set();
       try {
-        const init = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+        const init = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
         assert(init.numThreads === 4, `an/init numThreads ${init.numThreads}`);
         const tA = performance.now();
         analysisA = await client.call(OP.AN_STAGE_A, { songId, pcm: pcmFromChannels(mix.channels), frames, dir: p.analysisDir, user: USER });
@@ -158,7 +158,6 @@
       metric('basic.stageBMs', round(msB, 0), 'ms');
       log('stage B progress stages', [...stages].join(', '));
       for (const s of ['chords', 'jump', 'intensity', 'follower-ref']) assert(stages.has(s), `no an/progress stage ${s}`);
-      assert(!res.skipped, 'an/stage-b was skipped');
 
       const analysis = await readJson([...p.analysisDir, 'analysis.json']);
       const problems = validateAnalysis(analysis);
@@ -233,7 +232,7 @@
       metric('basic.intensity.drumOnsetsPerBeat.mean', round(t.drumOnsetsPerBeat.reduce((s, v) => s + v, 0) / t.drumOnsetsPerBeat.length, 3));
 
       // Follower reference (R2 present).
-      const name = followerRefName(44100, MODEL);
+      const name = followerRefFile(44100, MODEL);
       assert(JSON.stringify(res.followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, file: `analysis/a1/${name}` }), `followerRef ${JSON.stringify(res.followerRef)}`);
       assert(JSON.stringify(p.file(res.followerRef.file)) === JSON.stringify(p.followerRef(44100, MODEL)), 'the file is songs.paths().followerRef()');
       const bin = await readFile(p.followerRef(44100, MODEL));
@@ -259,11 +258,11 @@
       await remove(p.followerRef(44100, MODEL));
       const client = freshWorker('analysis');
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
         const t0 = performance.now();
         const r = await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stemPaths, frames, sr: 44100, dir: p.analysisDir });
         metric('followerRefOp.ms', round(performance.now() - t0, 0), 'ms');
-        assert(r.followerRef && r.followerRef.file === `analysis/a1/${followerRefName(44100, MODEL)}`, `result ${JSON.stringify(r.followerRef)}`);
+        assert(r.followerRef && r.followerRef.file === `analysis/a1/${followerRefFile(44100, MODEL)}`, `result ${JSON.stringify(r.followerRef)}`);
         assert(JSON.stringify(r.instrumentOnsetRate) === JSON.stringify(analysis.intensity.instrumentOnsetRate), 'same per-bar onset rate as stage B');
         assert(await exists(p.followerRef(44100, MODEL)), '.bin written');
         const after = await readJson([...p.analysisDir, 'analysis.json']);
@@ -276,7 +275,7 @@
     test('an/follower-ref with stem bass: the -bass reference, entry and profile, intensity.parts.bass; guitar untouched', async () => {
       assert(song, 'stage B did not run');
       const { songId, p, stemPaths, frames } = song;
-      const name = followerRefName(44100, MODEL, 'bass');
+      const name = followerRefFile(44100, MODEL, 'bass');
       assert(name === `follower-44100-f${FEATURE_VERSION}-${MODEL}-bass.bin`, `name ${name}`);
       assert(!(await exists(p.followerRef(44100, MODEL, 'bass'))), 'no bass reference before');
       const guitarSha = await sha256Hex(await readFile(p.followerRef(44100, MODEL)));
@@ -286,7 +285,7 @@
       let r;
       let again;
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
         const t0 = performance.now();
         r = await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stem: 'bass', stemPaths, frames, sr: 44100, dir: p.analysisDir });
         metric('followerRefOp.bass.ms', round(performance.now() - t0, 0), 'ms');
@@ -335,7 +334,7 @@
       const client = freshWorker('analysis');
       let r;
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
         const t0 = performance.now();
         r = await client.call(OP.AN_REGRID, { songId, dir: p.analysisDir, modelId: MODEL, stemPaths, frames, mixPath: p.mix, user: USER });
         metric('regrid.withStageBMs', round(performance.now() - t0, 0), 'ms');
@@ -347,7 +346,7 @@
       assert(a.stageB === 'done' && a.chords && a.key && a.jump && a.intensity, 'stage-B fields present after regrid');
       assert(JSON.stringify(a.beats) === JSON.stringify(analysis.beats), 'tempoScale 1 keeps the grid');
       assert(JSON.stringify(a.chords) === JSON.stringify(analysis.chords) && JSON.stringify(a.jump) === JSON.stringify(analysis.jump), 'same stage-B result on the same grid');
-      assert(followerRef && followerRef.file === `analysis/a1/${followerRefName(44100, MODEL)}`, `followerRef ${JSON.stringify(followerRef)}`);
+      assert(followerRef && followerRef.file === `analysis/a1/${followerRefFile(44100, MODEL)}`, `followerRef ${JSON.stringify(followerRef)}`);
       assert(Array.isArray(a.intensity.instrumentOnsetRate), 'reference rates merged');
       // Stage B on the new grid keeps only the job's stem (here the default): the bass part is dropped (D29).
       assert(a.intensity.parts === undefined, `parts after regrid ${JSON.stringify(Object.keys(a.intensity.parts ?? {}))}`);
@@ -356,14 +355,14 @@
     test('an/regrid with stem bass: stage B on the rebuilt grid builds only the bass reference and part; chords, key and jump as the default run', async () => {
       assert(song, 'stage B did not run');
       const { songId, p, stemPaths, frames, analysis } = song;
-      const name = followerRefName(44100, MODEL, 'bass');
+      const name = followerRefFile(44100, MODEL, 'bass');
       await remove(p.followerRef(44100, MODEL, 'bass'));
       assert(!(await exists(p.followerRef(44100, MODEL, 'bass'))), 'no bass reference before');
       const guitarSha = await sha256Hex(await readFile(p.followerRef(44100, MODEL)));
       const client = freshWorker('analysis');
       let r;
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
         const t0 = performance.now();
         r = await client.call(OP.AN_REGRID, { songId, dir: p.analysisDir, modelId: MODEL, stem: 'bass', stemPaths, frames, mixPath: p.mix, user: USER });
         metric('regrid.bassMs', round(performance.now() - t0, 0), 'ms');
@@ -399,29 +398,6 @@
       const { instrumentOnsetRate: _o, instrumentActiveFrac: _f, ...restDefault } = analysis.intensity;
       assert(JSON.stringify(rest) === JSON.stringify(restDefault), 'stems, barDb and drumOnsetsPerBeat as the default run');
       assert(JSON.stringify(parts.bass) === JSON.stringify(song.bassParts), 'parts.bass = an/follower-ref\'s on the same grid');
-    });
-
-    test('without js/follow/reference.js: followerRef null and both intensity fields null', async () => {
-      assert(song, 'stage B did not run');
-      const { songId, p, stemPaths, frames } = song;
-      await remove(p.followerRef(44100, MODEL));
-      const without = (modules ?? []).filter((m) => m !== REFERENCE_MODULE);
-      assert(without.includes('js/analysis/stage-b.js'), 'the runner lists stage-b.js');
-      const client = freshWorker('analysis');
-      let r;
-      try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules: without });
-        r = await client.call(OP.AN_STAGE_B, { songId, modelId: MODEL, stemPaths, frames, dir: p.analysisDir });
-      } finally {
-        terminateWorker('analysis');
-      }
-      assert(r.followerRef === null, `followerRef ${JSON.stringify(r.followerRef)}`);
-      assert(r.intensity.instrumentOnsetRate === null && r.intensity.instrumentActiveFrac === null, 'intensity fields');
-      const onDisk = await readJson([...p.analysisDir, 'analysis.json']);
-      assert(onDisk.intensity.instrumentOnsetRate === null && onDisk.intensity.instrumentActiveFrac === null, 'analysis.json fields');
-      assert(validateAnalysis(onDisk).length === 0, 'valid');
-      assert(!(await exists(p.followerRef(44100, MODEL))), 'no .bin written');
-      metric('noRef.followerRef', String(r.followerRef));
     });
 
     test('jump diagnostics in the page: block reasons and the strict §A5.3 reading', async () => {

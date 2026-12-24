@@ -516,16 +516,6 @@ export class Grid {
   }
 
   /**
-   * Time of the first beat strictly later than `x + minAheadS`; `Infinity` if none.
-   * @param {number} x
-   * @param {number} [minAheadS]
-   */
-  nextBeatTime(x, minAheadS = 0) {
-    const j = this.nextBeat(x, minAheadS);
-    return j < this.nBeats ? this.#beats[j] : Infinity;
-  }
-
-  /**
    * Index of the section containing song time x (clamped: the pickup belongs to section 0, times past
    * the end to the last section); −1 when the analysis has no sections.
    * @param {number} x

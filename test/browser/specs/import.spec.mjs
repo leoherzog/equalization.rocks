@@ -6,11 +6,10 @@
 //    "Ready to play" is announced; while it runs the row's Play button is disabled with a reason, and a
 //    second file dropped with a synthetic DataTransfer queues behind it (and later imports too).
 // 2. OPFS: a valid manifest, `mix.s16` present at the first `separate` stage event, six stem files, a valid
-//    analysis.json whose stageB is 'done' iff `/js/analysis/stage-b.js` answers 200 (HEAD) else 'skipped';
+//    analysis.json whose stageB is 'done';
 //    the library row shows the title, 0:30 and ≈ 120 BPM; no separation or analysis worker is alive.
 // 3. Re-importing the same file finishes in < 3 s without creating a separation worker.
-// 4. Extras: repair after stageB is set to 'skipped'; the 'skipped' path with stage B hidden from the worker
-//    (the runner's module list without stage-b.js); regrid ×2 and back.
+// 4. Extras: repair after stageB is set to 'skipped'; regrid ×2 and back.
 // 5. `basic/mix.wav`: `store.transport.state = 'playing'` → a `paused` event and no segment progress for
 //    3 s; back to 'stopped' → it continues; Cancel → 'cancelled'; Resume (no file chooser) completes from
 //    the saved mix and progress.json.
@@ -225,14 +224,13 @@ export default async ({ page, baseURL, log }) => {
     const v = await page.evaluate(() => ({
       importHidden: document.getElementById('import').hidden,
       cardHidden: document.getElementById('library-card').hidden,
-      placeholder: Boolean(document.querySelector('#library [data-placeholder]')),
       empty: !document.getElementById('library-empty').hidden,
       importer: Boolean(window.__session.services.importer),
       feature: window.__session.features['./import/pipeline.js'],
       view: window.__session.features['./ui/library-view.js'],
       invalid: document.getElementById('song-file').getAttribute('aria-invalid'),
     }));
-    check(!v.importHidden && !v.cardHidden && !v.placeholder, `cards not shown: ${JSON.stringify(v)}`);
+    check(!v.importHidden && !v.cardHidden, `cards not shown: ${JSON.stringify(v)}`);
     check(v.empty, 'the empty-library message is hidden');
     check(v.importer && v.feature === 'loaded' && v.view === 'loaded', `features: ${JSON.stringify(v)}`);
     check(v.invalid === null, `aria-invalid at start: ${v.invalid}`);
@@ -349,10 +347,7 @@ export default async ({ page, baseURL, log }) => {
     check(Object.values(s.stems).every((n) => n === want), `stem sizes: ${JSON.stringify(s.stems)}`);
     metric('short.stemFiles', `${names.join(',')} × ${want} B`);
     check(s.analysisProblems.length === 0, `analysis problems: ${s.analysisProblems.slice(0, 5).join('; ')}`);
-    const head = await page.evaluate(async () => (await fetch('/js/analysis/stage-b.js', { method: 'HEAD', cache: 'no-store' })).status);
-    const expected = head === 200 ? 'done' : 'skipped';
-    check(s.stageB === expected && m.analysis.stageB === expected, `stageB analysis.json ${s.stageB}, manifest ${m.analysis.stageB}, expected ${expected} (HEAD ${head})`);
-    metric('short.stageB', `${s.stageB} (HEAD stage-b.js ${head})`);
+    check(s.stageB === 'done' && m.analysis.stageB === 'done', `stageB analysis.json ${s.stageB}, manifest ${m.analysis.stageB}`);
     check(s.stemsModelId === m.separation.modelId, `stemsModelId ${s.stemsModelId}`);
     metric('short.followerRefs', m.followerRefs.map((r) => r.file).join(',') || 'none');
     const row = await rowInfo(ids.short);
@@ -424,8 +419,8 @@ export default async ({ page, baseURL, log }) => {
     check(said.some((x) => /Ready to play/.test(x)), `re-import announcements: ${said.join(' | ')}`);
   });
 
-  // ---- 4. repair, the 'skipped' path, regrid (extras for S8) ------------------------------------------
-  await step('repair after stageB = skipped; skipped path without stage B; regrid', async () => {
+  // ---- 4. repair and regrid (extras for S8) ----------------- ------------------------------------------
+  await step('repair after stageB = skipped; regrid', async () => {
     const r = await page.evaluate(async (id) => {
       const { songs, importer } = window.__session.services;
       const { readJson } = await import('/js/storage/opfs.js');
@@ -435,44 +430,6 @@ export default async ({ page, baseURL, log }) => {
       let t = performance.now();
       const r1 = await importer.repair(id);
       out.repair = { ms: performance.now() - t, stageB: r1.stageB, ran: r1.ran, manifest: (await songs.get(id)).analysis.stageB, file: (await aj()).stageB };
-      // Stage B present but not available to this job's worker (the runner's module list without
-      // stage-b.js): analysis.json already holds stage B for these stems, so the manifest keeps 'done'.
-      const env = window.__SESSION_TEST_ENV__;
-      const hide = () => Object.defineProperty(window, '__SESSION_TEST_ENV__', { value: Object.freeze({ ...env, modules: env.modules.filter((m) => m !== 'js/analysis/stage-b.js') }), configurable: true });
-      const restore = () => Object.defineProperty(window, '__SESSION_TEST_ENV__', { value: env, configurable: true });
-      hide();
-      try {
-        await songs.patch(id, { analysis: { stageB: 'pending' } });
-        const r2 = await importer.repair(id);
-        out.kept = { stageB: r2.stageB, manifest: (await songs.get(id)).analysis.stageB, file: (await aj()).stageB };
-      } finally {
-        restore();
-      }
-      // A whole import without stage B: the dropped song again, with stage-b.js hidden from the worker.
-      const drop = window.__session.store.get('library').find((r) => r.title === 'drop-test');
-      await songs.delete(drop.songId);
-      await importer.refreshLibrary();
-      hide();
-      try {
-        const t0 = performance.now();
-        const card = document.getElementById('import');
-        const wav = window.__dropBytes;
-        const dt = new DataTransfer();
-        dt.items.add(new File([wav], 'drop-test.wav', { type: 'audio/wav' }));
-        card.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        await importer.whenIdle();
-        const end = window.__ev.find((e) => (e.type === 'import-done' || e.type === 'import-failed') && e.t >= t0);
-        const dj = (p) => readJson(['songs', drop.songId, ...p]);
-        out.skipped = {
-          end: end?.type, stageB: end?.stageB, songId: end?.songId === drop.songId,
-          manifest: (await dj(['manifest.json'])).analysis.stageB, file: (await dj(['analysis', 'a1', 'analysis.json'])).stageB,
-          status: (await dj(['manifest.json'])).analysis.status,
-        };
-      } finally {
-        restore();
-      }
-      const r3 = await importer.repair(drop.songId);
-      out.again = { stageB: r3.stageB, file: (await readJson(['songs', drop.songId, 'analysis', 'a1', 'analysis.json'])).stageB };
       const n1 = (await aj()).beats.length;
       await songs.patch(id, { user: { tempoScale: 2 } });
       t = performance.now();
@@ -487,10 +444,6 @@ export default async ({ page, baseURL, log }) => {
       return out;
     }, ids.short);
     check(r.repair.stageB === 'done' && r.repair.manifest === 'done' && r.repair.file === 'done' && r.repair.ran.includes('stage-b'), `repair: ${JSON.stringify(r.repair)}`);
-    check(r.kept.stageB === 'done' && r.kept.manifest === 'done' && r.kept.file === 'done', `stage B unavailable but already done: ${JSON.stringify(r.kept)}`);
-    check(r.skipped.end === 'import-done' && r.skipped.songId && r.skipped.stageB === 'skipped' && r.skipped.manifest === 'skipped' && r.skipped.file === 'skipped',
-      `import without stage B: ${JSON.stringify(r.skipped)}`);
-    check(r.again.stageB === 'done' && r.again.file === 'done', `repair after skipped: ${JSON.stringify(r.again)}`);
     check(Math.abs(r.regrid2.beats - 2 * r.regrid2.n1) <= 1 && r.regrid2.file === r.regrid2.beats, `regrid ×2: ${JSON.stringify(r.regrid2)}`);
     check(r.regrid1.beats === r.regrid2.n1 && r.regrid1.stageB === 'done' && r.regrid1.manifest.status === 'done', `regrid back: ${JSON.stringify(r.regrid1)}`);
     check(r.valid.length === 0, `analysis after regrid: ${r.valid.slice(0, 3).join('; ')}`);
@@ -498,8 +451,6 @@ export default async ({ page, baseURL, log }) => {
     metric('repair.ms', Math.round(r.repair.ms), 'ms');
     metric('regrid.ms', Math.round(r.regrid2.ms), 'ms');
     metric('regrid.beats', `${r.regrid2.n1} → ${r.regrid2.beats} → ${r.regrid1.beats}`);
-    metric('skipped.importWithoutStageB', `manifest ${r.skipped.manifest} / analysis.json ${r.skipped.file} (status ${r.skipped.status})`);
-    metric('skipped.repairAfter', `${r.again.stageB} / ${r.again.file}`);
   });
 
   // ---- 5. throttle, cancel, resume without the file ---------------------------------------------------

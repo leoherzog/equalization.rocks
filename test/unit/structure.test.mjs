@@ -510,14 +510,15 @@ describe('timeline section captions [fix round 4]', () => {
     // every section name the analysis can produce starts its caption list
     for (const label of Object.keys(SECTION_NAMES)) assert.equal(timeline.sectionCaptions({ name: `${SECTION_NAMES[label]} 3`, label })[0], `${SECTION_NAMES[label]} 3`);
     const measure = (t) => 7 * t.length; // 7 px per character
-    assert.equal(timeline.fitSectionCaption(SECTIONS[2], 60, measure), 'Chorus 1');
-    assert.equal(timeline.fitSectionCaption(SECTIONS[2], 30, measure), 'Ch1');
-    assert.equal(timeline.fitSectionCaption(SECTIONS[2], 20, measure), 'C1');
-    assert.equal(timeline.fitSectionCaption(SECTIONS[2], 13, measure), '');
-    assert.equal(timeline.fitSectionCaption(SECTIONS[6], 100, measure), 'Instrumental 2');
+    const fit = (s, room) => timeline.fitSectionCaptions([s], [room], measure)[0];
+    assert.equal(fit(SECTIONS[2], 60), 'Chorus 1');
+    assert.equal(fit(SECTIONS[2], 30), 'Ch1');
+    assert.equal(fit(SECTIONS[2], 20), 'C1');
+    assert.equal(fit(SECTIONS[2], 13), '');
+    assert.equal(fit(SECTIONS[6], 100), 'Instrumental 2');
     for (const s of SECTIONS) {
       for (let room = 0; room <= 200; room += 3) {
-        const c = timeline.fitSectionCaption(s, room, measure);
+        const c = fit(s, room);
         assert.ok(c === '' || (timeline.sectionCaptions(s).includes(c) && measure(c) <= room), `${s.name} in ${room}: "${c}"`);
         assert.ok(!c.includes('…'));
       }

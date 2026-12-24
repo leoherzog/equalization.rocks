@@ -125,7 +125,7 @@ export function blankComments(src) {
 const TEXT_RULES = [
   [/\b(?:innerHTML|outerHTML|insertAdjacentHTML|DOMParser|setHTML)\b|\bdocument\.write\b/,
     'builds markup from a string; use createElement, textContent and component properties'],
-  [/\bnew\s+Option\s*\(/, 'new Option(): a wa-select ignores <option>; use createOption or setOptions from js/ui/wa.js'],
+  [/\bnew\s+Option\s*\(/, 'new Option(): a wa-select ignores <option>; use setOptions from js/ui/wa.js'],
   [/['"`]button\[/, "a selector that starts with button[: the buttons are wa-button hosts; name the tag, e.g. 'wa-button[data-action]'"],
   [/femto/i, 'names the old CSS framework'],
   [/addEventListener\(\s*['"`]hashchange['"`]/, 'listens for hashchange; tabs.js owns the hash (use onRoute or onViewChange)'],

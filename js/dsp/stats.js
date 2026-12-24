@@ -4,9 +4,6 @@
 // Percentiles take p as a fraction in [0, 1] (0.95 = p95) and interpolate linearly between order
 // statistics (numpy's default 'linear' method). Empty inputs give NaN.
 
-/** Floor of `rmsDb` for silence or an empty range, in dB. */
-export const DB_FLOOR = -200;
-
 /**
  * @param {number} p
  * @param {string} fn
@@ -73,19 +70,6 @@ export function mad(arr) {
 }
 
 /**
- * One exponential-moving-average step: `prev + alpha·(x − prev)`. A non-finite `prev` (no history
- * yet) returns `x`.
- * @param {number | undefined | null} prev
- * @param {number} x
- * @param {number} alpha  in (0, 1]
- * @returns {number}
- */
-export function ema(prev, x, alpha) {
-  if (prev === undefined || prev === null || !Number.isFinite(prev)) return x;
-  return prev + alpha * (x - prev);
-}
-
-/**
  * EMA coefficient for a time constant: `1 − exp(−dt/τ)` (e.g. τ = 0.5 s at 50 fps → dt = 0.02).
  * @param {number} tau  time constant, same unit as dt (> 0)
  * @param {number} dt  update interval
@@ -142,24 +126,6 @@ export function snrDb(ref, est) {
   }
   if (e === 0) return s === 0 ? NaN : Infinity;
   return 10 * Math.log10(s / e);
-}
-
-/**
- * RMS level in dBFS of `x[from … to)`: `10·log10(mean(x²))`, floored at DB_FLOOR (−200 dB).
- * A full-scale sine reads −3.01 dB.
- * @param {ArrayLike<number>} x
- * @param {number} [from]
- * @param {number} [to]
- * @returns {number}
- */
-export function rmsDb(x, from = 0, to = x.length) {
-  const a = Math.max(0, Math.floor(from));
-  const b = Math.min(x.length, Math.floor(to));
-  if (b <= a) return DB_FLOOR;
-  let s = 0;
-  for (let i = a; i < b; i++) s += x[i] * x[i];
-  const ms = s / (b - a);
-  return Math.max(DB_FLOOR, 10 * Math.log10(ms));
 }
 
 /**

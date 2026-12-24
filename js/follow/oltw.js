@@ -98,11 +98,6 @@ export class FineTracker {
     return this.i - this.reseedAt;
   }
 
-  /** Live frames since the last seed or relocation, counting the step about to run. */
-  get framesSinceSeedNext() {
-    return this.i + 1 - this.reseedAt;
-  }
-
   /**
    * SEED(jp) [GF §4.3]: the next `step` builds a fresh column `D(j) = d(i, j) + seedCost·|j − jp|`,
    * `Lp = 1`, over j ∈ [jp − R, jp + R], then SETTLE for `settleS` with the prior

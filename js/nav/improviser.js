@@ -47,7 +47,7 @@
 //
 // Pure module except `install()`/`mount()`: no window, document, navigator or Web Audio at import time.
 
-import { DEFAULT_SETTINGS } from '../contracts/constants.js';
+import { settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, NAV_CUES, NAV_EDGE_KINDS, on } from '../contracts/events.js';
 import { percentile } from '../dsp/stats.js';
 import { BarGraph, PHRASE_BARS, MIN_JUMP_BARS, xfadeFor } from './bar-graph.js';
@@ -115,20 +115,9 @@ export const IMPROV = Object.freeze({
   staleS: 0.5,
   /** a gap in the update stream longer than this (s) starts a new coverage window */
   coverGapS: 0.5,
-  /** follower updates kept for the windows (s) */
-  keepS: 30,
   /** log entries kept */
   logMax: 500,
 });
-
-/** @param {any} settings @param {string} key */
-function settingOf(settings, key) {
-  if (settings && typeof settings.get === 'function') {
-    const v = settings.get(key);
-    if (v !== undefined) return v;
-  } else if (settings && typeof settings === 'object' && key in settings) return settings[key];
-  return /** @type {any} */ (DEFAULT_SETTINGS)[key];
-}
 
 /** Display text of a bar range (1-based, like the position readout). @param {number} from @param {number} to exclusive */
 const barsText = (from, to) => (to - from === 1 ? `bar ${from + 1}` : `bars ${from + 1}–${to}`);

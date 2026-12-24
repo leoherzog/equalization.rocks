@@ -282,8 +282,6 @@ export class IntensityFollower {
       samples: this.#samples,
     };
   }
-  /** True when the analysis has per-bar reference onset rates. */
-  get hasReference() { return this.#refRate !== null && Number.isFinite(this.#refMed); }
 
   /** Back to the band's normal mix: I = 0.5, level mid, live history forgotten. */
   reset() {

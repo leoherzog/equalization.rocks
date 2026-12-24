@@ -47,10 +47,8 @@ export function whenThemeReady() {
 }
 
 /**
- * Call `fn` whenever the effective colour scheme may have changed: the system preference changes (the host's
- * "Auto" follows it), or the host's theme menu adds or removes the class `wa-dark` on <html>. Several changes in
- * one frame give one call, in the next animation frame, when the
- * new colours are in the cascade. Canvases that copy control colours may want to redraw again after ~300 ms,
+ * Call `fn` whenever the host adds or removes the class `wa-dark` on <html>. Several changes in one frame give one
+ * call, in the next animation frame, when the new colours are in the cascade. Canvases that copy control colours may want to redraw again after ~300 ms,
  * in case a control animates its colour change.
  * @param {() => void} fn
  * @returns {() => void} unsubscribe
@@ -64,8 +62,6 @@ export function onThemeChange(fn) {
       fn();
     });
   };
-  const media = matchMedia('(prefers-color-scheme: dark)');
-  media.addEventListener('change', schedule);
   // Other classes come and go on <html> too (open dialogs); only a change of `wa-dark` is a theme change.
   const root = document.documentElement;
   let dark = root.classList.contains('wa-dark');
@@ -77,7 +73,6 @@ export function onThemeChange(fn) {
   });
   observer.observe(root, { attributes: true, attributeFilter: ['class'] });
   return () => {
-    media.removeEventListener('change', schedule);
     observer.disconnect();
     if (frame) cancelAnimationFrame(frame);
     frame = 0;

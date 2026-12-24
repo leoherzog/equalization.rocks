@@ -512,7 +512,6 @@ export class Follower {
   }
 
   /** @param {{runId: number, x0: number, a0: number, tStart: number}} args */
-  /** @param {{runId: number, x0: number, a0: number, tStart: number}} args */
   start(args) {
     this.#enqueue('start', { runId: args.runId, x0: args.x0, a0: args.a0, tStart: args.tStart });
   }

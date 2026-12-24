@@ -119,7 +119,7 @@ describe('the mixer note per instrument and model (§2.10 as built, D31)', () =>
     htdemucs6s_full: { guitar: HT_GUITAR, bass: bass('HTDemucs'), keys: PIANO, vocals: vocals('HTDemucs'), drums: drums('HTDemucs') },
     scnet4: { guitar: SC_GUITAR, bass: bass('SCNet'), keys: SC_KEYS, vocals: vocals('SCNet'), drums: drums('SCNet') },
   };
-  const empty = (label, pct) => `This song’s ${label} stem is almost silent (your part reaches it in only ${pct} % of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
+  const empty = (label, pct) => `This song’s ${label} stem is almost silent (your part reaches it in only ${pct}% of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
 
   test('every model × instrument: the exact text for the stem the instrument maps to', () => {
     for (const [model, byInst] of Object.entries(WANT)) {
@@ -202,10 +202,10 @@ describe('the Settings select (index.html)', () => {
     assert.equal((select[2].match(/<wa-option/g) ?? []).length, 5);
   });
 
-  test('the help texts name the keys caveat and what a change does; the Follow card footer is instrument-neutral', () => {
+  test('the help texts say what a 4-stem model and a change of instrument do; the Follow card footer is instrument-neutral', () => {
     // The help texts are the components' hints: attribute text, so the control inside is described by them.
     assert.match(html, /<wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"\s+hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem\.">/);
-    assert.match(select[1], /\shint="Changing it while a song is open reopens the song \(playback stops\) and prepares Follow mode for that part\. On a 4-stem \(SCNet\) song, Guitar and Keys share the Other stem, so switching between them only renames the part\. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other\."$/);
+    assert.match(select[1], /\shint="Changing it reopens the current song\."$/);
     assert.match(html, /<p slot="footer" class="wa-caption-s">Hear yourself through your amp, the room or your interface&rsquo;s direct monitoring\. Session Musician never plays your input back\.<\/p>/);
     assert.doesNotMatch(html, /Hear your guitar/);
   });
@@ -324,6 +324,7 @@ class StandInEngine extends EventTarget {
     super();
     this.context = ac;
     this.state = 'stopped';
+    this.starting = false;
     /** @type {any} */ this.song = null;
     this.tempoPct = 100;
     this.planner = { resumeX: 0, setDefaultXfadeMs() {} };
@@ -346,7 +347,21 @@ class StandInEngine extends EventTarget {
   setClickVolume() {}
   setLoop() {}
   async seek() {}
-  stop() { this.state = 'stopped'; }
+  /** Like the engine's: the start waits for `rig.playGate`, and a pause or stop meanwhile cancels it. */
+  async play() {
+    this.calls.push(['play']);
+    this.starting = true;
+    await this.context.rig.playGate;
+    if (!this.starting) return null;
+    this.starting = false;
+    this.state = 'playing';
+    return { runId: 1, x0: 0, tStart: 0 };
+  }
+  pause() {
+    this.starting = false;
+    if (this.state === 'playing') this.state = 'paused';
+  }
+  stop() { this.starting = false; this.state = 'stopped'; }
   audibleState() { return { x: 0, a: 0, t: 0, bar: 0, beat: 0, section: 0, rate: 1, state: this.state }; }
 }
 /** @type {any} */ (globalThis).__SESSION_TEST_ENGINE__ = StandInEngine;
@@ -359,7 +374,6 @@ registerHooks({
   },
 });
 const { SongSession } = await import(HARNESS_SESSION);
-/** @type {any} */ (globalThis).__SESSION_TEST_ENV__ = { modules: ['js/analysis/stage-b.js', 'js/follow/reference.js'] };
 
 /** Each stem's samples are one constant (powers of two, exact in float32), so an overview tells whose stems it sums. */
 const LEVEL = { drums: 1 / 64, bass: 1 / 32, other: 1 / 16, vocals: 1 / 8, guitar: 1 / 4, piano: 1 / 2 };
@@ -468,7 +482,7 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
   };
   const bus = new EventTarget();
   const store = createStore();
-  const settings = createSettings({ storage: null, bus: null, root: null });
+  const settings = createSettings({ storage: null });
   if (instrument !== 'guitar') settings.set('instrument', /** @type {any} */ (instrument));
   /** @type {string[]} */ const said = [];
   /** @type {string[]} */ const errors = [];
@@ -477,6 +491,9 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
     lib, songs, repairs, store, settings, said, errors,
     /** @type {((stem: string) => Promise<void>|undefined)|null} */ engineGate: null,
     /** @type {any} */ session: null,
+    acState: 'running',
+    /** Hold the context's resume() and the engine's start until these settle. */
+    resumeGate: Promise.resolve(), playGate: Promise.resolve(),
     get engine() { return rig.session.engine; },
     /** @param {string} id */ manifest: (id) => lib.get(id)?.m,
     /** @param {string} id */ analysis: (id) => lib.get(id)?.a,
@@ -514,7 +531,7 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
   };
   const ctx = {
     bus, store, settings, services: /** @type {any} */ ({ songs, importer }), announce: (/** @type {string} */ text) => said.push(text),
-    alert: () => {}, getAudioContext: async () => ({ sampleRate: SAMPLE_RATE, state: 'running', rig }),
+    alert: () => {}, getAudioContext: async () => ({ sampleRate: SAMPLE_RATE, state: rig.acState, resume: () => rig.resumeGate, rig }),
   };
   rig.session = new SongSession(ctx);
   ctx.services.session = rig.session;
@@ -1283,5 +1300,48 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     assert.deepEqual(rep.session.analysis.intensity.instrumentOnsetRate, rates('bass').onsetRate, 'the session holds the bass rates');
     assert.deepEqual(rep.said, ['Your part is now Bass.', 'Follow mode is ready for your bass part.']);
     assert.deepEqual([rep.session.status, rep.session.busy, loadedAs(rep, 'bass')], ['', false, true]);
+  });
+});
+
+describe('Play, Pause and Stop while playback is still starting', () => {
+  /** A session whose next play waits at `at`; `go()` lets it start. */
+  async function startingRig(/** @type {any} */ t, /** @type {'resumeGate'|'playGate'} */ at) {
+    const rig = sessionRig(t);
+    rig.acState = 'suspended';
+    rig.addSong('s');
+    await rig.session.open('s');
+    await settle(rig);
+    /** @type {() => void} */ let go = () => {};
+    rig[at] = new Promise((r) => { go = () => r(undefined); });
+    return { rig, go, plays: () => rig.engine.calls.filter((/** @type {any[]} */ c) => c[0] === 'play').length };
+  }
+
+  for (const at of /** @type {const} */ (['resumeGate', 'playGate'])) {
+    for (const how of /** @type {const} */ (['pause', 'stop', 'togglePlay'])) {
+      test(`${how} cancels a play held at ${at}; the next press plays`, HARNESS_TEST, async (t) => {
+        const { rig, go } = await startingRig(t, at);
+        const pressed = rig.session.togglePlay();
+        await tick();
+        await rig.session[how]();
+        go();
+        assert.equal(await pressed, null);
+        assert.notEqual(rig.engine.state, 'playing');
+        assert.deepEqual(rig.errors, []);
+        await rig.session.togglePlay();
+        assert.equal(rig.engine.state, 'playing');
+      });
+    }
+  }
+
+  test('a second play() call does not start twice, and closing the song cancels the start', HARNESS_TEST, async (t) => {
+    const { rig, go, plays } = await startingRig(t, 'resumeGate');
+    const first = rig.session.play();
+    assert.equal(await rig.session.play(), null);
+    const engine = rig.engine;
+    await rig.session.close();
+    go();
+    assert.equal(await first, null);
+    assert.equal(plays(), 0);
+    assert.equal(engine.state, 'stopped');
   });
 });

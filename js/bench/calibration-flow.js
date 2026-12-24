@@ -5,7 +5,6 @@
 //                               the mic channel for the acoustic method), through the same device and
 //                               MediaStream as following (`ctx.services.input.openChain(ac, {channel})`),
 //                               then the engine offset (the same sweep through a Signalsmith node);
-//   measureEngineOffset()       the engine offset alone, against the stored round trip;
 //   estimateBleed({seconds})    plays the open song's backing (your part's stem muted) and asks the follower
 //                               worker for the bleed gain (`fol/estimate-bleed`) [GF §3.1], stored for your
 //                               instrument (guitar: the top-level fields; any other: `parts[instrument]` with the
@@ -15,7 +14,7 @@
 //   cancel()                    aborts the running job (leaving the Session Musician tab calls it); true when one ran;
 //   current, key, busy, last, getOutput(), refresh().
 // It writes `store.calibration` (the Calibration for the current input label + output + render size, or
-// null) and emits EV.CALIBRATION whenever that changes.
+// null) whenever that changes.
 // Fix round 4 (T4): the output in the key is the one the AudioContext really plays to (`ac.sinkId`, once the context
 // exists; the Settings value only before that, or when the saved device was not available and the context fell back
 // to the default output), and every new measurement records the output's name as `outputLabel` (additive field), so
@@ -23,7 +22,7 @@
 // follow-service's `outputMismatch`).
 //
 // mount(ctx) binds `#latency-card` (Web Awesome controls): Allow input, the device and loopback-channel wa-selects
-// (through `ctx.services.input`), method, Measure, the readouts, the `#headphones` wa-switch ↔ settings.headphones
+// (through `ctx.services.input`), method, Measure latency, the readouts, the Follow mode card's `#headphones` ↔ settings.headphones
 // (the single source the mixer and follow mode read), the `#latency-offset` wa-number-input ↔ settings.feelOffsetMs,
 // the bleed test, "use the estimate" and `#calibration-status`.
 //
@@ -41,7 +40,8 @@ import { STEM_LABELS, instrumentStem } from '../contracts/stems.js';
 import { peekSharedContext } from '../audio/context.js';
 import { createCapture } from '../follow/capture.js';
 import { getWorker } from '../util/worker-pool.js';
-import { setOptions, setText } from '../ui/wa.js';
+import { inputErrorText, inputOptions } from '../audio/input-service.js';
+import { readControl, setInnerAria, setOptions, setText } from '../ui/wa.js';
 
 /** @typedef {import('../contracts/types.js').Calibration} Calibration */
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -103,7 +103,6 @@ function partStems(ctx, instrument) {
  * @typedef {object} CalibrationService
  * @property {(o?: { method?: 'cable'|'acoustic', channel?: 0|1, runs?: number, engineOffset?: boolean,
  *            signal?: AbortSignal, onProgress?: (p: { via: string, run: number, runs: number }) => void }) => Promise<Calibration>} measure
- * @property {(o?: { runs?: number, signal?: AbortSignal, onProgress?: (p: object) => void }) => Promise<Calibration>} measureEngineOffset
  * @property {(o?: { seconds?: number, signal?: AbortSignal, instrument?: Instrument }) => Promise<Calibration>} estimateBleed
  *   stores the bleed for `instrument` (default: the open song's instrument, else the setting); refuses an
  *   instrument whose stem is not the one the open song mutes
@@ -114,7 +113,7 @@ function partStems(ctx, instrument) {
  *   key's calibration (null when there is none)
  * @property {Calibration|null} current the calibration for the current input/output/render size
  * @property {string} key the current calibration key
- * @property {string|null} busy the running job ('measure' | 'engine-offset' | 'bleed' | 'estimate') or null
+ * @property {string|null} busy the running job ('measure' | 'bleed' | 'estimate') or null
  * @property {{ buffer: RoundTrip|null, stretch: RoundTrip|null, stretchError: string|null } | null} last
  *   details of the last loopback measurement
  * @property {() => Promise<AudioNode>} getOutput the node every calibration stimulus passes through on
@@ -257,7 +256,6 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       current = cal;
       currentJson = json;
       ctx.store?.set('calibration', cal);
-      if (ctx.bus) emit(ctx.bus, EV.CALIBRATION, { calibration: cal });
     }
     return current;
   }
@@ -374,40 +372,6 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   }
 
   /**
-   * The engine offset alone [GF §8]: the sweep through a Signalsmith node at rate 1, against the
-   * stored loopback round trip (same key, same loopback channel).
-   * @type {CalibrationService['measureEngineOffset']}
-   */
-  async function measureEngineOffset({ runs, signal, onProgress } = {}) {
-    const cal = refresh();
-    if (!cal || cal.method === 'estimate' || cal.loopChannel === null) {
-      throw new Error('Measure the round trip with a loopback first: the engine offset is measured against it.');
-    }
-    const sig = claim('engine-offset', signal);
-    try {
-      const input = needInput();
-      const a = await audio();
-      sig.throwIfAborted();
-      const chain = await input.openChain(a, { channel: cal.loopChannel });
-      /** @type {RoundTrip} */
-      let rs;
-      try {
-        sig.throwIfAborted();
-        rs = await measureRoundTrip(a, chain.mono, { runs, via: 'stretch', output: outputFor(a), signal: sig, onProgress });
-      } finally {
-        chain.close();
-      }
-      sig.throwIfAborted();
-      last = { buffer: null, stretch: rs, stretchError: null };
-      const next = updateCalibration(keyOf(cal), { engineOffsetMs: ((rs.rttFrames - cal.rttFrames) / rs.sampleRate) * 1000 }, opts);
-      refresh();
-      return /** @type {Calibration} */ (next);
-    } finally {
-      release();
-    }
-  }
-
-  /**
    * The speaker-bleed gain [GF §3.1]: play the open song's backing (the instrument stem muted) and let
    * the follower worker estimate G[b] over `seconds` of capture on the Follow input. It is stored for the
    * player's instrument (D33): guitar's in the top-level fields as before, any other's in its `parts` slot
@@ -421,11 +385,11 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     const id = normalizeInstrument(instrument);
     if (!id) throw new TypeError(`calibration.estimateBleed: not an instrument: ${String(instrument)}`);
     const cal = refresh();
-    if (!cal) throw new Error('Measure the round trip first: the bleed test needs it.');
+    if (!cal) throw new Error('Measure the latency first: the bleed test needs it.');
     // §10.1 step 2: the bleed test runs only when "I use headphones" is off (the card's button enforces
     // this too; programmatic callers such as R3 and B2 get the same rule here).
-    if (headphones()) throw new Error('The bleed test is for speakers: untick “I use headphones” first.');
-    if (ctx.store?.get('follow')?.enabled) throw new Error('Switch follow mode off first: the bleed test uses the follower’s capture.');
+    if (headphones()) throw new Error('The bleed test is for speakers: switch off “I use headphones” on Play first.');
+    if (ctx.store?.get('follow')?.enabled) throw new Error('Switch Follow mode off first: the bleed test uses the follower’s capture.');
     const engine = /** @type {any} */ (ctx.services?.session)?.engine;
     if (!engine?.song) throw new Error('Open a song first: the bleed test plays its backing.');
     const inst = engine.mixer?.instrumentStem ?? null;
@@ -459,8 +423,11 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       let tStart = a.currentTime;
       if (engine.state !== 'playing' && engine.state !== 'count-in') {
         const run = await engine.play({ countIn: false });
-        started = true;
+        started = run !== null;
         if (run) tStart = run.tStart;
+        else if (engine.state !== 'playing' && engine.state !== 'count-in') {
+          throw new DOMException('The bleed test was cancelled: playback stopped before it started', 'AbortError');
+        }
       }
       // Listen once the backing has made the round trip to the input.
       await sleepUntil(a, tStart + cal.rttFrames / cal.sampleRate + 0.1, sig);
@@ -573,7 +540,6 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
 
   return {
     measure,
-    measureEngineOffset,
     estimateBleed,
     useEstimate,
     saveBias,
@@ -674,11 +640,14 @@ function bindLatencyCard(ctx, svc, doc) {
   const offsetOut = $('engine-offset');
   const hpBox = $('headphones');
   const bleedBtn = $('measure-bleed');
+  const bleedWhy = $('bleed-why');
   const feelInput = $('latency-offset');
   const estimateBtn = $('use-estimate');
   const statusOut = $('calibration-status');
   /** Progress or result of the last action; cleared when the calibration changes. */
   let note = '';
+  /** The description last given to the bleed button, so a re-render writes nothing new. */
+  let describedWhy = '';
 
   const input = ctx.services?.input;
   // The readouts and the status line are rewritten on every sweep, mostly with the same text: write only changes.
@@ -698,35 +667,35 @@ function bindLatencyCard(ctx, svc, doc) {
     // The spinner is safe here: Measure is disabled while any job runs, so `loading` swallows no click.
     if (measureBtn) measureBtn.loading = svc.busy === 'measure';
     if (bleedBtn) bleedBtn.disabled = isBusy || hp || !cal;
+    const why = hp ? 'Not needed with headphones. To measure it, switch off “I use headphones” on Play.' : cal ? '' : 'Measure the latency first.';
+    write(bleedWhy, why);
+    if (bleedBtn && why !== describedWhy) {
+      describedWhy = why;
+      void setInnerAria(bleedBtn, { 'aria-description': why || null });
+    }
     if (hpBox && hpBox.checked !== hp) hpBox.checked = hp;
     if (feelInput && doc.activeElement !== feelInput) feelInput.value = String(settingOf(ctx, 'feelOffsetMs') ?? 0);
     if (allowBtn) allowBtn.hidden = !input || ctx.store?.get('input')?.granted === true;
   }
 
-  /**
-   * Fill the device wa-select from the input service. Before permission it has no option at all (its placeholder
-   * asks for input first) and is disabled; with permission but no named device it offers "Default input" (value '').
-   */
+  /** Counts device-list refreshes: a slow list() must not overwrite a newer one. */
+  let fillSeq = 0;
+
+  /** Fill the device wa-select from the input service (inputOptions). */
   async function fillDevices() {
     if (!deviceSel) return;
-    const st = ctx.store?.get('input') ?? {};
-    /** @type {{ value: string, label: string }[]} */
-    const opts = [];
-    if (st.test) opts.push({ value: st.deviceId, label: st.label || 'Test source' });
+    const seq = ++fillSeq;
+    /** @type {MediaDeviceInfo[]} */
     let devices = [];
     try {
       devices = input ? await input.list() : [];
     } catch (err) {
       console.warn('calibration: could not list the audio inputs', err);
     }
-    const labelled = devices.filter((d) => d.label);
-    if (!st.test) {
-      if (labelled.length) labelled.forEach((d, i) => opts.push({ value: d.deviceId, label: d.label || `Audio input ${i + 1}` }));
-      if (st.deviceId && !opts.some((o) => o.value === st.deviceId)) opts.unshift({ value: st.deviceId, label: st.label || 'Selected input' });
-    }
-    deviceSel.disabled = !opts.length || st.test === true;
-    const items = opts.length ? opts : st.granted ? [{ value: '', label: 'Default input' }] : [];
-    await setOptions(deviceSel, items, st.deviceId ?? '');
+    if (seq !== fillSeq) return;
+    const st = ctx.store?.get('input') ?? {};
+    deviceSel.disabled = !st.granted || st.test === true;
+    await setOptions(deviceSel, inputOptions(st, devices), st.deviceId ?? '');
   }
 
   /**
@@ -761,16 +730,16 @@ function bindLatencyCard(ctx, svc, doc) {
   allowBtn?.addEventListener('click', () => {
     if (!input) return;
     input.allow().then(() => fillDevices(), (err) => {
-      const refused = err?.name === 'NotAllowedError';
-      const message = refused ? 'Audio input was refused. Allow the microphone for this site in the browser, then try again.' : `Audio input failed: ${err?.message ?? err}`;
-      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message, detail: err instanceof Error ? err : String(err), fatal: false });
+      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: inputErrorText(err), detail: err instanceof Error ? err : String(err), fatal: false });
     }).finally(render);
   });
 
   deviceSel?.addEventListener('change', () => {
-    if (!input || !deviceSel.value) return;
-    input.select({ deviceId: deviceSel.value }).catch((err) => {
-      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: `Could not open that input: ${err?.message ?? err}`, detail: err instanceof Error ? err : String(err), fatal: false });
+    const deviceId = readControl(deviceSel);
+    if (!input || typeof deviceId !== 'string') return; // nothing selected: the select has no options
+    input.select({ deviceId }).catch((err) => {
+      fillDevices(); // the previous input stays selected: show it again
+      if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: inputErrorText(err), detail: err instanceof Error ? err : String(err), fatal: false });
     });
   });
 

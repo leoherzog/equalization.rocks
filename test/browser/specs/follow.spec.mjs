@@ -124,7 +124,7 @@ export default async ({ page, baseURL, log }) => {
   await openSession(page, baseURL, 'play');
   await page.evaluate(() => {
     window.__ev = [];
-    for (const type of ['follow-state', 'error', 'transport', 'edge-committed', 'calibration']) {
+    for (const type of ['follow-state', 'error', 'transport', 'edge-committed']) {
       window.__session.bus.addEventListener(type, (e) => {
         const d = e.detail ?? {};
         window.__ev.push({ t: performance.now(), type, state: d.state, display: d.display, enabled: d.enabled, message: d.message, kind: d.edge?.kind });
@@ -232,6 +232,32 @@ export default async ({ page, baseURL, log }) => {
     check(await page.evaluate(() => window.__session.settings.get('followKnob')) === Number(before ?? 0.6), 'followKnob not restored');
   });
 
+  await step('a refused or failed input shows on the card; the bench link shows only when measuring helps', async () => {
+    const read = () => page.evaluate(() => ({
+      code: window.__session.store.get('follow').code, shown: !document.getElementById('follow-warning').hidden,
+      text: document.getElementById('follow-warning-text').textContent, link: !document.getElementById('follow-bench-link').hidden,
+    }));
+    await page.evaluate(() => {
+      const { input } = window.__session.services;
+      window.__realInput = { allow: input.allow, select: input.select };
+      input.allow = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+      input.select = async () => { throw new Error('Device in use'); };
+      document.getElementById('allow-input').click();
+    });
+    await until(() => /^Audio input was blocked/.test(document.getElementById('follow-warning-text').textContent), null, 5000, 'the blocked-input message');
+    const blocked = await read();
+    metric('inputError.blocked', blocked);
+    check(blocked.shown, 'the callout is hidden after a refused permission');
+    if (blocked.code === 'no-permission') check(!blocked.link && !/Allow audio input first/.test(blocked.text), `with no permission: ${JSON.stringify(blocked)}`);
+    await page.evaluate(() => document.getElementById('input-channel').dispatchEvent(new Event('change')));
+    await until(() => /^That channel could not be chosen: Device in use/.test(document.getElementById('follow-warning-text').textContent), null, 5000, 'the failed-channel message');
+    await page.evaluate(() => {
+      Object.assign(window.__session.services.input, window.__realInput);
+      document.getElementById('input-channel').dispatchEvent(new Event('change'));
+    });
+    await until(() => !/could not be chosen/.test(document.getElementById('follow-warning-text').textContent), null, 5000, 'the message to clear after a successful choice');
+  });
+
   // ---- 1. preconditions: input, then calibration ---------------------------------------------------------
   await step('no calibration: the switch is disabled and #follow-warning says why', async () => {
     const before = await followStore();
@@ -268,6 +294,7 @@ export default async ({ page, baseURL, log }) => {
     check(u.toggleDisabled === true, 'the switch is enabled without a calibration');
     check(u.warningHidden === false && /latency/i.test(u.warning) && /test bench/i.test(u.warning), `#follow-warning: ${JSON.stringify(u.warning)} hidden ${u.warningHidden}`);
     check(u.warningShown === true, '#follow-warning is not drawn while follow mode is unavailable');
+    check(await page.evaluate(() => document.getElementById('follow-bench-link').checkVisibility()), 'no link to the Test bench without a calibration');
     const desc = await toggleDescription();
     check(desc === u.warning, `switch aria-description ${JSON.stringify(desc)} vs the warning ${JSON.stringify(u.warning)}`);
     check(u.cardHidden === false, '#follow is hidden with a song open');

@@ -55,11 +55,6 @@ export function keyTonic(key) {
   return (keySignature(key) < 0 ? FLATS : SHARPS)[key.tonic];
 }
 
-/** Major-key tonics by pitch class, C = 0. */
-export const MAJOR_TONICS = Object.freeze(Array.from({ length: 12 }, (_, t) => keyTonic({ tonic: t, mode: 'major' })));
-/** Minor-key tonics by pitch class, C = 0. */
-export const MINOR_TONICS = Object.freeze(Array.from({ length: 12 }, (_, t) => keyTonic({ tonic: t, mode: 'minor' })));
-
 /**
  * "B major", "F♯ minor", '' without a valid key.
  * @param {KeyName|null|undefined} key

@@ -8,7 +8,7 @@
 //   (the picked file's SHA-256 must be the song id).
 // - Renders `store.imports` (queued, running and failed jobs) into `#import-jobs` from `#tpl-import-job`:
 //   one wa-card per job, one `<li data-stage>` per §5.1 stage with a labelled wa-progress-bar and its state text.
-// - Shows the storage meter `#storage-use`.
+// - Shows the storage meter `#storage-use` and the player's instrument in the import card.
 // The importer (js/import/pipeline.js) wires the file input and the drop target. No DOM access at
 // import time.
 
@@ -16,8 +16,9 @@ import { route } from './router.js';
 import { confirmDialog } from './modal.js';
 import { fmtBpm, fmtBytes, fmtIsoDuration, fmtPct, fmtTime } from './format.js';
 import { EV, emit } from '../contracts/events.js';
+import { INSTRUMENT_LABELS } from '../contracts/instruments.js';
 import { stemsForModel } from '../contracts/stems.js';
-import { MODEL_NAMES } from '../import/pipeline.js';
+import { MODEL_NAMES, wasReported } from '../import/pipeline.js';
 import { setInnerAria, setProgress, setText } from './wa.js';
 
 /** "6 · HTDemucs" @param {string} modelId */
@@ -233,6 +234,7 @@ class LibraryView {
       else if (btn.dataset.action === 'delete') await this.remove(songId, title);
       else if (btn.dataset.action === 'resume') await this.resume(songId);
     } catch (err) {
+      if (wasReported(err)) return;
       emit(this.ctx.bus, EV.ERROR, { message: `“${title}”: ${err instanceof Error ? err.message : String(err)}`, detail: err instanceof Error ? err : String(err), fatal: false });
     }
   }
@@ -386,8 +388,8 @@ class LibraryView {
 }
 
 /**
- * Feature mount (js/features.js): shows the import and library cards, removes the view placeholder and
- * binds the library, the job cards, the filter and the storage meter.
+ * Feature mount (js/features.js): shows the import and library cards and binds the library, the job cards,
+ * the filter and the storage meter.
  * @param {AppContext} ctx
  */
 export function mount(ctx) {
@@ -395,7 +397,10 @@ export function mount(ctx) {
     const el = document.getElementById(id);
     if (el) el.hidden = false;
   }
-  document.querySelector('#library [data-placeholder]')?.remove();
+  const instrument = document.getElementById('import-instrument');
+  const showInstrument = () => { if (instrument) setText(instrument, INSTRUMENT_LABELS[ctx.settings.get('instrument')]); };
+  ctx.settings.subscribe('instrument', showInstrument);
+  showInstrument();
   const view = new LibraryView(ctx);
   view.rowsEl.addEventListener('click', (e) => view.onRowClick(e));
   view.filter?.addEventListener('input', () => view.renderRows());

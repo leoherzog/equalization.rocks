@@ -26,7 +26,7 @@
 
 import { EV, ENGINE_EV, emit, on } from '../contracts/events.js';
 import { OP, EVT } from '../contracts/messages.js';
-import { SAMPLE_RATE } from '../contracts/constants.js';
+import { SAMPLE_RATE, testHooksEnabled } from '../contracts/constants.js';
 import {
   INSTRUMENT_LABELS, MIC_INSTRUMENTS, PART_NOUNS, findFollowerRef, normalizeInstrument, partMissing,
 } from '../contracts/instruments.js';
@@ -34,7 +34,6 @@ import { getWorker } from '../util/worker-pool.js';
 import { createCapture } from './capture.js';
 import { outputLooksBluetooth } from '../audio/context.js';
 import { followConfigureArgs, partCalibration } from '../audio/calibrate.js';
-import { testHooksEnabled } from '../audio/input-service.js';
 import { TempoController, CONTROL, knobParams } from './controller.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -52,22 +51,22 @@ import { TempoController, CONTROL, knobParams } from './controller.js';
 export const FOLLOW_TEXT = Object.freeze({
   'no-song': 'Open a song to use Follow mode.',
   loading: 'The song is still loading.',
-  'no-analysis': 'Follow mode needs the song’s full analysis. Session is finishing it; this takes a few seconds.',
+  'no-analysis': 'Follow mode needs the song’s full analysis. Session Musician is finishing it; this takes a few seconds.',
   'analysis-failed': 'Follow mode needs the song’s full analysis, which could not be completed. Reopen the song to try again.',
   'no-reference': 'Follow mode needs the song’s guitar reference, which is not ready yet. Reopen the song to prepare it.',
-  'no-input-service': 'Audio input is not available in this version of Session.',
+  'no-input-service': 'Audio input is not available in this version of Session Musician.',
   'no-permission': 'Allow audio input first: Follow mode listens to your instrument.',
-  'no-calibration': 'Measure the latency first: Follow mode needs the round trip of this input and output. Open the test bench and run Measure latency.',
+  'no-calibration': 'Measure the latency first: Follow mode needs the round trip of this input and output. Open the Test bench and press Measure latency.',
   bluetooth: 'Follow mode is off: this output looks like Bluetooth, whose delay is too long and too unsteady to play along. Use wired headphones or speakers.',
   'sink-changed': 'Follow mode switched off because the audio output changed. Measure the latency for this output, then switch it on again.',
-  'output-changed': 'The audio output is not the one the latency was measured with: its delay or its name has changed (for example Bluetooth headphones instead of wired ones). Measure the latency again for this output on the test bench, then switch Follow mode on.',
+  'output-changed': 'The audio output is not the one the latency was measured with: its delay or its name has changed (for example Bluetooth headphones instead of wired ones). Measure the latency again for this output on the Test bench, then switch Follow mode on.',
   'input-changed': 'Follow mode switched off because the audio input changed. Measure the latency for this input, then switch it on again.',
-  estimate: 'Follow mode is using the browser’s latency estimate, not a measurement: the tempo may drift. Measure the latency on the test bench.',
-  spiral: 'Tempo is drifting: check the latency calibration on the test bench. The band now leads more.',
-  latency: 'The timing is off by more than the latency measurement allows: did the output change, for example to Bluetooth headphones? Session now makes up for the difference and the band leads more. Measure the latency again on the test bench.',
+  estimate: 'Follow mode is using the browser’s latency estimate, not a measurement: the tempo may drift. Measure the latency on the Test bench.',
+  spiral: 'Tempo is drifting: check the latency calibration on the Test bench. The band now leads more.',
+  latency: 'The timing is off by more than the latency measurement allows: did the output change, for example to Bluetooth headphones? Session Musician now makes up for the difference and the band leads more. Measure the latency again on the Test bench.',
   takeRecording: 'Follow mode cannot start while a fixed-rate take is recording. Stop the take first.',
   'part-missing': 'This song’s separated Keys stem holds almost none of your part, so Follow mode has nothing to follow. Play along with Follow mode off, or choose another instrument in Settings.',
-  'bleed-unmeasured': 'Your vocal mic also hears the band from the speakers, and that bleed has not been measured: Follow mode may take the band for you. Use headphones, or measure the speaker bleed on the test bench.',
+  'bleed-unmeasured': 'Your vocal mic also hears the band from the speakers, and that bleed has not been measured: Follow mode may take the band for you. Use headphones, or measure the speaker bleed on the Test bench.',
   'instrument-changed': 'Follow mode switched off because your instrument changed.',
 });
 
@@ -89,7 +88,7 @@ export function followText(code, instrument = 'guitar') {
       return `This song’s separated ${INSTRUMENT_LABELS[id]} stem holds almost none of your part, so Follow mode has nothing to follow. Play along with Follow mode off, or choose another instrument in Settings.`;
     case 'bleed-unmeasured':
       return id === 'drums'
-        ? 'Your drum mics also hear the band from the speakers, and that bleed has not been measured: Follow mode may take the band for you. Use headphones, or measure the speaker bleed on the test bench.'
+        ? 'Your drum mics also hear the band from the speakers, and that bleed has not been measured: Follow mode may take the band for you. Use headphones, or measure the speaker bleed on the Test bench.'
         : FOLLOW_TEXT['bleed-unmeasured'];
     default:
       return Object.hasOwn(FOLLOW_TEXT, code) ? FOLLOW_TEXT[/** @type {keyof typeof FOLLOW_TEXT} */ (code)] : null;
@@ -256,7 +255,7 @@ export class TimemapTrimmer {
 }
 
 /**
- * @typedef {{ ok: boolean, code: string|null, reason: string|null, warning: string|null }} Availability
+ * @typedef {{ ok: boolean, code: string|null, reason: string|null, warning: string|null, warningCodes: string[] }} Availability
  */
 
 /**
@@ -290,9 +289,9 @@ export function createFollowService(ctx, deps = {}) {
   /** 'off' | 'starting' | 'on' | 'stopping' */
   let phase = 'off';
   /** @type {Availability} */
-  let avail = { ok: false, code: 'no-song', reason: FOLLOW_TEXT['no-song'], warning: null };
+  let avail = { ok: false, code: 'no-song', reason: FOLLOW_TEXT['no-song'], warning: null, warningCodes: [] };
   /** A persistent warning raised while running (spiral guard) or by switching off (sink/input/bluetooth). */
-  let notice = /** @type {string|null} */ (null);
+  let notice = /** @type {keyof typeof FOLLOW_TEXT|null} */ (null);
   /** Bluetooth verdict for the current output: null (unknown yet), true or false. */
   let bluetooth = /** @type {boolean|null} */ (null);
   /** The calibration does not describe the output in use (fix round 4, `outputMismatch`), or null. */
@@ -359,7 +358,7 @@ export function createFollowService(ctx, deps = {}) {
   function check() {
     const s = session();
     const instrument = instrumentOf(s);
-    const no = (/** @type {string} */ code) => ({ ok: false, code, reason: followText(code, instrument), warning: null });
+    const no = (/** @type {string} */ code) => ({ ok: false, code, reason: followText(code, instrument), warning: null, warningCodes: [] });
     if (!s || !s.songId) return no('no-song');
     if (!s.loaded || !s.engine?.song) return no('loading');
     const stageB = s.analysis?.stageB;
@@ -379,25 +378,29 @@ export function createFollowService(ctx, deps = {}) {
     if (!cal) return no('no-calibration');
     if (bluetooth === true) return no('bluetooth');
     if (outputChanged) return no('output-changed');
-    const warnings = [];
-    if (cal.method === 'estimate') warnings.push(FOLLOW_TEXT.estimate);
+    const warningCodes = [];
+    if (cal.method === 'estimate') warningCodes.push('estimate');
     // A microphone part on speakers hears the band too; without a bleed measured for it on this input the
     // follower may lock onto the band (D33). Non-blocking: the band stays usable.
     if (MIC_INSTRUMENTS.includes(instrument) && !settings.get('headphones') && partCalibration(cal, instrument, inputChannel()).bleedG == null) {
-      warnings.push(followText('bleed-unmeasured', instrument));
+      warningCodes.push('bleed-unmeasured');
     }
-    return { ok: true, code: null, reason: null, warning: warnings.length ? warnings.join(' ') : null };
+    const warning = warningCodes.map((c) => followText(c, instrument)).join(' ') || null;
+    return { ok: true, code: null, reason: null, warning, warningCodes };
   }
 
   /**
-   * The `#follow-warning` text. A notice hides the availability warning, as before this round, except the
+   * The `#follow-warning` text and the FOLLOW_TEXT codes it is made of. A notice hides the availability warning, as before this round, except the
    * instrument change's: it is about the part just left, so the new part's own warnings follow it (a singer or a
    * drummer on speakers sees the 'bleed-unmeasured' advice before switching Follow mode on again).
-   * @returns {string|null}
+   * @returns {{ warning: string|null, warningCodes: string[] }}
    */
-  function warningText() {
-    if (notice === FOLLOW_TEXT['instrument-changed'] && avail.warning) return `${notice} ${avail.warning}`;
-    return notice ?? avail.warning;
+  function warnings() {
+    if (!notice) return { warning: avail.warning, warningCodes: avail.warningCodes };
+    if (notice === 'instrument-changed' && avail.warning) {
+      return { warning: `${FOLLOW_TEXT[notice]} ${avail.warning}`, warningCodes: [notice, ...avail.warningCodes] };
+    }
+    return { warning: FOLLOW_TEXT[notice], warningCodes: [notice] };
   }
 
   /** Re-evaluate the preconditions and publish them. */
@@ -444,7 +447,7 @@ export function createFollowService(ctx, deps = {}) {
       available: avail.ok,
       reason: avail.ok ? null : avail.reason,
       code: avail.ok ? null : avail.code,
-      warning: warningText(),
+      ...warnings(),
       phase,
       state,
       display: st,
@@ -507,7 +510,7 @@ export function createFollowService(ctx, deps = {}) {
     }
     const next = outputMismatch(cal, { outputLatency: typeof ac?.outputLatency === 'number' ? ac.outputLatency : null, label });
     // Back on the calibrated output: the switch-off notice no longer applies.
-    if (!next && notice === FOLLOW_TEXT['output-changed']) {
+    if (!next && notice === 'output-changed') {
       notice = null;
       publish(true);
     }
@@ -532,10 +535,10 @@ export function createFollowService(ctx, deps = {}) {
     lastDiag = out.diag;
     if (out.seek && r) r.pendingSeek = { deltaS: out.seek.deltaS, t: tc.now };
     // The latency guard (fix round 4) fires with `spiral` set too; its warning is the more specific one and stays.
-    const warn = out.diag.latency ? FOLLOW_TEXT.latency : out.diag.spiral && notice !== FOLLOW_TEXT.latency ? FOLLOW_TEXT.spiral : null;
+    const warn = out.diag.latency ? 'latency' : out.diag.spiral && notice !== 'latency' ? 'spiral' : null;
     if (warn && notice !== warn) {
       notice = warn;
-      ctx.announce(warn);
+      ctx.announce(FOLLOW_TEXT[warn]);
       publish(true);
     }
     if (r && r.runId !== null && ++r.ticks % Math.max(1, Math.round(1000 / TEMPO_HZ / 25)) === 0) {
@@ -842,7 +845,7 @@ export function createFollowService(ctx, deps = {}) {
     refresh();
     publish(true);
     if (reason === 'user') ctx.announce('Follow mode off: the band keeps the set tempo.');
-    else if (notice) ctx.announce(notice);
+    else if (notice) ctx.announce(FOLLOW_TEXT[notice]);
   }
 
   /** @param {() => Promise<any>} fn */
@@ -864,7 +867,7 @@ export function createFollowService(ctx, deps = {}) {
     // overwrite "the output changed" with "the input changed" before the switch-off has run (fix round 4).
     if (forcing) return;
     forcing = why;
-    if (why !== 'song') notice = FOLLOW_TEXT[why];
+    if (why !== 'song') notice = why;
     serial(() => doDisable({ reason: why })).catch((e) => console.warn('follow: disable failed', e));
   }
 
@@ -983,11 +986,11 @@ export function createFollowService(ctx, deps = {}) {
     toggle: () => (enabled ? svc.disable() : svc.enable()),
     /** Re-check the preconditions now. */
     refresh,
-    /** `{enabled, phase, available, code, reason, warning, state}` */
+    /** `{enabled, phase, available, code, reason, warning, warningCodes, state}` */
     get status() {
       return {
         enabled, phase, available: avail.ok, code: avail.ok ? null : avail.code, reason: avail.ok ? null : avail.reason,
-        warning: warningText(), state: displayState(),
+        ...warnings(), state: displayState(),
       };
     },
     get enabled() { return enabled; },
@@ -1003,8 +1006,6 @@ export function createFollowService(ctx, deps = {}) {
     onControl(fn) { controlFns.add(fn); return () => controlFns.delete(fn); },
     /** The controller (read-only use: κ̂, learned bias, diagnostics). */
     get controller() { return controller; },
-    /** The latest controller tick. */
-    get lastControl() { return lastDiag; },
     /** The last `fol/start` sent (`synthetic`: follow switched on while playing; `resume`: seeded after a recent lock). */
     get lastStart() { return lastStart; },
   };

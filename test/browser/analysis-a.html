@@ -15,7 +15,7 @@
     Run it with <code>node tools/run-browser-tests.mjs analysis-a</code>.</p>
   <output id="status">running…</output>
   <script type="module">
-    import { test, assert, metric, log, finish, loadF32, loadWav, fetchBytes, sha256Hex, testEnv } from './harness.js';
+    import { test, assert, metric, log, finish, loadF32, loadWav, fetchBytes, sha256Hex } from './harness.js';
     import { MODELS, modelUrl } from '../../js/contracts/models.js';
     import { importOrt } from '../../js/util/ort.js';
     import { OP, EVT } from '../../js/contracts/messages.js';
@@ -32,7 +32,6 @@
     const REF = '/_refdata/analysis/';
     const SONGS = ['basic', 'drift', 'waltz'];
     const PARITY_TOL = 1e-3;
-    const modules = Array.isArray(testEnv?.modules) ? testEnv.modules : undefined;
     const USER = { meter: null, tempoScale: 1, downbeatShift: 0 };
 
     const maxAbsDiff = (x, y) => {
@@ -148,7 +147,7 @@
         const client = freshWorker('analysis');
         try {
           const tInit = performance.now();
-          const init = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+          const init = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
           metric(`${song}.initMs`, round(performance.now() - tInit, 1), 'ms');
           let info = null;
           const stages = new Set();
@@ -211,7 +210,7 @@
       await writeFile(p.mix, encodeS16(a.channels));
       const client = freshWorker('analysis');
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4, modules });
+        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
         const args = { songId, dir: p.analysisDir, modelId: null, stemPaths: null, frames: a.frames, mixPath: p.mix };
         const t0 = performance.now();
         const x2 = await client.call(OP.AN_REGRID, { ...args, user: { meter: null, tempoScale: 2, downbeatShift: 0 } });
@@ -232,10 +231,6 @@
         const m3 = await client.call(OP.AN_REGRID, { ...args, user: { meter: 3, tempoScale: 1, downbeatShift: 1 } });
         metric('regrid.meter3.meter', m3.meter);
         assert(m3.meter === 3 && validateAnalysis(m3).length === 0, 'meter override 3 with a downbeat shift');
-        if (!modules || !modules.includes('js/analysis/stage-b.js')) {
-          const sb = await client.call(OP.AN_STAGE_B, { songId, modelId: 'htdemucs6s', stemPaths: {}, frames: a.frames, dir: p.analysisDir });
-          assert(sb.skipped === true, `an/stage-b without stage B: ${JSON.stringify(sb)}`);
-        }
       } finally {
         terminateWorker('analysis');
       }
@@ -246,8 +241,8 @@
       for (const n of [2, 4]) {
         const client = freshWorker('analysis');
         try {
-          const r = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: n, modules, warmup: true });
-          const again = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: n + 1, modules });
+          const r = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: n, warmup: true });
+          const again = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: n + 1 });
           rows[n] = r;
           metric(`threads.${n}.reported`, r.numThreads);
           metric(`threads.${n}.pthreadWorkers`, r.pthreads);

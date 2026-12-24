@@ -216,7 +216,7 @@ export default async ({ page, baseURL, log }) => {
       undefinedTags: [...new Set([...document.querySelectorAll('#app :not(:defined), #session-overlays :not(:defined)')].map((e) => e.localName))],
       features: Object.entries(window.__session.features).filter(([, v]) => v !== 'loaded'),
       alerts: document.getElementById('alerts').childElementCount,
-      placeholders: document.querySelectorAll('#app [data-placeholder]').length,
+      starting: Boolean(document.getElementById('session-loading')),
       mainPadding: getComputedStyle(document.getElementById('main-content')).padding,
       nestedWidth: document.querySelector('#session-views > wa-tab-panel[name="library"]').getBoundingClientRect().width,
       brand: (() => { const r = document.querySelector('header h1').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })(),
@@ -228,7 +228,7 @@ export default async ({ page, baseURL, log }) => {
     check(dom.undefinedTags.length === 0, `undefined components: ${dom.undefinedTags}`);
     check(dom.features.length === 0, `features not loaded: ${JSON.stringify(dom.features)}`);
     check(dom.alerts === 0, `${dom.alerts} alert(s) after start`);
-    check(dom.placeholders === 0, `${dom.placeholders} view placeholder(s) left`);
+    check(!dom.starting, 'the starting line is still there');
     check(dom.mainPadding === '0px', `main padding ${dom.mainPadding}`);
     check(dom.nestedWidth > 1000, `the nested panel is ${dom.nestedWidth}px wide: it is in the 600px column`);
     metrics.header = { brand: dom.brand, height: dom.header, h1Margin: dom.h1Margin };
@@ -618,6 +618,10 @@ export default async ({ page, baseURL, log }) => {
   await step('theme menu and cue keys', async () => {
     await open('/');
     await ready();
+    // With no song open, cue keys are claimed on the Footswitch view only.
+    await page.keyboard.press('PageDown');
+    await until(() => window.scrollY > 0 || document.documentElement.scrollHeight <= innerHeight, null, 3000, 'PageDown to scroll Songs with no song open');
+    await selectView(page, 'footswitch');
     await recordBus();
     const start = await page.evaluate(async () => {
       const { onThemeChange } = await import('/js/ui/token-color.js');
@@ -664,7 +668,7 @@ export default async ({ page, baseURL, log }) => {
   });
 
   /** Open Session on `view` with `basic` seeded and loaded, a test instrument as input, a calibration for it and
-   *  Follow me available (no import, no model). Used by both leave steps, so each can run on its own. */
+   *  Follow mode available (no import, no model). Used by both leave steps, so each can run on its own. */
   const seedAndCalibrate = async (view) => {
     await openSession(page, baseURL, view);
     // Seed `basic` with its truth stems straight into storage (as bench.spec and follow.spec do): no import, no model.
@@ -702,7 +706,7 @@ export default async ({ page, baseURL, log }) => {
         analysis: { status: 'done', stageB: 'skipped' },
       });
       await songs.refreshLibrary?.();
-      // Stage B builds the follower reference that Follow me needs.
+      // Stage B builds the follower reference that Follow mode needs.
       await S.services.importer.repair(id);
       const m = await songs.get(id);
       return { id, followerRefs: m.followerRefs.length, stageB: m.analysis.stageB };
@@ -733,12 +737,12 @@ export default async ({ page, baseURL, log }) => {
     });
     await until(() => Boolean(window.__session.store.get('input')?.label), null, 10000, 'the test input');
     if (view === 'play') {
-      // Without a calibration Follow me is unavailable: the switch is described by the warning's text.
-      await until(() => !document.getElementById('follow-warning').hidden, null, 10000, 'the Follow me warning');
+      // Without a calibration Follow mode is unavailable: the switch is described by the warning's text.
+      await until(() => !document.getElementById('follow-warning').hidden, null, 10000, 'the Follow mode warning');
       const warning = await page.evaluate(() => document.getElementById('follow-warning-text').textContent);
       const desc = await axDescription('switch', 'Follow my tempo and position');
       metrics.followDescription = desc;
-      check(Boolean(warning) && desc === warning, `the Follow me switch's description: ${JSON.stringify({ desc, warning })}`);
+      check(Boolean(warning) && desc === warning, `the Follow mode switch's description: ${JSON.stringify({ desc, warning })}`);
     }
     await page.evaluate(async () => {
       const S = window.__session;
@@ -753,7 +757,7 @@ export default async ({ page, baseURL, log }) => {
       saveCalibration(c);
       return S.services.calibration.refresh();
     });
-    await until(() => window.__session.store.get('follow')?.available === true, null, 10000, 'Follow me to become available');
+    await until(() => window.__session.store.get('follow')?.available === true, null, 10000, 'Follow mode to become available');
 
     return seeded;
   };
@@ -761,7 +765,7 @@ export default async ({ page, baseURL, log }) => {
   await step('leaving pauses and suspends', async () => {
     await seedAndCalibrate('play');
     const enabled = await page.evaluate(() => window.__session.services.follow.enable());
-    check(enabled === true && await page.evaluate(() => window.__session.services.follow.enabled), `Follow me did not switch on: ${enabled}`);
+    check(enabled === true && await page.evaluate(() => window.__session.services.follow.enabled), `Follow mode did not switch on: ${enabled}`);
     // Play (through the session service, not the view), feed the live take, and start a footswitch learn.
     await page.evaluate(async () => {
       const S = window.__session;
@@ -807,7 +811,7 @@ export default async ({ page, baseURL, log }) => {
     metrics.leave = { before, left };
     check(!left.playing && left.state !== 'stopped', `leaving did not pause: ${JSON.stringify(left)}`);
     check(left.x1 > 1 && left.x1 === left.x2 && Math.abs(left.x1 - before.x) < 2, `the position was not kept: ${JSON.stringify({ before: before.x, ...left })}`);
-    check(left.follow === false, 'Follow me is still on after leaving');
+    check(left.follow === false, 'Follow mode is still on after leaving');
     check(left.learn === 'AbortError' && left.learnState === null, `the learn was not cancelled: ${left.learn} ${JSON.stringify(left.learnState)}`);
     check(left.ctx === 'running', `the context was suspended at once: ${left.ctx}`);
     // A cue arriving through the manager, as a pedal's does, is dropped on another tab.

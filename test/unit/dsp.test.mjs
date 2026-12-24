@@ -12,12 +12,12 @@ import path from 'node:path';
 import { getFFT, getRealFFT, RealFFT, powerSpectrum } from '../../js/dsp/fft.js';
 import { hann, hamming, kaiser, besselI0 } from '../../js/dsp/window.js';
 import {
-  decimate2, decimate2Taps, decimate2Response, monoMean, DECIMATE2_TAPS, DECIMATE2_FC, DECIMATE2_BETA,
+  decimate2, decimate2Taps, monoMean, DECIMATE2_TAPS, DECIMATE2_FC, DECIMATE2_BETA,
 } from '../../js/dsp/resample.js';
 import { melFilterbank, hzToMel, melToHz } from '../../js/dsp/mel.js';
 import { encodeWav, decodeWav } from '../../js/dsp/wav.js';
 import {
-  median, mad, percentile, RunningPercentile, ema, emaAlpha, linregSlope, snrDb, rmsDb, DB_FLOOR,
+  median, mad, percentile, RunningPercentile, emaAlpha, linregSlope, snrDb,
 } from '../../js/dsp/stats.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -301,10 +301,6 @@ describe('resample.js', () => {
     assert.ok(ripple <= 0.01, `pass-band ripple ${ripple} dB`);
     assert.ok(stop <= -100, `stop band ${stop} dB`);
     const at11025 = db(responseFromTaps(h, 11025));
-    // decimate2Response agrees with the direct computation.
-    for (const f of [0, 1000, 10000, 11025, 12000]) {
-      assert.ok(Math.abs(decimate2Response(f) - responseFromTaps(h, f)) < 1e-12, `decimate2Response(${f})`);
-    }
     t.diagnostic(`dB at 1k ${out[1000].toFixed(6)}, 9k ${out[9000].toFixed(6)}, 10k ${out[10000].toFixed(6)}, ` +
       `11.025k ${at11025.toFixed(2)}, 11.5k ${out[11500].toFixed(1)}, 12k ${out[12000].toFixed(1)}; ` +
       `max ripple 0–10 kHz ${ripple.toFixed(6)} dB; max 11.5–22.05 kHz ${stop.toFixed(1)} dB`);
@@ -686,11 +682,8 @@ describe('stats.js', () => {
     assert.throws(() => percentile(A, 95), RangeError);
   });
 
-  test('mad, ema, emaAlpha, linregSlope', () => {
+  test('mad, emaAlpha, linregSlope', () => {
     assert.equal(mad([1, 1, 2, 2, 4, 6, 9]), 1);
-    assert.equal(ema(undefined, 5, 0.1), 5);
-    assert.equal(ema(NaN, 5, 0.1), 5);
-    assert.equal(ema(0, 1, 0.25), 0.25);
     assert.ok(Math.abs(emaAlpha(0.5, 0.02) - (1 - Math.exp(-0.04))) < 1e-15);
     const xs = Array.from({ length: 50 }, (_, i) => i * 0.1);
     assert.ok(Math.abs(linregSlope(xs, xs.map((x) => 3 * x + 1)) - 3) < 1e-12);
@@ -698,14 +691,10 @@ describe('stats.js', () => {
     assert.ok(Number.isNaN(linregSlope([1], [1])));
   });
 
-  test('snrDb and rmsDb', () => {
+  test('snrDb', () => {
     const n = 44100;
     const s = new Float32Array(n);
     for (let i = 0; i < n; i++) s[i] = Math.sin((2 * Math.PI * 441 * i) / n);
-    assert.ok(Math.abs(rmsDb(s) - 10 * Math.log10(0.5)) < 1e-6, `${rmsDb(s)}`);
-    assert.ok(Math.abs(rmsDb(s, 0, 100 * 10) - 10 * Math.log10(0.5)) < 1e-6, 'whole periods');
-    assert.equal(rmsDb(new Float32Array(10)), DB_FLOOR);
-    assert.equal(rmsDb(s, 10, 10), DB_FLOOR);
     const est = Float64Array.from(s, (v) => v * 1.01); // error = 0.01·s → SNR 40 dB
     assert.ok(Math.abs(snrDb(s, est) - 40) < 1e-6, `${snrDb(s, est)}`);
     assert.equal(snrDb(s, s), Infinity);

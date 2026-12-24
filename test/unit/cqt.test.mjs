@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
-  loadCqtPlan, cqt, cqtDownsample, cqtFrameCount, cqtPlanPayloadSha256, cqtBinFrequency, CQT_LOG_EPS,
+  loadCqtPlan, cqt, cqtDownsample, cqtFrameCount, CQT_LOG_EPS,
 } from '../../js/analysis/cqt.js';
 import {
   CHORD_LABELS, CHORD_ROOTS, CHORD_QUALITIES, CHORD_X, CHORD_N, CHORDMINI, triadOf, chordTones,
@@ -81,6 +81,9 @@ function makePlanBytes({ early = 1, octaves = 6, bpo = 24, fft = 512, hop = 2048
   return u8;
 }
 
+/** SHA-256 hex of a plan's payload, everything after the 128-byte header. @param {Uint8Array} bytes */
+const payloadSha256 = (bytes) => createHash('sha256').update(bytes.subarray(128)).digest('hex');
+
 /** Independent CQT: direct-form decimation and a naive DFT of the needed bins (float64). */
 function naiveCqt(plan, x) {
   const { downsample: ds } = plan;
@@ -132,7 +135,7 @@ function naiveCqt(plan, x) {
 }
 
 describe('CQT plan decoding', () => {
-  test('a synthetic plan decodes with every header field and array', async () => {
+  test('a synthetic plan decodes with every header field and array', () => {
     const bytes = makePlanBytes();
     const p = loadCqtPlan(bytes);
     assert.equal(p.formatVersion, 1);
@@ -148,7 +151,7 @@ describe('CQT plan decoding', () => {
     assert.equal(p.downsample.halfCoefficients.length, 128);
     assert.equal(p.downsample.delay, 127);
     assert.equal(p.downsample.gain, Math.SQRT2);
-    assert.equal(p.payloadSha256, await cqtPlanPayloadSha256(bytes));
+    assert.equal(p.payloadSha256, payloadSha256(bytes));
     // The decoded arrays are copies: changing the input does not change the plan.
     bytes[200] ^= 0xff;
     assert.equal(loadCqtPlan(makePlanBytes()).fftBins[1], p.fftBins[1]);
@@ -170,7 +173,7 @@ describe('CQT plan decoding', () => {
     assert.doesNotThrow(() => loadCqtPlan(makePlanBytes({ octaves: 5 })), 'a consistent 5-octave, 120-bin plan is valid');
   });
 
-  test('registry cqt-plan.bin header values (§A4.2)', { skip: SKIP_PLAN }, async () => {
+  test('registry cqt-plan.bin header values (§A4.2)', { skip: SKIP_PLAN }, () => {
     const bytes = readFileSync(/** @type {string} */ (PLAN_FILE));
     assert.equal(bytes.length, MODELS.cqtplan.bytes);
     assert.equal(createHash('sha256').update(bytes).digest('hex'), MODELS.cqtplan.sha256);
@@ -192,7 +195,7 @@ describe('CQT plan decoding', () => {
       assert.deepEqual(o, { index: i, sampleRate: 11025 / 2 ** i, hopLength: 1024 / 2 ** i, fftSize: 512, binStart: 120 - 24 * i, binCount: 24 }, `octave ${i}`);
     });
     assert.equal(p.rowOffsets[144], 1818);
-    assert.equal(await cqtPlanPayloadSha256(bytes), p.payloadSha256, 'payload SHA-256 recorded in the header');
+    assert.equal(payloadSha256(bytes), p.payloadSha256, 'payload SHA-256 recorded in the header');
     // The half filter is symmetric-Kaiser data: the centre tap is the largest.
     const h = p.downsample.halfCoefficients;
     assert.ok(h.every((v) => Math.abs(v) <= h[0]));
@@ -259,7 +262,7 @@ describe('CQT transform', () => {
 
   test('a 440 Hz sine peaks at CQT bin 90 ± 1 (registry plan)', { skip: SKIP_PLAN }, () => {
     const p = loadCqtPlan(readFileSync(/** @type {string} */ (PLAN_FILE)));
-    assert.ok(Math.abs(cqtBinFrequency(p, 90) - 440) < 0.1);
+    assert.ok(Math.abs(p.config.fmin * 2 ** (90 / p.config.binsPerOctave) - 440) < 0.1);
     const x = new Float32Array(3 * 22050);
     for (let i = 0; i < x.length; i++) x[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / 22050);
     const { F, frames } = cqt(p, x);

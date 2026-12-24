@@ -358,7 +358,7 @@ export async function measureRoundTrip(ctx, monoInput, {
     while (accepted.length + rejected.length < runs) {
       if (attempts >= runs + extraAttempts) break;
       attempts++;
-      if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+      signal?.throwIfAborted();
       onProgress?.({ via, run: accepted.length + rejected.length + 1, runs });
       const lead = (stretch ? stretch.leadS : 0) + MEASURE.leadS + Math.random() * MEASURE.leadRandS;
       const S = Math.ceil((ctx.currentTime + lead) * sr);
@@ -487,20 +487,6 @@ function writeAll(storage, all) {
 function assertValid(cal) {
   const problems = validateCalibration(cal);
   if (problems.length) throw new TypeError(`invalid calibration: ${problems.join('; ')}`);
-}
-
-/**
- * Every valid stored calibration by key.
- * @param {{ storage?: StorageLike|null }} [o]
- * @returns {Record<string, Calibration>}
- */
-export function loadAllCalibrations({ storage = globalThis.localStorage ?? null } = {}) {
-  /** @type {Record<string, Calibration>} */
-  const out = {};
-  for (const [k, v] of Object.entries(readAll(storage))) {
-    if (validateCalibration(v).length === 0) out[k] = /** @type {Calibration} */ (v);
-  }
-  return out;
 }
 
 /**

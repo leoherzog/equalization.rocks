@@ -291,8 +291,10 @@ async function record({ takeId, paths }) {
     state.rec = null;
     state.failedRec = null;
     if (rec.error) throw rec.error;
-    for (const h of rec.handles) {
-      try { h.flush(); } finally { h.close(); }
+    try {
+      for (const h of rec.handles) h.flush();
+    } finally {
+      for (const h of rec.handles) h.close();
     }
     const control = state.follower ? state.follower.controlLog.slice(rec.logStart) : [];
     return { firstFrame: rec.firstFrame ?? 0, frames: rec.frames, gaps: rec.gaps, control, stateFile: rec.statePath };
@@ -394,7 +396,7 @@ async function replay({ paths, control = [], options = {} }, { signal }) {
     for (const u of f.push(firstFrame + at, mic.subarray(at, at + n), back.subarray(at, at + n))) updates.push(u);
     if ((at / chunk) % 32 === 31) {
       await new Promise((r) => setTimeout(r, 0)); // let the live drain run
-      if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+      signal.throwIfAborted();
     }
   }
   return { updates, relocations: f.relocations, edgeLog: f.edgeLog };

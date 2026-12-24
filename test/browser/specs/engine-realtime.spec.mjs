@@ -109,7 +109,6 @@ async function inPage({ playS }) {
   check(ctx.sampleRate === SR, `sampleRate ${ctx.sampleRate}`);
   const btEarly = ctxMod.outputLooksBluetooth(ctx);
   check(btEarly === null || ctx.currentTime >= 1, `outputLooksBluetooth before 1 s of audio: ${btEarly}`);
-  check(ctxMod.renderSizeNeedsReload('default') === false && ctxMod.renderSizeNeedsReload(64) === true, 'renderSize is reload-only');
   if (ctx.state !== 'running') await ctx.resume();
   check(ctx.state === 'running', `context state ${ctx.state}`);
   metric('ctx.baseLatency', ctx.baseLatency, 's');

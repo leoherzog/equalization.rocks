@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import * as wa from '../../js/ui/wa.js';
-import { createOption, readControl, readoutRow, setOptions, setProgress, setText, writeControl } from '../../js/ui/wa.js';
+import { readControl, readoutRow, setOptions, setProgress, setText, writeControl } from '../../js/ui/wa.js';
 
 /** A stand-in element: attributes, children, text and the properties a test gives it. */
 function fakeEl(localName, props = {}) {
@@ -27,8 +27,8 @@ const fakeDoc = { createElement: (name) => fakeEl(name) };
 
 describe('the module', () => {
   test('exports exactly the adapter functions', () => {
-    assert.deepEqual(Object.keys(wa).sort(), ['applyInnerAria', 'createOption', 'innerControl', 'lazyTooltip', 'quietBadge',
-      'readControl', 'readoutRow', 'setInnerAria', 'setOptions', 'setPressed', 'setProgress', 'setText', 'whenDefinedUnder', 'writeControl']);
+    assert.deepEqual(Object.keys(wa).sort(), ['applyInnerAria', 'innerControl', 'readControl', 'readoutRow', 'setInnerAria',
+      'setOptions', 'setPressed', 'setProgress', 'setText', 'writeControl']);
   });
 });
 
@@ -44,14 +44,6 @@ describe('readControl and writeControl', () => {
       writeControl(el, 1);
       assert.equal(el.checked, true, 'a truthy value checks it');
     }
-  });
-
-  test('a native checkbox or radio: checked', () => {
-    const box = fakeEl('input', { type: 'checkbox', checked: false, value: 'on' });
-    assert.equal(readControl(box), false);
-    writeControl(box, true);
-    assert.equal(box.checked, true);
-    assert.equal(readControl(fakeEl('input', { type: 'radio', checked: true, value: 'a' })), true);
   });
 
   test('wa-slider: a number both ways', () => {
@@ -88,26 +80,9 @@ describe('readControl and writeControl', () => {
     writeControl(text, null);
     assert.equal(text.value, '');
   });
-
-  test('a native text control: its value as a string', () => {
-    const el = fakeEl('input', { type: 'text', value: 'abc' });
-    assert.equal(readControl(el), 'abc');
-    writeControl(el, 7);
-    assert.equal(el.value, '7');
-  });
 });
 
-describe('createOption and setOptions', () => {
-  test('createOption makes a wa-option with a value attribute and text', () => {
-    const o = createOption(fakeDoc, 2, '2 bars');
-    assert.equal(o.localName, 'wa-option');
-    assert.equal(o.getAttribute('value'), '2');
-    assert.equal(o.textContent, '2 bars');
-    assert.equal(o.hasAttribute('disabled'), false);
-    assert.equal(createOption(fakeDoc, '', 'System default').getAttribute('value'), '', "'' is a valid value");
-    assert.equal(createOption(fakeDoc, 'x', 'X', { disabled: true }).hasAttribute('disabled'), true);
-  });
-
+describe('setOptions', () => {
   /** A stand-in wa-select that records every value assignment. */
   function fakeSelect(value = null) {
     const writes = [];
@@ -117,14 +92,14 @@ describe('createOption and setOptions', () => {
     el.writes = writes;
     return el;
   }
-  const items = [{ value: '', label: 'System default' }, { value: 'a', label: 'Speakers' }, { value: 'b', label: 'Headphones', disabled: true }];
+  const items = [{ value: '', label: 'System default' }, { value: 'a', label: 'Speakers' }, { value: 'b', label: 'Headphones' }];
 
   test('it replaces the options, selects the value, and assigns it again after the select has rendered', async () => {
     const sel = fakeSelect();
     const got = await setOptions(sel, items, 'a');
     assert.equal(got, 'a');
-    assert.deepEqual(sel.children.map((o) => [o.getAttribute('value'), o.textContent, o.hasAttribute('disabled')]),
-      [['', 'System default', false], ['a', 'Speakers', false], ['b', 'Headphones', true]]);
+    assert.deepEqual(sel.children.map((o) => [o.localName, o.getAttribute('value'), o.textContent]),
+      [['wa-option', '', 'System default'], ['wa-option', 'a', 'Speakers'], ['wa-option', 'b', 'Headphones']]);
     assert.deepEqual(sel.writes, ['a', 'a'], 'at once, and after updateComplete');
   });
 

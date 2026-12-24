@@ -4,11 +4,11 @@
 // - open(songId): manifest and analysis through `ctx.services.songs`, one Pcm per stem filled by the io worker
 //   (`io/load-stems`), a `Grid`, the engine (created once per AudioContext) and `engine.load(...)`. The previous
 //   song's Pcm references are dropped first (the engine unloads them), so they can be collected.
-// - Repair on open: when stage B is pending/skipped/failed and `js/analysis/stage-b.js` exists, or no follower
-//   reference matches (44100, FEATURE_VERSION, modelId, the player's stem) and `js/follow/reference.js` exists, the
-//   importer's `repair(songId, {stem})` runs in the background ("Finishing analysis…") and the analysis is re-read
-//   when it resolves; playback continues meanwhile. A song with no usable analysis at all is repaired before it can
-//   play.
+// - Repair on open: when stage B is pending/skipped/failed, or no follower reference matches (44100, FEATURE_VERSION,
+//   modelId, the player's stem), the importer's `repair(songId, {stem})` runs in the background ("Finishing
+//   analysis…") and the analysis is re-read when it resolves; playback continues meanwhile. An analysis that is
+//   outdated or lacks the song's grid edits is updated by a regrid instead. A song with no usable analysis at all
+//   is repaired before it can play.
 // - Your instrument (instruments round D26-D32): the song is opened with the normalized `settings.instrument`
 //   (`instrument`, also `store.song.instrument`) and its stem (`instrumentStem`). Changing the setting reopens the
 //   song (the Pcm is reused, also after two quick changes; the overview is recomputed without the new part) unless
@@ -31,7 +31,7 @@
 // 'peaks' {songId}, 'closed' {songId}.
 // The pure helpers at the top are exported for tests; nothing touches browser globals at import time.
 
-import { ANALYSIS_REVISION, FEATURE_VERSION, SAMPLE_RATE, appUrl } from '../contracts/constants.js';
+import { ANALYSIS_REVISION, FEATURE_VERSION, SAMPLE_RATE } from '../contracts/constants.js';
 import { ENGINE_EV, EV, TRANSPORT_CUES, emit, on } from '../contracts/events.js';
 import { Grid } from '../contracts/grid.js';
 import {
@@ -41,7 +41,9 @@ import { OP } from '../contracts/messages.js';
 import { SEPARATION_MODEL_IDS } from '../contracts/models.js';
 import { createPcm, pcmViews } from '../contracts/sab-layouts.js';
 import { STEMS_6, STEM_LABELS, instrumentStem as instrumentStemFor, stemsForModel } from '../contracts/stems.js';
+import { median } from '../dsp/stats.js';
 import { PlaybackEngine } from '../engine/engine.js';
+import { wasReported } from '../import/pipeline.js';
 import { getWorker } from '../util/worker-pool.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -56,15 +58,15 @@ import { getWorker } from '../util/worker-pool.js';
 /** @typedef {{ min: Float32Array, max: Float32Array, peak: number, durationS: number }} Peaks */
 
 /** Number of min/max bins of the waveform overview (§2.10). */
-export const PEAK_BINS = 2000;
+const PEAK_BINS = 2000;
 /** The instrument stem's default guide volume (§7.5). */
 export const GUIDE_VOL_DB = -12;
 /** Manual tempo range in percent (§7.4). */
-export const TEMPO_RANGE = Object.freeze([50, 150]);
+const TEMPO_RANGE = Object.freeze([50, 150]);
 /** Below this tempo the transport shows a warning (§2.10). */
 export const TEMPO_WARN_PCT = 75;
 /** Taps further apart than this start a new tap-tempo sequence. */
-export const TAP_RESET_MS = 2000;
+const TAP_RESET_MS = 2000;
 /** store.transport refresh period (≤ 10 Hz, §2.3). */
 const TRANSPORT_MS = 100;
 /** Debounce of manifest writes (each patch rewrites the manifest, S1). */
@@ -75,20 +77,13 @@ const REPAIRABLE_STAGE_B = new Set(['pending', 'skipped', 'failed']);
 /** @param {number} v @param {number} lo @param {number} hi */
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-/** @param {number[]} values */
-function median(values) {
-  const s = [...values].sort((a, b) => a - b);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m] : 0.5 * (s[m - 1] + s[m]);
-}
-
 /**
  * The effective count-in (§7.6): the song's override when set, else the Settings defaults.
  * @param {{ countIn?: CountIn | null } | null | undefined} user manifest.user
  * @param {{ countIn: boolean, countInBars: number }} defaults Settings values
  * @returns {CountIn}
  */
-export function effectiveCountIn(user, defaults) {
+function effectiveCountIn(user, defaults) {
   const o = user?.countIn;
   if (o && typeof o === 'object') return { enabled: Boolean(o.enabled), bars: o.bars === 2 ? 2 : 1 };
   return { enabled: Boolean(defaults.countIn), bars: defaults.countInBars === 2 ? 2 : 1 };
@@ -100,7 +95,7 @@ export function effectiveCountIn(user, defaults) {
  * @param {StemName|null} instrument
  * @returns {StemMix}
  */
-export function defaultStemMix(stem, instrument) {
+function defaultStemMix(stem, instrument) {
   return stem === instrument ? { mute: true, solo: false, volDb: GUIDE_VOL_DB } : { mute: false, solo: false, volDb: 0 };
 }
 
@@ -178,42 +173,57 @@ export function tapTempoPct(tapsMs, localBpm, currentPct = 100) {
   return clamp(Math.round(cands[0]), TEMPO_RANGE[0], TEMPO_RANGE[1]);
 }
 
+/** @param {Analysis} analysis */
+const fromTruth = (analysis) => analysis.sectionsSource === 'truth' || analysis.inputs?.models?.beatthis === 'truth';
+
 /**
  * Whether an analysis was written by the app's own models before the current `ANALYSIS_REVISION` (§4.7,
  * integration round 4). Analyses built from a song's truth (test songs) never are.
  * @param {Analysis|null} analysis
  */
 export function analysisOutdated(analysis) {
-  if (!analysis) return false;
-  if (analysis.sectionsSource === 'truth' || analysis.inputs?.models?.beatthis === 'truth') return false;
+  if (!analysis || fromTruth(analysis)) return false;
   return (Number(analysis.revision) || 1) < ANALYSIS_REVISION;
 }
 
 /**
- * Whether a song needs a repair job on open (§2.10, §4.7), and why. `reanalyse` (integration round 4): the
- * analysis predates `ANALYSIS_REVISION`, so `an/regrid` re-runs the grid, sections and stage B from the cached
- * logits (never separation); it also covers the other two. `followerRef` (instruments round D27, D29): the
- * player's stem has no reference at today's sample rate and FEATURE_VERSION, or stage B is done with an intensity
- * table that lacks the stem's per-bar rates (`followerRefMissing`). Without a stem, the legacy stem: for every
- * song imported before the instruments round that is the old model-only check.
+ * Whether the song's grid edits (meter, tempo scale, downbeat shift) are not in its analysis: the page closed
+ * while the beat grid was being updated. Analyses built from a song's truth are never re-run.
  * @param {SongManifest} manifest
  * @param {Analysis|null} analysis
- * @param {{ stageB: boolean, reference: boolean, regrid?: boolean }} available which optional modules and jobs exist
+ */
+export function gridEditsPending(manifest, analysis) {
+  const applied = analysis?.gridFlags?.user;
+  const wanted = manifest.user;
+  if (!applied || !wanted || fromTruth(/** @type {Analysis} */ (analysis))) return false;
+  return (wanted.meter ?? null) !== applied.meter || (wanted.tempoScale ?? 1) !== applied.tempoScale
+    || (wanted.downbeatShift ?? 0) !== applied.downbeatShift;
+}
+
+/**
+ * Whether a song needs a repair job on open (§2.10, §4.7), and why. `reanalyse`: the analysis predates
+ * `ANALYSIS_REVISION` or lacks the song's grid edits, so `an/regrid` re-runs the grid, sections and stage B from
+ * the cached logits (never separation); it also covers the other two. `followerRef` (D27, D29): the player's stem
+ * has no reference at today's sample rate and FEATURE_VERSION, or stage B is done with an intensity table that
+ * lacks the stem's per-bar rates (`followerRefMissing`). Without a stem, the legacy stem.
+ * @param {SongManifest} manifest
+ * @param {Analysis|null} analysis
  * @param {StemName|null} [stem] the player's stem; undefined or null = the legacy stem
  * @returns {{ stageB: boolean, followerRef: boolean, reanalyse: boolean }}
  */
-export function repairNeeds(manifest, analysis, available, stem) {
+export function repairNeeds(manifest, analysis, stem) {
   const modelId = manifest.separation?.modelId;
   const mB = manifest.analysis?.stageB;
   const aB = analysis?.stageB;
-  const stageB = available.stageB && (REPAIRABLE_STAGE_B.has(String(mB)) || (aB !== undefined && aB !== 'done'));
+  const stageB = REPAIRABLE_STAGE_B.has(String(mB)) || (aB !== undefined && aB !== 'done');
   // Not a separation model: there is no stem to resolve, so only the model-only match below applies.
   const legacy = SEPARATION_MODEL_IDS.includes(/** @type {any} */ (modelId)) ? legacyRefStem(/** @type {SeparationModelId} */ (modelId)) : null;
-  const missing = legacy === null
+  const followerRef = legacy === null
     ? !(manifest.followerRefs ?? []).some((r) => r.sr === SAMPLE_RATE && r.featureVersion === FEATURE_VERSION && r.modelId === modelId)
     : followerRefMissing(manifest, analysis, stem ?? legacy);
-  const reanalyse = Boolean(available.regrid) && manifest.separation?.status === 'done' && Boolean(modelId) && analysisOutdated(analysis);
-  return { stageB, followerRef: available.reference && missing, reanalyse };
+  const reanalyse = manifest.separation?.status === 'done' && Boolean(modelId)
+    && (analysisOutdated(analysis) || gridEditsPending(manifest, analysis));
+  return { stageB, followerRef, reanalyse };
 }
 
 /**
@@ -224,7 +234,7 @@ export function repairNeeds(manifest, analysis, available, stem) {
  * @param {{ bins?: number, yieldFn?: (() => Promise<void>) | null, isStale?: () => boolean }} [o]
  * @returns {Promise<Peaks|null>} null when `isStale()` became true
  */
-export async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = null, isStale = () => false } = {}) {
+async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = null, isStale = () => false } = {}) {
   const min = new Float32Array(bins);
   const max = new Float32Array(bins);
   let peak = 0;
@@ -291,6 +301,8 @@ export class SongSession extends EventTarget {
   /** @type {Peaks|null} */ #peaks = null;
   /** @type {Record<string, StemMix>} */ #mix = {};
   #loaded = false;
+  /** The play() still waiting to start, or null; pause() and stop() clear it. @type {object|null} */
+  #starting = null;
   #gen = 0;
   /**
    * Counts the times the session left the song it held (`#leave`: an open past its checks, `#unpublish`). A job of
@@ -314,7 +326,6 @@ export class SongSession extends EventTarget {
   /** @type {Promise<unknown>} */ #persisting = Promise.resolve();
   /** @type {any} */ #transportTimer = null;
   /** @type {string} */ #lastTransport = '';
-  /** @type {Map<string, boolean>} */ #modules = new Map();
   #forcedApplied = false;
   #reloading = false;
   /** @type {string} */ #busState = 'stopped';
@@ -413,7 +424,7 @@ export class SongSession extends EventTarget {
         if (cur?.songId === songId) store.set('song', { ...cur, instrument: id });
       } else {
         this.#peaks = null; // the overview is the backing without your part
-        this.open(songId).catch((e) => this.#error('Could not reopen the song', e));
+        this.open(songId).catch((e) => { if (!wasReported(e)) this.#error('Could not reopen the song', e); });
       }
     }
     if (announce) this.#ctx.announce(`Your part is now ${INSTRUMENT_LABELS[id]}.`);
@@ -492,25 +503,6 @@ export class SongSession extends EventTarget {
   #error(message, err) {
     console.warn(`session: ${message}`, err);
     emit(this.#ctx.bus, EV.ERROR, { message: `${message}: ${messageOf(err)}`, detail: err instanceof Error ? err : String(err), fatal: false });
-  }
-
-  /** @param {string} path repo-relative module path @returns {Promise<boolean>} */
-  async #moduleExists(path) {
-    const hit = this.#modules.get(path);
-    if (hit !== undefined) return hit;
-    // The test runner lists every module; asking it avoids a logged 404 (§12 F3).
-    const listed = /** @type {any} */ (globalThis).__SESSION_TEST_ENV__?.modules;
-    let ok;
-    if (Array.isArray(listed)) ok = listed.includes(path);
-    else {
-      try {
-        ok = (await fetch(appUrl(path), { method: 'HEAD', cache: 'no-store' })).ok;
-      } catch {
-        ok = false;
-      }
-    }
-    this.#modules.set(path, ok);
-    return ok;
   }
 
   /** Create the engine once per AudioContext (§2.10). @param {StemName|null} instrument */
@@ -765,7 +757,8 @@ export class SongSession extends EventTarget {
   #unpublish(songId, { silent = false } = {}) {
     const wasLoaded = this.#loaded;
     this.#leave();
-    if (this.#engine && (this.#engine.state === 'playing' || this.#engine.state === 'count-in')) this.#engine.stop();
+    if (this.playing || this.#isStarting) this.#engine?.stop();
+    this.#starting = null;
     this.#loaded = false;
     this.#stopTransportTimer();
     this.#songId = null;
@@ -828,22 +821,16 @@ export class SongSession extends EventTarget {
       this.#setStatus('Finishing analysis…');
       return;
     }
-    const available = {
-      stageB: await this.#moduleExists('js/analysis/stage-b.js'),
-      reference: await this.#moduleExists('js/follow/reference.js'),
-      regrid: typeof importer.regrid === 'function',
-    };
     if (gen !== this.#gen) return;
-    const needs = repairNeeds(manifest, this.#analysis, available, stem);
+    const needs = repairNeeds(manifest, this.#analysis, stem);
     if (!needs.stageB && !needs.followerRef && !needs.reanalyse) return;
     if (activeJobs(importer).some((j) => j.songId === songId && (j.kind === 'repair' || j.kind === 'regrid'))) {
       this.#recheck = songId;
       return;
     }
     if (needs.reanalyse) {
-      // An analysis from before ANALYSIS_REVISION (§4.7): re-run it from the cached logits in the background,
-      // exactly as the grid tools do with the user's grid edits unchanged. Never re-separates. A failure is
-      // logged, not alerted: the old analysis stays usable and the next open tries again.
+      // Re-run from the cached logits in the background, exactly as the grid tools do, with the song's stored grid
+      // edits. Never re-separates. The old analysis stays usable after a failure and the next open tries again.
       this.regrid({}, { auto: true }).catch((e) => {
         if (!isAbort(e)) console.warn(`Session: could not update the analysis of ${songId}`, e);
       });
@@ -870,7 +857,7 @@ export class SongSession extends EventTarget {
           this.#ctx.announce(`Follow mode is ready for your ${PART_NOUNS[this.#instrumentId ?? 'guitar']} part.`);
         }
       } catch (e) {
-        if (current() && !isAbort(e)) this.#error('Could not finish the analysis', e);
+        if (current() && !isAbort(e) && !wasReported(e)) this.#error('Could not finish the analysis', e);
       } finally {
         if (this.#repair === run) {
           this.#repair = null;
@@ -1066,46 +1053,58 @@ export class SongSession extends EventTarget {
     return this.#loaded && (st === 'playing' || st === 'count-in');
   }
 
+  /** True while a play, or the restart of a seek, is waiting to start. */
+  get #isStarting() {
+    return this.#starting !== null || this.#engine?.starting === true;
+  }
+
   /**
-   * Play from the current position with the effective count-in (§7.6).
+   * Play from the current position with the effective count-in (§7.6). Resolves null when it did not start:
+   * already playing or starting, or paused, stopped or closed first.
    * @param {{ countIn?: boolean | CountIn }} [o]
    */
   async play({ countIn } = {}) {
     const engine = this.#ready();
-    if (!engine || this.playing) return null;
-    const ac = /** @type {AudioContext} */ (engine.context);
-    if (ac.state === 'suspended' && typeof ac.resume === 'function') await ac.resume().catch(() => {});
-    const ci = countIn === undefined ? this.#ctx.store.get('countIn') : countIn;
+    if (!engine || this.playing || this.#isStarting) return null;
+    const start = {};
+    this.#starting = start;
     try {
+      const ac = /** @type {AudioContext} */ (engine.context);
+      if (ac.state === 'suspended' && typeof ac.resume === 'function') await ac.resume().catch(() => {});
+      if (this.#starting !== start || this.#ready() !== engine) return null;
+      const ci = countIn === undefined ? this.#ctx.store.get('countIn') : countIn;
       return await engine.play({ countIn: typeof ci === 'boolean' ? { enabled: ci, bars: this.#ctx.store.get('countIn').bars } : ci });
     } catch (e) {
       this.#error('Could not start playback', e);
       return null;
+    } finally {
+      if (this.#starting === start) this.#starting = null;
     }
   }
 
-  /** Pause (the next play resumes here). */
+  /** Pause (the next play resumes here). A play that is still starting is cancelled. */
   pause() {
-    const engine = this.#ready();
-    if (engine && this.playing) engine.pause();
+    this.#starting = null;
+    this.#ready()?.pause();
   }
 
   /** Stop: the next play starts at the beginning. */
   stop() {
     const engine = this.#ready();
     if (!engine) return;
+    this.#starting = null;
     engine.stop();
     this.#publishTransport(true);
     this.#rememberPosition();
   }
 
-  /** Play or pause. */
+  /** Play or pause; a press while playback is still starting cancels the start. */
   togglePlay() {
     if (!this.#ready()) {
       this.#ctx.announce('No song is open. Choose one under Songs.');
       return Promise.resolve(null);
     }
-    if (this.playing) {
+    if (this.playing || this.#isStarting) {
       this.pause();
       return Promise.resolve(null);
     }
@@ -1289,7 +1288,7 @@ export class SongSession extends EventTarget {
     }
     const mute = !(this.#mix[inst]?.mute ?? true);
     this.setStem(inst, { mute });
-    this.#ctx.announce(mute ? `${label} muted` : `${label} guide on`);
+    this.#ctx.announce(mute ? `${label} muted` : `${label} unmuted`);
   }
 
   /** Apply or lift the forced guide mute (§8.6) when Follow mode or the headphones setting changes. */
@@ -1324,8 +1323,9 @@ export class SongSession extends EventTarget {
     const current = () => this.#epoch === epoch && this.#loaded;
     const u = this.#manifest.user;
     const prev = { meter: u.meter ?? null, tempoScale: u.tempoScale ?? 1, downbeatShift: u.downbeatShift ?? 0 };
+    const edits = !auto || (gridEditsPending(this.#manifest, this.#analysis) && !analysisOutdated(this.#analysis));
     this.#regridding = true;
-    this.#setStatus(auto ? 'Updating the analysis for this version…' : 'Updating the beat grid…');
+    this.#setStatus(edits ? 'Updating the beat grid…' : 'Updating the analysis for this version…');
     this.dispatchEvent(new CustomEvent('regrid', { detail: { songId, running: true, auto } }));
     try {
       await this.#flushPersist();
@@ -1364,7 +1364,7 @@ export class SongSession extends EventTarget {
       // Nothing loaded (the session left the song, or its data is gone): nothing to announce.
       if (!applied) return r;
       const grid = this.#grid;
-      if (grid && auto) this.#ctx.announce(`Analysis updated for this version: ${this.#analysis?.sections?.length ?? 0} sections.`);
+      if (grid && !edits) this.#ctx.announce(`Analysis updated for this version: ${this.#analysis?.sections?.length ?? 0} sections.`);
       else if (grid) this.#ctx.announce(`Beat grid updated: ${grid.nBars} bars of ${grid.meter}.`);
       return r;
     } finally {

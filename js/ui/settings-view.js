@@ -24,7 +24,7 @@ import { innerTarget } from './key-target.js';
 import { readControl, setOptions, writeControl } from './wa.js';
 
 /** Settings keys that only take effect after a page reload. */
-export const RELOAD_KEYS = Object.freeze(['renderSize']);
+const RELOAD_KEYS = Object.freeze(['renderSize']);
 
 /**
  * The control of one settings key. A wa-radio-group is one element that carries the name, so a plain attribute
@@ -83,7 +83,7 @@ export function applyOutputSetting(ctx, { peek = peekSharedContext, switchTo = s
       try {
         await switchTo(want, { bus: ctx.bus });
       } catch (err) {
-        emit(ctx.bus, EV.ERROR, { message: 'That audio output could not be opened; Session keeps playing through the previous one.', detail: err, fatal: false });
+        emit(ctx.bus, EV.ERROR, { message: 'That audio output could not be opened; Session Musician keeps playing through the previous one.', detail: err, fatal: false });
         if (now !== null && ctx.settings.get('sinkId') === want) ctx.settings.set('sinkId', now);
       }
     });
@@ -106,14 +106,9 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
   const saveBtn = /** @type {any} */ (dialog.querySelector('wa-button[data-choice="save"]'));
   const outputSelect = /** @type {any} */ (document.getElementById('output-device'));
   const clickVolume = fieldOf(form, 'clickVolume');
-  const clickReadout = document.getElementById('click-volume-readout');
   let devicesEdited = false;
-  // The slider's own value bubble shows the same percentage as the readout beside it.
   if (clickVolume) clickVolume.valueFormatter = fmtPct;
 
-  const updateReadouts = () => {
-    if (clickVolume && clickReadout) clickReadout.textContent = fmtPct(Number(clickVolume.value));
-  };
   const updateReload = () => {
     if (reloadBtn) reloadBtn.hidden = ctx.settings.get('renderSize') === bootRenderSize;
   };
@@ -157,14 +152,12 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
     const values = ctx.settings.snapshot();
     for (const key of keys) writeField(form, key, /** @type {any} */ (values)[key]);
     devicesEdited = false;
-    updateReadouts();
     updateReload();
     fillOutputDevices();
     fillStorage();
   }
 
   outputSelect?.addEventListener('change', () => { devicesEdited = true; });
-  form.addEventListener('input', updateReadouts);
 
   // Enter in a text-like field saves. The dialog has no submit button, so nothing happens by itself; the click
   // runs the same validation as a press on Save. Switches, radios and the slider keep Enter for themselves.
@@ -188,7 +181,7 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
         ctx.settings.set(/** @type {any} */ (key), value);
         changed.push(key);
       } catch (err) {
-        emit(ctx.bus, EV.ERROR, { message: `Could not save the setting "${key}".`, detail: err, fatal: false });
+        emit(ctx.bus, EV.ERROR, { message: 'A setting could not be saved.', detail: err, fatal: false });
       }
     }
     updateReload();

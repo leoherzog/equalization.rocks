@@ -103,15 +103,6 @@ function recordMatches(rec, spec) {
   return !!rec && typeof rec === 'object' && rec.sha256 === spec.sha256 && rec.bytes === spec.bytes;
 }
 
-/** @param {AbortSignal|undefined} signal */
-function throwIfAborted(signal) {
-  if (signal?.aborted) {
-    const r = signal.reason;
-    if (r instanceof Error) throw r;
-    throw new DOMException('Aborted', 'AbortError');
-  }
-}
-
 /** @param {unknown} e */
 function isAbort(e, /** @type {AbortSignal|undefined} */ signal) {
   return !!signal?.aborted || /** @type {any} */ (e)?.name === 'AbortError';
@@ -130,11 +121,7 @@ function sleep(ms, signal) {
     }, ms);
     const onAbort = () => {
       clearTimeout(t);
-      try {
-        throwIfAborted(signal);
-      } catch (e) {
-        reject(e);
-      }
+      reject(signal?.reason);
     };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
@@ -182,7 +169,7 @@ async function ensureNow(spec, opts = {}) {
     fetchImpl = globalThis.fetch?.bind(globalThis),
     opfs = opfsAdapter, maxRetries = MAX_RETRIES, retryDelayMs = 500,
   } = opts;
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   const paths = pathsOf(spec);
   const total = spec.bytes;
 
@@ -315,7 +302,7 @@ async function download({ spec, url, paths, fetchImpl, opfs, signal, maxRetries,
     if (have === total) return { resumed: true };
     let retries = 0;
     for (;;) {
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       try {
         const { kept } = await fetchInto({ h, spec, url, have, fetchImpl, signal, progress });
         return { resumed: kept };
@@ -417,7 +404,7 @@ async function fetchInto({ h, spec, url, have, fetchImpl, signal, progress }) {
       if (wrote !== data.byteLength) throw new Error(`short write: ${wrote} of ${data.byteLength} bytes`);
       offset += wrote;
       progress(offset);
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
     }
   } finally {
     if (!finished) reader.cancel().catch(() => {});

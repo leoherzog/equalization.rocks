@@ -2,7 +2,7 @@
 //
 // - One context per page: `new AudioContext({sampleRate: 44100, latencyHint: 'interactive',
 //   renderSizeHint, sinkId})`. renderSizeHint is read only at construction, so a different render size
-//   needs a reload (`renderSizeNeedsReload`).
+//   needs a reload.
 // - It is resumed on the first user gesture (autoplay policy).
 // - `setSink(id)` switches the output and emits `EV.SINK_CHANGED` on the bus (follow mode turns off and
 //   the calibration key changes, §8.6).
@@ -17,7 +17,7 @@ export const BLUETOOTH_LATENCY_S = 0.06;
 /** Audio that must have been output before outputLatency is trusted. */
 export const LATENCY_SETTLE_S = 1;
 
-/** @type {{ ctx: AudioContext, renderSize: string|number } | null} */
+/** @type {AudioContext|null} */
 let shared = null;
 /** @type {Promise<AudioContext> | null} */
 let creating = null;
@@ -82,7 +82,7 @@ export function resumeOnGesture(ctx, target = globalThis) {
  */
 export async function getSharedContext({ sinkId = '', renderSize = 'default', bus } = {}) {
   if (bus) setContextBus(bus);
-  if (shared) return shared.ctx;
+  if (shared) return shared;
   if (creating) return creating;
   creating = (async () => {
     const rs = normalizeRenderSize(renderSize);
@@ -98,7 +98,7 @@ export async function getSharedContext({ sinkId = '', renderSize = 'default', bu
       }
     }
     ctx ??= new AudioContext(opts);
-    shared = { ctx, renderSize: rs };
+    shared = ctx;
     settleFrom.set(ctx, 0);
     lastSink.set(ctx, typeof ctx.sinkId === 'string' ? ctx.sinkId : '');
     ctx.addEventListener?.('sinkchange', () => sinkChanged(ctx, typeof ctx.sinkId === 'string' ? ctx.sinkId : ''));
@@ -114,16 +114,7 @@ export async function getSharedContext({ sinkId = '', renderSize = 'default', bu
 
 /** The shared context if it exists (never creates one). @returns {AudioContext|null} */
 export function peekSharedContext() {
-  return shared?.ctx ?? null;
-}
-
-/**
- * True when the shared context exists and was built with a different render size: the new value
- * takes effect only after a reload.
- * @param {string|number} renderSize
- */
-export function renderSizeNeedsReload(renderSize) {
-  return shared !== null && normalizeRenderSize(renderSize) !== shared.renderSize;
+  return shared;
 }
 
 /**
@@ -133,7 +124,7 @@ export function renderSizeNeedsReload(renderSize) {
  */
 export async function setSink(id, { bus } = {}) {
   if (bus) setContextBus(bus);
-  const ctx = shared?.ctx ?? (await getSharedContext());
+  const ctx = shared ?? (await getSharedContext());
   if (typeof ctx.setSinkId !== 'function') throw new Error('This browser cannot choose the audio output (AudioContext.setSinkId)');
   await ctx.setSinkId(id);
   sinkChanged(ctx, id);

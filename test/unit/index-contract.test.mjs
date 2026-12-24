@@ -11,7 +11,7 @@ const FINAL = true;
 // DESIGN F.0 rule 3. KEPT: every id of the old Session page that survives (the form `mixer` became `stems`).
 const KEPT_IDS = `
   alerts allow-input announcer app band-intensity bench bench-title ble-why calibration-status click-volume
-  click-volume-readout confirm-body confirm-dialog connect connect-title count-in count-in-bars cue-status cues
+  confirm-body confirm-dialog connect connect-title count-in count-in-bars cue-status cues
   cues-title debug-overlay default-count-in-bars default-xfade devices-card devices-rows devices-title engine-offset
   error-body error-dialog error-plot follow follow-confidence follow-confidence-label follow-form follow-lead
   follow-position follow-state follow-tempo follow-title follow-toggle follow-warning follow-warning-text footswitch
@@ -22,7 +22,7 @@ const KEPT_IDS = `
   library-table library-title loop loop-from loop-to mapping mapping-card mapping-rows mapping-title measure-bleed
   measure-latency meter-select midi-why mixer-card mixer-rows mixer-title open-settings output-device play play-empty
   play-left play-main play-pause play-right play-song-title play-status play-title position position-readout
-  raw-monitor raw-monitor-card raw-monitor-title reconnect-ble result-detail results-card results-rows results-title
+  raw-monitor reconnect-ble result-detail results-card results-rows results-title
   rtt rtt-reported rtt-spread section-list selftest-rows selftests selftests-title settings settings-form
   settings-storage settings-storage-text song-file song-file-help song-sections stems stop storage-use
   storage-use-text take-card take-form take-progress take-rate take-readout take-record take-song take-title tempo
@@ -34,10 +34,12 @@ const KEPT_IDS = `
 const NEW_IDS = `
   main-content session-root session-loading session-overlays session-dialogs tpl-session tpl-session-gate
   gate-get-browser-row session-views about cue-buttons mixer-footer band-intensity-row bench-top raw-monitor-scroller
-  storage-use-label band-intensity-label input-level-label settings-storage-label take-mode`.trim().split(/\s+/);
+  storage-use-label band-intensity-label input-level-label settings-storage-label take-mode
+  practice practice-title bleed-why developer-tools gate-other-tabs import-instrument follow-bench-link`.trim().split(/\s+/);
 const REMOVED_IDS = `
   nav-menu nav-menu-toggle settings-title confirm-title error-title confirm-form error-form mute-h solo-h vol-h lvl-h
-  action-h render-size-help latency-offset-help hold-ms-help default-xfade-help`.trim().split(/\s+/);
+  action-h render-size-help latency-offset-help hold-ms-help default-xfade-help
+  click-volume-readout raw-monitor-card raw-monitor-title`.trim().split(/\s+/);
 
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
@@ -217,7 +219,7 @@ describe('index.html: Session Musician templates', () => {
     assert.deepEqual(tpl.children.map((e) => [e.tag, e.attrs.id]), [['div', 'app'], ['div', 'session-dialogs']]);
     assert.ok('hidden' in one('app').attrs);
     assert.equal(one('app').attrs['data-wa-preload'],
-      'wa-button-group wa-progress-bar wa-badge wa-tooltip wa-option wa-checkbox wa-slider wa-spinner wa-callout wa-icon wa-details');
+      'wa-button-group wa-progress-bar wa-badge wa-tag wa-tooltip wa-option wa-checkbox wa-slider wa-spinner wa-callout wa-icon wa-details');
     for (const id of ['settings', 'confirm-dialog', 'error-dialog']) assert.equal(one(id).parent, one('session-dialogs'), id);
     assert.equal(one('session-dialogs').children.length, 3);
   });
@@ -246,7 +248,6 @@ describe('index.html: Session Musician templates', () => {
       const title = one(`${name}-title`);
       assert.ok(inside(title, section));
       assert.equal(title.attrs.tabindex, '-1');
-      assert.equal(els.filter((e) => 'data-placeholder' in e.attrs && inside(e, section)).length, 1, `${name} placeholder`);
     }
     assert.equal(stack.children.at(-1), one('about'));
     assert.ok('hidden' in one('debug-overlay').attrs);
@@ -256,7 +257,7 @@ describe('index.html: Session Musician templates', () => {
     const tpl = one('tpl-session-gate');
     assert.equal(tpl.children.length, 1);
     assert.equal(tpl.children[0], one('gate'));
-    for (const id of ['gate-title', 'gate-reason', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser']) assert.ok(inside(one(id), one('gate')), id);
+    for (const id of ['gate-title', 'gate-reason', 'gate-other-tabs', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser']) assert.ok(inside(one(id), one('gate')), id);
     const row = one('gate-get-browser-row');
     assert.ok(!('class' in row.attrs), 'the row that takes `hidden` is class-less');
     assert.equal(one('gate-get-browser').parent, row);
@@ -273,11 +274,11 @@ describe('index.html: Session Musician templates', () => {
     assert.equal(els.filter((e) => e.tag === 'nav' && e.attrs['aria-label'] === 'Main').length, 0);
   });
 
-  test('in-content links name the Session routes', () => {
+  test('in-content links name real routes', () => {
     assert.match(html, /<a href="#session\/library">Songs<\/a>/);
-    assert.match(html, /<a href="#session\/bench">Open the test bench<\/a>/);
+    assert.match(html, /<a href="#session\/bench">Open the Test bench<\/a>/);
     const fragments = els.filter((e) => e.tag === 'a' && (e.attrs.href ?? '').startsWith('#')).map((e) => e.attrs.href);
-    assert.deepEqual(fragments.sort(), ['#session/bench', '#session/library']);
+    assert.deepEqual(fragments.sort(), ['#mixer', '#session/bench', '#session/library', '#signal-chain']);
   });
 
   test('row templates carry no id', () => {

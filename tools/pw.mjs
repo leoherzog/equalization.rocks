@@ -3,7 +3,6 @@
 // Playwright is not a dependency of the repository. It is installed once into a scratch
 // directory named by SESSION_PW (see §13.2):
 //   mkdir -p $S/pw && cd $S/pw && npm init -y && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i playwright@1.65.2
-// Self-check: node -e "import('./tools/pw.mjs').then(m => m.selfCheck())"
 //
 // Machine-wide browser lock: every browser started through this module (launch(), or the
 // `chromium` returned by loadPlaywright()) first takes one lock shared by every process of this
@@ -423,30 +422,6 @@ export async function launch({ mode = 'cft', headed = false, profileDir, args = 
     }
     throw e;
   }
-}
-
-/**
- * Print Playwright's version and the executables it would use, and check they exist.
- * @returns {{playwright: string, playwrightDir: string, cft: string, cftExists: boolean, cftVersion: string|null,
- *   chromeBeta: string, chromeBetaExists: boolean, chromeBetaVersion: string|null}}
- */
-export function selfCheck() {
-  const pw = loadPlaywright();
-  const cft = executableFor('cft');
-  const info = {
-    playwright: pw.version,
-    playwrightDir: pw.dir,
-    cft,
-    cftExists: fs.existsSync(cft),
-    cftVersion: appVersion(cft),
-    chromeBeta: CHROME_BETA_PATH,
-    chromeBetaExists: fs.existsSync(CHROME_BETA_PATH),
-    chromeBetaVersion: appVersion(CHROME_BETA_PATH),
-  };
-  process.stdout.write(`playwright ${info.playwright} (${info.playwrightDir})\n`
-    + `cft executable: ${info.cft} ${info.cftExists ? `(${info.cftVersion ?? 'version unknown'})` : '(MISSING)'}\n`
-    + `chrome-beta executable: ${info.chromeBeta} ${info.chromeBetaExists ? `(${info.chromeBetaVersion ?? 'version unknown'})` : '(missing)'}\n`);
-  return info;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv.includes('--lock-status')) {

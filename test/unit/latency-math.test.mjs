@@ -10,7 +10,7 @@ import {
   fft, makeSweep, findDelay, median, mad, rms, nextPow2, summarizeRuns, analyzeRun, SWEEP, BETA, MIN_PSR,
 } from '../../js/audio/latency-math.js';
 import {
-  calibrationKey, keyOf, saveCalibration, loadCalibration, loadAllCalibrations, updateCalibration, makeCalibration,
+  calibrationKey, keyOf, saveCalibration, loadCalibration, updateCalibration, makeCalibration,
   estimateRoundTripS, MEASURE, partCalibration, partPatch, followConfigureArgs,
 } from '../../js/audio/calibrate.js';
 import { statusText, bleedPrompt, BLEED_SECONDS, createCalibrationService, mount } from '../../js/bench/calibration-flow.js';
@@ -334,7 +334,7 @@ describe('calibrate: keys and the calibration store', () => {
     assert.equal(storage.getItem(LS.latency), before, 'nothing written after a refused update');
     assert.throws(() => saveCalibration({ ...cal, method: 'tap' }, { storage }), TypeError);
 
-    assert.deepEqual(Object.keys(loadAllCalibrations({ storage })).sort(), [key, key2].sort());
+    assert.deepEqual(Object.keys(JSON.parse(storage.getItem(LS.latency))).sort(), [key, key2].sort());
   });
 
   test('corrupt or invalid stored data is ignored, not thrown', () => {
@@ -346,7 +346,6 @@ describe('calibrate: keys and the calibration store', () => {
       assert.equal(loadCalibration('x', { storage }), null);
       storage.setItem(LS.latency, JSON.stringify({ k: { rttFrames: 'no' } }));
       assert.equal(loadCalibration('k', { storage }), null);
-      assert.deepEqual(loadAllCalibrations({ storage }), {});
       assert.equal(updateCalibration('k', { biasMs: 1 }, { storage }), null);
     } finally {
       console.warn = warn;

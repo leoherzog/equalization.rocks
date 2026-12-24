@@ -119,7 +119,7 @@ const PROFILE = { guitar: 'default', bass: 'bass', keys: 'default', vocals: 'voc
 const NOTE = {
   bass: 'HTDemucs’s bass stem holds everything low it hears as bass (a synth bass too), so muting it takes that away as well.',
   scnetKeys: 'SCNet makes only 4 stems, so “Other” is your keys together with the guitars and every other instrument except drums, bass and vocals: muting it mutes all of them.',
-  empty: /^This song’s Keys stem is almost silent \(your part reaches it in only \d+ % of bars\): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you\.$/,
+  empty: /^This song’s Keys stem is almost silent \(your part reaches it in only \d+% of bars\): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you\.$/,
   // 'part-missing' for keys, anchored here as well as compared with followText/takeText, so the guitar wording (or
   // any other part's) cannot pass.
   followPartMissing: /^This song’s separated Keys stem holds almost none of your part, so Follow mode has nothing to follow\./,
@@ -233,7 +233,7 @@ export default async ({ page, context, baseURL, log }) => {
     });
     const p = partPresence(S.services.session.analysis?.intensity, song?.instrumentStem);
     return {
-      rows, note: document.getElementById('mix-part-note')?.textContent ?? null, presence: p, mix: S.store.get('mix'), song,
+      rows, note: document.querySelector('wa-tooltip[for="mix-part-mark"]')?.textContent ?? null, presence: p, mix: S.store.get('mix'), song,
       want: song ? partNote(song.modelId, song.instrumentStem, song.instrument, { present: p.present !== false, share: p.share }) : null,
     };
   });
@@ -464,7 +464,7 @@ export default async ({ page, context, baseURL, log }) => {
     }, [STEM[inst], loads0]);
     check(on.guide?.checked === true && on.guide?.disabled === true, `${inst}: the ${STEM[inst]} mute box while following: ${JSON.stringify(on.guide)}`);
     // The forced mute puts the guide hint first in the box's description, the part note after it.
-    const note = await page.evaluate(() => document.getElementById('mix-part-note')?.textContent ?? '');
+    const note = await page.evaluate(() => document.querySelector('wa-tooltip[for="mix-part-mark"]')?.textContent ?? '');
     const wantDesc = [FORCED_HINT, note].filter(Boolean).join(' ');
     const desc = await muteDescription(STEM[inst], wantDesc);
     check(desc === wantDesc, `${inst}: the ${STEM[inst]} mute box description while following: ${JSON.stringify(desc)}`);

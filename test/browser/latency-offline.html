@@ -308,7 +308,10 @@
       const html = await (await fetch('../../index.html')).text();
       const dom = new DOMParser().parseFromString(html, 'text/html');
       // Session's markup is a template in the host page; the card sits in its content fragment.
-      const card = document.importNode(dom.getElementById('tpl-session').content.getElementById('latency-card'), true);
+      const markup = dom.getElementById('tpl-session').content;
+      const card = document.importNode(markup.getElementById('latency-card'), true);
+      // The headphones switch sits on the Follow mode card, and the calibration flow binds it by id.
+      card.append(document.importNode(markup.getElementById('headphones'), true));
       document.getElementById('card-host').append(card);
       // Until the kit has defined every wa-* element of the card, .disabled, .value and .checked are plain
       // properties and a click toggles nothing, so the assertions below would pass or fail for the wrong reason.
@@ -323,8 +326,7 @@
       const announced = [];
       const errors = [];
       on(bus, EV.ERROR, (d) => errors.push(d));
-      const calEvents = [];
-      on(bus, EV.CALIBRATION, (d) => calEvents.push(d.calibration));
+      const calUpdates = [];
       const ctx = {
         store: createStore({
           input: { granted: false, deviceId: '', label: '', channel: 0, channels: 0 },
@@ -335,12 +337,11 @@
         services: {},
         settings: createSettings({
           storage: { getItem: (k) => settingsStore.get(k) ?? null, setItem: (k, v) => settingsStore.set(k, String(v)) },
-          bus,
-          root: null,
         }),
         announce: (m) => announced.push(m),
         getAudioContext: async () => ac,
       };
+      ctx.store.subscribe('calibration', (cal) => calUpdates.push(cal));
       localStorage.removeItem(LS.latency);
       await installInput(ctx);
       // Record how the flow opens input chains (the test source bypasses the channel pick, so the
@@ -358,7 +359,7 @@
       const out = await ctx.services.calibration.getOutput();
       out.disconnect();
       out.connect(new GainNode(ac, { gain: 0 })).connect(ac.destination);
-      app = { ac, ctx, card, out, announced, errors, calEvents, chainCalls };
+      app = { ac, ctx, card, out, announced, errors, calUpdates, chainCalls };
       return app;
     }
 
@@ -381,7 +382,7 @@
     }
 
     test('calibration card: injected loopback on channel 1 → #rtt within 0.1 ms, saved under the right key with loopChannel 1', async () => {
-      const { ac, ctx, card, out, calEvents, chainCalls, announced } = await cardApp();
+      const { ac, ctx, card, out, calUpdates, chainCalls, announced } = await cardApp();
       const svc = ctx.services.calibration;
       assert(svc && ctx.services.input?.setTestSource, 'calibration service and the input test hook exist');
       assert(card.hidden === false, '#latency-card is un-hidden by mount()');
@@ -432,7 +433,7 @@
       assert(announced.some((m) => /^Round trip measured: 12\.30 ms/.test(m)), `announced ${JSON.stringify(announced)}`);
       assert(svc.key === key && JSON.stringify(svc.current) === JSON.stringify(cal), 'service current/key');
       assert(JSON.stringify(ctx.store.get('calibration')) === JSON.stringify(cal), 'store.calibration');
-      assert(calEvents.length >= 1 && JSON.stringify(calEvents.at(-1)) === JSON.stringify(cal), `${calEvents.length} EV.CALIBRATION events`);
+      assert(calUpdates.length >= 1 && JSON.stringify(calUpdates.at(-1)) === JSON.stringify(cal), `${calUpdates.length} store.calibration updates`);
       assert(/cable loopback on input 2/.test($('calibration-status').textContent), $('calibration-status').textContent);
       assert($('engine-offset').textContent.endsWith(' ms') && $('rtt-spread').textContent.includes('5 sweeps'), 'readouts');
       assert($('measure-latency').disabled === false, 'Measure is enabled again');

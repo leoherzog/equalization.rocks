@@ -71,7 +71,7 @@
  *             countIn: boolean, countInBars: 1|2, followKnob: number, feelOffsetMs: number,
  *             headphones: boolean, vampBars: 1|2|4, nextQuantize: 'bar'|'phrase', defaultXfadeMs: number,
  *             improvise: boolean, intensityFollow: boolean, pauseSeparationWhilePlaying: boolean,
- *             debugOverlay: boolean }} SettingsValues
+ *             letterShortcuts: boolean, debugOverlay: boolean }} SettingsValues
  */
 
 /**
@@ -395,7 +395,7 @@
 /** @typedef {{ modelSource: ModelSource, numThreads: number }} AnInitArgs */
 /** @typedef {{ songId: string, pcm: Pcm, frames: number, dir: string[], user: GridUser }} AnStageAArgs */
 /** @typedef {{ songId: string, modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, dir: string[], stem?: StemName }} AnStageBArgs  stem = the player's stem for the reference and rates (absent = the legacy stem) */
-/** @typedef {(AnalysisB & { followerRef: FollowerRef|null }) | { skipped: true }} AnStageBResult */
+/** @typedef {AnalysisB & { followerRef: FollowerRef|null }} AnStageBResult */
 /** @typedef {{ songId: string, dir: string[], modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, mixPath: string[], user: GridUser, stem?: StemName }} AnRegridArgs  stem as in AnStageBArgs */
 /** @typedef {Analysis & { followerRef: FollowerRef|null }} AnRegridResult */
 /** @typedef {{ songId: string, modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, sr: number, dir: string[], stem?: StemName }} AnFollowerRefArgs  stem as in AnStageBArgs */

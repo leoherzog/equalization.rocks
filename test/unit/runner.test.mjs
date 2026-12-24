@@ -14,7 +14,7 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
-  DEFAULT_TIMEOUT_S, classifyConsole, discoverTests, featurePathsFrom, listModules, loadFeaturePaths,
+  DEFAULT_TIMEOUT_S, classifyConsole, discoverTests,
   pageTimeoutS, parseArgs, profileName,
 } from '../../tools/run-browser-tests.mjs';
 import { REPO_ROOT, isInsideRepo, launch, startServer } from '../../tools/pw.mjs';
@@ -22,14 +22,6 @@ import { REPO_ROOT, isInsideRepo, launch, startServer } from '../../tools/pw.mjs
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 assert.equal(REPO_ROOT, path.resolve(HERE, '..', '..'));
 
-// The FEATURES list of ARCHITECTURE.md §2.1 (js/features.js holds the real one once F4 exists).
-const FEATURES_21 = [
-  './storage/song-store.js', './import/pipeline.js', './play/session.js', './input/footswitch-service.js',
-  './nav/cue-router.js', './audio/input-service.js', './follow/follow-service.js', './nav/improviser.js',
-  './bench/calibration-flow.js', './bench/takes.js',
-  './ui/library-view.js', './ui/play-view.js', './ui/mixer-view.js', './ui/grid-tools.js',
-  './ui/follow-view.js', './ui/cues-view.js', './ui/footswitch-view.js', './ui/bench-view.js',
-];
 const NOT_FOUND = 'Failed to load resource: the server responded with a status of 404 (File not found)';
 const ORIGIN = 'http://localhost:51234';
 
@@ -37,33 +29,21 @@ const ORIGIN = 'http://localhost:51234';
 const pwMsg = (type, text, url) => ({ type: () => type, text: () => text, location: () => ({ url, lineNumber: 0 }) });
 
 describe('classifyConsole', () => {
-  const opts = { featurePaths: FEATURES_21 };
-
   test('a 404 for /favicon.ico is ignored', () => {
-    assert.equal(classifyConsole({ type: 'error', text: NOT_FOUND, url: `${ORIGIN}/favicon.ico` }, opts), 'ignored');
-    assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, `${ORIGIN}/favicon.ico`), opts), 'ignored');
+    assert.equal(classifyConsole({ type: 'error', text: NOT_FOUND, url: `${ORIGIN}/favicon.ico` }), 'ignored');
+    assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, `${ORIGIN}/favicon.ico`)), 'ignored');
     assert.equal(classifyConsole({ type: 'error', text: NOT_FOUND, location: { url: `${ORIGIN}/favicon.ico` } }), 'ignored');
     // Chromium's wording for other status texts
     assert.equal(classifyConsole({ type: 'error', text: 'Failed to load resource: the server responded with a status of 404 (Not Found)', url: `${ORIGIN}/favicon.ico` }), 'ignored');
   });
 
-  test('a 404 for every FEATURES module is ignored', () => {
-    for (const f of FEATURES_21) {
-      const url = new URL(f, `${ORIGIN}/js/app.js`).href;
-      assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, url), opts), 'ignored', url);
-      assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, `${url}?v=2`), opts), 'ignored', `${url}?v=2`);
-    }
-    // URL paths are accepted as featurePaths too
-    assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, `${ORIGIN}/js/nav/cue-router.js`), { featurePaths: ['/js/nav/cue-router.js'] }), 'ignored');
-  });
-
   test('a failed request to the kit icon host is ignored off localhost and fails on localhost', () => {
     const REFUSED = 'Failed to load resource: the server responded with a status of 403 ()';
     const url = 'https://ka-p.fontawesome.com/releases/v7.1.0/svgs/solid/guitar.svg';
-    assert.equal(classifyConsole(pwMsg('error', REFUSED, url), { ...opts, pageHost: 'lan.test' }), 'ignored');
+    assert.equal(classifyConsole(pwMsg('error', REFUSED, url), { pageHost: 'lan.test' }), 'ignored');
     assert.equal(classifyConsole(pwMsg('error', 'Failed to load resource: net::ERR_FAILED', url), { pageHost: '192.168.1.20' }), 'ignored');
-    assert.equal(classifyConsole(pwMsg('error', REFUSED, url), { ...opts, pageHost: 'localhost' }), 'fail');
-    assert.equal(classifyConsole(pwMsg('error', REFUSED, url), opts), 'fail', 'page host unknown');
+    assert.equal(classifyConsole(pwMsg('error', REFUSED, url), { pageHost: 'localhost' }), 'fail');
+    assert.equal(classifyConsole(pwMsg('error', REFUSED, url)), 'fail', 'page host unknown');
     // Only the icon host, and only a failed request.
     assert.equal(classifyConsole(pwMsg('error', REFUSED, 'https://kit.webawesome.com/c091c003930a4b78.js'), { pageHost: 'lan.test' }), 'fail');
     assert.equal(classifyConsole(pwMsg('error', 'TypeError: x is not a function', url), { pageHost: 'lan.test' }), 'fail');
@@ -71,21 +51,17 @@ describe('classifyConsole', () => {
 
   test('other 404s fail', () => {
     const urls = [
-      `${ORIGIN}/js/dsp/wav.js`, // a module that is not a feature
-      `${ORIGIN}/js/storage/opfs.js`,
-      `${ORIGIN}/storage/song-store.js`, // a feature name at the wrong path
-      `${ORIGIN}/test/browser/storage/song-store.js`,
+      `${ORIGIN}/js/dsp/wav.js`,
+      `${ORIGIN}/js/storage/song-store.js`, // a feature module
       `${ORIGIN}/js/storage/song-store.js.map`,
       `${ORIGIN}/favicon.png`,
       `${ORIGIN}/_models/x/y.onnx`,
       `${ORIGIN}/`,
     ];
-    for (const url of urls) assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, url), opts), 'fail', url);
-    // without featurePaths a feature 404 fails as well
-    assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, `${ORIGIN}/js/storage/song-store.js`)), 'fail');
+    for (const url of urls) assert.equal(classifyConsole(pwMsg('error', NOT_FOUND, url)), 'fail', url);
     // a 404 message without a usable URL fails
-    assert.equal(classifyConsole({ type: 'error', text: NOT_FOUND }, opts), 'fail');
-    assert.equal(classifyConsole({ type: 'error', text: NOT_FOUND, url: 'not a url' }, opts), 'fail');
+    assert.equal(classifyConsole({ type: 'error', text: NOT_FOUND }), 'fail');
+    assert.equal(classifyConsole({ type: 'error', text: NOT_FOUND, url: 'not a url' }), 'fail');
   });
 
   test('other error-level messages fail', () => {
@@ -98,37 +74,18 @@ describe('classifyConsole', () => {
       '[W:onnxruntime:, session_state.cc] a native ORT warning printed via console.error',
     ];
     for (const t of texts) {
-      assert.equal(classifyConsole(pwMsg('error', t, `${ORIGIN}/favicon.ico`), opts), 'fail', t);
-      assert.equal(classifyConsole(pwMsg('error', t, `${ORIGIN}/js/app.js`), opts), 'fail', t);
+      assert.equal(classifyConsole(pwMsg('error', t, `${ORIGIN}/favicon.ico`)), 'fail', t);
+      assert.equal(classifyConsole(pwMsg('error', t, `${ORIGIN}/js/app.js`)), 'fail', t);
     }
     // console.assert failures are error level
-    assert.equal(classifyConsole(pwMsg('assert', 'Assertion failed', `${ORIGIN}/x.js`), opts), 'fail');
-    assert.equal(classifyConsole(pwMsg('assert', NOT_FOUND, `${ORIGIN}/favicon.ico`), opts), 'fail');
+    assert.equal(classifyConsole(pwMsg('assert', 'Assertion failed', `${ORIGIN}/x.js`)), 'fail');
+    assert.equal(classifyConsole(pwMsg('assert', NOT_FOUND, `${ORIGIN}/favicon.ico`)), 'fail');
   });
 
   test('non-error messages pass', () => {
     for (const type of ['log', 'info', 'debug', 'warning', 'trace', 'dir', 'table']) {
-      assert.equal(classifyConsole(pwMsg(type, 'Uncaught nothing', `${ORIGIN}/x.js`), opts), 'ok', type);
+      assert.equal(classifyConsole(pwMsg(type, 'Uncaught nothing', `${ORIGIN}/x.js`)), 'ok', type);
     }
-  });
-
-  test('featurePathsFrom resolves FEATURES entries against js/app.js', () => {
-    const set = featurePathsFrom(FEATURES_21);
-    assert.equal(set.size, 18);
-    assert.ok(set.has('/js/storage/song-store.js'));
-    assert.ok(set.has('/js/ui/bench-view.js'));
-    for (const p of set) assert.match(p, /^\/js\/[a-z]+\/[a-z-]+\.js$/);
-  });
-
-  test('js/features.js, when it exists, yields 18 feature paths under /js/', async () => {
-    const file = path.join(REPO_ROOT, 'js', 'features.js');
-    const set = await loadFeaturePaths(file);
-    if (!fs.existsSync(file)) {
-      assert.equal(set.size, 0);
-      return;
-    }
-    assert.equal(set.size, 18);
-    for (const p of set) assert.ok(p.startsWith('/js/'), p);
   });
 });
 
@@ -192,12 +149,8 @@ describe('runner helpers', () => {
     }
   });
 
-  test('the repository has the smoke page, and listModules sees the contracts', () => {
+  test('the repository has the smoke page', () => {
     assert.ok(discoverTests('smoke').some((t) => t.kind === 'page' && t.rel === 'test/browser/smoke.html'));
-    const mods = listModules();
-    assert.ok(mods.includes('js/contracts/constants.js'));
-    assert.ok(mods.includes('js/contracts/models.json'));
-    assert.ok(mods.every((m) => /^(js|workers|worklets)\//.test(m)));
   });
 });
 
@@ -540,56 +493,6 @@ describe('test/browser/harness.js in Node', () => {
     assert.equal(await h.finish(), r, 'finish publishes once');
   });
 
-  test('decodeWavFallback: PCM16, PCM24, float32 and extensible', async () => {
-    const { decodeWavFallback } = await import('../../test/browser/harness.js');
-    const wav = ({ format, bits, channels, sampleRate, frames, extensible = false }) => {
-      const bps = bits / 8;
-      const fmtSize = extensible ? 40 : 16;
-      const dataSize = frames.length * channels * bps;
-      const buf = new ArrayBuffer(12 + 8 + fmtSize + 8 + 8 + dataSize); // RIFF, fmt, empty LIST, data
-      const dv = new DataView(buf);
-      const str = (o, s) => [...s].forEach((ch, i) => dv.setUint8(o + i, ch.charCodeAt(0)));
-      str(0, 'RIFF'); dv.setUint32(4, buf.byteLength - 8, true); str(8, 'WAVE');
-      str(12, 'fmt '); dv.setUint32(16, fmtSize, true);
-      dv.setUint16(20, extensible ? 0xfffe : format, true); dv.setUint16(22, channels, true);
-      dv.setUint32(24, sampleRate, true); dv.setUint32(28, sampleRate * channels * bps, true);
-      dv.setUint16(32, channels * bps, true); dv.setUint16(34, bits, true);
-      if (extensible) { dv.setUint16(36, 22, true); dv.setUint16(44, format, true); }
-      let o = 20 + fmtSize;
-      str(o, 'LIST'); dv.setUint32(o + 4, 0, true); o += 8; // an unrelated empty chunk first
-      str(o, 'data'); dv.setUint32(o + 4, dataSize, true); o += 8;
-      for (const fr of frames) {
-        for (const v of fr) {
-          if (format === 3) dv.setFloat32(o, v, true);
-          else if (bits === 16) dv.setInt16(o, Math.round(v * 32768), true);
-          else {
-            const x = Math.round(v * 8388608) & 0xffffff;
-            dv.setUint8(o, x & 0xff); dv.setUint8(o + 1, (x >> 8) & 0xff); dv.setUint8(o + 2, (x >> 16) & 0xff);
-          }
-          o += bps;
-        }
-      }
-      assert.equal(o, buf.byteLength);
-      return buf;
-    };
-    const frames = [[0, -1], [0.5, 0.25], [-0.5, -0.25]];
-    for (const [format, bits, tol, extensible] of [[1, 16, 1 / 32768, false], [1, 24, 1 / 8388608, false], [3, 32, 0, false], [3, 32, 0, true], [1, 16, 1 / 32768, true]]) {
-      const buf = wav({ format, bits, channels: 2, sampleRate: 44100, frames, extensible });
-      const out = decodeWavFallback(buf);
-      assert.equal(out.sampleRate, 44100);
-      assert.equal(out.channels.length, 2);
-      assert.equal(out.channels[0].length, 3);
-      for (let i = 0; i < 3; i++) {
-        for (let c = 0; c < 2; c++) {
-          assert.ok(Math.abs(out.channels[c][i] - frames[i][c]) <= tol, `${format}/${bits} [${i}][${c}]`);
-        }
-      }
-    }
-    assert.throws(() => decodeWavFallback(new ArrayBuffer(8)), /RIFF/);
-    const bad = wav({ format: 1, bits: 16, channels: 1, sampleRate: 8000, frames: [[0]] });
-    new DataView(bad).setUint16(34, 8, true); // 8-bit PCM is not supported
-    assert.throws(() => decodeWavFallback(bad), /unsupported/);
-  });
 });
 
 describe('SESSION_STEPS step filter (test/browser/wa.mjs)', () => {

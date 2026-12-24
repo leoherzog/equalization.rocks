@@ -7,7 +7,7 @@
 // `load()` a song. The engine ticks itself from a worker-timed Scheduler; tests on an
 // OfflineAudioContext pass `{autoTick: false, now: () => virtualTime}` and call `tick(now)` directly.
 
-import { DEFAULT_SETTINGS, SAMPLE_RATE } from '../contracts/constants.js';
+import { SAMPLE_RATE, settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, emit } from '../contracts/events.js';
 import { pcmViews } from '../contracts/sab-layouts.js';
 import { STEMS_6 } from '../contracts/stems.js';
@@ -33,18 +33,6 @@ export const LOG_CAP = 20000;
 /** History sent with each `timemap` event (recent past, for the follower's re-seed). */
 const TIMEMAP_PAST_S = 5;
 
-/**
- * @param {any} settings a Settings service (`get(key)`), a plain values object, or undefined
- * @param {string} key
- */
-function settingOf(settings, key) {
-  if (settings && typeof settings.get === 'function') {
-    const v = settings.get(key);
-    if (v !== undefined) return v;
-  } else if (settings && key in settings) return settings[key];
-  return /** @type {any} */ (DEFAULT_SETTINGS)[key];
-}
-
 export class PlaybackEngine extends EventTarget {
   /** @type {BaseAudioContext} */ #ctx;
   /** @type {StretchBank} */ #bank;
@@ -69,6 +57,8 @@ export class PlaybackEngine extends EventTarget {
   /** @type {Promise<void>|null} */ #resetting = null;
   #loading = false;
   #seekInFlight = false;
+  /** Counts pauses, stops, loads and unloads: a start that awaited across one does not play. */ #transportGen = 0;
+  /** The #transportGen of the start in progress, or -1. */ #startGen = -1;
   #section = -1;
   #lastPrune = -Infinity;
   /** @type {Set<Promise<unknown>>} */ #appends = new Set();
@@ -136,6 +126,8 @@ export class PlaybackEngine extends EventTarget {
   }
   /** Transport state: 'stopped' | 'count-in' | 'playing' | 'paused'. */
   get state() { return this.#planner?.state ?? 'stopped'; }
+  /** True while a play() or a seek()'s restart is still waiting to start; pause() and stop() cancel it. */
+  get starting() { return this.#startGen === this.#transportGen; }
   /** The planner (read-only use: run, edges, constants). */
   get planner() { return this.#planner; }
   get mixer() { return this.#mixer; }
@@ -240,6 +232,7 @@ export class PlaybackEngine extends EventTarget {
     const stems = /** @type {StemName[]} */ (Object.keys(pcm));
     if (!stems.length) throw new TypeError('PlaybackEngine.load: no stems');
     this.#loading = true;
+    this.#transportGen += 1;
     try {
       if (this.state === 'playing' || this.state === 'count-in') {
         this.stop();
@@ -290,6 +283,7 @@ export class PlaybackEngine extends EventTarget {
   }
 
   async #unload() {
+    this.#transportGen += 1;
     if (this.state === 'playing' || this.state === 'count-in') {
       this.stop();
       await this.#waitUntil((this.#lastStopT ?? 0) + this.latencyS);
@@ -312,7 +306,8 @@ export class PlaybackEngine extends EventTarget {
 
   /**
    * Start playing (§7.4 step 5). `countIn` may be a boolean or `{enabled, bars}`; the defaults come
-   * from Settings (`countIn`, `countInBars`).
+   * from Settings (`countIn`, `countInBars`). Resolves null when already playing, or when a pause(), stop(),
+   * load() or unload() came before the start.
    * @param {{ x0?: number, countIn?: boolean | { enabled: boolean, bars: number }, countInBars?: number, tStart?: number }} [o]
    * @returns {Promise<{ runId: number, x0: number, tStart: number } | null>}
    */
@@ -320,8 +315,16 @@ export class PlaybackEngine extends EventTarget {
     if (!this.#planner || !this.#song) throw new Error('PlaybackEngine.play: no song loaded');
     if (this.#fatal) throw new Error('Audio engine stopped; reload');
     if (this.state === 'playing' || this.state === 'count-in') return null;
-    await this.#maybeReset(false);
-    if (this.#resetting) await this.#resetting;
+    const gen = this.#transportGen;
+    this.#startGen = gen;
+    try {
+      await this.#maybeReset(false);
+      if (this.#resetting) await this.#resetting;
+    } finally {
+      if (this.#startGen === gen) this.#startGen = -1;
+    }
+    // Either can have changed during the awaits: a second play() has started, or the start was cancelled.
+    if (gen !== this.#transportGen || this.state === 'playing' || this.state === 'count-in') return null;
     let enabled;
     let bars;
     if (countIn && typeof countIn === 'object') {
@@ -339,8 +342,12 @@ export class PlaybackEngine extends EventTarget {
     return { runId: rs.runId, x0: rs.x0, tStart: rs.tStart };
   }
 
-  /** Pause with a 15 ms master fade at tC (§7.4 step 7); play() resumes from the paused x. */
+  /**
+   * Pause with a 15 ms master fade at tC (§7.4 step 7); play() resumes from the paused x. Also cancels a start
+   * in progress.
+   */
   pause() {
+    this.#transportGen += 1;
     if (!this.#planner) return;
     const now = this.#now();
     this.#click.cancelAfter(now);
@@ -349,6 +356,7 @@ export class PlaybackEngine extends EventTarget {
 
   /** Stop: like pause, and the next play() starts at x = 0. */
   stop() {
+    this.#transportGen += 1;
     if (!this.#planner) return;
     const now = this.#now();
     this.#click.cancelAfter(now);
@@ -366,7 +374,7 @@ export class PlaybackEngine extends EventTarget {
   /**
    * User scrub (§7.8): stopped/paused → moves x0; playing → a `seek` edge (cut at the next reachable
    * beat/bar/position, land on x snapped to the grid). When the clip budget is spent it restarts
-   * playback at x instead.
+   * playback at x instead, unless a pause or stop comes first.
    * @param {number} x
    * @param {{ quantize?: 'none'|'beat'|'bar' }} [o]
    */
@@ -382,9 +390,17 @@ export class PlaybackEngine extends EventTarget {
     }
     if (!r.ok && r.reason === CANCEL_REASON.BUDGET) {
       this.pause();
-      await this.#waitUntil((this.#lastStopT ?? now) + this.latencyS);
-      await this.#maybeReset(true);
-      this.#planner.seekTo(x, { quantize }, this.#now());
+      const gen = this.#transportGen;
+      this.#startGen = gen;
+      try {
+        // Moved before the waits, so a stop or another seek during them decides the position.
+        this.#planner.seekTo(x, { quantize }, now);
+        await this.#waitUntil((this.#lastStopT ?? now) + this.latencyS);
+        await this.#maybeReset(true);
+      } finally {
+        if (this.#startGen === gen) this.#startGen = -1;
+      }
+      if (gen !== this.#transportGen) return { ok: true, moved: true };
       await this.play({ countIn: false });
       return { ok: true, restarted: true };
     }

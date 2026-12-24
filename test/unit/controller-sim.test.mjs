@@ -1186,6 +1186,7 @@ describe('follow-service: the latency warning and the output check (fix round 4,
     svc.controller.command = real;
     await svc.disable();
     assert.equal(store.get('follow').warning, FOLLOW_TEXT.latency, 'the warning stays after switching off');
+    assert.deepEqual(store.get('follow').warningCodes, ['latency']);
   });
 
   test('outputMismatch: a different output delay (beyond 30 ms) or a different output name; unknown values never count', () => {
@@ -1273,19 +1274,19 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
     const before = {
       'no-song': 'Open a song to use Follow mode.',
       loading: 'The song is still loading.',
-      'no-analysis': 'Follow mode needs the song’s full analysis. Session is finishing it; this takes a few seconds.',
+      'no-analysis': 'Follow mode needs the song’s full analysis. Session Musician is finishing it; this takes a few seconds.',
       'analysis-failed': 'Follow mode needs the song’s full analysis, which could not be completed. Reopen the song to try again.',
       'no-reference': 'Follow mode needs the song’s guitar reference, which is not ready yet. Reopen the song to prepare it.',
-      'no-input-service': 'Audio input is not available in this version of Session.',
+      'no-input-service': 'Audio input is not available in this version of Session Musician.',
       'no-permission': 'Allow audio input first: Follow mode listens to your instrument.',
-      'no-calibration': 'Measure the latency first: Follow mode needs the round trip of this input and output. Open the test bench and run Measure latency.',
+      'no-calibration': 'Measure the latency first: Follow mode needs the round trip of this input and output. Open the Test bench and press Measure latency.',
       bluetooth: 'Follow mode is off: this output looks like Bluetooth, whose delay is too long and too unsteady to play along. Use wired headphones or speakers.',
       'sink-changed': 'Follow mode switched off because the audio output changed. Measure the latency for this output, then switch it on again.',
-      'output-changed': 'The audio output is not the one the latency was measured with: its delay or its name has changed (for example Bluetooth headphones instead of wired ones). Measure the latency again for this output on the test bench, then switch Follow mode on.',
+      'output-changed': 'The audio output is not the one the latency was measured with: its delay or its name has changed (for example Bluetooth headphones instead of wired ones). Measure the latency again for this output on the Test bench, then switch Follow mode on.',
       'input-changed': 'Follow mode switched off because the audio input changed. Measure the latency for this input, then switch it on again.',
-      estimate: 'Follow mode is using the browser’s latency estimate, not a measurement: the tempo may drift. Measure the latency on the test bench.',
-      spiral: 'Tempo is drifting: check the latency calibration on the test bench. The band now leads more.',
-      latency: 'The timing is off by more than the latency measurement allows: did the output change, for example to Bluetooth headphones? Session now makes up for the difference and the band leads more. Measure the latency again on the test bench.',
+      estimate: 'Follow mode is using the browser’s latency estimate, not a measurement: the tempo may drift. Measure the latency on the Test bench.',
+      spiral: 'Tempo is drifting: check the latency calibration on the Test bench. The band now leads more.',
+      latency: 'The timing is off by more than the latency measurement allows: did the output change, for example to Bluetooth headphones? Session Musician now makes up for the difference and the band leads more. Measure the latency again on the Test bench.',
       takeRecording: 'Follow mode cannot start while a fixed-rate take is recording. Stop the take first.',
     };
     for (const [k, v] of Object.entries(before)) {
@@ -1400,7 +1401,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
     const drum = followText('bleed-unmeasured', 'drums');
     assert.equal(followText('bleed-unmeasured', 'vocals'), vocal);
     assert.match(vocal, /^Your vocal mic also hears the band from the speakers/);
-    assert.match(drum, /^Your drum mics also hear the band from the speakers, and that bleed has not been measured: Follow mode may take the band for you\. Use headphones, or measure the speaker bleed on the test bench\.$/);
+    assert.match(drum, /^Your drum mics also hear the band from the speakers, and that bleed has not been measured: Follow mode may take the band for you\. Use headphones, or measure the speaker bleed on the Test bench\.$/);
     const part = (instrument) => ({ instrument, stem: instrument, refs: [ref('htdemucs6s'), ref('htdemucs6s', instrument)] });
     {
       const { svc, store, settings } = rig(part('vocals'));
@@ -1532,6 +1533,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
       await flush();
       const f = store.get('follow');
       assert.deepEqual([f.enabled, f.warning, f.available], [false, FOLLOW_TEXT['instrument-changed'], true]);
+      assert.deepEqual(f.warningCodes, ['instrument-changed']);
       assert.deepEqual(biasSaves, [[9, 'guitar']], 'the bias learned on guitar is saved for guitar');
       assert.equal(await svc.enable(), true, 'available again for keys');
       assert.equal(store.get('follow').warning, null, 'a new run clears the notice');

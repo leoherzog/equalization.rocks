@@ -11,6 +11,8 @@
 // on the page are recorded as failures too. tools/run-browser-tests.mjs waits for
 // window.__testResult; while tests run, window.__testState shows progress (read on timeout).
 
+import { decodeWav } from '../../js/dsp/wav.js';
+
 /** @typedef {{value: number|string|boolean|null, unit?: string}} Metric */
 
 const state = {
@@ -32,10 +34,10 @@ globalThis.__testState = state;
 export const params = new URLSearchParams(globalThis.location?.search ?? '');
 
 /**
- * What tools/run-browser-tests.mjs injected (`{withFull, modelSource, modules}`), or null when
+ * What tools/run-browser-tests.mjs injected (`{withFull, modelSource}`), or null when
  * the page was opened by hand.
  */
-export const testEnv = globalThis.__SESSION_TEST_ENV__ ?? null;
+const testEnv = globalThis.__SESSION_TEST_ENV__ ?? null;
 
 /** True when the run was started with --with-full (htdemucs6s_full is in /_models/). */
 export const withFull = params.get('withFull') === '1' || testEnv?.withFull === true;
@@ -194,85 +196,12 @@ export async function loadF32(url) {
 }
 
 /**
- * Load a WAV file as `{sampleRate, channels: Float32Array[]}`. Uses `decodeWav` from
- * js/dsp/wav.js when that module exists, else the harness's own decoder (PCM16/24, float32).
+ * Load a WAV file as `{sampleRate, channels: Float32Array[]}` (decodeWav, js/dsp/wav.js).
  * @param {string|URL} url
  * @returns {Promise<{sampleRate: number, channels: Float32Array[]}>}
  */
 export async function loadWav(url) {
-  const buf = await fetchBytes(url);
-  const decode = await wavDecoder();
-  return decode(buf);
-}
-
-let decoderPromise = null;
-
-/** decodeWav from js/dsp/wav.js when present (known without a probing request), else the fallback. */
-function wavDecoder() {
-  decoderPromise ??= (async () => {
-    const rel = 'js/dsp/wav.js';
-    const listed = Array.isArray(testEnv?.modules) ? testEnv.modules.includes(rel) : null;
-    if (listed === false) return decodeWavFallback;
-    try {
-      const mod = await import(new URL(`../../${rel}`, import.meta.url).href);
-      if (typeof mod.decodeWav === 'function') return mod.decodeWav;
-    } catch (e) {
-      if (listed) throw e; // the module exists but is broken: that is a real failure
-    }
-    return decodeWavFallback;
-  })();
-  return decoderPromise;
-}
-
-/**
- * Minimal RIFF/WAVE decoder: PCM 16/24-bit and IEEE float 32-bit (also WAVE_FORMAT_EXTENSIBLE).
- * @param {ArrayBuffer} buf
- * @returns {{sampleRate: number, channels: Float32Array[]}}
- */
-export function decodeWavFallback(buf) {
-  const dv = new DataView(buf);
-  const tag = (o) => String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
-  if (buf.byteLength < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a RIFF/WAVE file');
-  let fmt = null;
-  let data = null;
-  for (let o = 12; o + 8 <= buf.byteLength;) {
-    const id = tag(o);
-    const size = dv.getUint32(o + 4, true);
-    const body = o + 8;
-    if (id === 'fmt ') {
-      let format = dv.getUint16(body, true);
-      if (format === 0xfffe && size >= 26) format = dv.getUint16(body + 24, true);
-      fmt = {
-        format,
-        channels: dv.getUint16(body + 2, true),
-        sampleRate: dv.getUint32(body + 4, true),
-        blockAlign: dv.getUint16(body + 12, true),
-        bits: dv.getUint16(body + 14, true),
-      };
-    } else if (id === 'data') {
-      data = { offset: body, size: Math.min(size, buf.byteLength - body) };
-    }
-    o = body + size + (size & 1);
-  }
-  if (!fmt || !data) throw new Error('WAV file without fmt or data chunk');
-  const { format, channels: nCh, sampleRate, blockAlign, bits } = fmt;
-  const ok = (format === 1 && (bits === 16 || bits === 24)) || (format === 3 && bits === 32);
-  if (!ok) throw new Error(`unsupported WAV format ${format} / ${bits} bit`);
-  const frames = Math.floor(data.size / blockAlign);
-  const bytes = bits / 8;
-  const channels = Array.from({ length: nCh }, () => new Float32Array(frames));
-  for (let i = 0; i < frames; i++) {
-    const base = data.offset + i * blockAlign;
-    for (let c = 0; c < nCh; c++) {
-      const o = base + c * bytes;
-      let v;
-      if (format === 3) v = dv.getFloat32(o, true);
-      else if (bits === 16) v = dv.getInt16(o, true) / 32768;
-      else v = (((dv.getUint8(o + 2) << 24) | (dv.getUint8(o + 1) << 16) | (dv.getUint8(o) << 8)) >> 8) / 8388608;
-      channels[c][i] = v;
-    }
-  }
-  return { sampleRate, channels };
+  return decodeWav(await fetchBytes(url));
 }
 
 /**

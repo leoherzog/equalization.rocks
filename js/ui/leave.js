@@ -15,7 +15,7 @@ import { onSessionTab, sessionActive } from './host-tab.js';
 import { closeModal } from './modal.js';
 
 /** How long after leaving the audio context is suspended. */
-export const SUSPEND_AFTER_MS = 2000;
+const SUSPEND_AFTER_MS = 2000;
 
 /** The dialogs that leaving closes; #error-dialog stays, its message still matters on return. */
 const CLOSE_ON_LEAVE = Object.freeze(['settings', 'confirm-dialog']);
@@ -55,7 +55,7 @@ export function installLeave(ctx) {
       // the microphone, which it would otherwise do after the pause below.
       ['cancel the take', () => s.takes?.cancel?.()],
       ['pause the song', () => s.session?.pause()],
-      ['switch Follow me off', async () => {
+      ['switch Follow mode off', async () => {
         if (s.follow?.enabled) await s.follow.disable();
       }],
       ['cancel the footswitch learn', () => {

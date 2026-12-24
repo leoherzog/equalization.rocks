@@ -1,14 +1,9 @@
 // Persisted user settings (ARCHITECTURE.md §2.4, §4.6).
-// Pure at import time: storage and the event bus are injected (or looked up lazily), so Node tests can create
-// settings with a Map-backed storage. The colour scheme is not a Session setting: the host page's header theme
+// Pure at import time: storage is injected (or looked up lazily), so Node tests can create settings with a
+// Map-backed storage. The colour scheme is not a Session setting: the host page's header theme
 // menu is the one control (DESIGN H).
 
-/** The key of the standalone Session's colour-scheme setting, removed once at load. Spelled in two parts so
- *  that a search for the retired setting's name under js/ finds no reader (DESIGN F.11 check). */
-const RETIRED_COLOR_SCHEME_KEY = 'session.color' + 'Scheme';
-
 import { DEFAULT_SETTINGS, LS } from '../contracts/constants.js';
-import { EV, emit } from '../contracts/events.js';
 import { normalizeInstrument } from '../contracts/instruments.js';
 
 /**
@@ -82,14 +77,11 @@ function readStored(storage) {
 
 /**
  * Create the settings service.
- * @param {{ storage?: StorageLike|null, bus?: EventTarget|null }} [opts]
+ * @param {{ storage?: StorageLike|null }} [opts]
  *   storage defaults to `globalThis.localStorage` (when present).
  * @returns {Settings}
  */
-export function createSettings({
-  storage = globalThis.localStorage ?? null,
-  bus = null,
-} = {}) {
+export function createSettings({ storage = globalThis.localStorage ?? null } = {}) {
   /** @type {any} */
   let values = mergeSettings(readStored(storage));
   /** @type {Map<string, Set<(value: any) => void>>} */
@@ -102,14 +94,6 @@ export function createSettings({
     } catch (err) {
       console.warn('settings: could not save to localStorage', err);
     }
-  }
-
-  // The standalone Session kept its colour scheme under its own key; nothing reads it any more. (A stale
-  // colour scheme inside the stored settings is an unknown key: mergeSettings drops it, the next save omits it.)
-  if (storage && typeof storage.removeItem === 'function') {
-    try {
-      if (storage.getItem(RETIRED_COLOR_SCHEME_KEY) !== null) storage.removeItem(RETIRED_COLOR_SCHEME_KEY);
-    } catch { /* storage unavailable: nothing to clean */ }
   }
 
   return {
@@ -134,7 +118,6 @@ export function createSettings({
           else console.error(err);
         }
       }
-      if (bus) emit(bus, EV.SETTINGS_CHANGED, { key, value: v });
     },
     snapshot() {
       return { ...values };

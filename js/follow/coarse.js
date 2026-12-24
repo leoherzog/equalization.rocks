@@ -263,14 +263,6 @@ export class CoarseTier {
     return row;
   }
 
-  /**
-   * Replace the candidate positions (reference frames).
-   * @param {number[]} candidates
-   */
-  setCandidates(candidates) {
-    this.candidates = [...candidates].sort((a, b) => a - b);
-  }
-
   /** Forget the live low-res history and confirmations (a new run). The smoothing state is kept. */
   reset() {
     this.live = [];

@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { classifyConsole, loadFeaturePaths } from '../../tools/run-browser-tests.mjs';
+import { classifyConsole } from '../../tools/run-browser-tests.mjs';
 import { instrumentStem } from '../../js/contracts/stems.js';
 import { legacyRefEntry } from './follow-eval.mjs';
 import { openSession, openSong, setValue } from '../browser/wa.mjs';
@@ -139,14 +139,13 @@ async function dumpLinkSeg(page, songSegs, frames, beats, dir) {
  * Import one song through the UI and read the Play view.
  * @param {{ launch: (o: any) => Promise<any>, startServer: (o?: any) => Promise<any>,
  *   song: import('./songs.mjs').RealSong, profileDir: string, outDir: string, tempoPct: number,
- *   timeoutS: number, serverOptions?: any, log?: (s: string) => void, featuresRoot?: string }} p
+ *   timeoutS: number, serverOptions?: any, log?: (s: string) => void }} p
  * @returns {Promise<Record<string, any>>} what the UI showed (also written to `outDir/ui.json`); `error` when a
  *   step threw or timed out (the steps after it did not run)
  */
-export async function importThroughUi({ launch, startServer, song, profileDir, outDir, tempoPct, timeoutS, serverOptions = {}, log = () => {}, featuresRoot }) {
+export async function importThroughUi({ launch, startServer, song, profileDir, outDir, tempoPct, timeoutS, serverOptions = {}, log = () => {} }) {
   const mixPath = path.join(song.dir, 'mix.wav');
   const songId = await fileSha256(mixPath);
-  const featurePaths = await loadFeaturePaths(featuresRoot ? path.join(featuresRoot, 'js', 'features.js') : undefined);
   fs.rmSync(profileDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   /** @type {Record<string, any>} */
@@ -158,7 +157,7 @@ export async function importThroughUi({ launch, startServer, song, profileDir, o
     ctx = await launch({ profileDir, contextOptions: { viewport: { width: 1280, height: 900 } } });
     const page = ctx.pages()[0] ?? await ctx.newPage();
     const onConsole = (/** @type {any} */ m) => {
-      const verdict = classifyConsole(m, { featurePaths });
+      const verdict = classifyConsole(m);
       if (verdict === 'fail') ui.console.push(`${m.type()}: ${m.text()}`.slice(0, 500));
     };
     ctx.on('console', onConsole);

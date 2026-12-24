@@ -132,16 +132,15 @@ describe('tools/build-site.mjs', () => {
       }
       for (const [, spec] of src.matchAll(/\bappUrl\(\s*['"]([^'"]+)['"]\s*\)/g)) need(file, spec);
     }
-    // Repository-root paths that Session's code hands to appUrl() or new Worker() through a name.
+    // Paths that Session's code hands to appUrl(), new Worker() or import() through a name.
     const C = await import('../../js/contracts/constants.js');
-    for (const p of [C.STRETCH_URL, C.FFT_URL, `${C.ORT_DIR}ort.webgpu.min.mjs`, `${C.ORT_DIR}ort-wasm-simd-threaded.asyncify.mjs`]) {
+    for (const p of [C.STRETCH_URL, 'vendor/fft.js/4.0.4/fft.mjs', `${C.ORT_DIR}ort.webgpu.min.mjs`, `${C.ORT_DIR}ort-wasm-simd-threaded.asyncify.mjs`]) {
       need('js/contracts/constants.js', p);
     }
     const { WORKER } = await import('../../js/contracts/messages.js');
     for (const name of Object.values(WORKER)) need('js/util/worker-pool.js', `workers/${name}-worker.js`);
-    const stageB = /const STAGE_B_MODULE = '([^']+)'/.exec(read('workers/analysis-worker.js'))?.[1];
-    assert.ok(stageB, 'STAGE_B_MODULE not found in workers/analysis-worker.js');
-    need('workers/analysis-worker.js', stageB);
+    const { FEATURES } = await import('../../js/features.js');
+    for (const f of FEATURES) need('js/app.js', path.posix.join('js', f));
     assert.deepEqual(missing, []);
     assert.ok(modules.length > 50, `only ${modules.length} modules scanned`);
   });

@@ -128,7 +128,7 @@ export async function analyseFromLogits(p) {
     linksegBeats = inputs.N;
     if (inputs.N < LS_MIN_BEATS) throw new Error(`LinkSeg needs ≥ ${LS_MIN_BEATS} beats, got ${inputs.N}`);
     const session = await getSession('linkseg');
-    if (signal?.aborted) throw abortError();
+    signal?.throwIfAborted();
     const out = await runLinkSeg(session, inputs, ort);
     onProgress?.(AN_STAGE.SECTIONS, 1, 2);
     const dec = decodeSegments(out, inputs.bt, duration);
@@ -193,7 +193,7 @@ export async function runStageA({ ort, getSession, songId, pcm, frames, user, on
   const mix22k = mix22kOf(pcm, frames);
   const { S, T } = logMelSpect(mix22k);
   ms.frontEnd = performance.now() - t0;
-  if (signal?.aborted) throw abortError();
+  signal?.throwIfAborted();
   t0 = performance.now();
   const session = await getSession('beatthis');
   ms.session = performance.now() - t0;
@@ -218,10 +218,4 @@ export async function runStageA({ ort, getSession, songId, pcm, frames, user, on
 export async function regridA({ ort, getSession, songId, mix22k, logits, duration, user, onProgress, signal }) {
   const { beatL, downL } = deinterleaveLogits(logits);
   return analyseFromLogits({ ort, getSession, songId, mix22k, beatL, downL, duration, user, onProgress, signal });
-}
-
-function abortError() {
-  const e = new Error('Aborted');
-  e.name = 'AbortError';
-  return e;
 }

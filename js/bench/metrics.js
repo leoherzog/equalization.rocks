@@ -20,11 +20,11 @@ export const LADDER_MS = Object.freeze([50, 100, 500, 1000, 2000]);
 /** Matchmaker's `TOLERANCES_IN_BEATS` [GF §9.3]. */
 export const BEAT_TOLERANCES = Object.freeze([0.05, 0.1, 0.3, 0.5, 1, 2]);
 /** Errors above this are excluded from AAE/MAE and counted as lost (Matchmaker's protocol). */
-export const LOST_S = 2;
+const LOST_S = 2;
 /** Time to recover: |e| must stay within tolerance this long [GF §9.3]. */
-export const HOLD_S = 2;
+const HOLD_S = 2;
 /** Tempo settling tolerance after a step (2 %). */
-export const SETTLE_TOL = 0.02;
+const SETTLE_TOL = 0.02;
 
 /**
  * @typedef {{ errs: Float64Array, times: Float64Array, pos: Float64Array, beats: Float64Array, frames: Int32Array,
@@ -91,17 +91,6 @@ export function alignmentSeries(updates, gt, opts = {}) {
     errs: Float64Array.from(errs), times: Float64Array.from(times), pos: Float64Array.from(pos),
     beats: Float64Array.from(beats), frames: Int32Array.from(frames), field, n: errs.length,
   };
-}
-
-/**
- * Signed alignment errors (s) of the evaluable frames [GF §9.3]; see `alignmentSeries` for the options.
- * @param {FollowerUpdate[]} updates
- * @param {GroundTruth|((t: number) => number)} gt
- * @param {Parameters<typeof alignmentSeries>[2]} [opts]
- * @returns {Float64Array}
- */
-export function alignmentErrors(updates, gt, opts) {
-  return alignmentSeries(updates, gt, opts).errs;
 }
 
 /** @param {ArrayLike<number>} sorted ascending @returns {number} */
@@ -241,7 +230,7 @@ function recoverFrom(errs, times, tj, tolAt, holdS) {
  * @param {number|ArrayLike<number>} [beatLen] seconds, one value or one per error
  * @param {{ holdS?: number }} [opts]
  * @returns {{ events: {t: number, recoverS: number, recover100S: number, landingErr: number|null}[],
- *             medianRecoverS: number, maxRecoverS: number, medianRecover100S: number, maxRecover100S: number }}
+ *             medianRecoverS: number, maxRecoverS: number }}
  */
 export function timeToRecover(errs, times, events, beatLen = 0.5, { holdS = HOLD_S } = {}) {
   const beatAt = (/** @type {number} */ i) => (typeof beatLen === 'number' ? beatLen : beatLen[i]);
@@ -265,13 +254,10 @@ export function timeToRecover(errs, times, events, beatLen = 0.5, { holdS = HOLD
     };
   });
   const rs = out.map((e) => e.recoverS).sort((a, b) => a - b);
-  const r1 = out.map((e) => e.recover100S).sort((a, b) => a - b);
   return {
     events: out,
     medianRecoverS: medianSorted(rs),
     maxRecoverS: rs.length ? rs[rs.length - 1] : NaN,
-    medianRecover100S: medianSorted(r1),
-    maxRecover100S: r1.length ? r1[r1.length - 1] : NaN,
   };
 }
 
@@ -345,7 +331,7 @@ export function kappaFromGt(gt, times, { windowS = 2 } = {}) {
  * @param {{t: ArrayLike<number>, k: ArrayLike<number|null>}|((t: number) => number)} kappaGt true tempo
  * @param {{ dt?: number, maxLagS?: number, steps?: number[]|null, stepPct?: number, from?: number, to?: number }} [opts]
  *   steps: tempo step times (default: detected where κ_gt moves by more than `stepPct` % (default 1) within 0.5 s)
- * @returns {{ n: number, medianPct: number, rmsPct: number, maxPct: number, lagS: number|null,
+ * @returns {{ n: number, medianPct: number, rmsPct: number, lagS: number|null,
  *             settling: {t: number, settleS: number}[] }}
  */
 export function tempoError(kappaHat, kappaGt, { dt = 0.1, maxLagS = 10, steps = null, stepPct = 1, from = -Infinity, to = Infinity } = {}) {
@@ -436,7 +422,6 @@ export function tempoError(kappaHat, kappaGt, { dt = 0.1, maxLagS = 10, steps = 
     n,
     medianPct: n ? 100 * medianSorted(sortedRel) : NaN,
     rmsPct: n ? 100 * Math.sqrt(rel.reduce((s, v) => s + v * v, 0) / n) : NaN,
-    maxPct: n ? 100 * sortedRel[n - 1] : NaN,
     lagS,
     settling,
   };

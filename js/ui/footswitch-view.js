@@ -1,4 +1,4 @@
-// Footswitch view (#footswitch): Connect a pedal, Devices, Pedal mapping, Raw input monitor
+// Footswitch view (#footswitch): Connect a pedal, Devices (with the raw input monitor), Pedal mapping
 // (ARCHITECTURE.md §2.12, §9.3, §11.2; [UI §3f], [IN §7]).
 //
 // - Connect buttons: each click handler makes its request call (requestMIDIAccess, bluetooth/hid/usb
@@ -7,7 +7,7 @@
 //   source's line says what it is for.
 // - "Reconnect «name»" (#reconnect-ble) shows when a Bluetooth MIDI pedal was used before and none is
 //   connected in this page (Web Bluetooth forgets the grant on reload).
-// - Devices: one row per device from `store.footswitch.devices`, its status as a wa-badge, with a Disconnect
+// - Devices: one row per device from `store.footswitch.devices`, its status as a wa-tag, with a Disconnect
 //   button for pedals.
 // - Mapping: one row per cue (Again … Count-in) with its bindings (`<kbd>` for keys), the pedal action
 //   (a wa-select; vamp: hold to loop / press on, press off; others: press / long press), Learn ("Stop
@@ -27,29 +27,28 @@ import { CUES, EV, emit } from '../contracts/events.js';
 import { CUE_LABELS, SOURCE_LABELS, actionOptions, describeBinding, describeEvent } from '../input/default-bindings.js';
 import { bleRequestOptions } from '../input/sources/ble-midi.js';
 import { USB_FILTERS } from '../input/sources/usb.js';
-import { quietBadge, readControl, setInnerAria, setOptions, setText, writeControl } from './wa.js';
+import { readControl, setInnerAria, setOptions, setText, writeControl } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').Cue} Cue */
 
 /** How many raw messages the monitor keeps. */
-export const RAW_MONITOR_SIZE = 20;
+const RAW_MONITOR_SIZE = 20;
 
 /** The caption under each Connect button that says what it is for, or why it cannot be used (§11.2 ids). */
-export const WHY_IDS = Object.freeze({ midi: 'midi-why', 'ble-midi': 'ble-why', hid: 'hid-why', usb: 'usb-why' });
+const WHY_IDS = Object.freeze({ midi: 'midi-why', 'ble-midi': 'ble-why', hid: 'hid-why', usb: 'usb-why' });
 
 /** @param {string} id */
 const $ = (id) => document.getElementById(id);
 
 /**
- * Bind the Footswitch view. Leaves the placeholder in place when the footswitch service is missing.
+ * Bind the Footswitch view. Its cards stay hidden when the footswitch service is missing.
  * @param {import('../contracts/types.js').AppContext} ctx
  */
 export function mount(ctx) {
   const svc = /** @type {any} */ (ctx.services).footswitch;
   const section = $('footswitch');
   if (!svc || !section) return;
-  section.querySelector('[data-placeholder]')?.remove();
-  for (const id of ['connect', 'devices-card', 'mapping-card', 'raw-monitor-card']) {
+  for (const id of ['connect', 'devices-card', 'mapping-card']) {
     const el = $(id);
     if (el) el.hidden = false;
   }
@@ -224,7 +223,7 @@ function bindDevices(ctx, svc, announce) {
       /** @type {HTMLElement} */ (tr.querySelector('[data-field="source"]')).textContent = SOURCE_LABELS[d.source] ?? d.source;
       renderStatus(/** @type {HTMLElement} */ (tr.querySelector('[data-field="status"]')), d.status);
       if (tr.dataset.status !== d.status) {
-        // The status badge is not a live region: a change on a row already shown (a Bluetooth pedal that drops,
+        // The status tag is not a live region: a change on a row already shown (a Bluetooth pedal that drops,
         // reconnects or goes away by itself) is announced once. New rows are announced by the connect request.
         if (tr.dataset.status) announce(`${d.name}: ${d.status.replace(/[.…]+$/, '')}.`);
         tr.dataset.status = d.status;
@@ -261,39 +260,34 @@ function bindDevices(ctx, svc, announce) {
 }
 
 /**
- * The badge look of a device status. The service reports 'Always on' (keys, on-screen buttons), 'Connected',
+ * The tag variant of a device status. The service reports 'Always on' (keys, on-screen buttons), 'Connected',
  * 'Reconnecting…' (a Bluetooth pedal that dropped) and 'Disconnected' (a pedal that went away by itself; the
  * user's own Disconnect removes the row).
  * @param {string} status
- * @returns {{ variant: string, attention: string|null }}
+ * @returns {'success'|'danger'|'neutral'}
  */
-export function statusLook(status) {
-  if (/^connected$/i.test(status)) return { variant: 'success', attention: null };
-  if (/connecting/i.test(status)) return { variant: 'neutral', attention: 'pulse' };
-  if (/^disconnected$|fail/i.test(status)) return { variant: 'danger', attention: null };
-  return { variant: 'neutral', attention: null };
+function statusVariant(status) {
+  if (/^connected$/i.test(status)) return 'success';
+  if (/^disconnected$|fail/i.test(status)) return 'danger';
+  return 'neutral';
 }
 
 /**
- * Show a status as one wa-badge in its cell, updated in place: the table re-renders on every pedal message.
+ * Show a status as one wa-tag in its cell, updated in place: the table re-renders on every pedal message.
  * @param {HTMLElement} td
  * @param {string} status
  */
 function renderStatus(td, status) {
-  let badge = /** @type {HTMLElement|null} */ (td.querySelector('wa-badge'));
-  if (!badge) {
-    badge = document.createElement('wa-badge');
-    td.replaceChildren(badge);
-    void quietBadge(badge); // the device table is not a live region
+  let tag = td.querySelector('wa-tag');
+  if (!tag) {
+    tag = document.createElement('wa-tag');
+    tag.setAttribute('size', 'xs');
+    tag.setAttribute('appearance', 'filled');
+    td.replaceChildren(tag);
   }
-  const { variant, attention } = statusLook(status);
-  if (badge.getAttribute('variant') !== variant) badge.setAttribute('variant', variant);
-  if (attention) {
-    if (badge.getAttribute('attention') !== attention) badge.setAttribute('attention', attention);
-  } else if (badge.hasAttribute('attention')) {
-    badge.removeAttribute('attention');
-  }
-  setText(badge, status);
+  const variant = statusVariant(status);
+  if (tag.getAttribute('variant') !== variant) tag.setAttribute('variant', variant);
+  setText(tag, status);
 }
 
 // ---- Pedal mapping ----

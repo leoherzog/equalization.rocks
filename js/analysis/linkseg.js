@@ -137,7 +137,7 @@ export function linksegInputs(mix22k, beats, { signal } = {}) {
   };
   const win = new Float32Array(LS_WIN);
   for (let i = 0; i < N; i++) {
-    if (signal?.aborted && (i & 31) === 0) throw abortError();
+    if ((i & 31) === 0) signal?.throwIfAborted();
     // librosa time_to_frames(frames_to_time(f), sr, 1), with the same float arithmetic as LinkSeg-web.
     const start = Math.floor((bt[i] * LS_SR) / 1);
     const end = start + LS_WIN;
@@ -343,10 +343,4 @@ export function sameSegmentProb(apred, N) {
     out[k] = ec / (ea + eb + ec);
   }
   return out;
-}
-
-function abortError() {
-  const e = new Error('Aborted');
-  e.name = 'AbortError';
-  return e;
 }

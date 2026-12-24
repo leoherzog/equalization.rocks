@@ -2,11 +2,11 @@
 // created with getWorker('analysis') and terminated by the job owner, because ORT fixes its WASM thread
 // count once per worker and WebAssembly memory never shrinks (§2.2, D18).
 //
-//   an/init         {modelSource, numThreads, modules?, warmup?} → {numThreads, requested, honoured, pthreads, …}
+//   an/init         {modelSource, numThreads, warmup?} → {numThreads, requested, honoured, pthreads, …}
 //   an/stage-a      {songId, pcm, frames, dir, user} → AnalysisA (writes analysis.json + beat-logits.f32)
-//   an/stage-b      {songId, modelId, stem?, stemPaths, frames, dir} → AnalysisB & {followerRef} | {skipped: true}
+//   an/stage-b      {songId, modelId, stem?, stemPaths, frames, dir} → AnalysisB & {followerRef}
 //   an/regrid       {songId, dir, modelId, stem?, stemPaths, frames, mixPath, user} → Analysis & {followerRef}
-//   an/follower-ref {songId, modelId, stem?, stemPaths, frames, sr, dir} → {followerRef, stem, …} | {skipped: true}
+//   an/follower-ref {songId, modelId, stem?, stemPaths, frames, sr, dir} → {followerRef, stem, …}
 //
 // `stem` is the player's instrument stem, resolved by the caller (D28); absent means the legacy stem
 // (guitar on 6-stem models, other on 4-stem), so old callers behave as before. Stage B validates it
@@ -16,14 +16,11 @@
 //
 // ORT loads on the first an/init with the caller's numThreads (default 4, D9); later inits keep it. All
 // analysis models run on the WASM EP; sessions are created lazily and live as long as the worker
-// [ANA §0]. Jobs run one at a time. Stage B (S5) is imported from js/analysis/stage-b.js on first use;
-// when that module does not exist, an/stage-b and an/follower-ref answer {skipped: true}. `modules`
-// (the repo-relative paths known to exist, e.g. from the test runner) lets the worker skip that import
-// without a request.
+// [ANA §0]. Jobs run one at a time.
 
 import { serveRpc } from '../js/util/rpc.js';
 import { OP, EVT, AN_STAGE } from '../js/contracts/messages.js';
-import { SAMPLE_RATE, PCM_SCALE, appUrl } from '../js/contracts/constants.js';
+import { SAMPLE_RATE, PCM_SCALE } from '../js/contracts/constants.js';
 import { importOrt } from '../js/util/ort.js';
 import { MODELS } from '../js/contracts/models.js';
 import { ensureModel } from '../js/storage/model-cache.js';
@@ -31,10 +28,10 @@ import { readJson, writeJson, writeFile, withSync } from '../js/storage/opfs.js'
 import { readS16Into, readF32 } from '../js/storage/pcm-file.js';
 import { decimate2 } from '../js/dsp/resample.js';
 import { runStageA, regridA } from '../js/analysis/stage-a.js';
+import { runStageB, runFollowerRef, mergeFollowerRefResult } from '../js/analysis/stage-b.js';
 
 /** ORT WASM threads when the caller does not say (§3.1, D9). */
 const DEFAULT_THREADS = 4;
-const STAGE_B_MODULE = 'js/analysis/stage-b.js';
 
 // Diagnostics for an/init: count the workers this scope starts. The only ones are the pthreads of ORT's
 // Emscripten runtime, so the count shows the thread pool ORT really built.
@@ -54,9 +51,7 @@ const st = {
   /** @type {any} */ ort: null,
   /** @type {number|null} */ threads: null,
   /** @type {'hf'|'local'} */ modelSource: 'hf',
-  /** @type {string[]|null} */ modules: null,
   /** @type {Map<string, Promise<any>>} */ sessions: new Map(),
-  /** @type {any} undefined = not tried yet, null = unavailable */ stageB: undefined,
 };
 
 /** @param {string[]|string} dir @param {string} name */
@@ -67,13 +62,12 @@ const progressOf = (emit) => (/** @type {string} */ stage, /** @type {number} */
 
 /**
  * an/init: load ORT once with the requested WASM thread count.
- * @param {{ modelSource?: 'hf'|'local', numThreads?: number, modules?: string[], warmup?: boolean }} [args]
+ * @param {{ modelSource?: 'hf'|'local', numThreads?: number, warmup?: boolean }} [args]
  * @param {{ emit?: (evtOp: string, data?: any) => void, signal?: AbortSignal }} [ctx]
  */
 async function init(args = {}, ctx = {}) {
-  const { modelSource, numThreads, modules, warmup = false } = args ?? {};
+  const { modelSource, numThreads, warmup = false } = args ?? {};
   if (modelSource === 'hf' || modelSource === 'local') st.modelSource = modelSource;
-  if (Array.isArray(modules)) st.modules = modules.map(String);
   const requested = Number.isInteger(numThreads) && /** @type {number} */ (numThreads) > 0 ? /** @type {number} */ (numThreads) : DEFAULT_THREADS;
   let honoured = false;
   if (!st.ort) {
@@ -175,22 +169,6 @@ async function readMix22k(path, frames) {
   return decimate2(mono);
 }
 
-/** The optional stage-B module (S5), or null when it does not exist. */
-async function loadStageB() {
-  if (st.stageB !== undefined) return st.stageB;
-  if (Array.isArray(st.modules) && !st.modules.includes(STAGE_B_MODULE)) {
-    st.stageB = null;
-    return null;
-  }
-  try {
-    st.stageB = await import(appUrl(STAGE_B_MODULE));
-  } catch (e) {
-    console.warn('analysis: stage B is not available', e);
-    st.stageB = null;
-  }
-  return st.stageB;
-}
-
 /**
  * Merge a stage-B result into an Analysis (§4.5).
  * @param {any} analysis
@@ -213,13 +191,12 @@ function mergeStageB(analysis, b, modelId) {
   };
 }
 
-/** The environment a stage-B module receives (S5 contract, see the S4 handback). */
+/** The environment of runStageB and runFollowerRef (js/analysis/stage-b.js StageBEnv). */
 function stageBEnv(/** @type {any} */ args, /** @type {any} */ ctx) {
   const { stemPaths, frames } = args;
   return {
     ...args,
     ort: st.ort,
-    modules: st.modules,
     getSession: (/** @type {string} */ id) => getSession(id, ctx),
     getModelBytes: (/** @type {string} */ id) => getModelBytes(id, ctx),
     readStem: (/** @type {string} */ name) => {
@@ -272,14 +249,13 @@ async function regrid(args, ctx) {
   /** @type {any} */
   let analysis = res.analysis;
   let followerRef = null;
-  const mod = modelId && stemPaths ? await loadStageB() : null;
-  if (mod?.runStageB) {
-    const b = await mod.runStageB(stageBEnv({ songId, modelId, stem, stemPaths, frames, dir, analysisA: analysis }, ctx));
+  if (modelId && stemPaths) {
+    const b = await runStageB(stageBEnv({ songId, modelId, stem, stemPaths, frames, dir, analysisA: analysis }, ctx));
     analysis = mergeStageB(analysis, b, modelId);
     followerRef = b.followerRef ?? null;
   } else {
-    // The old stage-B results belong to the old grid; without stage B they are dropped.
-    analysis = { ...analysis, stageB: modelId && stemPaths ? 'skipped' : 'pending' };
+    // The old stage-B results belong to the old grid; without stems they are dropped.
+    analysis = { ...analysis, stageB: 'pending' };
   }
   await writeJson(inDir(dir, 'analysis.json'), analysis);
   const info = { ...res.info, totalMs: performance.now() - t0 };
@@ -290,17 +266,10 @@ async function regrid(args, ctx) {
 /** @param {any} args @param {any} ctx */
 async function stageB(args, ctx) {
   await ensureInit();
-  const mod = await loadStageB();
-  if (!mod?.runStageB) {
-    // Record the skip in analysis.json too, so it agrees with the manifest (§12 S7: 'skipped' without stage B).
-    const a = args?.dir ? await readJson(inDir(args.dir, 'analysis.json')) : null;
-    if (a && a.stageB !== 'done') await writeJson(inDir(args.dir, 'analysis.json'), { ...a, stageB: 'skipped' });
-    return { skipped: true };
-  }
   const { modelId, dir } = args;
   const analysisA = await readJson(inDir(dir, 'analysis.json'));
   if (!analysisA) throw new Error('an/stage-b: analysis.json is missing (run an/stage-a first)');
-  const b = await mod.runStageB(stageBEnv({ ...args, analysisA }, ctx));
+  const b = await runStageB(stageBEnv({ ...args, analysisA }, ctx));
   await writeJson(inDir(dir, 'analysis.json'), mergeStageB(analysisA, b, modelId));
   return { chords: b.chords ?? null, key: b.key ?? null, jump: b.jump ?? null, intensity: b.intensity ?? null, followerRef: b.followerRef ?? null };
 }
@@ -308,16 +277,14 @@ async function stageB(args, ctx) {
 /** @param {any} args @param {any} ctx */
 async function followerRef(args, ctx) {
   await ensureInit();
-  const mod = await loadStageB();
-  if (!mod?.runFollowerRef) return { skipped: true };
   const { dir } = args;
-  const res = await mod.runFollowerRef(stageBEnv(args, ctx));
+  const res = await runFollowerRef(stageBEnv(args, ctx));
   const analysis = await readJson(inDir(dir, 'analysis.json'));
   if (analysis?.intensity) {
     // One stem's rates (runFollowerRef validated the stem against the model): the legacy stem's replace the
     // pair exactly as before this round, any other stem's go into intensity.parts and the other parts stay.
     // The merge lives in stage-b.js, so the Node tests run this very function.
-    analysis.intensity = mod.mergeFollowerRefResult(analysis.intensity, res, args);
+    analysis.intensity = mergeFollowerRefResult(analysis.intensity, res, args);
     await writeJson(inDir(dir, 'analysis.json'), analysis);
   }
   return res;

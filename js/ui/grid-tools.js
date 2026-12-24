@@ -7,12 +7,13 @@
 // regrid job and reloads the session with the new grid. No DOM access at import time.
 
 import { EV, emit } from '../contracts/events.js';
+import { wasReported } from '../import/pipeline.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../play/session.js').SongSession} SongSession */
 
 /** Allowed `user.tempoScale` values in ascending order (§4.5). */
-export const TEMPO_SCALES = Object.freeze([0.5, 1, 2]);
+const TEMPO_SCALES = Object.freeze([0.5, 1, 2]);
 
 /**
  * The `manifest.user` patch for one grid action.
@@ -21,7 +22,7 @@ export const TEMPO_SCALES = Object.freeze([0.5, 1, 2]);
  * @param {number} meter the grid's current meter (3 or 4)
  * @returns {{ tempoScale?: number, downbeatShift?: number } | null} null when the action is not possible
  */
-export function gridPatch(action, user, meter) {
+function gridPatch(action, user, meter) {
   const scale = TEMPO_SCALES.includes(Number(user.tempoScale)) ? Number(user.tempoScale) : 1;
   const i = TEMPO_SCALES.indexOf(scale);
   if (action === 'double') return i < TEMPO_SCALES.length - 1 ? { tempoScale: TEMPO_SCALES[i + 1] } : null;
@@ -121,7 +122,7 @@ class GridTools {
     try {
       await this.session.regrid(patch);
     } catch (e) {
-      emit(this.ctx.bus, EV.ERROR, {
+      if (!wasReported(e)) emit(this.ctx.bus, EV.ERROR, {
         message: `The beat grid could not be updated: ${e instanceof Error ? e.message : String(e)}`,
         detail: e instanceof Error ? e : String(e), fatal: false,
       });

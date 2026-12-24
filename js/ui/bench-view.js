@@ -27,13 +27,13 @@ import { monoMean } from '../dsp/resample.js';
 import { tokenColor, onThemeChange } from './token-color.js';
 import { fmtTime, fmtPct } from './format.js';
 import { onViewChange } from './router.js';
-import { quietBadge, setOptions, setProgress, readoutRow, setText } from './wa.js';
+import { setOptions, setProgress, readoutRow, setText } from './wa.js';
 import { replayTake } from '../bench/replay.js';
 import { TakeError, takeText, partOfSession } from '../bench/takes.js';
 import { formEquivalence } from '../bench/ground-truth.js';
 
 /** S3's benchmark matrix (§12 S3 acceptance 1): each thread count in a fresh worker. */
-export const BENCHMARK_PLAN = Object.freeze({
+const BENCHMARK_PLAN = Object.freeze({
   threads: Object.freeze([ORT_THREADS, 6]),
   rows: Object.freeze([
     Object.freeze({ models: Object.freeze(['htdemucs6s']), backends: Object.freeze(['webgpu', 'wasm']) }),
@@ -43,7 +43,7 @@ export const BENCHMARK_PLAN = Object.freeze({
 });
 
 /** Self-test names (the `data-selftest` values). */
-export const SELFTESTS = Object.freeze(['benchmark', 'istft', 'gpu-vs-cpu', 'full-parity', 'tier-b']);
+const SELFTESTS = Object.freeze(['benchmark', 'istft', 'gpu-vs-cpu', 'full-parity', 'tier-b']);
 
 const TITLES = Object.freeze({
   benchmark: 'Separation speed', istft: 'iSTFT exactness', 'gpu-vs-cpu': 'GPU against CPU', 'full-parity': 'Full-graph parity',
@@ -53,7 +53,7 @@ const TITLES = Object.freeze({
 /** @param {number} s seconds @param {number} [d] */
 const msText = (s, d = 0) => (Number.isFinite(s) ? `${(s * 1000).toFixed(d)} ms` : '—');
 /** @param {number} p percent @param {number} [d] */
-const pctText = (p, d = 0) => (Number.isFinite(p) ? `${p.toFixed(d)} %` : '—');
+const pctText = (p, d = 0) => (Number.isFinite(p) ? `${p.toFixed(d)}%` : '—');
 /** @param {unknown} e */
 const messageOf = (e) => (e instanceof Error ? e.message : String(e));
 
@@ -77,26 +77,26 @@ const parseDetail = (t) => {
   }
 };
 
-/** The badge look of each self-test status: what the row's Status cell shows. */
+/** The tag variant of each self-test status. */
 const STATUS_VARIANT = Object.freeze({
   Passed: 'success', Failed: 'danger', 'Running…': 'neutral', Refused: 'warning', Measured: 'brand',
 });
 
 /**
- * Show a self-test status as a wa-badge in its cell (one badge per cell, reused as the status changes). A running
- * test pulses, so the row reads as live while the table is not a live region (the announcer speaks the outcome).
+ * Show a self-test status as a wa-tag in its cell, reused as the status changes. A wa-badge would add a live region,
+ * and the announcer already speaks the outcome.
  * @param {HTMLElement} cell @param {string} status
  */
 function showStatus(cell, status) {
-  let badge = /** @type {any} */ (cell.querySelector('wa-badge'));
-  if (!badge) {
-    badge = cell.ownerDocument.createElement('wa-badge');
-    cell.replaceChildren(badge);
-    void quietBadge(badge); // the announcer speaks the outcome; the badge would say "Passed" a second time
+  let tag = /** @type {any} */ (cell.querySelector('wa-tag'));
+  if (!tag) {
+    tag = cell.ownerDocument.createElement('wa-tag');
+    tag.setAttribute('size', 'xs');
+    tag.setAttribute('appearance', 'filled');
+    cell.replaceChildren(tag);
   }
-  badge.setAttribute('variant', /** @type {any} */ (STATUS_VARIANT)[status] ?? 'neutral');
-  badge.setAttribute('attention', status === 'Running…' ? 'pulse' : 'none');
-  setText(badge, status);
+  tag.setAttribute('variant', /** @type {any} */ (STATUS_VARIANT)[status] ?? 'neutral');
+  setText(tag, status);
 }
 
 /** Self-test rows of this page (the module is shared by the app and scripted runs). @type {HTMLElement|null} */
@@ -380,7 +380,6 @@ export function mount(ctx) {
   const $ = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
   const view = $('bench');
   if (!view) return;
-  view.querySelector('p[data-placeholder]')?.remove();
   const takes = ctx.services.takes ?? null;
   const { store, bus } = ctx;
   const takeCard = $('take-card');
@@ -421,15 +420,14 @@ export function mount(ctx) {
   const progress = $('take-progress');
   const readout = $('take-readout');
 
-  /** Fill the song list: the kept choice, else the open song, else the first; one disabled hint with none. */
+  /** Fill the song list: the kept choice, else the open song, else the first; the placeholder shows with none. */
   async function fillSongs() {
     const lib = (store.get('library') ?? []).filter((/** @type {any} */ s) => s.status === 'ready' || s.songId === store.get('song')?.songId);
     const open = store.get('song')?.songId ?? '';
     const keep = songSel.value || open;
     const items = lib.map((/** @type {any} */ s) => ({ value: s.songId, label: s.title || s.songId.slice(0, 12) }));
-    if (!items.length) items.push({ value: '', label: 'Import a song first', disabled: true });
     const has = (/** @type {string} */ id) => items.some((i) => i.value === id);
-    await setOptions(songSel, items, has(keep) ? keep : (has(open) ? open : items[0].value));
+    await setOptions(songSel, items, has(keep) ? keep : (has(open) ? open : items[0]?.value ?? null));
   }
   const refill = () => {
     fillSongs().then(syncForm, (e) => console.warn('bench: the song list could not be filled', e));
@@ -439,8 +437,9 @@ export function mount(ctx) {
     const st = takes.status;
     rateSel.disabled = mode() !== 'fixed' || st.recording;
     for (const el of form.querySelectorAll('wa-select, wa-radio-group, wa-button')) if (el !== rateSel) el.disabled = st.recording || st.busy;
+    // After the blanket line: an empty song list stays disabled, and the record button usable, to stop the take.
+    if (!songSel.querySelector('wa-option')) songSel.disabled = true;
     setText(recordBtn, st.recording ? 'Stop take' : 'Record take');
-    // After the blanket line: the record button stays usable while recording, to stop the take.
     recordBtn.disabled = st.busy || (!st.recording && !songSel.value);
     recordBtn.loading = st.busy;
   }

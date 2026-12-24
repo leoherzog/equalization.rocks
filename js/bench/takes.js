@@ -64,7 +64,7 @@ export const TAKE_FILES = Object.freeze({
 });
 
 /** Recorded with every take, so a later re-score knows which code produced it. */
-export const APP_VERSION = `session-prototype; follower features f${FEATURE_VERSION}; analysis a${ANALYSIS_VERSION}; take format 1`;
+const APP_VERSION = `session-prototype; follower features f${FEATURE_VERSION}; analysis a${ANALYSIS_VERSION}; take format 1`;
 
 /** Seconds of engine history kept before the take starts (the run's segments in effect then). */
 const PRE_S = 5;
@@ -80,13 +80,13 @@ const PLOT_POINTS = 1500;
 export const TAKE_TEXT = Object.freeze({
   busy: 'A take is already recording.',
   'no-song': 'Choose a song first.',
-  'no-session': 'Playback is not available in this version of Session.',
+  'no-session': 'Playback is not available in this version of Session Musician.',
   'no-reference': 'This song’s guitar reference is not ready yet. Open the song and wait until it has finished preparing.',
   'no-input': 'Allow audio input first: a take records your instrument.',
   'no-calibration': 'Measure the latency first: a take needs the round trip of this input and output.',
-  'follow-on': 'Switch Follow mode off for a fixed-rate take, or choose Follow me.',
+  'follow-on': 'Switch Follow mode off for a fixed-rate take, or choose the Follow mode take.',
   'follow-off': 'Follow mode could not start, so this take cannot follow you.',
-  'no-follow': 'Follow mode is not available in this version of Session.',
+  'no-follow': 'Follow mode is not available in this version of Session Musician.',
   'not-recording': 'No take is recording.',
   cancelled: 'Take cancelled.',
   'part-missing': 'This song’s separated Keys stem holds almost none of your part, so the follower has nothing to follow. Choose another instrument in Settings.',
@@ -179,7 +179,7 @@ export function decodeJson(text) {
 }
 
 /** A new take id: `t<UTC yyyymmdd-hhmmss>-<4 hex>`, sortable by time. */
-export function newTakeId() {
+function newTakeId() {
   const d = new Date();
   const p = (/** @type {number} */ n, w = 2) => String(n).padStart(w, '0');
   const stamp = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
@@ -197,7 +197,7 @@ export function takeDir(takeId) {
  * Read one JSON file of a take (null when it does not exist).
  * @param {string} takeId @param {string} name @param {typeof realOpfs} [opfs]
  */
-export async function readTakeJson(takeId, name, opfs = realOpfs) {
+async function readTakeJson(takeId, name, opfs = realOpfs) {
   try {
     const buf = await opfs.readFile([...takeDir(takeId), name]);
     return decodeJson(new TextDecoder().decode(buf));
@@ -211,7 +211,7 @@ export async function readTakeJson(takeId, name, opfs = realOpfs) {
  * Write one JSON file of a take.
  * @param {string} takeId @param {string} name @param {any} obj @param {typeof realOpfs} [opfs]
  */
-export function writeTakeJson(takeId, name, obj, opfs = realOpfs) {
+function writeTakeJson(takeId, name, obj, opfs = realOpfs) {
   return opfs.writeFile([...takeDir(takeId), name], encodeJson(obj));
 }
 
@@ -227,7 +227,7 @@ export async function readTake(takeId, opfs = realOpfs) {
 }
 
 /** Round trip plus engine offset of a calibration (s): what the ground truth subtracts. @param {any} cal */
-export function truthDelayS(cal) {
+function truthDelayS(cal) {
   if (!cal) return 0;
   const sr = Number(cal.sampleRate) || SAMPLE_RATE;
   return (Number(cal.rttFrames) || 0) / sr + (Number(cal.engineOffsetMs) || 0) / 1000;
@@ -474,7 +474,7 @@ export function createTakesService(ctx, deps = {}) {
         manifest, modelId, cal, headphones, followerGrid, title: manifest.title ?? '',
         updates: /** @type {FollowerUpdate[]} */ ([]), controller: /** @type {any[]} */ ([]), cues: /** @type {any[]} */ ([]),
         xsegs: /** @type {any[]} */ ([]), runs: /** @type {any[]} */ ([]), diag: { relocate: 0, gap: 0, overflow: 0, suggest: 0, lost: 0, bleed: 0 },
-        dropped: 0, unsubs: /** @type {(() => void)[]} */ ([]), recording: false, chain: null, cap: null, prevTempo: null,
+        dropped: 0, unsubs: /** @type {(() => void)[]} */ ([]), recordSent: false, recording: false, chain: null, cap: null, prevTempo: null,
         runId: /** @type {number|null} */ (null), tStartCtx: 0, stopping: false, endTimer: /** @type {any} */ (null),
         statsStart: null, createdAt: new Date().toISOString(), lastUpdate: /** @type {FollowerUpdate|null} */ (null),
         trimmer: new TimemapTrimmer(), instrument, instrumentStem: stem, legacyStem: legacy,
@@ -515,6 +515,7 @@ export function createTakesService(ctx, deps = {}) {
       rec = r;
       // meta.json first (incomplete), so deleting the song removes the take even if the page goes away mid-take.
       await step(writeTakeJson(takeId, TAKE_FILES.meta, metaOf(r, null), opfs));
+      r.recordSent = true; // the worker may be recording from here on, even if a cancel() ends this step
       await step(client.call(OP.FOL_RECORD, { takeId, paths: { dir } }));
       r.recording = true;
       busy = false;
@@ -705,7 +706,7 @@ export function createTakesService(ctx, deps = {}) {
     for (const u of r.unsubs.splice(0)) {
       try { u(); } catch { /* gone */ }
     }
-    if (aborted && r.recording) await r.client.call(OP.FOL_RECORD, { takeId: null }).catch(() => {});
+    if (aborted && r.recordSent) await r.client.call(OP.FOL_RECORD, { takeId: null }).catch(() => {});
     if (r.mode === 'fixed') {
       if (r.client) await r.client.call(OP.FOL_STOP, {}).catch(() => {});
       try { r.cap?.dispose(); } catch { /* gone */ }
@@ -750,7 +751,7 @@ export function createTakesService(ctx, deps = {}) {
       r.stopCtx = r.ac.currentTime;
       const statsEnd = playbackStats(r.ac);
       const wantPause = pause ?? r.mode === 'fixed';
-      if (wantPause && (r.engine.state === 'playing' || r.engine.state === 'count-in')) r.session.pause();
+      if (wantPause) r.session.pause(); // cancels a playback start in progress too
       let capDropped = null;
       try { capDropped = r.cap ? r.cap.status().dropped : null; } catch { /* disposed */ }
       r.audio = {

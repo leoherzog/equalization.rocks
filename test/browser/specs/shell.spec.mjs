@@ -1,11 +1,10 @@
 // F4 shell spec: node tools/run-browser-tests.mjs shell
 // Checks the §11.2 id and attribute contract, routing, the Web Awesome dialogs and alerts, shortcuts, the composition root's
-// missing-versus-broken handling and every §11.3 gate case (ARCHITECTURE.md §12 F4). Session Musician is the
+// broken feature modules and every §11.3 gate case (ARCHITECTURE.md §12 F4). Session Musician is the
 // first tab of the host page: its views are a nested tab group, and its gate shows inside its own panel.
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { VIEW_OWNERS } from '../../../js/features.js';
 import {
   choose, chooseOption, dialogHidden, dialogShown, innerAttr, isChecked, openSession, selectTab, selectView, setChecked, toggleDetails,
   typeInto, valueOf, wantStep,
@@ -29,6 +28,7 @@ const IDS = [
   'transport', 'transport-title', 'timeline', 'position', 'position-readout', 'play-pause', 'stop', 'to-start', 'song-sections',
   'section-list', 'tpl-section-item', 'transport-settings', 'tempo', 'tempo-readout', 'tempo-warning', 'count-in',
   'count-in-bars', 'loop', 'loop-from', 'loop-to', 'grid-tools', 'meter-select', 'grid-uncertain',
+  'practice', 'practice-title',
   // stems
   'mixer-card', 'mixer-title', 'stems', 'mixer-rows', 'tpl-mixer-row', 'mixer-footer', 'intensity-follow', 'band-intensity-row',
   'band-intensity-label', 'band-intensity',
@@ -40,23 +40,23 @@ const IDS = [
   // footswitch
   'footswitch-title', 'connect', 'connect-title', 'reconnect-ble', 'midi-why', 'ble-why', 'hid-why', 'usb-why',
   'devices-card', 'devices-title', 'devices-rows', 'tpl-device-row', 'mapping-card', 'mapping-title', 'mapping', 'mapping-rows',
-  'tpl-mapping-row', 'hold-ms', 'raw-monitor-card', 'raw-monitor-title', 'raw-monitor-scroller', 'raw-monitor',
+  'tpl-mapping-row', 'hold-ms', 'raw-monitor-scroller', 'raw-monitor',
   // bench: latency
   'bench-top', 'latency-card', 'latency-title', 'latency-allow-input', 'latency-input', 'latency-channel', 'latency-method', 'measure-latency', 'rtt',
-  'rtt-reported', 'rtt-spread', 'engine-offset', 'headphones', 'measure-bleed', 'latency-offset', 'use-estimate',
+  'rtt-reported', 'rtt-spread', 'engine-offset', 'headphones', 'measure-bleed', 'bleed-why', 'latency-offset', 'use-estimate',
   'calibration-status',
   // bench: takes
   'take-card', 'take-title', 'take-form', 'take-song', 'take-mode', 'take-rate', 'take-record', 'take-progress', 'take-readout', 'results-card',
   'results-title', 'error-plot', 'results-rows', 'tpl-result-row', 'result-detail',
   // bench: self-tests
-  'selftests', 'selftests-title', 'selftest-rows', 'tpl-selftest-row',
+  'developer-tools', 'selftests', 'selftests-title', 'selftest-rows', 'tpl-selftest-row',
   // settings, confirm, error
-  'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume', 'click-volume-readout',
+  'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume',
   'default-count-in-bars', 'default-xfade', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
   'confirm-dialog', 'confirm-body', 'error-dialog', 'error-body', 'open-settings', 'about',
 ];
 // The gate is a template, cloned into #session-root only when a check fails: its ids are checked in the template.
-const GATE_IDS = ['gate', 'gate-title', 'gate-reason', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser'];
+const GATE_IDS = ['gate', 'gate-title', 'gate-reason', 'gate-other-tabs', 'gate-missing', 'gate-get-browser-row', 'gate-get-browser'];
 
 // ---- §11.2: elements identified by attributes (selector → exact count in the document) ----
 const HOOKS = {
@@ -91,7 +91,9 @@ const HOOKS = {
   '#app :is(.grid, .secondary, .outline, .contrast, .striped, .overflow-auto, .range-ends)': 0,
   // Play: transport
   '#play-main.wa-flank\\:end > #play-left.wa-stack + #play-right.wa-stack': 1,
-  '#play-left > wa-card#transport + wa-card#cues': 1,
+  '#play-left > wa-card#transport + wa-card#cues + wa-card#practice': 1,
+  '#practice form#transport-settings + wa-details#grid-tools + wa-details[summary="Keyboard shortcuts"]': 1,
+  '#practice wa-details[summary="Keyboard shortcuts"] dl > .wa-split > dd > kbd:first-child': 13,
   '#play-right > wa-card#mixer-card + wa-card#follow': 1,
   // Without a song these two cards stay hidden.
   'wa-card#cues[hidden]': 1,
@@ -123,7 +125,7 @@ const HOOKS = {
   '#cues output#cue-status': 1,
   'wa-switch#improvise[name="improvise"][hidden]': 1,
   // Play: stems
-  'wa-card#mixer-card > form#stems > wa-scroller > table.wa-tabular-nums > tbody#mixer-rows': 1,
+  'wa-card#mixer-card > form#stems > wa-scroller > table.wa-tabular-nums[aria-labelledby="mixer-title"] > tbody#mixer-rows': 1,
   '#stems thead th[scope="col"]': 5,
   '#stems thead th[id]': 0,
   // The footer wrapper has no slot until improviser.js un-hides it: a card draws a bar for any slotted child.
@@ -132,15 +134,15 @@ const HOOKS = {
   '#mixer-footer div#band-intensity-row[hidden]:not([class]) > meter#band-intensity.level.level-row[aria-labelledby="band-intensity-label"]': 1,
   // Play: follow me
   'form#follow-form': 1,
-  'wa-switch#follow-toggle[name="follow"]': 1,
+  'form#follow-form > wa-switch#follow-toggle[name="follow"] + wa-switch#headphones[name="headphones"]': 1,
   'wa-button#allow-input': 1,
   // Disabled and empty only before permission; the 'device selects' check below reads the store for that.
   'wa-select#input-device[name="inputDevice"][label="Input device"][placeholder="Allow audio input first"]': 1,
   'wa-select#input-channel[name="inputChannel"][label="Input channel"][value="0"]': 1,
   'meter#input-level.level.level-row[aria-labelledby="input-level-label"]': 1,
-  'wa-callout#follow-warning[variant="warning"][role="alert"][hidden] > p#follow-warning-text': 1,
-  'wa-callout#follow-warning a[href="#session/bench"]': 1,
-  'wa-slider#follow-lead[name="followLead"][label="The band"] > span[slot="reference"]': 2,
+  'wa-callout#follow-warning[variant="warning"][role="alert"][hidden] > div > p#follow-warning-text': 1,
+  'wa-callout#follow-warning > div > p#follow-bench-link > a[href="#session/bench"]': 1,
+  'wa-slider#follow-lead[name="followLead"][label="The band"][with-tooltip] > span[slot="reference"]': 2,
   '#follow dl > .wa-split > dd > output': 3,
   'output#follow-state:not([aria-live])': 1,
   'output:is(#follow-tempo, #follow-position)[aria-live="off"]': 2,
@@ -153,10 +155,10 @@ const HOOKS = {
   '#connect wa-button[data-connect="usb"] + span#usb-why': 1,
   '#connect wa-button[variant="brand"]': 1,
   'wa-button#reconnect-ble[hidden]': 1,
-  'wa-card#devices-card > wa-scroller > table[aria-labelledby="devices-title"] > tbody#devices-rows': 1,
+  'wa-card#devices-card wa-scroller > table[aria-labelledby="devices-title"] > tbody#devices-rows': 1,
   'wa-card#mapping-card > form#mapping wa-scroller > table[aria-labelledby="mapping-title"] > tbody#mapping-rows': 1,
   'form#mapping > wa-number-input#hold-ms[name="holdMs"]': 1,
-  'wa-card#raw-monitor-card wa-scroller#raw-monitor-scroller[orientation="vertical"] > ol#raw-monitor': 1,
+  'wa-card#devices-card wa-details[summary="Raw input monitor"]:not([open]) wa-scroller#raw-monitor-scroller[orientation="vertical"] > ol#raw-monitor': 1,
   // Test bench
   '#bench-top.wa-grid > wa-card#latency-card + wa-card#take-card': 1,
   'wa-button#latency-allow-input': 1,
@@ -165,12 +167,11 @@ const HOOKS = {
   'wa-select#latency-method[name="latencyMethod"][label="Method"][value="cable"]': 1,
   'wa-button#measure-latency[variant="brand"]': 1,
   '#latency-card dl output[aria-live="off"]': 4,
-  'wa-switch#headphones[name="headphones"]': 1,
-  'wa-button#measure-bleed': 1,
+  'wa-button#measure-bleed + span#bleed-why': 1,
   'wa-number-input#latency-offset[name="latencyOffset"]': 1,
   'wa-button#use-estimate': 1,
   '#latency-card output#calibration-status:not([aria-live])': 1,
-  'form#take-form > wa-select#take-song[name="song"][label="Song"]': 1,
+  'form#take-form > wa-select#take-song[name="song"][label="Song"][placeholder="Import a song first"]': 1,
   'form#take-form > wa-radio-group#take-mode[name="mode"][label="Mode"][value="fixed"] > wa-radio': 2,
   'form#take-form > wa-select#take-rate[name="rate"][label="Rate"][value="1"]': 1,
   'form#take-form > wa-button#take-record[variant="brand"]': 1,
@@ -179,6 +180,7 @@ const HOOKS = {
   'wa-card#results-card figure > canvas#error-plot[aria-hidden="true"]': 1,
   'wa-card#results-card wa-scroller > table[aria-labelledby="results-title"] > tbody#results-rows': 1,
   'dl#result-detail.wa-stack': 1,
+  'wa-details#developer-tools[summary="Developer tools"]:not([open]) > wa-card#selftests': 1,
   'wa-card#selftests[hidden]': 1,
   '#selftests wa-button[data-selftest="benchmark"]': 1,
   '#selftests wa-button[data-selftest="istft"]': 1,
@@ -188,15 +190,17 @@ const HOOKS = {
   '#selftests wa-scroller > table[aria-labelledby="selftests-title"] > tbody#selftest-rows': 1,
   '#session-overlays > #session-dialogs > wa-dialog': 3,
   'wa-dialog#settings[label="Settings"][light-dismiss] > form#settings-form': 1,
-  '#settings > [slot="footer"] > wa-button[data-choice="cancel"]': 1,
-  '#settings > [slot="footer"] > wa-button[data-choice="save"][data-validate]': 1,
-  '#settings-form wa-details wa-button[data-action="clear-cache"]': 1,
-  '#settings-form wa-button[data-action="reload"][hidden]': 1,
+  '#settings > wa-button[slot="footer"][data-choice="cancel"]': 1,
+  '#settings > wa-button[slot="footer"][data-choice="save"][data-validate]': 1,
+  '#settings-form wa-details[summary="Storage"] wa-button[data-action="clear-cache"]': 1,
+  '#settings-form wa-details[summary="Advanced"] :is([name="modelPolicy"], [name="renderSize"], [name="debugOverlay"])': 3,
+  '#settings-form wa-details[summary="Advanced"] wa-button[data-action="reload"][hidden]': 1,
+  '#settings-form > wa-select#instrument:first-child': 1,
   'wa-select#instrument[name="instrument"][value="guitar"]': 1,
   'wa-select#output-device[name="sinkId"][value=""] > wa-option[value=""]': 1,
-  '#settings-form wa-slider#click-volume[name="clickVolume"]': 1,
+  '#settings-form wa-slider#click-volume[name="clickVolume"][with-tooltip]': 1,
   '#settings-form wa-number-input#default-xfade[name="defaultXfadeMs"]': 1,
-  '#settings-form wa-switch[name]': 3,
+  '#settings-form wa-switch[name]': 4,
   '#settings-form meter#settings-storage[aria-labelledby="settings-storage-label"]': 1,
   'wa-dialog#confirm-dialog[light-dismiss] wa-button[data-choice="cancel"]': 1,
   'wa-dialog#confirm-dialog wa-button[data-choice="ok"]': 1,
@@ -206,10 +210,6 @@ const HOOKS = {
   // No submit button anywhere in Session: Enter is handled where it is wanted (DESIGN F.0 rule 5).
   '#session-overlays [type="submit"]': 0,
   '#session-overlays dialog, #session-overlays select, #session-overlays details, #session-overlays fieldset': 0,
-  '#library [data-placeholder]': 1,
-  '#play [data-placeholder]': 1,
-  '#footswitch [data-placeholder]': 1,
-  '#bench [data-placeholder]': 1,
 };
 
 // Hooks for cards that are `hidden` until their owner's mount() shows them (§11.2): expected 0 once that owner has
@@ -259,7 +259,7 @@ const OPTIONS = [
   ['#latency-channel', [['0', 'Input 1'], ['1', 'Input 2']]],
   ['#latency-method', [['cable', 'Cable from an output to an input'], ['acoustic', 'Microphone near a speaker']]],
   ['#meter-select', [['auto', 'As detected'], ['3', '3/4'], ['4', '4/4']]],
-  ['#take-rate', [['0.9', '90 %'], ['1', '100 %'], ['1.1', '110 %']]],
+  ['#take-rate', [['0.9', '90%'], ['1', '100%'], ['1.1', '110%']]],
   // Instruments round (D26): the five instruments, none disabled (checked below).
   ['#instrument', [['guitar', 'Guitar'], ['bass', 'Bass'], ['keys', 'Keys'], ['vocals', 'Vocals'], ['drums', 'Drums']]],
   ['#default-count-in-bars', [['1', '1 bar'], ['2', '2 bars']]],
@@ -272,7 +272,7 @@ const RADIOS = [
   ['nextQuantize', ['bar', 'phrase']],
 ];
 const SETTINGS_FIELDS = ['modelPolicy', 'instrument', 'sinkId', 'clickVolume', 'renderSize', 'countIn', 'countInBars',
-  'vampBars', 'nextQuantize', 'defaultXfadeMs', 'pauseSeparationWhilePlaying', 'debugOverlay'];
+  'vampBars', 'nextQuantize', 'defaultXfadeMs', 'pauseSeparationWhilePlaying', 'letterShortcuts', 'debugOverlay'];
 
 // ---- §11.3 exact gate strings ----
 const GATE = {
@@ -352,6 +352,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       rowShown: gate ? getComputedStyle(document.getElementById('gate-get-browser-row')).display !== 'none' : null,
       detailsShown: gate ? getComputedStyle(document.getElementById('gate-missing').closest('wa-details')).display !== 'none' : null,
       links: [...document.querySelectorAll('#gate-get-browser > wa-button')].map((b) => [b.textContent.trim(), b.getAttribute('href')]),
+      otherTabs: [...document.querySelectorAll('#gate-other-tabs:not([hidden]) a')].map((a) => a.getAttribute('href')),
       loading: Boolean(document.getElementById('session-loading')),
       hasSession: Boolean(window.__session),
     };
@@ -400,7 +401,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
 
   // ------------------------------------------------------------------ §11.2 contract
   await step('id contract', async () => {
-    const r = await page.evaluate(({ IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER }) => {
+    const r = await page.evaluate(({ IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, HIDDEN_UNTIL_OWNER }) => {
       const out = { idCounts: {}, hooks: {}, attrs: [], options: [], radios: [], fields: [], templates: {} };
       for (const id of IDS) out.idCounts[id] = document.querySelectorAll(`#${CSS.escape(id)}`).length;
       const gateTpl = document.getElementById('tpl-session-gate').content;
@@ -410,9 +411,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       for (const el of document.querySelectorAll('[id]')) all.set(el.id, (all.get(el.id) ?? 0) + 1);
       out.duplicates = [...all].filter(([, n]) => n > 1).map(([id]) => id);
       for (const [sel, want] of Object.entries(HOOKS)) {
-        // A view's placeholder is removed by its owner's mount() once that module exists (§11.2).
-        const view = /^#(\w+) \[data-placeholder\]$/.exec(sel)?.[1];
-        const owner = view ? VIEW_OWNERS[view] : HIDDEN_UNTIL_OWNER[sel];
+        const owner = HIDDEN_UNTIL_OWNER[sel];
         const ownerLoaded = Boolean(owner && window.__session?.features?.[owner] === 'loaded');
         out.hooks[sel] = [document.querySelectorAll(sel).length, ownerLoaded ? 0 : want];
       }
@@ -463,7 +462,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       out.templates.libFields = ['title', 'length', 'tempo', 'stems', 'size'].map((f) => row.querySelectorAll(`[data-field="${f}"]`).length);
       out.templates.libTitleTh = row.querySelectorAll('th[data-field="title"]').length;
       out.templates.libActions = ['open', 'delete', 'resume'].map((a) => row.querySelectorAll(`wa-button-group > wa-button[data-action="${a}"]`).length);
-      out.templates.section = tpl('tpl-section-item').querySelectorAll('li > wa-button[size="s"][appearance="outlined"][data-section]').length;
+      out.templates.section = tpl('tpl-section-item').querySelectorAll('li > wa-button[size="s"][appearance="outlined"][data-section] + wa-tooltip').length;
       const mix = tpl('tpl-mixer-row');
       out.templates.mixer = [
         mix.querySelectorAll('th[data-field="name"]').length,
@@ -478,11 +477,10 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       const map = tpl('tpl-mapping-row');
       out.templates.mapping = [
         map.querySelectorAll('th[data-field="cue"]').length, map.querySelectorAll('[data-field="binding"]').length,
-        map.querySelectorAll('wa-select[name="action"][size="s"][value="press"].wa-visually-hidden-label').length,
+        map.querySelectorAll('wa-select[name="action"][size="s"].wa-visually-hidden-label:empty').length,
         map.querySelectorAll('wa-button-group > wa-button[size="s"][data-learn]').length,
         map.querySelectorAll('wa-button-group > wa-button[size="s"][data-clear]').length,
       ];
-      out.templates.mappingOptions = [...map.querySelectorAll('wa-select[name="action"] > wa-option')].map((o) => o.getAttribute('value'));
       const dev = tpl('tpl-device-row');
       out.templates.device = [...['name', 'source', 'status', 'last'].map((f) => dev.querySelectorAll(`[data-field="${f}"]`).length),
         dev.querySelectorAll('wa-button[size="s"][data-action="disconnect"]').length];
@@ -493,7 +491,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       out.templates.idsInside = ['tpl-import-job', 'tpl-library-row', 'tpl-section-item', 'tpl-mixer-row', 'tpl-device-row',
         'tpl-mapping-row', 'tpl-result-row', 'tpl-selftest-row'].filter((id) => tpl(id).querySelector('[id]'));
       return out;
-    }, { IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, VIEW_OWNERS, HIDDEN_UNTIL_OWNER });
+    }, { IDS, GATE_IDS, HOOKS, ATTRS, OPTIONS, RADIOS, SETTINGS_FIELDS, HIDDEN_UNTIL_OWNER });
 
     for (const [id, n] of Object.entries(r.idCounts)) check(n === 1, `#${id} occurs ${n} times`);
     check(r.duplicates.length === 0, `duplicate ids: ${r.duplicates.join(', ')}`);
@@ -508,10 +506,10 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(JSON.stringify(r.rangeEnds) === '["Leads","Follows"]', `range ends: ${r.rangeEnds}`);
     check(JSON.stringify(r.mainChildren) === '["play-left","play-right"]', `#play-main children: ${r.mainChildren}`);
     check(r.followFooter?.endsWith('Session Musician never plays your input back.'), `Follow card footer: ${r.followFooter}`);
-    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Stems', 'Follow me',
-      'Connect a pedal', 'Devices', 'Pedal mapping', 'Raw input monitor', 'Latency calibration', 'Record a take', 'Results',
+    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Tempo, count-in and loop', 'Stems', 'Follow mode',
+      'Connect a pedal', 'Devices', 'Pedal mapping', 'Latency calibration', 'Record a take', 'Results',
       'Self-tests']), `card titles: ${r.cardTitles}`);
-    check(JSON.stringify(r.leftCards) === '["transport","cues"]', `#play-left cards: ${r.leftCards}`);
+    check(JSON.stringify(r.leftCards) === '["transport","cues","practice"]', `#play-left cards: ${r.leftCards}`);
     check(JSON.stringify(r.rightCards) === '["mixer-card","follow"]', `#play-right cards: ${r.rightCards}`);
     const t = r.templates;
     check(JSON.stringify(t.jobStages) === '["hash","decode","model","separate","analyze-a","analyze-b","save"]', `job stages: ${t.jobStages}`);
@@ -523,7 +521,6 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(t.mixer.every((n) => n === 1), `mixer row: ${t.mixer}`);
     check(JSON.stringify(t.vol) === '["-60","6","0.5","0"]', `mixer vol attrs: ${t.vol}`);
     check(t.mapping.every((n) => n === 1), `mapping row: ${t.mapping}`);
-    check(JSON.stringify(t.mappingOptions) === '["press","release"]', `mapping row options: ${t.mappingOptions}`);
     check(t.device.every((n) => n === 1), `device row: ${t.device}`);
     check(t.result.every((n) => n === 1), `result row: ${t.result}`);
     check(t.selftest.every((n) => n === 1), `self-test row: ${t.selftest}`);
@@ -616,7 +613,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     });
     metrics.warmMountMs = m.mountMs === null ? null : Math.round(m.mountMs);
     check(m.tooltip, 'wa-tooltip is not defined after the mount (data-wa-preload on the late-added #app was not honoured)');
-    check(m.preload === 11 && m.undefinedTags.length === 0, `preload tags not defined: ${JSON.stringify(m)}`);
+    check(m.preload === 12 && m.undefinedTags.length === 0, `preload tags not defined: ${JSON.stringify(m)}`);
     check(m.notDefined === 0, `${m.notDefined} undefined elements after the mount`);
     // mountSession() gives up waiting after 2 s; a warm mount near that means a tag never became defined.
     check(m.mountMs !== null && m.mountMs < 1500, `warm mountSession() took ${m.mountMs} ms`);
@@ -721,7 +718,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         quantize: v('nextQuantize').value, policy: v('modelPolicy').value, instrument: v('instrument').value,
         sink: v('sinkId').value, click: v('clickVolume').value, render: v('renderSize').value,
         countIn: v('countIn').checked, bars: v('countInBars').value, vamp: v('vampBars').value, xfade: v('defaultXfadeMs').value,
-        readout: document.getElementById('click-volume-readout').textContent,
+        readout: v('clickVolume').shadowRoot.querySelector('[role="slider"]').getAttribute('aria-valuetext'),
         want: window.__session.settings.snapshot(),
       };
     });
@@ -792,8 +789,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       return { open: d.open, choice: d.dataset.choice, bars: document.getElementById('default-count-in-bars').value };
     });
     check(afterPick.open && afterPick.choice === '' && afterPick.bars === '2', `after a listbox pick: ${JSON.stringify(afterPick)}`);
-    await toggleDetails(page, '#settings-form wa-details', true);
-    await toggleDetails(page, '#settings-form wa-details', false);
+    await toggleDetails(page, '#settings-form wa-details[summary="Storage"]', true);
+    await toggleDetails(page, '#settings-form wa-details[summary="Storage"]', false);
     check(await page.evaluate(() => document.getElementById('settings').open), 'closing the Storage details closed Settings');
     check(await choose(page, 'settings', 'cancel') === 'cancel', 'Cancel after the listbox pick');
     check(await setting('countInBars') === 1, 'a cancelled listbox pick was saved');
@@ -818,6 +815,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
 
     // Enter on a switch is the switch's own key: it does not save or close.
     await open();
+    await toggleDetails(page, '#settings-form wa-details[summary="Advanced"]', true);
     await page.focus('#settings-form wa-switch[name="debugOverlay"]');
     await page.keyboard.press('Enter');
     await sleep(400);
@@ -861,7 +859,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       await page.click('#open-settings');
       await dialogShown(page, 'settings');
       // The Storage details keeps its state between openings: toggleDetails opens it only when it is closed.
-      await toggleDetails(page, '#settings-form wa-details', true);
+      await toggleDetails(page, '#settings-form wa-details[summary="Storage"]', true);
       await page.click('#settings-form wa-button[data-action="clear-cache"]');
       await dialogShown(page, 'confirm-dialog');
       return page.evaluate(() => ({
@@ -927,6 +925,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     });
     await page.click('#open-settings');
     await dialogShown(page, 'settings');
+    await toggleDetails(page, '#settings-form wa-details[summary="Advanced"]', true);
     check(await reloadHidden(), 'Reload now shows before anything changed');
     await setChecked(page, `${RENDER} wa-radio[value="64"]`, true);
     await page.click('#settings wa-button[data-choice="save"]');
@@ -1102,6 +1101,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       return Boolean(window.__session.services.footswitch?.manager?.isBound('keyboard', 'key:PageDown', 'keyboard'));
     });
     if (check(cueProbe, 'PageDown is not bound to a cue (default bindings expected)')) {
+      await go('footswitch'); // with no song open, cue keys are claimed on this view only
       await page.click('#theme-dropdown > wa-button[slot="trigger"]');
       await page.waitForFunction(() => document.getElementById('theme-dropdown').open === true, null, { timeout: 5000 });
       await page.keyboard.press('PageDown');
@@ -1116,6 +1116,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       await sleep(300);
       const afterMenu = await page.evaluate(() => window.__cues.splice(0));
       check(afterMenu.length > 0, 'PageDown after the theme menu closed fired no cue (the check above proves nothing)');
+      await go('library');
     }
     await cmds();
 
@@ -1209,7 +1210,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     // Home on a focused range: the browser moves the slider, no command. (The Transport card is shown here
     // as S8's mount would.)
     await go('play');
-    await page.evaluate(() => { document.getElementById('transport').hidden = false; });
+    await page.evaluate(() => { document.getElementById('practice').hidden = false; });
     await page.evaluate(() => { document.getElementById('tempo').value = 120; });
     // A wa-slider host does not take page.focus(); its inner [role="slider"] does.
     await page.focus('#tempo [role="slider"]');
@@ -1233,7 +1234,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       const t = document.getElementById('tempo');
       t.value = 100;
       document.getElementById('count-in').checked = false;
-      document.getElementById('transport').hidden = true;
+      document.getElementById('practice').hidden = true;
     });
     // Typing in a text field emits nothing.
     await go('library');
@@ -1340,40 +1341,34 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(await page.locator('#alerts > wa-callout').count() === 0, 'alerts not dismissed');
   });
 
-  // ------------------------------------------------------------------ missing vs broken features
+  // ------------------------------------------------------------------ feature modules
   await step('feature modules', async () => {
     const r = await page.evaluate(async () => {
-      const { FEATURES, VIEW_OWNERS } = await import('/js/features.js');
+      const { FEATURES } = await import('/js/features.js');
       const status = window.__session.features;
-      const heads = {};
-      for (const f of FEATURES) {
-        heads[f] = (await fetch(new URL(f, new URL('/js/app.js', location.href)), { method: 'HEAD', cache: 'no-store' })).status;
-      }
-      const placeholders = Object.fromEntries(Object.entries(VIEW_OWNERS)
-        .map(([view, owner]) => [view, { owner: status[owner], placeholder: Boolean(document.querySelector(`#${view} [data-placeholder]`)) }]));
-      return { FEATURES, status, heads, placeholders, services: Object.keys(window.__session.services) };
+      const preloads = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => new URL(l.href).pathname);
+      const wanted = ['./app.js', ...FEATURES].map((f) => new URL(f, new URL('/js/app.js', location.href)).pathname);
+      return {
+        FEATURES, status, preloads, wanted, services: Object.keys(window.__session.services),
+        starting: Boolean(document.getElementById('session-loading')),
+      };
     });
     check(Object.keys(r.status).length === 18, `feature statuses: ${Object.keys(r.status).length}`);
     for (const f of r.FEATURES) {
-      const st = r.status[f];
-      check(st === 'missing' || st === 'loaded', `${f} is ${st}`);
-      if (st === 'missing') check(r.heads[f] === 404, `${f} missing but HEAD ${r.heads[f]}`);
-      if (st === 'loaded') check(r.heads[f] === 200, `${f} loaded but HEAD ${r.heads[f]}`);
+      check(r.status[f] === 'loaded', `${f} is ${r.status[f]}`);
     }
-    for (const [view, v] of Object.entries(r.placeholders)) {
-      if (v.owner === 'missing') check(v.placeholder, `#${view}: owner missing but its placeholder is gone`);
-    }
-    metrics.featuresMissing = Object.values(r.status).filter((s) => s === 'missing').length;
+    check(JSON.stringify(r.preloads) === JSON.stringify(r.wanted), `module preloads: ${JSON.stringify(r.preloads)}`);
+    check(!r.starting, 'the starting line is still there after the views mounted');
     metrics.featuresLoaded = Object.values(r.status).filter((s) => s === 'loaded').length;
     log(`features: ${JSON.stringify(r.status)}; services: ${r.services}`);
   });
 
-  // ------------------------------------------------------------------ broken versus missing (own browser)
+  // ------------------------------------------------------------------ broken feature modules (own browser)
   // Feature modules are served through page.route: one whose install throws, one with a syntax error, one
-  // answering 500, one whose mount throws, and one that works. Broken ones must log console.error and
+  // answering 500, one answering 404, one whose mount throws, and one that works. Broken ones must log console.error and
   // raise EV.ERROR alerts; the working one must install before any mount runs. This runs in its own
   // browser with its own console check, because broken modules log errors on purpose.
-  await step('feature modules: broken versus missing', async () => {
+  await step('feature modules: broken', async () => {
     const c = await launch({ consoleCheck: false, contextOptions: { baseURL } });
     const p = c.pages()[0] ?? await c.newPage();
     const consoleErrors = [];
@@ -1384,13 +1379,11 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       '/js/bench/takes.js': js("export function install() { throw new Error('spec: install failed'); }"),
       '/js/nav/improviser.js': js('export const = ;'),
       '/js/ui/bench-view.js': { status: 500, contentType: 'text/plain', body: 'spec: server error' },
+      '/js/ui/grid-tools.js': { status: 404, contentType: 'text/plain', body: 'spec: not found' },
       '/js/ui/cues-view.js': js("export function mount() { throw new Error('spec: mount failed'); }"),
       '/js/ui/footswitch-view.js': js(`
         export function install(ctx) { (window.__order ??= []).push('install'); ctx.services.specProbe = true; }
-        export function mount() {
-          (window.__order ??= []).push('mount');
-          document.querySelector('#footswitch [data-placeholder]')?.remove();
-        }`),
+        export function mount() { (window.__order ??= []).push('mount'); }`),
     };
     for (const [pathname, response] of Object.entries(routes)) {
       await p.route((url) => url.pathname === pathname, (route) => route.fulfill(response));
@@ -1403,20 +1396,18 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       order: window.__order,
       probe: window.__session.services.specProbe === true,
       alerts: [...document.querySelectorAll('#alerts > wa-callout[role="alert"]')].map((a) => a.querySelector('[data-field="message"]').textContent),
-      footswitchPlaceholder: Boolean(document.querySelector('#footswitch [data-placeholder]')),
-      benchPlaceholder: Boolean(document.querySelector('#bench [data-placeholder]')),
+      count: document.querySelector('#alerts [data-field="count"]')?.textContent,
+      detail: document.querySelector('#alerts [data-field="detail"]')?.textContent ?? '',
     }));
     const want = {
       './bench/takes.js': 'broken', './nav/improviser.js': 'broken', './ui/bench-view.js': 'broken',
-      './ui/cues-view.js': 'broken', './ui/footswitch-view.js': 'loaded',
+      './ui/grid-tools.js': 'broken', './ui/cues-view.js': 'broken', './ui/footswitch-view.js': 'loaded',
     };
     for (const [f, st] of Object.entries(want)) check(r.status[f] === st, `${f}: ${r.status[f]} (expected ${st})`);
     check(JSON.stringify(r.order) === '["install","mount"]' && r.probe, `good module: order ${JSON.stringify(r.order)}, probe ${r.probe}`);
-    check(!r.footswitchPlaceholder, 'the working view module did not remove its placeholder');
-    check(r.benchPlaceholder, 'a broken view lost its placeholder');
-    const phases = ['takes.js, install', 'improviser.js, import', 'bench-view.js, import', 'cues-view.js, mount'];
-    for (const ph of phases) check(r.alerts.some((a) => a.includes(ph)), `no EV.ERROR alert for ${ph}: ${JSON.stringify(r.alerts)}`);
-    check(r.alerts.length === 4, `alerts: ${JSON.stringify(r.alerts)}`);
+    const phases = ['js/bench/takes.js (install)', 'js/nav/improviser.js (import)', 'js/ui/bench-view.js (import)', 'js/ui/grid-tools.js (import)', 'js/ui/cues-view.js (mount)'];
+    for (const ph of phases) check(r.detail.includes(ph), `the technical details do not name ${ph}: ${JSON.stringify(r.detail)}`);
+    check(JSON.stringify(r.alerts) === '["Part of Session Musician failed to start."]' && r.count === '×5', `alerts: ${JSON.stringify([r.alerts, r.count])}`);
     const { FEATURES } = await import(pathToFileURL(path.join(repoRoot, 'js/features.js')).href);
     const featurePaths = new Set(FEATURES.map((f) => new URL(f, 'http://x/js/app.js').pathname));
     const allowed = (e) => {
@@ -1429,7 +1420,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const unexpected = consoleErrors.filter((e) => !allowed(e));
     check(unexpected.length === 0, `unexpected console errors: ${JSON.stringify(unexpected)}`);
     const brokenLogs = consoleErrors.filter((e) => /^Session: feature/.test(e.text)).length;
-    check(brokenLogs === 4, `console.error for broken features: ${brokenLogs} (expected 4)`);
+    check(brokenLogs === 5, `console.error for broken features: ${brokenLogs} (expected 5)`);
     metrics.brokenFeatureLogs = brokenLogs;
     await c.close();
   });
@@ -1448,6 +1439,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const s = await gateState(p);
     expectGate('brand', s, GATE.brand, urls.includes('/js/app.js'));
     check(s.reason.includes('Chrome and Edge'), `brand: reason ${s.reason}`);
+    check(JSON.stringify(s.otherTabs) === '["#signal-chain","#mixer"]', `brand: links to the other tabs ${JSON.stringify(s.otherTabs)}`);
     log(`brand gate: requests ${JSON.stringify(urls)}; missing list ${JSON.stringify(s.missing)}`);
     await otherTabsWork('brand', p);
     await p.close();

@@ -56,27 +56,6 @@ export const WORKER = Object.freeze({
   FOLLOWER: 'follower',
 });
 
-/** Workers that live for one job and are terminated by the job owner (§2.2). */
-export const PER_JOB_WORKERS = Object.freeze(['separation', 'analysis']);
-
-/** Which worker serves which ops and emits which events. */
-export const WORKER_OPS = Object.freeze({
-  separation: Object.freeze({
-    ops: Object.freeze([OP.SEP_INIT, OP.SEP_SEPARATE, OP.SEP_THROTTLE, OP.SEP_SELFTEST, OP.SEP_BENCHMARK]),
-    events: Object.freeze([EVT.SEP_PROGRESS]),
-  }),
-  io: Object.freeze({ ops: Object.freeze([OP.IO_LOAD_STEMS]), events: Object.freeze([]) }),
-  analysis: Object.freeze({
-    ops: Object.freeze([OP.AN_INIT, OP.AN_STAGE_A, OP.AN_STAGE_B, OP.AN_REGRID, OP.AN_FOLLOWER_REF]),
-    events: Object.freeze([EVT.AN_PROGRESS]),
-  }),
-  follower: Object.freeze({
-    ops: Object.freeze([OP.FOL_INIT, OP.FOL_LOAD, OP.FOL_CONFIGURE, OP.FOL_START, OP.FOL_TIMEMAP, OP.FOL_TEMPO,
-      OP.FOL_EDGE, OP.FOL_STOP, OP.FOL_RECORD, OP.FOL_ESTIMATE_BLEED, OP.FOL_REPLAY]),
-    events: Object.freeze([EVT.FOL_UPDATE, EVT.FOL_LEVEL, EVT.FOL_DIAG]),
-  }),
-});
-
 /** `sep/init` policies (`settings.modelPolicy`). */
 export const SEP_POLICIES = Object.freeze(['auto', 'htdemucs6s', 'scnet4']);
 
@@ -132,16 +111,6 @@ export const FOL_DIAG = Object.freeze({
   BLEED: 'bleed',
 });
 
-/** Control-log ops the follower applies at frame boundaries and writes to a take's control.json (§10.2). */
-export const CONTROL_OP = Object.freeze({
-  START: 'start',
-  TIMEMAP: 'timemap',
-  TEMPO: 'tempo',
-  EDGE: 'edge',
-  CONFIGURE: 'configure',
-  STOP: 'stop',
-});
-
 /** AudioWorklet processor names (§3.7). */
 export const PROCESSOR = Object.freeze({
   CAPTURE: 'session-capture',
@@ -157,8 +126,3 @@ export const PORT = Object.freeze({
   CAPTURE_START: 'capture-start',
   CAPTURE_STOP: 'capture-stop',
 });
-
-/** Every op name, for validation. */
-export const ALL_OPS = Object.freeze(Object.values(OP));
-/** Every worker event name, for validation. */
-export const ALL_EVTS = Object.freeze(Object.values(EVT));

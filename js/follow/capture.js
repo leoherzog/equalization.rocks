@@ -12,7 +12,7 @@ import { createSlotRing, RING, RING_DEFAULTS } from '../contracts/sab-layouts.js
 import { PORT, PROCESSOR } from '../contracts/messages.js';
 
 /** URL of the capture worklet module. */
-export const CAPTURE_WORKLET_URL = new URL('../../worklets/capture-processor.js', import.meta.url).href;
+const CAPTURE_WORKLET_URL = new URL('../../worklets/capture-processor.js', import.meta.url).href;
 
 /** @type {WeakMap<BaseAudioContext, Promise<void>>} */
 const loaded = new WeakMap();
@@ -23,7 +23,7 @@ const loaded = new WeakMap();
  * @param {BaseAudioContext} ctx
  * @returns {Promise<void>}
  */
-export function loadCaptureWorklet(ctx) {
+function loadCaptureWorklet(ctx) {
   let p = loaded.get(ctx);
   if (!p) {
     p = ctx.audioWorklet.addModule(CAPTURE_WORKLET_URL);

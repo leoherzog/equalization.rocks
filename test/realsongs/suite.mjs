@@ -489,7 +489,7 @@ export async function runTier({ tier, launch, startServer, serverOptions = {}, f
       try {
         ui = await importThroughUi({
           launch, startServer, serverOptions, song, profileDir, outDir: importDir, log,
-          tempoPct: THRESHOLDS.tempoPct, timeoutS: threshold('importTimeoutS', tier), featuresRoot: root,
+          tempoPct: THRESHOLDS.tempoPct, timeoutS: threshold('importTimeoutS', tier),
         });
       } finally {
         // the profile's OPFS holds the separated licensed audio

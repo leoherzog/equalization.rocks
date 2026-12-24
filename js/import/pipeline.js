@@ -126,10 +126,6 @@ const isAbort = (e) => /** @type {any} */ (e)?.name === 'AbortError';
 const messageOf = (e) => (e instanceof Error ? e.message : String(e ?? 'Unknown error'));
 /** @param {string} message */
 const abortError = (message = 'Cancelled') => new DOMException(message, 'AbortError');
-/** @param {AbortSignal} signal */
-function throwIfAborted(signal) {
-  if (signal.aborted) throw signal.reason instanceof Error || signal.reason instanceof DOMException ? signal.reason : abortError();
-}
 /** @param {string} name */
 const titleOf = (name) => String(name ?? '').replace(/\.[^./\\]*$/, '') || String(name ?? '');
 /** @param {number} s */
@@ -140,6 +136,17 @@ const fmtEta = (s) => (s >= 90 ? `about ${Math.round(s / 60)} min left` : `about
 // ---------------------------------------------------------------------------------------------
 
 let jobCounter = 0;
+
+/** @type {WeakSet<object>} job errors the user already knows about: an alert was raised, or they cancelled */
+const reported = new WeakSet();
+/** @param {unknown} e */
+const markReported = (e) => { if (e instanceof Object) reported.add(e); };
+
+/**
+ * Whether a job's rejection needs no alert of its own: the pipeline raised one, or the job was cancelled.
+ * @param {unknown} e
+ */
+export const wasReported = (e) => e instanceof Object && reported.has(e);
 
 /**
  * @typedef {{
@@ -276,7 +283,9 @@ export class ImportPipeline extends EventTarget {
       this.#queue = this.#queue.filter((j) => j !== job);
       job.status = 'cancelled';
       this.#drop(job);
-      job.reject(abortError('Cancelled before it started'));
+      const error = abortError('Cancelled before it started');
+      markReported(error);
+      job.reject(error);
       job.end();
       if (job.kind !== 'task') emit(this.#ctx.bus, EV.IMPORT_FAILED, { jobId: job.id, songId: job.songId, kind: job.kind, error: 'Cancelled', cancelled: true });
       return job.ended;
@@ -507,6 +516,7 @@ export class ImportPipeline extends EventTarget {
 
   /** @param {Job} job */
   #enqueue(job) {
+    if (job.songId) this.#dropFailed(job.songId);
     this.#queue.push(job);
     this.#jobs.set(job.id, job);
     this.#publish(job, 'hash');
@@ -560,6 +570,7 @@ export class ImportPipeline extends EventTarget {
     } else if (cancelled) {
       job.status = 'cancelled';
       this.#drop(job);
+      markReported(error);
       if (job.kind !== 'task') {
         emit(this.#ctx.bus, EV.IMPORT_PROGRESS, { jobId: job.id, songId: job.songId, stage: job.stage, state: 'cancelled', value: 0, max: 1, label: 'Cancelled' });
         emit(this.#ctx.bus, EV.IMPORT_FAILED, { jobId: job.id, songId: job.songId, kind: job.kind, error: 'Cancelled', cancelled: true });
@@ -577,10 +588,16 @@ export class ImportPipeline extends EventTarget {
         emit(this.#ctx.bus, EV.IMPORT_FAILED, { jobId: job.id, songId: job.songId, kind: job.kind, error: job.error });
         const what = job.kind === 'repair' ? 'finish the analysis of' : job.kind === 'regrid' ? 'update the beat grid of' : 'import';
         emit(this.#ctx.bus, EV.ERROR, { message: `Could not ${what} “${job.title}”: ${job.error}`, detail: error instanceof Error ? error : String(error), fatal: false });
+        markReported(error);
       }
       job.reject(error);
     }
     job.end();
+  }
+
+  /** Dismiss the failed jobs of a song: a new job for it replaces them. @param {string} songId */
+  #dropFailed(songId) {
+    for (const j of [...this.#jobs.values()]) if (j.status === 'failed' && j.songId === songId) this.#drop(j);
   }
 
   /** Remove a finished, cancelled or dismissed job from the job list and from `store.imports`. @param {Job} job */
@@ -746,12 +763,6 @@ export class ImportPipeline extends EventTarget {
 
   // ---- checks (§4.7) ------------------------------------------------------------------------------------
 
-  /** Modules the test runner lists (so the analysis worker decides without a 404 request); null in the app. */
-  #modules() {
-    const m = /** @type {any} */ (globalThis).__SESSION_TEST_ENV__?.modules;
-    return Array.isArray(m) ? [...m] : null;
-  }
-
   /** @param {SongManifest} m */
   async #mixOk(m) {
     try {
@@ -791,6 +802,17 @@ export class ImportPipeline extends EventTarget {
     return this.#stemsValid(m, policy) && await this.#stemFilesOk(m) && !!(await this.#songs.loadAnalysis(m.songId));
   }
 
+  /**
+   * Make the manifest agree with a valid analysis.json when a job that was interrupted or failed left another
+   * status; the library would otherwise offer Resume for a song that has everything.
+   * @param {SongManifest} m
+   */
+  async #repairAnalysisStatus(m) {
+    if (m.analysis.status === 'done' || m.analysis.status === 'stage-a') return;
+    const stageB = (await this.#songs.loadAnalysis(m.songId))?.stageB ?? 'pending';
+    await this.#songs.patch(m.songId, { analysis: { status: stageB === 'pending' ? 'stage-a' : 'done', stageB, error: undefined } });
+  }
+
   // ---- import / resume ------------------------------------------------------------------------------
 
   /** @param {Job} job */
@@ -803,9 +825,9 @@ export class ImportPipeline extends EventTarget {
     if (job.file) {
       this.#stage(job, 'hash', { state: 'running', value: null, label: 'Reading the file' });
       bytes = await job.file.arrayBuffer();
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       const id = await sha256Hex(bytes);
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       if (job.songId && id !== job.songId) throw new FileMismatchError(job.file.name, job.fileName);
       job.songId = id;
       this.#stage(job, 'hash', { state: 'done', label: fmtBytes(job.file.size) });
@@ -813,6 +835,7 @@ export class ImportPipeline extends EventTarget {
       this.#stage(job, 'hash', { state: 'skipped', label: 'Not needed' });
     }
     const songId = /** @type {string} */ (job.songId);
+    this.#dropFailed(songId);
     this.#hold(job);
     const paths = songs.paths(songId);
     let manifest = await songs.get(songId);
@@ -824,6 +847,7 @@ export class ImportPipeline extends EventTarget {
 
     // Already complete (separated, valid analysis): nothing to do; stage-B gaps are repaired on open.
     if (manifest && await this.#isComplete(manifest, policy)) {
+      await this.#repairAnalysisStatus(manifest);
       for (const s of ['decode', 'model', 'separate', 'analyze-a', 'analyze-b']) this.#stage(job, s, { state: 'skipped', label: 'Already done' });
       this.#stage(job, 'save', { state: 'done', label: 'Already on this computer' });
       return { songId, already: true };
@@ -835,7 +859,7 @@ export class ImportPipeline extends EventTarget {
     if (manifest && await this.#mixOk(manifest)) {
       this.#stage(job, 'decode', { state: 'running', value: null, label: 'Reading the saved mix' });
       const buf = await this.#opfs.readFile(paths.mix);
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       frames = manifest.frames;
       pcm = pcmFromS16(buf, frames);
       this.#stage(job, 'decode', { state: 'done', label: 'From this computer' });
@@ -845,7 +869,7 @@ export class ImportPipeline extends EventTarget {
       const file = job.file;
       const d = await decodeFile(file, { bytes: /** @type {ArrayBuffer} */ (bytes), signal });
       bytes = null;
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       // Stems and analysis that belong to an earlier, lost mix are not trusted with a newly decoded one.
       await this.#opfs.remove([...paths.dir, 'stems'], { recursive: true }).catch(() => {});
       await this.#opfs.remove([...paths.dir, 'analysis'], { recursive: true }).catch(() => {});
@@ -865,7 +889,7 @@ export class ImportPipeline extends EventTarget {
       }
       this.#stage(job, 'decode', { state: 'done', label: `${Math.round(d.durationS)} s · ${d.sourceRate / 1000} kHz` });
       this.refreshLibrary(); // the row appears, marked as importing
-      throwIfAborted(signal);
+      signal.throwIfAborted();
     }
     manifest = /** @type {SongManifest} */ (manifest);
 
@@ -887,11 +911,11 @@ export class ImportPipeline extends EventTarget {
           this.#stage(job, 'model', { state: 'running', value: d.loaded, max: d.total || 1, label: `${fmtBytes(d.loaded)} of ${fmtBytes(d.total)}` }, { throttle: true });
         },
       });
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       const name = /** @type {any} */ (MODEL_NAMES)[init.modelId] ?? init.modelId;
       this.#stage(job, 'model', {
         state: 'done',
-        label: `${downloaded ? 'Downloaded' : 'Ready'}: ${name} on ${init.backend === 'webgpu' ? 'the graphics card' : 'the CPU'}`,
+        label: `${downloaded ? 'Downloaded' : 'Ready'}: ${name} on ${init.backend === 'webgpu' ? 'the graphics processor' : 'the CPU'}`,
       });
       const prior = manifest.separation;
       manifest = await songs.patch(songId, {
@@ -905,11 +929,8 @@ export class ImportPipeline extends EventTarget {
       this.#stage(job, 'model', { state: 'skipped', label: 'Not needed' });
     }
     job.an = this.#workers.freshWorker('analysis');
-    const modules = this.#modules();
-    await job.an.call(OP.AN_INIT, {
-      modelSource: modelSource(), numThreads: init?.backend === 'wasm' ? 2 : 4, ...(modules ? { modules } : {}),
-    }, { signal });
-    throwIfAborted(signal);
+    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: init?.backend === 'wasm' ? 2 : 4 }, { signal });
+    signal.throwIfAborted();
 
     // 4. separate ∥ analyze-a. Only the two tasks hold the decoded mix from here on, so it is released
     // as soon as both have finished (§5.1 step 6), before stage B.
@@ -919,7 +940,7 @@ export class ImportPipeline extends EventTarget {
     ]);
     pcm = null;
     const [sr, ar] = await parallel;
-    throwIfAborted(signal);
+    signal.throwIfAborted();
     for (const r of [sr, ar]) if (r.status === 'rejected') throw r.reason;
     const sepRes = needSep ? /** @type {PromiseFulfilledResult<any>} */ (sr).value : null;
 
@@ -968,9 +989,9 @@ export class ImportPipeline extends EventTarget {
         res = await /** @type {RpcClient} */ (job.sep).call(OP.SEP_SEPARATE, args(modelId, true), { signal, onEvent });
       } catch (e) {
         if (!(/** @type {any} */ (e)?.name === 'GpuMismatchError' || /** @type {any} */ (e)?.reason === 'gpu-mismatch')) throw e;
-        console.warn('import: the graphics card gave a different result on the check run; separating again on the CPU', e);
+        console.warn('import: the graphics processor gave a different result on the check run; separating again on the CPU', e);
         await this.#songs.patch(songId, { separation: { status: 'failed', error: 'gpu-mismatch' } });
-        this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'The graphics card gave inconsistent results; separating again on the CPU' });
+        this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'The graphics processor gave inconsistent results; separating again on the CPU' });
         job.sep = this.#workers.freshWorker('separation');
         const init2 = await job.sep.call(OP.SEP_INIT, { policy, modelSource: modelSource(), backend: 'wasm' }, { signal, onEvent });
         modelId = init2.modelId;
@@ -1018,7 +1039,7 @@ export class ImportPipeline extends EventTarget {
         this.#stage(job, 'separate', { state: 'running', value: d.loaded, max: d.total || 1, label: `Downloading the model: ${fmtBytes(d.loaded)} of ${fmtBytes(d.total)}` }, { throttle: true, phase: d.phase });
         break;
       case 'parity':
-        this.#stage(job, 'separate', { state: 'running', value: d.segment, max: d.segments || 1, label: 'Checking the graphics card (first use only)' }, { phase: d.phase });
+        this.#stage(job, 'separate', { state: 'running', value: d.segment, max: d.segments || 1, label: 'Checking the graphics processor (first use only)' }, { phase: d.phase });
         break;
       case 'prepare':
         job.segTotal = d.segments ?? job.segTotal;
@@ -1166,14 +1187,6 @@ export class ImportPipeline extends EventTarget {
       const r = await /** @type {RpcClient} */ (job.an).call(OP.AN_STAGE_B, {
         songId, modelId, stem, stemPaths: paths.stems(modelId), frames: m.frames, dir: paths.analysisDir,
       }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, 'analyze-b') });
-      if (r?.skipped) {
-        // Stage B is not available here. Results that analysis.json already holds for these stems stay valid.
-        const a = await this.#songs.loadAnalysis(songId);
-        const kept = a?.stageB === 'done' && a?.inputs?.stemsModelId === modelId;
-        await this.#songs.patch(songId, { analysis: { status: 'done', stageB: kept ? 'done' : 'skipped', error: undefined } });
-        this.#stage(job, 'analyze-b', { state: 'skipped', label: kept ? 'Already done' : 'Not available in this version' });
-        return { stageB: kept ? 'done' : 'skipped', followerRef: null };
-      }
       await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({
         analysis: { status: 'done', stageB: 'done', error: undefined },
         followerRefs: mergeFollowerRefs(cur.followerRefs, r?.followerRef ?? null),
@@ -1192,7 +1205,7 @@ export class ImportPipeline extends EventTarget {
         .catch((/** @type {unknown} */ err) => console.warn('import: could not record the stage-B state', err));
       this.#stage(job, 'analyze-b', { state: 'failed', label: `Failed: ${messageOf(e)}` });
       emit(this.#ctx.bus, EV.ERROR, {
-        message: `Chords, key and jump points could not be found for “${job.title}”. The song plays; Session tries again when you open it.`,
+        message: `Chords, key and jump points could not be found for “${job.title}”. The song plays; Session Musician tries again when you open it.`,
         detail: e instanceof Error ? e : String(e),
         fatal: false,
       });
@@ -1216,9 +1229,8 @@ export class ImportPipeline extends EventTarget {
     if (m.separation.status !== 'done' || !m.separation.modelId) throw new Error('the song is not separated yet; resume its import first');
     for (const s of ['hash', 'decode', 'model', 'separate']) this.#stage(job, s, { state: 'skipped', label: 'Not needed' });
     job.an = this.#workers.freshWorker('analysis');
-    const modules = this.#modules();
-    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: 4, ...(modules ? { modules } : {}) }, { signal });
-    throwIfAborted(signal);
+    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: 4 }, { signal });
+    signal.throwIfAborted();
     return m;
   }
 
@@ -1234,7 +1246,7 @@ export class ImportPipeline extends EventTarget {
     if (!a) {
       if (!(await this.#mixOk(m))) throw new NeedsFileError(songId, m.fileName);
       const pcm = pcmFromS16(await this.#opfs.readFile(paths.mix), m.frames);
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       a = await this.#stageA(job, m, pcm, m.frames);
       ran.push('stage-a');
       m = /** @type {SongManifest} */ (await this.#songs.get(songId));
@@ -1259,12 +1271,10 @@ export class ImportPipeline extends EventTarget {
       const r = await /** @type {RpcClient} */ (job.an).call(OP.AN_FOLLOWER_REF, {
         songId, modelId, stem, stemPaths: paths.stems(modelId), frames: m.frames, sr: SAMPLE_RATE, dir: paths.analysisDir,
       }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, 'analyze-b') });
-      if (r && !r.skipped && r.followerRef) {
-        await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({ followerRefs: mergeFollowerRefs(cur.followerRefs, r.followerRef) }));
-        b.followerRef = r.followerRef;
-        ran.push('follower-ref');
-      }
-      this.#stage(job, 'analyze-b', { state: 'done', label: r?.skipped ? 'Follow mode is not available in this version' : '' });
+      await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({ followerRefs: mergeFollowerRefs(cur.followerRefs, r.followerRef) }));
+      b.followerRef = r.followerRef;
+      ran.push('follower-ref');
+      this.#stage(job, 'analyze-b', { state: 'done', label: '' });
     }
     this.#stage(job, 'save', { state: 'done', label: '' });
     return { songId, stageB: b.stageB, followerRef: b.followerRef, ran };
@@ -1281,7 +1291,7 @@ export class ImportPipeline extends EventTarget {
     if (await this.#opfs.fileSize(paths.beatLogits) === null) {
       // No cached logits (stage A never finished): a full stage A with the user's grid edits, then stage B.
       const pcm = pcmFromS16(await this.#opfs.readFile(paths.mix), m.frames);
-      throwIfAborted(signal);
+      signal.throwIfAborted();
       const a = await this.#stageA(job, m, pcm, m.frames);
       const b = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(songId)));
       this.#stage(job, 'save', { state: 'done', label: '' });
@@ -1289,7 +1299,8 @@ export class ImportPipeline extends EventTarget {
     }
     job.anStage = 'analyze-a';
     this.#stage(job, 'analyze-a', { state: 'running', value: null, label: 'Rebuilding the beat grid' });
-    await this.#songs.patch(songId, { analysis: { status: 'running', error: undefined } });
+    // No 'running' in the manifest: the old analysis stays valid until the worker replaces it as its last step, so
+    // a page that closes meanwhile leaves a song that still plays.
     /** @type {any} */ let r;
     try {
       r = await /** @type {RpcClient} */ (job.an).call(OP.AN_REGRID, {
@@ -1297,20 +1308,17 @@ export class ImportPipeline extends EventTarget {
       }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, null) });
     } catch (e) {
       const cancelled = isAbort(e) && signal.aborted;
-      // The worker writes analysis.json only at the end, so the old analysis is still on disk.
-      await this.#songs.patch(songId, { analysis: { status: m.analysis.status === 'running' ? 'stage-a' : m.analysis.status, ...(cancelled ? {} : { error: messageOf(e) }) } }).catch(() => {});
       this.#stage(job, job.anStage, { state: cancelled ? 'cancelled' : 'failed', label: cancelled ? 'Cancelled' : messageOf(e) });
       throw e;
     }
-    const stageB = r.stageB ?? 'pending';
     await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({
-      analysis: { status: stageB === 'pending' ? 'stage-a' : 'done', stageB, error: undefined },
+      analysis: { status: 'done', stageB: 'done', error: undefined },
       followerRefs: mergeFollowerRefs(cur.followerRefs, r.followerRef ?? null),
     }));
     this.#stage(job, 'analyze-a', { state: 'done', label: `${r.beats?.length ?? 0} beats` });
-    this.#stage(job, 'analyze-b', stageB === 'done' ? { state: 'done', label: '' } : { state: 'skipped', label: 'Not available in this version' });
+    this.#stage(job, 'analyze-b', { state: 'done', label: '' });
     this.#stage(job, 'save', { state: 'done', label: '' });
-    return { songId, stageB, followerRef: r.followerRef ?? null, beats: r.beats?.length ?? 0 };
+    return { songId, stageB: 'done', followerRef: r.followerRef ?? null, beats: r.beats?.length ?? 0 };
   }
 }
 

@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHORD_MIN_S, FLAT, MAJOR_TONICS, MINOR_TONICS, QUALITY_SYMBOLS, SHARP, chordAt, chordLane, chordName, keyName,
+  CHORD_MIN_S, FLAT, QUALITY_SYMBOLS, SHARP, chordAt, chordLane, chordName, keyName,
   keySignature, keyTonic, parseChordLabel, spellPitch, spokenNotes,
 } from '../../js/ui/chord-names.js';
 import { fitCaptionLevels, fitChordCaptions, fitSectionCaptions } from '../../js/ui/timeline-canvas.js';
@@ -27,8 +27,9 @@ describe('key names', () => {
   test('tonics: fewer accidentals in the signature, the six-accidental tie to sharps', () => {
     const s = SHARP;
     const f = FLAT;
-    assert.deepEqual([...MAJOR_TONICS], ['C', `D${f}`, 'D', `E${f}`, 'E', 'F', `F${s}`, 'G', `A${f}`, 'A', `B${f}`, 'B']);
-    assert.deepEqual([...MINOR_TONICS], ['C', `C${s}`, 'D', `D${s}`, 'E', 'F', `F${s}`, 'G', `G${s}`, 'A', `B${f}`, 'B']);
+    const tonics = (of) => Array.from({ length: 12 }, (_, t) => keyTonic(of(t)));
+    assert.deepEqual(tonics(major), ['C', `D${f}`, 'D', `E${f}`, 'E', 'F', `F${s}`, 'G', `A${f}`, 'A', `B${f}`, 'B']);
+    assert.deepEqual(tonics(minor), ['C', `C${s}`, 'D', `D${s}`, 'E', 'F', `F${s}`, 'G', `G${s}`, 'A', `B${f}`, 'B']);
   });
 
   test('keyName: "B major", "B♭ major", "F♯ minor"; not gated on conf; empty without a valid key', () => {

@@ -15,8 +15,7 @@
 //   (on a real multitrack, muting it removed about 29 % of the keys' energy). The note is a wa-tooltip on the
 //   "your part" badge (shown on hover and on focus, so the badge is focusable). The mute box gets the same text as
 //   `aria-description` on its inner input (after the guide hint while the guide is forced): a description by id
-//   cannot reach into the component. The text also sits in a visually hidden `#mix-part-note`, kept as the
-//   source string the specs read and hidden from assistive technology, which already hears it on the mute box.
+//   cannot reach into the component.
 // - Instruments round (ARCHITECTURE §2.10 as built, D26, D31): the note is worded per instrument from the song's
 //   own `store.song.instrument` (the setting it was opened with; `songPartNote`), grounded on a real multitrack:
 //   HTDemucs's keys stem is mostly acoustic piano (a Rhodes and vibes went 52–60 % to Guitar), the bass stem takes a
@@ -69,7 +68,7 @@ export function partNote(modelId, stem, instrument = 'guitar', { present = true,
   const legacy = spec?.kind === 'separation' ? legacyRefStem(/** @type {any} */ (modelId)) : null;
   if (present === false && legacy !== null && stem !== legacy) {
     const pct = Math.round((Number.isFinite(share) ? Number(share) : 0) * 100);
-    return `This song’s ${label} stem is almost silent (your part reaches it in only ${pct} % of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
+    return `This song’s ${label} stem is almost silent (your part reaches it in only ${pct}% of bars): your part is probably in another stem, so muting it changes little and Follow mode cannot follow you.`;
   }
   const keys = instrument === 'keys' || instrument === 'piano';
   if (stem === 'other') {
@@ -115,7 +114,7 @@ export function songPartNote(song, setting, intensity) {
  * @param {StemName|null} instrument
  * @returns {StemName[]}
  */
-export function mixerOrder(stems, instrument) {
+function mixerOrder(stems, instrument) {
   return instrument && stems.includes(instrument) ? [instrument, ...stems.filter((s) => s !== instrument)] : [...stems];
 }
 
@@ -214,8 +213,8 @@ class MixerView {
       mark.setAttribute('appearance', 'outlined');
       mark.textContent = 'your part';
       // The row header is named by the stem and the badge only (integration round 4). The tooltip names the badge
-      // by its own id (labelled-by), and the hint and the note sit in this cell too; an explicit name keeps
-      // the note out of the header that screen readers repeat for every cell of the row.
+      // by its own id (labelled-by), and the hint and the tooltip sit in this cell too; an explicit name keeps
+      // them out of the header that screen readers repeat for every cell of the row.
       th.setAttribute('aria-label', `${label} your part`);
       hint = document.createElement('small');
       hint.id = 'mix-guide-hint';
@@ -229,13 +228,7 @@ class MixerView {
         tip.setAttribute('for', mark.id);
         tip.setAttribute('placement', 'bottom');
         tip.textContent = noteText;
-        const note = document.createElement('span');
-        note.id = 'mix-part-note';
-        note.className = 'wa-visually-hidden';
-        // Screen readers hear the note as the mute box's description; reading it here as well would repeat it.
-        note.setAttribute('aria-hidden', 'true');
-        note.textContent = noteText;
-        th.append(tip, note);
+        th.append(tip);
       }
     }
     const mute = /** @type {any} */ (tr.querySelector('wa-checkbox[name="mute"]'));

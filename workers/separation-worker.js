@@ -18,6 +18,7 @@ import { EVT, OP, SEP_PHASE, SEP_POLICIES, SEP_SELFTEST } from '../js/contracts/
 import { MODELS } from '../js/contracts/models.js';
 import { SAMPLE_RATE } from '../js/contracts/constants.js';
 import { pcmViews } from '../js/contracts/sab-layouts.js';
+import { median } from '../js/dsp/stats.js';
 import { ensureModel } from '../js/storage/model-cache.js';
 import { openSync, readJson, writeJson } from '../js/storage/opfs.js';
 import { S16Writer } from '../js/storage/pcm-file.js';
@@ -66,14 +67,6 @@ const exclusive = (fn) => (args, ctx) => {
   queue = run.catch(() => {});
   return run;
 };
-
-/** @param {AbortSignal|undefined} signal */
-function throwIfAborted(signal) {
-  if (signal?.aborted) {
-    const r = signal.reason;
-    throw r instanceof Error ? r : new DOMException('Aborted', 'AbortError');
-  }
-}
 
 // ---- models and sessions ------------------------------------------------------------------------
 
@@ -287,7 +280,7 @@ async function init({ policy = 'auto', modelSource = 'hf', numThreads = ORT_THRE
  */
 async function separateOp({ modelId, frames, pcm, paths, resume = false }, ctx) {
   const { emit, signal } = ctx;
-  throwIfAborted(signal); // cancelled while waiting for an earlier op of this worker
+  signal?.throwIfAborted(); // cancelled while waiting for an earlier op of this worker
   if (!state.ort || !state.modelId || !state.backend) throw new Error('sep/separate: call sep/init first');
   if (modelId && modelId !== state.modelId) throw new Error(`sep/separate: this worker was initialised for ${state.modelId}, not ${modelId}`);
   if (!Number.isInteger(frames) || frames < 1 || !pcm || pcm.frames < frames) throw new RangeError(`sep/separate: bad frames ${frames}`);
@@ -306,7 +299,7 @@ async function separateOp({ modelId, frames, pcm, paths, resume = false }, ctx) 
       parity = { ok: !!entry.ok, snrDb: num(entry.snrDb), repeatDb: num(entry.repeatDb), cached: true };
     } else {
       const gpu = await openSession(id, 'webgpu', ctx);
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       const r = await runParity({
         ort: state.ort, gpuSession: gpu.session, createWasmSession: () => tempWasmSession(id, ctx),
         modelId: /** @type {any} */ (id), x, frames, onProgress: progress, signal,
@@ -406,13 +399,13 @@ function syntheticMix(frames) {
  */
 async function selftest({ tests, pcm }, ctx) {
   const { emit, signal } = ctx;
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   if (!state.ort) throw new Error('sep/selftest: call sep/init first');
   const frames = pcm ? pcm.frames : 2 * HT.L;
   const x = pcm ? pcmViews(pcm) : syntheticMix(frames);
   const results = [];
   for (const name of tests ?? []) {
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     emit(EVT.SEP_PROGRESS, { phase: SEP_PHASE.PREPARE, test: name });
     if (name === SEP_SELFTEST.ISTFT) {
       const seg = segmentInput(x, 0, HT.L, trackStats(x[0], x[1], frames), undefined, frames);
@@ -472,13 +465,6 @@ async function selftest({ tests, pcm }, ctx) {
   return { results };
 }
 
-/** @param {number[]} a */
-const median = (a) => {
-  const s = [...a].sort((p, q) => p - q);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-};
-
 /**
  * sep/benchmark: for every model × backend, create a fresh session (timed) and time `segments`
  * segments (input, run, JS DSP) at this worker's thread count; one call = one thread count.
@@ -487,12 +473,12 @@ const median = (a) => {
  */
 async function benchmark({ models, backends, segments = 3, pcm }, ctx) {
   const { emit, signal } = ctx;
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   if (!state.ort) throw new Error('sep/benchmark: call sep/init first');
   const rows = [];
   for (const modelId of models ?? []) {
     for (const ep of backends ?? []) {
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       const threads = state.ort.env.wasm.numThreads;
       if (ep === 'webgpu' && !state.probe?.ok) {
         rows.push({ modelId, backend: ep, threads, msPerSegment: NaN, rtf: NaN, msSessionCreate: NaN, error: `no usable WebGPU (${state.probe?.reason})` });
@@ -515,7 +501,7 @@ async function benchmark({ models, backends, segments = 3, pcm }, ctx) {
         const dsp = [];
         const input = [];
         for (let k = 0; k < n; k++) {
-          throwIfAborted(signal);
+          signal?.throwIfAborted();
           emit(EVT.SEP_PROGRESS, { phase: SEP_PHASE.SEPARATE, segment: k, segments: n, modelId, backend: ep });
           const r = await runner.once(k);
           total.push(r.msInput + r.msRun + r.msDsp);

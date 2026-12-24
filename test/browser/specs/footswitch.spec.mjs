@@ -3,7 +3,7 @@
 // the keyboard and on-screen sources are driven with real key and mouse input; the MIDI path runs
 // against a fake Web MIDI installed by an init script; the Connect buttons are checked with the
 // browser's real APIs and again with every opt-in API removed. The view's controls are Web Awesome hosts
-// (wa-button, wa-select, wa-number-input, wa-badge); values and ARIA are read through the helper layer.
+// (wa-button, wa-select, wa-number-input, wa-tag); values and ARIA are read through the helper layer.
 
 import {
   dialogHidden, dialogShown, innerAttr, openSession, optionsOf, selectTab, setValue, typeInto, valueOf, wantStep,
@@ -93,8 +93,7 @@ export default async ({ page, context, baseURL, log }) => {
 
   await step('view mounted', async () => {
     const s = await page.evaluate(() => ({
-      placeholder: Boolean(document.querySelector('#footswitch [data-placeholder]')),
-      hidden: ['connect', 'devices-card', 'mapping-card', 'raw-monitor-card'].filter((id) => document.getElementById(id).hidden),
+      hidden: ['connect', 'devices-card', 'mapping-card'].filter((id) => document.getElementById(id).hidden),
       rows: [...document.querySelectorAll('#mapping-rows tr')].map((tr) => tr.querySelector('[data-field="cue"]').textContent),
       devices: [...document.querySelectorAll('#devices-rows tr [data-field="name"]')].map((th) => th.textContent),
       feature: window.__session.features['./input/footswitch-service.js'],
@@ -104,14 +103,13 @@ export default async ({ page, context, baseURL, log }) => {
       selectLabels: [...document.querySelectorAll('#mapping-rows wa-select')].map((s) => `${s.id}=${s.label}`),
       groupLabels: [...document.querySelectorAll('#mapping-rows wa-button-group')].map((g) => g.label),
       keyboardBadge: (() => {
-        const b = document.querySelector('#devices-rows tr[data-key="keyboard"] [data-field="status"] wa-badge');
+        const b = document.querySelector('#devices-rows tr[data-key="keyboard"] [data-field="status"] wa-tag');
         return b && { text: b.textContent, variant: b.getAttribute('variant'), status: b.closest('tr').dataset.status,
-          live: b.shadowRoot?.querySelector('[role="status"]')?.getAttribute('aria-live') ?? null };
+          live: Boolean(b.shadowRoot?.querySelector('[role="status"], [aria-live]')) };
       })(),
       nativeControls: document.querySelectorAll('#footswitch :is(button, select, option, input)').length,
     }));
     check(s.feature === 'loaded' && s.view === 'loaded', `features: service ${s.feature}, view ${s.view}`);
-    check(!s.placeholder, 'placeholder still there');
     check(s.hidden.length === 0, `cards still hidden: ${s.hidden}`);
     check(JSON.stringify(s.rows) === JSON.stringify(['Again', 'Next', 'Previous', 'Vamp', 'Out', 'Play / pause', 'Tap tempo', 'Count-in']), `mapping rows ${s.rows}`);
     check(s.devices[0] === 'Computer keyboard' && s.devices[1] === 'On-screen cue buttons', `devices ${s.devices}`);
@@ -122,8 +120,8 @@ export default async ({ page, context, baseURL, log }) => {
     check(s.groupLabels[1] === 'Change Next' && s.groupLabels.length === 8, `button group labels ${s.groupLabels}`);
     check(s.keyboardBadge?.text === 'Always on' && s.keyboardBadge.variant === 'neutral' && s.keyboardBadge.status === 'Always on',
       `keyboard status badge ${JSON.stringify(s.keyboardBadge)}`);
-    // The badge's role="status" span is not a live region: status changes are announced once by the view.
-    check(s.keyboardBadge?.live === 'off', `the device status badge is a live region: ${JSON.stringify(s.keyboardBadge)}`);
+    // Status changes are announced once by the view, so the tag must hold no live region.
+    check(s.keyboardBadge?.live === false, `the device status badge is a live region: ${JSON.stringify(s.keyboardBadge)}`);
     check(s.nativeControls === 0, `${s.nativeControls} native button/select/option/input elements in the view`);
     const vampOptions = await optionsOf(page, '#fs-action-vamp');
     const nextOptions = await optionsOf(page, '#fs-action-next');
@@ -576,6 +574,17 @@ export default async ({ page, context, baseURL, log }) => {
     await page.waitForTimeout(150);
     const space = await cues();
     check(JSON.stringify(space.map((x) => [x.cue, x.phase, x.source])) === JSON.stringify([['again', 'tap', 'screen']]), `Space gave ${JSON.stringify(space)}`);
+    // A held Enter auto-repeats (a second keydown of a key that is down has repeat: true) and is still one cue.
+    await resetCues();
+    await page.keyboard.down('Enter');
+    for (let i = 0; i < 4; i++) {
+      await page.waitForTimeout(40);
+      await page.keyboard.down('Enter');
+    }
+    await page.keyboard.up('Enter');
+    await page.waitForTimeout(150);
+    const held = await cues();
+    check(JSON.stringify(held.map((x) => [x.cue, x.phase, x.source])) === JSON.stringify([['again', 'tap', 'screen']]), `a held Enter gave ${JSON.stringify(held)}`);
     // The detail rule itself: a click event with detail ≥ 1 (a pointer click) adds nothing, even when it
     // is not paired with pointer events; detail 0 (keyboard or assistive technology) is one cue.
     await resetCues();
@@ -684,11 +693,10 @@ export default async ({ page, context, baseURL, log }) => {
     const row = await midiPage.$eval(midiRow, (tr) => [...tr.children].map((c) => c.textContent.trim()));
     check(row[0] === 'FS-1 Test' && row[1] === 'MIDI' && row[2] === 'Connected', `MIDI device row ${row}`);
     const badge = await midiPage.$eval(midiRow, (tr) => {
-      const b = tr.querySelector('[data-field="status"] wa-badge');
-      // The component reflects its default attention ('none') once removed, so read the property.
-      return { variant: b?.variant, attention: b?.attention ?? null, status: tr.dataset.status };
+      const b = tr.querySelector('[data-field="status"] wa-tag');
+      return { variant: b?.variant, status: tr.dataset.status };
     });
-    check(badge.variant === 'success' && badge.attention === 'none' && badge.status === 'Connected', `MIDI status badge ${JSON.stringify(badge)}`);
+    check(badge.variant === 'success' && badge.status === 'Connected', `MIDI status badge ${JSON.stringify(badge)}`);
     const disconnectDesc = await innerAttr(midiPage, `${midiRow} wa-button[data-action="disconnect"]`, 'aria-description');
     check(disconnectDesc === 'FS-1 Test', `Disconnect is described as ${JSON.stringify(disconnectDesc)}`);
     check(await midiPage.evaluate(() => window.__fakeMidi.requests === 1), 'MIDI not restored exactly once on load');

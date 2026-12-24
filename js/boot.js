@@ -15,8 +15,8 @@ const TEXT = Object.freeze({
   insecureTitle: 'Open Session Musician from its dev server',
   insecureReason: `Session Musician needs a secure origin. Open ${DEV_URL} on this computer.`,
   brandTitle: 'Session Musician runs in Google Chrome or Microsoft Edge',
-  brandReason: 'It uses WebGPU, Web MIDI, WebUSB, Web Bluetooth and WebHID together, which only '
-    + 'Chrome and Edge ship. Open this page in one of them to continue.',
+  brandReason: 'Session Musician is built and tested for Chrome and Edge only. Open this page in one of them to continue. '
+    + 'Browsers on iPhone and iPad cannot run it, Chrome and Edge included.',
   isolationTitle: 'The server is misconfigured',
   isolationReason: 'Session Musician needs cross-origin isolation. Start it with the project’s dev server (tools/serve.py).',
   // The same two gates on the published site, where the dev server means nothing to a visitor.
@@ -35,9 +35,10 @@ const TEXT = Object.freeze({
 /**
  * Show the gate in the Session Musician panel instead of the app. The header, the other tabs and the title
  * are the host's and stay as they are.
- * @param {{ title: string, reason: string, missing?: string[], getBrowser?: boolean }} opts
+ * @param {{ title: string, reason: string, missing?: string[], getBrowser?: boolean, otherTabs?: boolean }} opts
+ *   `otherTabs`: say that Signal Chain and the Mixer work here
  */
-function showGate({ title, reason, missing = [], getBrowser = false }) {
+function showGate({ title, reason, missing = [], getBrowser = false, otherTabs = true }) {
   const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
   if (!$('gate')) {
     const tpl = /** @type {HTMLTemplateElement} */ ($('tpl-session-gate'));
@@ -45,11 +46,23 @@ function showGate({ title, reason, missing = [], getBrowser = false }) {
   }
   $('gate-title').textContent = title;
   $('gate-reason').textContent = reason;
+  $('gate-other-tabs').hidden = !otherTabs;
   $('gate-missing').replaceChildren(...missing.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
   const details = /** @type {HTMLElement|null} */ ($('gate-missing').closest('wa-details'));
   if (details) details.hidden = missing.length === 0;
   // The row is a class-less wrapper: `hidden` does not hide an element that has a layout class.
   $('gate-get-browser-row').hidden = !getBrowser;
+}
+
+/**
+ * Start fetching ./app.js and every feature module while the components load. app.js imports the features only
+ * once its own imports have run, so without this they are requested last.
+ */
+async function preloadModules() {
+  const { FEATURES } = await import('./features.js');
+  document.head.append(...['./app.js', ...FEATURES].map((path) => Object.assign(document.createElement('link'), {
+    rel: 'modulepreload', href: new URL(path, import.meta.url).href,
+  })));
 }
 
 /**
@@ -64,7 +77,8 @@ async function mountSession() {
   const app = /** @type {HTMLElement} */ (frag.getElementById('app'));
   const dialogs = /** @type {HTMLElement} */ (frag.getElementById('session-dialogs'));
   /** @type {HTMLElement} */ (document.getElementById('session-overlays')).append(dialogs);
-  /** @type {HTMLElement} */ (document.getElementById('session-root')).replaceChildren(app); // #app is still hidden
+  // #app is still hidden. The starting line stays below it until js/app.js has mounted the views.
+  /** @type {HTMLElement} */ (document.getElementById('session-root')).prepend(app);
   // The tags to wait for: those in the live clone, plus those that occur only in row templates or are made by JS.
   const pending = new Set();
   for (const root of [app, dialogs]) {
@@ -140,27 +154,21 @@ function blockingMissing() {
  * @returns {Promise<boolean>} true when this page holds the lock
  */
 function acquireLock() {
-  const hold = (/** @type {(v: boolean) => void} */ resolve) => (/** @type {Lock|null} */ lock) => {
-    if (!lock) {
-      resolve(false);
-      return null;
-    }
-    resolve(true);
-    return new Promise(() => {}); // never settles: the lock is released when the page goes away
-  };
   return new Promise((resolve) => {
-    navigator.locks.request(LOCK_NAME, { ifAvailable: true }, hold(resolve)).catch(() => resolve(false));
-  }).then((got) => got || new Promise((resolve) => {
-    navigator.locks.request(LOCK_NAME, { signal: AbortSignal.timeout(LOCK_GRACE_MS) }, hold(resolve))
-      .catch(() => resolve(false));
-  }));
+    // The signal ends only a pending request; a granted lock is not affected by it.
+    navigator.locks.request(LOCK_NAME, { signal: AbortSignal.timeout(LOCK_GRACE_MS) }, () => {
+      resolve(true);
+      return new Promise(() => {}); // never settles: the lock is released when the page goes away
+    }).catch(() => resolve(false));
+  });
 }
 
 async function boot() {
   if (!globalThis.isSecureContext) {
+    // Splitting a song in the Mixer needs a secure origin too, so nothing is promised for the other tabs.
     showGate(isDevServer()
-      ? { title: TEXT.insecureTitle, reason: TEXT.insecureReason }
-      : { title: TEXT.insecureTitlePublic, reason: TEXT.insecureReasonPublic });
+      ? { title: TEXT.insecureTitle, reason: TEXT.insecureReason, otherTabs: false }
+      : { title: TEXT.insecureTitlePublic, reason: TEXT.insecureReasonPublic, otherTabs: false });
     return;
   }
   if (!brandOk()) {
@@ -181,7 +189,7 @@ async function boot() {
     return;
   }
   try {
-    await mountSession();
+    await Promise.all([preloadModules(), mountSession()]);
     await import('./app.js');
   } catch (err) {
     console.error('Session Musician: js/app.js failed to load', err);

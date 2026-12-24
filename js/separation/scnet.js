@@ -11,10 +11,9 @@ import { reflectIndex, transposePlane, SC_SEGMENT } from './ola.js';
 /**
  * SCNet constants [SEP §4]: `L` samples per segment, `NFFT`/`HOP`, `NB` bins, `NT` frames, `PADDED` =
  * the length `SCNet.forward` pads a segment to (475·1024), `SCALE` = 1/√NFFT (normalized=True), `CTR`
- * = the centre pad, `S` sources (drums, bass, other, vocals), `C` channels.
+ * = the centre pad, `S` sources (drums, bass, other, vocals).
  */
 export const SC = Object.freeze({
-  SR: 44100,
   L: SC_SEGMENT,
   NFFT: 4096,
   HOP: 1024,
@@ -25,7 +24,6 @@ export const SC = Object.freeze({
   CTR: 2048,
   OLA_LEN: 475 * 1024 + 4096,
   S: 4,
-  C: 2,
 });
 
 /** I/O names of the audiojs graph. */

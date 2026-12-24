@@ -8,7 +8,7 @@
 //   (performance.now() base) → `engine.contextTimeAt()` [IN §10] → `engine.xAtT()` through the TimeMap. While
 //   a committed (final) navigation edge has not been heard yet, the cue applies after its landing.
 // - "Next bar line" is the engine's reachable one, `engine.earliestCutBar({xfadeS})`, for the crossfade the
-//   edge will use (§9.2 tiers from `BarGraph.xfadeFor`; the plan is re-checked when a poorer seam needs a
+//   edge will use (§9.2 tiers from `xfadeFor`; the plan is re-checked when a poorer seam needs a
 //   longer crossfade).
 // - Late-cue policy (`again`, `next`, `out`): the intended bar line is the first one after the press (or the
 //   section end for `again`, the phrase boundary in phrase mode). When it is no longer reachable and the
@@ -32,7 +32,7 @@
 //
 // Pure module except `install()`: no window, document, navigator or Web Audio at import time.
 
-import { DEFAULT_SETTINGS } from '../contracts/constants.js';
+import { settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, NAV_CUES, NAV_EDGE_KINDS, emit, on } from '../contracts/events.js';
 import { BarGraph, XFADE_S, xfadeFor } from './bar-graph.js';
 
@@ -58,15 +58,15 @@ import { BarGraph, XFADE_S, xfadeFor } from './bar-graph.js';
 /** Most passes `again` can queue (§9.1). */
 export const AGAIN_MAX = 4;
 /** A cue whose heard time is older than this is mapped to the current position instead. */
-export const PRESS_MAX_AGE_S = 2;
+const PRESS_MAX_AGE_S = 2;
 /** Re-plans after an engine `too-late` refusal. */
-export const REQUEST_RETRIES = 2;
+const REQUEST_RETRIES = 2;
 /** Beats of master fade for `out` inside the outro ("end now", §9.1). */
-export const END_FADE_BEATS = 2;
+const END_FADE_BEATS = 2;
 /** A message in `#cue-status` (a refusal, "Already going to …", "Vamp off") is cleared after this long. */
 export const NOTE_MS = 5000;
 /** Display names of the navigation cues. */
-export const CUE_NAMES = Object.freeze({ again: 'Again', next: 'Next', previous: 'Previous', vamp: 'Vamp', out: 'Out' });
+const CUE_NAMES = Object.freeze({ again: 'Again', next: 'Next', previous: 'Previous', vamp: 'Vamp', out: 'Out' });
 /** Names of the other edge kinds, for "Next was replaced by …" when another owner's jump skips a cue. */
 const EDGE_NAMES = Object.freeze({ loop: 'the section loop', improv: 'an improvised jump', seek: 'a seek', end: 'the ending' });
 
@@ -76,18 +76,6 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const nameOf = (cue) => /** @type {Record<string, string>} */ (CUE_NAMES)[cue] ?? cue;
 /** @param {JumpEdge} e */
 const edgeName = (e) => /** @type {Record<string, string>} */ (CUE_NAMES)[e.kind] ?? /** @type {Record<string, string>} */ (EDGE_NAMES)[e.kind] ?? 'another jump';
-
-/**
- * @param {any} settings a Settings service (`get(key)`), a plain values object, or undefined
- * @param {string} key
- */
-function settingOf(settings, key) {
-  if (settings && typeof settings.get === 'function') {
-    const v = settings.get(key);
-    if (v !== undefined) return v;
-  } else if (settings && key in settings) return settings[key];
-  return /** @type {any} */ (DEFAULT_SETTINGS)[key];
-}
 
 /**
  * Plan an `again`, `next`, `previous` or `out` cue (pure).
@@ -193,7 +181,7 @@ export function planNav(cue, { graph, x, lateOk = true, quantize = 'bar', earlie
  * @param {{ graph: BarGraph, x: number, n: number, earliestCutBar: (xfadeS: number) => number }} o
  * @returns {EdgePlan|NonePlan}
  */
-export function planVamp({ graph, x, n, earliestCutBar }) {
+function planVamp({ graph, x, n, earliestCutBar }) {
   const grid = graph.grid;
   const nBars = grid.nBars;
   const xp = clamp(Number.isFinite(x) ? x : 0, 0, grid.duration);

@@ -5,9 +5,11 @@
 // the one shared MediaStream through `makeInputChain` ([IN §8.1]). A chain follows the selected
 // channel unless it was opened with its own `channel` (the bench opens one on the loopback channel
 // without changing the Follow selection). Changing the device or channel re-feeds open chains in
-// place, so whatever is connected to `mono` (the capture worklet) stays connected. The stream is
+// place, so whatever is connected to `mono` (the capture worklet) stays connected. Device choices run
+// one after another, and one that cannot be opened leaves the previous input selected. The stream is
 // open only while at least one chain is open; allow() opens it once (from a click) to obtain
-// permission and device labels.
+// permission and device labels. An input that drops out is opened again when it is chosen or when the
+// browser lists it again.
 //
 // Writes `store.input` = `{granted, deviceId, label, channel, channels, test}` (§2.3; `test` is
 // true while a test source is set). The selection `{deviceId, label, channel}` persists in
@@ -20,7 +22,7 @@
 //
 // Browser only; nothing runs at import time.
 
-import { LS } from '../contracts/constants.js';
+import { LS, testHooksEnabled } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 import { isInputChannel, listInputs as listAudioInputs, makeInputChain, openInstrumentInput } from './input.js';
 
@@ -55,12 +57,33 @@ export const TEST_DEVICE_ID = 'test-source';
  */
 
 /**
- * Are test hooks allowed here (`navigator.webdriver === true` on localhost, §12)?
- * @returns {boolean}
+ * The options of an input-device select: the test source alone while one is set, else the listed devices, the
+ * saved device when it is not among them, and "Default input" (value '') when no device is chosen or listed.
+ * Without permission there is nothing to choose, so the select's placeholder shows.
+ * @param {Partial<InputState>|null|undefined} state `store.input`
+ * @param {readonly { deviceId: string, label: string }[]} devices what list() resolved to
+ * @returns {{ value: string, label: string }[]}
  */
-export function testHooksEnabled() {
-  const host = globalThis.location?.hostname;
-  return globalThis.navigator?.webdriver === true && (host === 'localhost' || host === '127.0.0.1' || host === '[::1]');
+export function inputOptions(state, devices) {
+  const { granted = false, test = false, deviceId = '', label = '' } = state ?? {};
+  if (test) return [{ value: deviceId, label: label || 'Test source' }];
+  if (!granted) return [];
+  const opts = devices.filter((d) => d.deviceId).map((d, i) => ({ value: d.deviceId, label: d.label || `Input ${i + 1}` }));
+  const listed = (/** @type {string} */ id) => opts.some((o) => o.value === id);
+  if (deviceId && !listed(deviceId)) opts.push({ value: deviceId, label: label || 'Selected input' });
+  if (!opts.length || (!deviceId && !listed('default'))) opts.push({ value: '', label: 'Default input' });
+  return opts;
+}
+
+/**
+ * What to tell the player when allow() or a device choice was rejected.
+ * @param {unknown} err the getUserMedia error
+ * @returns {string}
+ */
+export function inputErrorText(err) {
+  const { name, message } = /** @type {any} */ (err) ?? {};
+  if (name === 'NotAllowedError') return 'Audio input was blocked. Allow the microphone for this site in the browser’s address bar, then try again.';
+  return `The audio input could not be opened: ${message ?? err}`;
 }
 
 /**
@@ -80,16 +103,18 @@ export async function install(ctx) {
  * @param {Partial<import('../contracts/types.js').AppContext>} ctx
  * @param {{ testHooks?: boolean,
  *           openInput?: (deviceId?: string) => Promise<import('./input.js').InstrumentInput>,
- *           listInputs?: () => Promise<MediaDeviceInfo[]> }} [opts]
+ *           listInputs?: () => Promise<MediaDeviceInfo[]>,
+ *           mediaDevices?: EventTarget }} [opts]
  *   test hooks default to testHooksEnabled(); `openInput` and `listInputs` default to the real
  *   getUserMedia and enumerateDevices wrappers (tests pass stand-ins, since no automated test may
- *   call getUserMedia, §13.1)
+ *   call getUserMedia, §13.1); `mediaDevices` fires `devicechange`
  * @returns {InputService & { ready: Promise<void> }}
  */
 export function createInputService(ctx, {
   testHooks = testHooksEnabled(),
   openInput = openInstrumentInput,
   listInputs = listAudioInputs,
+  mediaDevices = globalThis.navigator?.mediaDevices,
 } = {}) {
   const saved = loadSelection();
   /** The real selection; `store.input` overlays the test source on it. */
@@ -104,8 +129,10 @@ export function createInputService(ctx, {
   let stream = null;
   /** Device id the open `stream` came from (meaningful only while `stream` is set). */
   let streamDeviceId = '';
-  /** @type {Promise<MediaStream>|null} */
+  /** The one open in flight, for a chain or for a device choice. @type {Promise<MediaStream>|null} */
   let opening = null;
+  /** Settles when the last device choice made so far has finished. @type {Promise<unknown>} */
+  let choosing = Promise.resolve();
   /** @type {AudioNode|null} */
   let testSource = null;
   /** @type {Set<Chain>} */
@@ -180,14 +207,15 @@ export function createInputService(ctx, {
   /**
    * Adopt a newly opened input as the current stream and record what it is.
    * @param {import('./input.js').InstrumentInput} input
+   * @param {{ deviceId: string, label: string }} asked used where the browser does not name the device
    */
-  function adopt(input) {
+  function adopt(input, asked) {
     const old = stream;
     stream = input.stream;
     state.granted = true;
-    state.deviceId = input.settings.deviceId ?? state.deviceId;
+    state.deviceId = input.settings.deviceId ?? asked.deviceId;
     streamDeviceId = state.deviceId;
-    state.label = input.track.label || state.label;
+    state.label = input.track.label || asked.label;
     state.channels = input.settings.channelCount ?? 1;
     input.track.addEventListener('ended', () => {
       if (stream !== input.stream) return;
@@ -196,7 +224,7 @@ export function createInputService(ctx, {
       console.warn('input-service: the audio input track ended');
       if (ctx.bus) {
         emit(ctx.bus, EV.ERROR, {
-          message: 'The audio input stopped. Check that the interface is connected, then choose the input again.',
+          message: 'The audio input stopped. Reconnect the interface to carry on, or choose another input.',
           fatal: false,
         });
       }
@@ -208,12 +236,13 @@ export function createInputService(ctx, {
   }
 
   /**
-   * Open the selected device (falling back to a device with the saved label, then the default
-   * input when the saved deviceId is gone).
+   * Open a device (falling back to a device with the same label, then the default input when the deviceId
+   * is gone).
    * @param {string} deviceId
+   * @param {string} label
    * @returns {Promise<import('./input.js').InstrumentInput>}
    */
-  async function openDevice(deviceId) {
+  async function openDevice(deviceId, label) {
     try {
       return await openInput(deviceId || undefined);
     } catch (e) {
@@ -224,7 +253,7 @@ export function createInputService(ctx, {
         throw e;
       }
       if (!deviceId || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) throw e;
-      const byLabel = state.label ? (await listInputs()).find((d) => d.label === state.label && d.deviceId !== deviceId) : undefined;
+      const byLabel = label ? (await listInputs()).find((d) => d.label === label && d.deviceId !== deviceId) : undefined;
       if (byLabel) {
         try { return await openInput(byLabel.deviceId); } catch { /* fall through to the default */ }
       }
@@ -233,15 +262,61 @@ export function createInputService(ctx, {
     }
   }
 
+  /**
+   * Open a device and make it the current input. A rejection leaves the selection as it was.
+   * @param {string} deviceId @param {string} label
+   * @returns {Promise<MediaStream>}
+   */
+  function open(deviceId, label) {
+    opening = openDevice(deviceId, label)
+      .then((input) => { adopt(input, { deviceId, label }); return input.stream; })
+      .finally(() => { opening = null; });
+    return opening;
+  }
+
   /** The current stream, opened on demand (concurrent callers share one getUserMedia). */
   async function acquire() {
-    if (stream) return stream;
-    if (!opening) {
-      opening = openDevice(state.deviceId)
-        .then((input) => { adopt(input); return input.stream; })
-        .finally(() => { opening = null; });
+    return stream ?? opening ?? open(state.deviceId, state.label);
+  }
+
+  /**
+   * Select a device: open it when a stream is open or a chain waits for one, else only record it.
+   * @param {string} deviceId
+   */
+  async function chooseDevice(deviceId) {
+    const match = (await listInputs()).find((d) => d.deviceId === deviceId);
+    // The open in flight records the device it opened, which would otherwise overwrite this choice.
+    while (opening) await opening.catch(() => {});
+    if (stream && streamDeviceId === deviceId) {
+      state.deviceId = deviceId;
+    } else if (stream || streamNeeded()) {
+      await open(deviceId, match?.label ?? ''); // re-feeds open chains, then stops the old stream
+      releaseIfUnused(); // allow() may have released the stream while this open was running
+    } else if (deviceId !== state.deviceId) {
+      state.deviceId = deviceId;
+      state.label = match?.label ?? '';
+      state.channels = 0;
     }
-    return opening;
+  }
+
+  /** Run a device job after the ones already queued. @param {() => Promise<void>} job */
+  function queueDevice(job) {
+    const p = choosing.then(job);
+    choosing = p.catch(() => {});
+    return p;
+  }
+
+  /** Open the selected input again once the browser lists it after its track ended. */
+  async function reopenIfBack() {
+    if (stream || opening || !streamNeeded()) return;
+    const { deviceId, label } = state;
+    const inputs = await listInputs();
+    const back = inputs.find((d) => d.deviceId === deviceId && (!label || d.label === label))
+      ?? inputs.find((d) => label !== '' && d.label === label);
+    if (!back || stream || opening || !streamNeeded()) return;
+    await open(back.deviceId, back.label);
+    releaseIfUnused();
+    ctx.announce?.('The audio input is connected again.');
   }
 
   /** Stop the stream when no open chain uses it. */
@@ -313,33 +388,17 @@ export function createInputService(ctx, {
 
     /**
      * Choose the device and/or the channel (0 = input 1, 1 = input 2, 'sum'). Open chains follow
-     * the change in place (chains opened with their own channel keep it).
+     * the change in place (chains opened with their own channel keep it). Rejects when the device cannot
+     * be opened; the previous input then stays selected.
      */
     async select({ deviceId, channel } = {}) {
       if (channel !== undefined && !isInputChannel(channel)) throw new TypeError(`input.select: channel must be 0, 1 or 'sum', got ${String(channel)}`);
       if (deviceId !== undefined && typeof deviceId !== 'string') throw new TypeError('input.select: deviceId must be a string');
-      const deviceChanged = deviceId !== undefined && deviceId !== state.deviceId;
-      if (channel !== undefined) state.channel = channel;
-      if (deviceChanged) {
-        state.deviceId = deviceId;
-        const match = (await listInputs()).find((d) => d.deviceId === deviceId);
-        // An open of the previous selection may be in flight (allow() or openChain()): let it finish
-        // first. It adopts and records the device it opened, which would otherwise overwrite this choice.
-        if (opening) await opening.catch(() => {});
-        if (!(stream && streamDeviceId === deviceId)) {
-          state.deviceId = deviceId;
-          state.label = match?.label ?? '';
-          state.channels = 0;
-          if (stream) {
-            adopt(await openDevice(deviceId)); // re-feeds open chains, then stops the old stream
-            releaseIfUnused(); // allow() may have released the stream while this open was running
-            return published();
-          }
-        }
-      }
       if (channel !== undefined) {
+        state.channel = channel;
         for (const chain of chains) if (chain.fixed === null && chain.feed?.kind === 'stream') wire(chain);
       }
+      if (deviceId !== undefined) await queueDevice(() => chooseDevice(deviceId));
       persist();
       publish();
       return published();
@@ -410,6 +469,10 @@ export function createInputService(ctx, {
       publish();
     };
   }
+
+  mediaDevices?.addEventListener?.('devicechange', () => {
+    queueDevice(reopenIfBack).catch((e) => console.warn('input-service: the audio input could not be opened again', e));
+  });
 
   svc.ready = readPermission();
   return svc;

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import {
-  alignmentSeries, alignmentErrors, summarize, timeToRecover, tempoError, kappaFromGt, asynchrony,
+  alignmentSeries, summarize, timeToRecover, tempoError, kappaFromGt, asynchrony,
   controllerHealth, falseRelocationsPerHour, scoreTake, LADDER_MS, BEAT_TOLERANCES,
 } from '../../js/bench/metrics.js';
 import {
@@ -113,7 +113,10 @@ describe('summarize (GF §9.3)', () => {
 });
 
 // =============================================================================================
-describe('alignmentErrors / alignmentSeries', () => {
+/** The signed errors alone. @param {Parameters<typeof alignmentSeries>} args */
+const alignmentErrors = (...args) => alignmentSeries(...args).errs;
+
+describe('alignmentSeries', () => {
   test('gate-open, non-IDLE frames only; the last seconds excluded; NaN truth skipped', () => {
     const ups = run(10, (t) => t, () => 0.03, (t) => ({ gateOpen: !(t >= 2 && t < 3), state: t < 1 ? 'IDLE' : 'TRACK' }));
     const gt = Object.assign((/** @type {number} */ t) => (t < 9.5 ? t : NaN), { field: 'refSec' });
@@ -633,13 +636,13 @@ describe('the bench per instrument (instruments round, D35)', () => {
   const OLD_TAKE_TEXT = {
     busy: 'A take is already recording.',
     'no-song': 'Choose a song first.',
-    'no-session': 'Playback is not available in this version of Session.',
+    'no-session': 'Playback is not available in this version of Session Musician.',
     'no-reference': 'This song’s guitar reference is not ready yet. Open the song and wait until it has finished preparing.',
     'no-input': 'Allow audio input first: a take records your instrument.',
     'no-calibration': 'Measure the latency first: a take needs the round trip of this input and output.',
-    'follow-on': 'Switch Follow mode off for a fixed-rate take, or choose Follow me.',
+    'follow-on': 'Switch Follow mode off for a fixed-rate take, or choose the Follow mode take.',
     'follow-off': 'Follow mode could not start, so this take cannot follow you.',
-    'no-follow': 'Follow mode is not available in this version of Session.',
+    'no-follow': 'Follow mode is not available in this version of Session Musician.',
     'not-recording': 'No take is recording.',
   };
 
@@ -912,7 +915,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
         analysis: { stageB: 'done', ...(levels ? { intensity: intensity(levels, stems) } : {}) },
         manifest: { title: 'basic', separation: { modelId }, followerRefs: refs ?? [entry(modelId)] },
         grid: { toFollowerGrid: () => partGrid(4, 8) },
-        open: async () => {}, setTempo() {},
+        open: async () => {}, setTempo() {}, pause() {},
       };
       const calls = [];
       const client = {
@@ -926,7 +929,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
       /** @type {string[]} what the take announced */
       const said = [];
       const ctx = {
-        store, settings, bus: new EventTarget(), announce: (/** @type {string} */ m) => { said.push(m); },
+        store, settings, worker: client, bus: new EventTarget(), announce: (/** @type {string} */ m) => { said.push(m); },
         services: { session, calibration: { current: CAL }, input: { openChain: async () => ({ mono: {}, close() {} }) } },
       };
       const svc = createTakesService(/** @type {any} */ (ctx), {
@@ -1113,6 +1116,33 @@ describe('the bench per instrument (instruments round, D35)', () => {
       const saved = await svc.stop();
       assert.equal(saved.takeId, next.takeId);
       assert.equal(said.at(-1), 'Take saved.');
+    });
+
+    test('cancel while fol/record is being answered ends the recording in the worker, so the next take can start', async () => {
+      const { svc, opfs, ctx } = takeRig();
+      // As in workers/follower-worker.js: a worker that records refuses fol/init and fol/load.
+      let recording = false;
+      /** @type {(() => void)|null} */ let answer = null;
+      const client = /** @type {any} */ (ctx).worker;
+      const call = client.call;
+      client.call = async (/** @type {string} */ op, /** @type {any} */ args) => {
+        if (recording && (op === OP.FOL_INIT || op === OP.FOL_LOAD)) throw new Error(`${op}: a take is recording`);
+        if (op === OP.FOL_RECORD) {
+          recording = args.takeId !== null;
+          if (recording && !answer) await new Promise((r) => { answer = () => r(undefined); });
+        }
+        return call(op, args);
+      };
+      const starting = svc.record({ songId: SONG, play: false });
+      for (let i = 0; i < 100 && !answer; i++) await new Promise((r) => setTimeout(r, 0));
+      const cancelling = svc.cancel();
+      /** @type {any} */ (answer)();
+      assert.equal(await cancelling, true);
+      await assert.rejects(starting, (e) => e instanceof TakeError && e.code === 'cancelled');
+      assert.equal(recording, false, 'the worker stopped recording');
+      assert.deepEqual(await opfs.list(['takes']), []);
+      const next = await svc.record({ songId: SONG, play: false });
+      assert.equal((await svc.stop()).takeId, next.takeId);
     });
 
     test('cancel: a take that is still starting stops before it records or plays, and closes what it opened', async () => {

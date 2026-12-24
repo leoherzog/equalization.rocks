@@ -16,14 +16,6 @@ import { readS16Into } from '../js/storage/pcm-file.js';
 /** @typedef {import('../js/contracts/types.js').IoLoadStemsResult} IoLoadStemsResult */
 /** @typedef {import('../js/contracts/types.js').RpcHandlerContext} RpcHandlerContext */
 
-/** @param {AbortSignal} signal */
-function checkAborted(signal) {
-  if (signal.aborted) {
-    const r = signal.reason;
-    throw r instanceof Error ? r : new DOMException('Aborted', 'AbortError');
-  }
-}
-
 /**
  * @param {IoLoadStemsArgs} args
  * @param {RpcHandlerContext} ctx
@@ -34,7 +26,7 @@ async function loadStems({ paths, frames, targets }, { signal }) {
   if (!Number.isInteger(frames) || frames < 0) throw new RangeError(`io/load-stems: bad frames ${frames}`);
   if (!paths || typeof paths !== 'object') throw new TypeError('io/load-stems: paths must be an object');
   for (const [stem, path] of Object.entries(paths)) {
-    checkAborted(signal);
+    signal.throwIfAborted();
     const pcm = targets?.[stem];
     if (!pcm) throw new TypeError(`io/load-stems: no target Pcm for stem ${stem}`);
     if (pcm.frames < frames) throw new RangeError(`io/load-stems: target ${stem} has ${pcm.frames} frames, needs ${frames}`);
