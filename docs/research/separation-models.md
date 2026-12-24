@@ -421,5 +421,3 @@ plausible optimization later **[UNVERIFIED]**.
   - elicwhite/scnet-web-wasm (README, `example/index.html`).
   - onnxruntime-web 1.31.1 package files (`docs/webgpu-operators.md`, `lib/backend-wasm.ts`,
     `lib/wasm/jsep/backend-webgpu.ts`).
-- Background: `/Users/leoherzog/Projects/reports/Browser audio stem separation.md` and
-  `/Users/leoherzog/Projects/research_notes/Browser audio stem separation/*.md`.

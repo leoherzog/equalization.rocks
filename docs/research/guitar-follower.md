@@ -1,6 +1,6 @@
 # Guitar follower: algorithm spec (Phase 2 follow mode, Phase 3 cue handling, test bench)
 
-Scope: follow a live **guitar** (mic or audio interface) against the AI-separated guitar stem of the original recording, in real time in Chrome/Edge; drive the backing's playback rate; measure it. Written 2026-12-05 for `/Users/leoherzog/Projects/session/`.
+Scope: follow a live **guitar** (mic or audio interface) against the AI-separated guitar stem of the original recording, in real time in Chrome/Edge; drive the backing's playback rate; measure it.
 
 Legend used below:
 
