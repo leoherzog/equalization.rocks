@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["numpy==2.5.5", "scipy==1.18.1"]
+# ///
 """Synthetic multi-instrument test songs with exact ground truth (ARCHITECTURE.md §13.3).
 
 Renders the four songs `short`, `basic`, `drift` and `waltz` (drums, bass, keys, guitar, vocals, each
@@ -28,8 +32,8 @@ when any check fails. Everything is deterministic for a given --seed: a second r
 files. Nothing is written outside --out, and --out may not lie inside the project directory.
 
 Usage:
-  $S/venv/bin/python tools/make-test-song.py --out $S/testsongs --all
-  $S/venv/bin/python tools/make-test-song.py --out DIR --song short --song waltz --seed 1
+  uv run tools/make-test-song.py --out $S/testsongs --all
+  uv run tools/make-test-song.py --out DIR --song short --song waltz --seed 1
 
 The Karplus-Strong guitar (string model, strum patterns, stagger, the reference and live timbres and the
 live tanh drive) is ported from this project's own prototype docs/research/guitar-follower-proto/

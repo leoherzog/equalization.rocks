@@ -120,8 +120,7 @@ equalization.rocks/
     build-site.mjs                 copies the published files into dist/ for Cloudflare Pages (§1 Deployment)
     check-converted.mjs            static checks of UI files (no innerHTML, ids exist, delegated selectors name the tag)
     validate-json.mjs              CLI wrapper around contracts/schema.js
-    make-test-song.py              synthetic multi-instrument test songs with ground truth
-    requirements-dev.txt           numpy, scipy (scratch venv only)
+    make-test-song.py              synthetic multi-instrument test songs with ground truth (`uv run`)
   test/
     unit/                          *.test.mjs (node --test)
     browser/
@@ -1671,10 +1670,9 @@ One-time setup (all generated data in scratch):
 ```sh
 S=~/.cache/session-dev/session-build                  # outside the repository
 cd <repository root>
-python3 -m venv $S/venv && $S/venv/bin/pip install -r tools/requirements-dev.txt
 mkdir -p $S/pw && (cd $S/pw && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i playwright@1.65.2)
 python3 -I tools/fetch-models.py --dest $S/models            # pinned models, SHA-256 verified
-$S/venv/bin/python tools/make-test-song.py --out $S/testsongs --all
+uv run tools/make-test-song.py --out $S/testsongs --all
 export SESSION_PW=$S/pw SESSION_MODELS=$S/models SESSION_TESTSONGS=$S/testsongs SESSION_REFDATA=$S/refdata
 # $S/refdata holds the mel reference files and the ONNX parity fixtures (§A2.6, §A4.1)
 ```
