@@ -51,7 +51,7 @@ describe('tools/build-site.mjs', () => {
   test('the site, Pages config and not-published lists', () => {
     assert.deepEqual([...SITE], [
       'index.html', 'styles.css', 'app.js', 'tabs.js', 'signalchain.js', 'mixer.js', 'effects.js',
-      'mixer-worker.js', 'mixer-worklet.js', 'separation-dsp.js', 'separation-model.js',
+      'mixer-worker.js', 'mixer-worklet.js', 'separation-model.js',
       'separation-runtime.js', 'separation-worker.js',
       'js', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
     ]);

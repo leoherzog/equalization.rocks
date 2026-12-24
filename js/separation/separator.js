@@ -9,7 +9,7 @@ import { SAMPLE_RATE } from '../contracts/constants.js';
 import {
   htdemucsSchedule, htdemucsWeight, scnetSchedule, scnetWeight, finalFrontier, SlidingAccumulator,
 } from './ola.js';
-import { HT, HT_IO, HtIstft, trackStats, segmentInput, stemsFromFull } from './htdemucs.js';
+import { HT, HT_IO, HtIstft, trackStats, segmentInput, stemsFromFull, stemSnrDb } from './htdemucs.js';
 import { SC, SC_IO, segmentInputScnet, stftSegment, istftSources, istftSourcesAsync } from './scnet.js';
 import {
   PARITY_GPU_RUNS, PARITY_MIN_SNR_DB, PARITY_REPEAT_MIN_SNR_DB, SPOT_CHECK_MIN_SNR_DB, STEM_SNR_FLOOR_DB,
@@ -86,33 +86,6 @@ export function assertFinite(data, what) {
       throw new SeparationNaNError();
     }
   }
-}
-
-/**
- * SNR in dB of `est` against `ref` over both channels of one stem, over the first `n` samples:
- * `10·log10(max(Σ ref², floorEnergy) / Σ (ref − est)²)`. Identical inputs (including two silent ones)
- * give +Infinity. `floorEnergy` (default 0: the plain SNR) keeps near-silent stems from failing on
- * irrelevant differences; see STEM_SNR_FLOOR_DB.
- * @param {ArrayLike<number>[]} ref
- * @param {ArrayLike<number>[]} est
- * @param {number} [n]
- * @param {number} [floorEnergy]
- * @returns {number}
- */
-export function stemSnrDb(ref, est, n = ref[0].length, floorEnergy = 0) {
-  let s = 0;
-  let e = 0;
-  for (let c = 0; c < ref.length; c++) {
-    const r = ref[c];
-    const x = est[c];
-    for (let i = 0; i < n; i++) {
-      const d = r[i] - x[i];
-      s += r[i] * r[i];
-      e += d * d;
-    }
-  }
-  if (e === 0) return Infinity;
-  return 10 * Math.log10(Math.max(s, floorEnergy) / e);
 }
 
 /**

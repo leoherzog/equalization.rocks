@@ -15,11 +15,13 @@
 
 import { probe, loadOrt, createSession, ortDevice, MIN_GPU_BUFFER } from './separation-runtime.js';
 import { loadModel, ModelIntegrityError } from './separation-model.js';
-import {
-  HT, HT_IO, STEMS, segmentStarts, finalFrontier, overlapWeight, trackStats, segmentInput,
-  HtIstft, SlidingAccumulator, stemSnrDb, firstNonFinite,
-} from './separation-dsp.js';
+// Session Musician's pure DSP modules. js/separation/separator.js and js/contracts/ stay out of this worker, because
+// they import JSON modules, which some browsers that the Mixer supports lack.
+import { HT, HT_IO, HtIstft, trackStats, segmentInput, stemSnrDb } from './js/separation/htdemucs.js';
+import { htdemucsSchedule, htdemucsWeight, finalFrontier, SlidingAccumulator } from './js/separation/ola.js';
 
+/** The model's stem order, which is also the order of the stems in every output. */
+const STEMS = Object.freeze(['drums', 'bass', 'other', 'vocals', 'guitar', 'piano']);
 const REPEAT_MIN_SNR_DB = 60; // two GPU runs of one segment, per stem
 const STEM_FLOOR_DB = 10; // per-stem error judged against max(stem energy, segment input energy − 10 dB)
 const PROGRESS_MS = 250;
@@ -184,11 +186,11 @@ async function run({ channels, frames }) {
   const N = frames;
   const stats = trackStats(x[0], x[1], N);
   const sigma = stats.sigma;
-  const starts = segmentStarts(N);
+  const { starts, stride } = htdemucsSchedule(N);
   const nSeg = starts.length;
-  const w = overlapWeight();
+  const w = htdemucsWeight();
   const istft = new HtIstft();
-  const acc = new SlidingAccumulator(HT.S * HT.C, HT.L, HT.STRIDE);
+  const acc = new SlidingAccumulator(HT.S * HT.C, HT.L, stride);
   const buf = Array.from({ length: HT.S }, () => [new Float32Array(HT.L), new Float32Array(HT.L)]);
 
   const feeds = (k) => ({ [HT_IO.input]: new ort.Tensor('float32', segmentInput(x, starts[k], HT.L, stats, undefined, N), [1, 2, HT.L]) });
@@ -257,6 +259,15 @@ async function run({ channels, frames }) {
 function checkFinite(data, k, name) {
   const i = firstNonFinite(data);
   if (i >= 0) throw new SplitError('nan', `segment ${k} output ${name} holds ${data[i]} at index ${i}`);
+}
+
+/** Index of the first NaN or ±Infinity in `data`, or −1 when every value is finite. */
+function firstNonFinite(data) {
+  for (let i = 0; i < data.length; i++) {
+    const v = data[i];
+    if (!(v - v === 0)) return i;
+  }
+  return -1;
 }
 
 function disposeAll(out) {

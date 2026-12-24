@@ -13,10 +13,10 @@ import {
   reflectIndex, htdemucsSchedule, htdemucsWeight, scnetSchedule, scnetFade, scnetWeight, finalFrontier,
   SlidingAccumulator, transposePlane, HT_SEGMENT, SC_SEGMENT,
 } from '../../js/separation/ola.js';
-import { HT, HT_IO, HtIstft, specForSelfTest, trackStats, segmentInput, stemsFromFull } from '../../js/separation/htdemucs.js';
+import { HT, HT_IO, HtIstft, specForSelfTest, trackStats, segmentInput, stemsFromFull, stemSnrDb } from '../../js/separation/htdemucs.js';
 import { SC, SC_IO, stftSegment, istftSources, segmentInputScnet } from '../../js/separation/scnet.js';
 import {
-  separate, runParity, planFor, progressMatches, stemSnrDb, stemFloor, assertFinite, runOneSegment,
+  separate, runParity, planFor, progressMatches, stemFloor, assertFinite, runOneSegment,
   SegmentRunner, GpuMismatchError, SeparationNaNError,
 } from '../../js/separation/separator.js';
 import * as policy from '../../js/separation/policy.js';
@@ -237,6 +237,22 @@ describe('module purity', () => {
     const counts = JSON.parse(r.stdout);
     assert.equal(counts.length, MODULES.length);
     for (const c of counts) assert.ok(c > 0);
+  });
+
+  test('the Mixer\'s separation worker reaches only modules that load without JSON modules', () => {
+    const reached = new Set();
+    const visit = (file) => {
+      if (reached.has(file)) return;
+      reached.add(file);
+      const src = readFileSync(path.join(ROOT, file), 'utf8');
+      assert.doesNotMatch(src, /^\s*(?:import|export)\b[^;]*\bwith\s*\{/m, `${file} has import attributes`);
+      for (const [, spec] of src.matchAll(/^\s*(?:import|export)\b[^;'"]*['"](\.{1,2}\/[^'"]+)['"]/gm)) {
+        visit(path.posix.join(path.posix.dirname(file), spec));
+      }
+    };
+    visit('separation-worker.js');
+    assert.deepEqual([...reached].sort(), ['js/dsp/fft.js', 'js/dsp/window.js', 'js/separation/htdemucs.js', 'js/separation/ola.js',
+      'separation-model.js', 'separation-runtime.js', 'separation-worker.js', 'vendor/fft.js/4.0.4/fft.mjs']);
   });
 
   test('no console.log in shipped separation code', () => {

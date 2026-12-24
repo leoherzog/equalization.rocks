@@ -22,7 +22,7 @@ const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url))); // resolve(
 /** Top-level files and folders the site serves: the host page and its tabs, Session Musician's tree, vendor/. */
 export const SITE = Object.freeze([
   'index.html', 'styles.css', 'app.js', 'tabs.js', 'signalchain.js', 'mixer.js', 'effects.js',
-  'mixer-worker.js', 'mixer-worklet.js', 'separation-dsp.js', 'separation-model.js',
+  'mixer-worker.js', 'mixer-worklet.js', 'separation-model.js',
   'separation-runtime.js', 'separation-worker.js',
   'js', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
 ]);

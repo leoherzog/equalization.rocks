@@ -5,6 +5,7 @@
 // departures that @audio/neural-separate 0.7.1 `separate.js` documents (stop at the first segment that
 // reaches the end; first/last fades per segment) [SEP §4 steps 2, 7]. No code was copied.
 // Pure module: no browser globals.
+// The Mixer's separation-worker.js imports this file, so nothing it imports may need JSON modules.
 
 /** HTDemucs-6s segment length: 7.8 s at 44.1 kHz [SEP §2]. */
 export const HT_SEGMENT = 343980;

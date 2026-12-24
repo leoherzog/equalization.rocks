@@ -5,6 +5,7 @@
 // that yanivbl/stem-splitter-htdemucs-6s @ c418299614350c266011295e85c46dd3b3858529 cuts before its
 // iSTFT. No code was copied.
 // Pure module: no browser globals.
+// The Mixer's separation-worker.js imports this file, so nothing it imports may need JSON modules.
 
 import { RealFFT } from '../dsp/fft.js';
 import { hann } from '../dsp/window.js';
@@ -240,4 +241,31 @@ export function stemsFromFull(data, out, sources = HT.S) {
   const res = out ?? Array.from({ length: sources }, () => [new Float32Array(L), new Float32Array(L)]);
   for (let s = 0; s < sources; s++) for (let c = 0; c < C; c++) res[s][c].set(data.subarray((s * C + c) * L, (s * C + c + 1) * L));
   return res;
+}
+
+/**
+ * SNR in dB of `est` against `ref` over both channels of one stem, over the first `n` samples:
+ * `10·log10(max(Σ ref², floorEnergy) / Σ (ref − est)²)`. Identical inputs (including two silent ones)
+ * give +Infinity. `floorEnergy` (default 0: the plain SNR) keeps near-silent stems from failing on
+ * irrelevant differences; see STEM_SNR_FLOOR_DB in policy.js.
+ * @param {ArrayLike<number>[]} ref
+ * @param {ArrayLike<number>[]} est
+ * @param {number} [n]
+ * @param {number} [floorEnergy]
+ * @returns {number}
+ */
+export function stemSnrDb(ref, est, n = ref[0].length, floorEnergy = 0) {
+  let s = 0;
+  let e = 0;
+  for (let c = 0; c < ref.length; c++) {
+    const r = ref[c];
+    const x = est[c];
+    for (let i = 0; i < n; i++) {
+      const d = r[i] - x[i];
+      s += r[i] * r[i];
+      e += d * d;
+    }
+  }
+  if (e === 0) return Infinity;
+  return 10 * Math.log10(Math.max(s, floorEnergy) / e);
 }

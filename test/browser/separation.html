@@ -101,7 +101,8 @@
     import { quantizeS16, decodeS16, s16Bytes } from '../../js/storage/pcm-file.js';
     import * as opfs from '../../js/storage/opfs.js';
     import { songPaths } from '../../js/storage/song-store.js';
-    import { planFor, stemSnrDb } from '../../js/separation/separator.js';
+    import { planFor } from '../../js/separation/separator.js';
+    import { stemSnrDb } from '../../js/separation/htdemucs.js';
     import {
       ORT_THREADS, AUTO, PARITY_MIN_SNR_DB, PARITY_REPEAT_MIN_SNR_DB, SPOT_CHECK_MIN_SNR_DB, MIN_GPU_BUFFER, STEM_SNR_FLOOR_DB,
     } from '../../js/separation/policy.js';

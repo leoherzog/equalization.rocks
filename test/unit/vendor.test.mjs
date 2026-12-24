@@ -231,7 +231,7 @@ test('VENDOR.md says what the host\'s Mixer loads from vendor/ and which model i
   const start = md.indexOf('## Used by the host\'s Mixer');
   assert.ok(start >= 0, 'missing section "Used by the host\'s Mixer"');
   const section = md.slice(start, md.indexOf('\n## ', start + 1));
-  for (const s of ['separation-runtime.js', 'separation-dsp.js', 'separation-model.js',
+  for (const s of ['separation-runtime.js', 'js/dsp/fft.js', 'separation-model.js',
     'vendor/onnxruntime-web/1.31.1/ort.webgpu.min.mjs', 'vendor/fft.js/4.0.4/fft.mjs', 'htdemucs_6s_core.onnx',
     '3f1faadee943cabdd749506f5e120278553889e0b4154df372a23b3f3f4fe592']) {
     assert.ok(section.includes(s), `"Used by the host's Mixer" lacks "${s}"`);

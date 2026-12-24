@@ -27,9 +27,9 @@ import {
 } from '../js/separation/backend.js';
 import { modelForPolicy, optFor, ORT_THREADS } from '../js/separation/policy.js';
 import {
-  separate, runParity, planFor, stemSnrDb, SegmentRunner, GpuMismatchError,
+  separate, runParity, planFor, SegmentRunner, GpuMismatchError,
 } from '../js/separation/separator.js';
-import { HT, HtIstft, specForSelfTest, segmentInput, trackStats } from '../js/separation/htdemucs.js';
+import { HT, HtIstft, specForSelfTest, segmentInput, stemSnrDb, trackStats } from '../js/separation/htdemucs.js';
 
 /** @typedef {import('../js/contracts/types.js').RpcHandlerContext} Ctx */
 /** @typedef {'webgpu'|'wasm'} Ep */
