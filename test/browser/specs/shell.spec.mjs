@@ -50,7 +50,7 @@ const IDS = [
   // bench: self-tests
   'selftests', 'selftests-title', 'selftest-rows', 'tpl-selftest-row',
   // settings, confirm, error
-  'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume', 'click-volume-readout',
+  'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume',
   'default-count-in-bars', 'default-xfade', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
   'confirm-dialog', 'confirm-body', 'error-dialog', 'error-body', 'open-settings', 'about',
 ];
@@ -187,13 +187,15 @@ const HOOKS = {
   '#selftests wa-scroller > table[aria-labelledby="selftests-title"] > tbody#selftest-rows': 1,
   '#session-overlays > #session-dialogs > wa-dialog': 3,
   'wa-dialog#settings[label="Settings"][light-dismiss] > form#settings-form': 1,
-  '#settings > [slot="footer"] > wa-button[data-choice="cancel"]': 1,
-  '#settings > [slot="footer"] > wa-button[data-choice="save"][data-validate]': 1,
-  '#settings-form wa-details wa-button[data-action="clear-cache"]': 1,
-  '#settings-form wa-button[data-action="reload"][hidden]': 1,
+  '#settings > wa-button[slot="footer"][data-choice="cancel"]': 1,
+  '#settings > wa-button[slot="footer"][data-choice="save"][data-validate]': 1,
+  '#settings-form wa-details[summary="Storage"] wa-button[data-action="clear-cache"]': 1,
+  '#settings-form wa-details[summary="Advanced"] :is([name="modelPolicy"], [name="renderSize"], [name="debugOverlay"])': 3,
+  '#settings-form wa-details[summary="Advanced"] wa-button[data-action="reload"][hidden]': 1,
+  '#settings-form > wa-select#instrument:first-child': 1,
   'wa-select#instrument[name="instrument"][value="guitar"]': 1,
   'wa-select#output-device[name="sinkId"][value=""] > wa-option[value=""]': 1,
-  '#settings-form wa-slider#click-volume[name="clickVolume"]': 1,
+  '#settings-form wa-slider#click-volume[name="clickVolume"][with-tooltip]': 1,
   '#settings-form wa-number-input#default-xfade[name="defaultXfadeMs"]': 1,
   '#settings-form wa-switch[name]': 3,
   '#settings-form meter#settings-storage[aria-labelledby="settings-storage-label"]': 1,
@@ -714,7 +716,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
         quantize: v('nextQuantize').value, policy: v('modelPolicy').value, instrument: v('instrument').value,
         sink: v('sinkId').value, click: v('clickVolume').value, render: v('renderSize').value,
         countIn: v('countIn').checked, bars: v('countInBars').value, vamp: v('vampBars').value, xfade: v('defaultXfadeMs').value,
-        readout: document.getElementById('click-volume-readout').textContent,
+        readout: v('clickVolume').shadowRoot.querySelector('[role="slider"]').getAttribute('aria-valuetext'),
         want: window.__session.settings.snapshot(),
       };
     });
@@ -785,8 +787,8 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       return { open: d.open, choice: d.dataset.choice, bars: document.getElementById('default-count-in-bars').value };
     });
     check(afterPick.open && afterPick.choice === '' && afterPick.bars === '2', `after a listbox pick: ${JSON.stringify(afterPick)}`);
-    await toggleDetails(page, '#settings-form wa-details', true);
-    await toggleDetails(page, '#settings-form wa-details', false);
+    await toggleDetails(page, '#settings-form wa-details[summary="Storage"]', true);
+    await toggleDetails(page, '#settings-form wa-details[summary="Storage"]', false);
     check(await page.evaluate(() => document.getElementById('settings').open), 'closing the Storage details closed Settings');
     check(await choose(page, 'settings', 'cancel') === 'cancel', 'Cancel after the listbox pick');
     check(await setting('countInBars') === 1, 'a cancelled listbox pick was saved');
@@ -812,6 +814,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     // Enter on a switch is the switch's own key: it does not save or close.
     await open();
     await page.focus('#settings-form wa-switch[name="debugOverlay"]');
+    await toggleDetails(page, '#settings-form wa-details[summary="Advanced"]', true);
     await page.keyboard.press('Enter');
     await sleep(400);
     check(await page.evaluate(() => document.getElementById('settings').open), 'Enter on a switch closed Settings');
@@ -854,7 +857,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       await page.click('#open-settings');
       await dialogShown(page, 'settings');
       // The Storage details keeps its state between openings: toggleDetails opens it only when it is closed.
-      await toggleDetails(page, '#settings-form wa-details', true);
+      await toggleDetails(page, '#settings-form wa-details[summary="Storage"]', true);
       await page.click('#settings-form wa-button[data-action="clear-cache"]');
       await dialogShown(page, 'confirm-dialog');
       return page.evaluate(() => ({
@@ -921,6 +924,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     await page.click('#open-settings');
     await dialogShown(page, 'settings');
     check(await reloadHidden(), 'Reload now shows before anything changed');
+    await toggleDetails(page, '#settings-form wa-details[summary="Advanced"]', true);
     await setChecked(page, `${RENDER} wa-radio[value="64"]`, true);
     await page.click('#settings wa-button[data-choice="save"]');
     await dialogShown(page, 'confirm-dialog');

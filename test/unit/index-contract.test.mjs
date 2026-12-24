@@ -11,7 +11,7 @@ const FINAL = true;
 // DESIGN F.0 rule 3. KEPT: every id of the old Session page that survives (the form `mixer` became `stems`).
 const KEPT_IDS = `
   alerts allow-input announcer app band-intensity bench bench-title ble-why calibration-status click-volume
-  click-volume-readout confirm-body confirm-dialog connect connect-title count-in count-in-bars cue-status cues
+  confirm-body confirm-dialog connect connect-title count-in count-in-bars cue-status cues
   cues-title debug-overlay default-count-in-bars default-xfade devices-card devices-rows devices-title engine-offset
   error-body error-dialog error-plot follow follow-confidence follow-confidence-label follow-form follow-lead
   follow-position follow-state follow-tempo follow-title follow-toggle follow-warning follow-warning-text footswitch

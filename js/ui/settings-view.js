@@ -106,14 +106,9 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
   const saveBtn = /** @type {any} */ (dialog.querySelector('wa-button[data-choice="save"]'));
   const outputSelect = /** @type {any} */ (document.getElementById('output-device'));
   const clickVolume = fieldOf(form, 'clickVolume');
-  const clickReadout = document.getElementById('click-volume-readout');
   let devicesEdited = false;
-  // The slider's own value bubble shows the same percentage as the readout beside it.
   if (clickVolume) clickVolume.valueFormatter = fmtPct;
 
-  const updateReadouts = () => {
-    if (clickVolume && clickReadout) clickReadout.textContent = fmtPct(Number(clickVolume.value));
-  };
   const updateReload = () => {
     if (reloadBtn) reloadBtn.hidden = ctx.settings.get('renderSize') === bootRenderSize;
   };
@@ -157,14 +152,12 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
     const values = ctx.settings.snapshot();
     for (const key of keys) writeField(form, key, /** @type {any} */ (values)[key]);
     devicesEdited = false;
-    updateReadouts();
     updateReload();
     fillOutputDevices();
     fillStorage();
   }
 
   outputSelect?.addEventListener('change', () => { devicesEdited = true; });
-  form.addEventListener('input', updateReadouts);
 
   // Enter in a text-like field saves. The dialog has no submit button, so nothing happens by itself; the click
   // runs the same validation as a press on Save. Switches, radios and the slider keep Enter for themselves.

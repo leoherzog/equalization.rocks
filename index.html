@@ -717,14 +717,8 @@
     <div id="session-dialogs">
       <wa-dialog id="settings" label="Settings" light-dismiss>
         <form id="settings-form" class="wa-stack wa-gap-l">
-          <wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"
-            hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem.">
-            <wa-radio value="auto">Automatic (HTDemucs, 6 stems; on the graphics processor when possible)</wa-radio>
-            <wa-radio value="htdemucs6s">HTDemucs, 6 stems</wa-radio>
-            <wa-radio value="scnet4">SCNet, 4 stems (faster on the CPU)</wa-radio>
-          </wa-radio-group>
           <wa-select id="instrument" name="instrument" label="Your instrument" value="guitar"
-            hint="Changing it while a song is open reopens the song (playback stops) and prepares Follow mode for that part. On a 4-stem (SCNet) song, Guitar and Keys share the Other stem, so switching between them only renames the part. With HTDemucs, Keys is the piano stem: electric piano and organ often end up in Guitar or Other.">
+            hint="Changing it reopens the current song.">
             <wa-option value="guitar">Guitar</wa-option>
             <wa-option value="bass">Bass</wa-option>
             <wa-option value="keys">Keys</wa-option>
@@ -737,15 +731,7 @@
           <wa-select id="output-device" name="sinkId" label="Output device" value="">
             <wa-option value="">System default</wa-option>
           </wa-select>
-          <div class="wa-stack wa-gap-2xs">
-            <wa-slider id="click-volume" name="clickVolume" label="Click volume" min="0" max="1" step="0.05" value="0.6"></wa-slider>
-            <output id="click-volume-readout" for="click-volume" aria-live="off" class="wa-caption-s">60%</output>
-          </div>
-          <wa-radio-group name="renderSize" label="Audio block size" orientation="vertical" hint="Applies after a reload." value="default">
-            <wa-radio value="default">Browser default</wa-radio>
-            <wa-radio value="64">64 samples (lower latency, more work for the computer)</wa-radio>
-          </wa-radio-group>
-          <wa-button appearance="outlined" data-action="reload" hidden>Reload now</wa-button>
+          <wa-slider id="click-volume" name="clickVolume" label="Click volume" min="0" max="1" step="0.05" value="0.6" with-tooltip></wa-slider>
 
           <wa-divider></wa-divider>
           <h3 class="wa-heading-s">Count-in</h3>
@@ -770,7 +756,6 @@
           <wa-divider></wa-divider>
           <h3 class="wa-heading-s">Performance</h3>
           <wa-switch name="pauseSeparationWhilePlaying">Pause stem separation while a song plays</wa-switch>
-          <wa-switch name="debugOverlay">Show the timing overlay</wa-switch>
 
           <wa-details summary="Storage" appearance="plain">
             <div class="wa-stack wa-gap-s">
@@ -782,18 +767,30 @@
             </div>
           </wa-details>
         </form>
-        <div slot="footer" class="wa-cluster wa-gap-s wa-justify-content-end">
-          <wa-button appearance="outlined" data-choice="cancel">Cancel</wa-button>
-          <wa-button variant="brand" data-choice="save" data-validate>Save</wa-button>
-        </div>
+        <wa-button slot="footer" appearance="outlined" data-choice="cancel">Cancel</wa-button>
+        <wa-button slot="footer" variant="brand" data-choice="save" data-validate>Save</wa-button>
       </wa-dialog>
 
       <wa-dialog id="confirm-dialog" label="Are you sure?" light-dismiss>
         <p id="confirm-body"></p>
-        <div slot="footer" class="wa-cluster wa-gap-s wa-justify-content-end">
-          <wa-button appearance="outlined" data-choice="cancel">Cancel</wa-button>
-          <wa-button variant="brand" data-choice="ok">OK</wa-button>
-        </div>
+        <wa-button slot="footer" appearance="outlined" data-choice="cancel">Cancel</wa-button>
+        <wa-button slot="footer" variant="brand" data-choice="ok">OK</wa-button>
+          <wa-details summary="Advanced" appearance="plain">
+            <div class="wa-stack wa-gap-l">
+              <wa-radio-group name="modelPolicy" label="Stem separation" orientation="vertical"
+                hint="A 4-stem model has no separate guitar or keys stem: if you play either, muting your part mutes the whole &ldquo;Other&rdquo; stem.">
+                <wa-radio value="auto">Automatic (HTDemucs, 6 stems; on the graphics processor when possible)</wa-radio>
+                <wa-radio value="htdemucs6s">HTDemucs, 6 stems</wa-radio>
+                <wa-radio value="scnet4">SCNet, 4 stems (faster on the CPU)</wa-radio>
+              </wa-radio-group>
+              <wa-radio-group name="renderSize" label="Audio block size" orientation="vertical" hint="Applies after a reload." value="default">
+                <wa-radio value="default">Browser default</wa-radio>
+                <wa-radio value="64">64 samples (lower latency, more work for the computer)</wa-radio>
+              </wa-radio-group>
+              <wa-button appearance="outlined" data-action="reload" hidden>Reload now</wa-button>
+              <wa-switch name="debugOverlay">Show the timing overlay</wa-switch>
+            </div>
+          </wa-details>
       </wa-dialog>
 
       <wa-dialog id="error-dialog" label="Session Musician stopped working" light-dismiss>
@@ -801,10 +798,8 @@
           <p id="error-body"></p>
           <div data-field="detail"></div>
         </div>
-        <div slot="footer" class="wa-cluster wa-gap-s wa-justify-content-end">
-          <wa-button appearance="outlined" data-choice="close">Close</wa-button>
-          <wa-button variant="brand" data-choice="reload">Reload the page</wa-button>
-        </div>
+        <wa-button slot="footer" appearance="outlined" data-choice="close">Close</wa-button>
+        <wa-button slot="footer" variant="brand" data-choice="reload">Reload the page</wa-button>
       </wa-dialog>
     </div>
   </template>
