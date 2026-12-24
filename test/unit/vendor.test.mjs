@@ -11,6 +11,9 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { MODEL } from '../../separation-model.js';
+import { ORT_WASM as MIXER_ORT_WASM } from '../../separation-runtime.js';
+
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VENDOR = join(ROOT, 'vendor');
 const VENDOR_MD = join(VENDOR, 'VENDOR.md');
@@ -19,6 +22,7 @@ const MAX_TOTAL_BYTES = 30_000_000;
 /** Cloudflare's limit for one static asset: the site cannot serve a larger file. */
 const MAX_FILE_BYTES = 25 * 2 ** 20;
 const ORT_WASM = JSON.parse(readFileSync(join(ROOT, 'js/contracts/ort-wasm.json'), 'utf8'));
+const MODELS = JSON.parse(readFileSync(join(ROOT, 'js/contracts/models.json'), 'utf8'));
 
 const STRETCH = 'signalsmith-stretch/1.3.2/SignalsmithStretch.mjs';
 const FFT = 'fft.js/4.0.4/fft.mjs';
@@ -236,8 +240,15 @@ test('VENDOR.md says what the host\'s Mixer loads from vendor/ and which model i
     '3f1faadee943cabdd749506f5e120278553889e0b4154df372a23b3f3f4fe592']) {
     assert.ok(section.includes(s), `"Used by the host's Mixer" lacks "${s}"`);
   }
-  // The pin it quotes is the one the Mixer's code holds.
-  assert.ok(readFileSync(join(ROOT, 'separation-model.js'), 'utf8').includes('3f1faadee943cabdd749506f5e120278553889e0b4154df372a23b3f3f4fe592'));
+});
+
+test('the Mixer\'s ONNX Runtime and model pins match ort-wasm.json and models.json', () => {
+  assert.deepEqual([...MIXER_ORT_WASM.urls], ORT_WASM.urls);
+  assert.equal(MIXER_ORT_WASM.integrity, `sha256-${Buffer.from(ORT_WASM.sha256, 'hex').toString('base64')}`);
+  const entries = [...readFileSync(join(ROOT, 'separation-runtime.js'), 'utf8').matchAll(/vendor\/onnxruntime-web\/[^'"]*/g)].map((m) => m[0]);
+  assert.deepEqual(entries, [`vendor/onnxruntime-web/${ORT_WASM.version}/ort.webgpu.min.mjs`]);
+  const { repo, rev, file, bytes, sha256 } = MODELS.htdemucs6s;
+  assert.deepEqual({ ...MODEL }, { repo, rev, file, bytes, sha256 });
 });
 
 test('VENDOR.md lists exactly the §1 vendored set', () => {
