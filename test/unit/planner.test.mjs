@@ -171,7 +171,7 @@ describe('transport', () => {
     close(res3.clicks[3].t, res3.runStart.tStart + 0.25 - 0.5, 1e-12);
   });
 
-  test('count-in on a frame-quantised 180 BPM grid: clicks one beat (0.3333 s ± 1 ms) apart (fix round 4)', () => {
+  test('count-in on a frame-quantised 180 BPM grid: clicks one beat (0.3333 s ± 1 ms) apart', () => {
     // Beats as the DBN reports them: 180 BPM on the 20 ms frame grid (16 or 17 frames apart). A
     // median interval (0.34 s) as the beat length would run a 1-bar count-in at 176.5 BPM.
     const beats = Array.from({ length: 240 }, (_, k) => Math.round((0.3 + k / 3) * 50) / 50);
@@ -603,7 +603,7 @@ describe('follow mode and seeks', () => {
   });
 });
 
-describe('time-map pruning (integration round 3)', () => {
+describe('time-map pruning', () => {
   test('a ready edge survives the periodic prune while a rate source writes a segment per tick (keep = live edges\' clips)', () => {
     // The engine prunes its TimeMap every second (§7.1). A ready edge's clip has no segment until the edge commits,
     // so a prune without `keep` dropped it and the commit tick cancelled the edge ('cancelled'): in follow mode

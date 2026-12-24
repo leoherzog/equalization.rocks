@@ -303,7 +303,7 @@ describe('grid building [ANA §2.5]', () => {
   });
 });
 
-describe('sub-frame beat refinement and the stage-A grid (fix round 4)', () => {
+describe('sub-frame beat refinement and the stage-A grid', () => {
   test('refineBeats moves frame-grid beats to the activation centroid (within 3 ms of a sub-frame peak)', () => {
     // 180 BPM: beats every 16.67 frames, so the true peaks fall between frames; the DBN reports frames.
     const truth = [];

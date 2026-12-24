@@ -336,7 +336,7 @@ const REAL_DECODED = [
   [80, 0.27], [88, 0.26], [96, 0.9], [104, 0.86], [112, 0.6], [120, 0.16], [128, 0.04], [140, 0.18],
 ];
 
-describe('weak same-label boundaries [ANA §3.4 step 3b, fix round 4]', () => {
+describe('weak same-label boundaries [ANA §3.4 step 3b]', () => {
   test('a real-song-shaped sequence of 8-bar blocks merges to its sections; the strong boundaries stay', () => {
     const song = linksegSong(180, REAL_FORM, REAL_DECODED);
     const info = {};
@@ -474,7 +474,7 @@ describe('weak same-label boundaries [ANA §3.4 step 3b, fix round 4]', () => {
   });
 });
 
-describe('LinkSeg P(same segment) [fix round 4]', () => {
+describe('LinkSeg P(same segment)', () => {
   test('sameSegmentProb = softmax(apred)[2]; decodeSegments returns it when apred is given', () => {
     const N = 4;
     const ap = new Float32Array(N * N * 3);
@@ -496,7 +496,7 @@ describe('LinkSeg P(same segment) [fix round 4]', () => {
   });
 });
 
-describe('timeline section captions [fix round 4]', () => {
+describe('timeline section captions', () => {
   const SECTIONS = [
     { name: 'Intro', label: 'intro' }, { name: 'Verse 2', label: 'verse' }, { name: 'Chorus 1', label: 'chorus' },
     { name: 'Bridge', label: 'bridge' }, { name: 'Outro', label: 'outro' }, { name: 'Silence', label: 'silence' },
@@ -575,7 +575,7 @@ describe('timeline section captions [fix round 4]', () => {
 // `toleranceS`) and the accepted sections (`expectedSections: [{startS, label}]`). The sections are rebuilt
 // with the current code exactly as stage A builds them.
 
-describe('real song: LinkSeg outputs to sections [ANA §3.4 step 3b, fix round 4] (SESSION_REALSONGS)', () => {
+describe('real song: LinkSeg outputs to sections [ANA §3.4 step 3b] (SESSION_REALSONGS)', () => {
   const EVIDENCE = ['meta.json', 'bt.f64', 'bound.f32', 'label.f32', 'apred.f32'];
   /** The LinkSeg evidence directory of an import (`linkseg/`, or the import itself). @param {string} dir */
   const evidenceOf = (dir) => (existsSync(path.join(dir, 'linkseg', 'meta.json')) ? path.join(dir, 'linkseg') : dir);

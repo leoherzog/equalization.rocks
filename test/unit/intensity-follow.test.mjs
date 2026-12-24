@@ -2,7 +2,7 @@
 //
 // Synthetic level streams (10 Hz, 2 s bars) drive the IntensityFollower directly; the last suite streams the
 // Karplus-Strong fixture (test/fixtures/ks-guitar.mjs) through the real LiveFrontEnd (features, gate, onset picker)
-// and checks the levels the band would take, which is what the refinement of §9.5 was measured on.
+// and checks the levels the band would take, which is what §9.5 was measured on.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -90,7 +90,7 @@ describe('pure helpers', () => {
     assert.ok(Object.isFrozen(LEVEL_GAINS_DB.low));
   });
 
-  test('gains for every player\'s stem (instruments round D34): the player\'s stem is never in them; the drummer pinned', () => {
+  test('gains for every player\'s stem (D34): the player\'s stem is never in them; the drummer pinned', () => {
     const STEMS_4 = ['drums', 'bass', 'other', 'vocals'];
     for (const stems of [STEMS, STEMS_4]) {
       for (const inst of stems) {
@@ -295,7 +295,7 @@ describe('IntensityFollower', () => {
     }
   });
 
-  test('dense is live-relative (§9.5 ✱): (rate / refShape) / liveScale, refShape = refRate/refMed averaged over the live window', () => {
+  test('dense is live-relative (§9.5): (rate / refShape) / liveScale, refShape = refRate/refMed averaged over the live window', () => {
     // Reference: 4 onsets/s in bars 0–7, 8 in bars 8–15 (refMed 6); bar 14 tacet (activity 0).
     const a = analysis(16, { rate: (b) => (b < 8 ? 4 : b === 14 ? 0 : 8), active: (b) => (b === 14 ? 0 : 1) });
     const f = new IntensityFollower({ analysis: a, stems: STEMS, instrumentStem: 'guitar' });
@@ -305,7 +305,7 @@ describe('IntensityFollower', () => {
     assert.equal(f.diag.dense, 0.5, 'fewer than 2 live bars: neutral');
     feed(f, { from: 1, bars: 2, db: -20, rate: 6, clock });
     close(f.diag.liveScale, 6, 1e-12, 'bars 0–2 (reference shape 1): the scale is the live rate');
-    close(f.diag.liveMed, 6, 1e-12, 'liveMed is the same value under its §9.5 name');
+    close(f.diag.liveMed, 6, 1e-12, 'liveMed is the same value under another name');
     // In bar 12 (window 23.9–25.9 s inside bars 11–12, reference 8): (12/6) / (8/4) = 1 → 0.5.
     f.onLevel({ tCap: (clock.t += 0.1), x: 25.9, gateDb: -20, lp: -5, onsetRate: 12, gateOpen: true });
     close(f.diag.dense, 0.5, 1e-12);
@@ -403,8 +403,8 @@ describe('IntensityFollower', () => {
   });
 });
 
-describe('measured on R2’s Karplus-Strong fixture through the real LiveFrontEnd (§9.5 refinement)', () => {
-  test('as played: mid (≤ 2 bars off); −9 dB reads low and +6 dB high from the passage’s third bar line; §9.5’s lp-based loud saturates', async () => {
+describe('measured on R2’s Karplus-Strong fixture through the real LiveFrontEnd (§9.5)', () => {
+  test('as played: mid (≤ 2 bars off); −9 dB reads low and +6 dB high from the passage’s third bar line; an lp-based loud saturates', async () => {
     const { makeFixture, fixtureGrid, SR, BAR_S } = await import('../fixtures/ks-guitar.mjs');
     const { LiveFrontEnd } = await import('../../js/follow/follower.js');
     const { computeReference } = await import('../../js/follow/reference.js');
@@ -451,7 +451,7 @@ describe('measured on R2’s Karplus-Strong fixture through the real LiveFrontEn
     assert.deepEqual(normal.level.slice(0, 18), Array(18).fill('mid'), `steady verse, chorus and bridge start: ${normal.level.slice(0, 18)}`);
     assert.ok(played.filter((l) => l !== 'mid').length <= 2, `as played: at most 2 bars off mid (${normal.level})`);
     const specMean = normal.specLoud.reduce((s, v) => s + v, 0) / normal.specLoud.length;
-    assert.ok(specMean > 0.95, `§9.5's smoothstep(lp − 18, lp − 3, level) is ≈ 1 while strumming steadily: mean ${specMean.toFixed(3)}`);
+    assert.ok(specMean > 0.95, `smoothstep(lp − 18, lp − 3, level) is ≈ 1 while strumming steadily: mean ${specMean.toFixed(3)}`);
     const soft = take(-9);
     assert.deepEqual(soft.level.slice(0, 10), Array(10).fill('mid'), `before and at the start of the soft chorus: ${soft.level.slice(0, 10)}`);
     assert.deepEqual(soft.level.slice(10, 17), Array(7).fill('low'), `soft chorus from its third bar: ${soft.level.slice(10, 17)}`);

@@ -363,7 +363,7 @@ describe('cue tables and JSON', () => {
     assert.ok(none.jump.againQ.length === 1 && none.jump.nextQ.every((v) => v === null));
   });
 
-  test('out target (fix round 4): the last outro, else the last section that is not a silent tail; BarGraph agrees', async () => {
+  test('out target: the last outro, else the last section that is not a silent tail; BarGraph agrees', async () => {
     const jg = await import('../../js/analysis/jumpgraph.js');
     const { BarGraph } = await import('../../js/nav/bar-graph.js');
     const grid = makeGrid(new Array(20).fill(4));

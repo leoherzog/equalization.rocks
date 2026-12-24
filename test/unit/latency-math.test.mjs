@@ -369,7 +369,7 @@ describe('calibrate: keys and the calibration store', () => {
   });
 });
 
-describe('calibrate: bleed and bias per instrument (instruments round D33)', () => {
+describe('calibrate: bleed and bias per instrument (D33)', () => {
   /** A Map-backed localStorage stand-in. */
   function memStorage() {
     const m = new Map();

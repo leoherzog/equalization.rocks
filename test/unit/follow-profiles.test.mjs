@@ -72,7 +72,7 @@ describe('the profile table (profile.js)', () => {
     assert.ok(Object.isFrozen(followProfile('bass')));
   });
 
-  test('profileOfRef: a header without a profile (every reference before the instruments round) is the default; a profile round-trips', () => {
+  test('profileOfRef: a header without a profile is the default; a profile round-trips', () => {
     for (const meta of [undefined, null, {}, { version: 2, gate: { openDb: -20 }, onsetScaleFloor: 3 }]) assert.deepEqual({ ...profileOfRef(meta) }, { ...FOLLOW_DEFAULTS });
     for (const stem of ['bass', 'drums', 'vocals']) {
       const meta = JSON.parse(JSON.stringify({ profile: followProfile(stem) }));

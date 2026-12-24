@@ -729,7 +729,7 @@ describe('schema: validateAnalysis', () => {
     assert.deepEqual(validateAnalysis(c), []);
   });
 
-  test('optional intensity.parts (instruments round): per-stem rates, one per bar', () => {
+  test('optional intensity.parts: per-stem rates, one per bar', () => {
     const n = loadFixture().bars.length;
     const withParts = (parts) => { const a = loadFixture(); a.intensity.parts = parts; return a; };
     const ok = () => ({ onsetRate: Array(n).fill(2.5), activeFrac: Array(n).fill(0.25) });
@@ -893,7 +893,7 @@ describe('schema: follower update, jump edge, calibration', () => {
     assert.deepEqual(validateCalibration({ ...calib(), outputLabel: '' }), []);
   });
 
-  test('optional calibration parts per instrument (instruments round)', () => {
+  test('optional calibration parts per instrument', () => {
     const parts = {
       vocals: { bleedG: [0.5, 0, 1.2], noiseFloorDb: -72, channel: 1, biasMs: 0 },
       drums: { bleedG: null, noiseFloorDb: null, channel: 'sum', biasMs: -12.5 },

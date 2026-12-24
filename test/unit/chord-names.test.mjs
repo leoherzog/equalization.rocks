@@ -1,4 +1,4 @@
-// Chord lane and key names for the Play view (ARCHITECTURE.md §2.10 "As built: chord lane and key"):
+// Chord lane and key names for the Play view (ARCHITECTURE.md §2.10 "Chord lane and key"):
 // js/ui/chord-names.js (key and chord spelling, chord symbols, the cleaned lane) and the lane's label fitting in
 // js/ui/timeline-canvas.js (`fitChordCaptions`, the section names' rule shared as `fitCaptionLevels`).
 // Run: node --test test/unit/chord-names.test.mjs

@@ -105,7 +105,7 @@ describe('the saved mix remembers its part (D32)', () => {
   });
 });
 
-describe('the mixer note per instrument and model (§2.10 as built, D31)', () => {
+describe('the mixer note per instrument and model (§2.10, D31)', () => {
   // Exact texts. Guitar and SCNet's "Other" keep these texts byte for byte.
   const HT_GUITAR = 'HTDemucs’s guitar stem can also carry some keys and other instruments in the same range, so muting it takes part of those away too.';
   const SC_GUITAR = 'SCNet makes only 4 stems, so “Other” is your guitar together with the keys and every other instrument except drums, bass and vocals: muting it mutes all of them.';

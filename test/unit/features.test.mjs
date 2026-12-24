@@ -453,7 +453,7 @@ describe('low-resolution features', () => {
 });
 
 // =============================================================================================
-describe('coarse tier (fix round 4)', () => {
+describe('coarse tier', () => {
   /** A sparse random 60 s "reference" and its low-res frames. */
   function synthRef(seed = 21, n = 3000, D = 89) {
     const rng = makeRng(seed);
@@ -635,7 +635,7 @@ describe('reference features and the .bin format', () => {
 });
 
 // =============================================================================================
-describe('onset-scale floor (integration round 3)', () => {
+describe('onset-scale floor', () => {
   test('a reference after a tacet stores its floor; a live extractor with that floor reproduces it exactly; no floor = SCALE_MIN', () => {
     const fx = makeFixture('steady', { headphones: true });
     const pre = 8 * SR;
@@ -678,7 +678,7 @@ describe('onset-scale floor (integration round 3)', () => {
 });
 
 // =============================================================================================
-describe('follower profiles: extractor, gates, coarse guard, dead reckoning (instruments round)', () => {
+describe('follower profiles: extractor, gates, coarse guard, dead reckoning', () => {
   test('the default extractor is {onsetPow: 1} bit for bit; back at 1, a compressed one drops its state and matches again', () => {
     const { audio } = strummedChord({ seconds: 12 });
     const e0 = new FeatureExtractor({ sr: SR });

@@ -88,7 +88,7 @@ describe('analysis judges', () => {
     assert.equal(m.weakSameLabel, undefined, 'no evidence, no step 3b judgement');
   });
 
-  test('labelPreservingOptimum: the most good boundaries a label-preserving merge to n sections can keep (integration round 4)', () => {
+  test('labelPreservingOptimum: the most good boundaries a label-preserving merge to n sections can keep', () => {
     // Before step 3b: label changes at bars 2 (near a change) and 8 (not); same-label boundaries at 4 and 10
     // (near) and 6 (not). Four sections keep both label changes and one same-label boundary: at best 2 good.
     const good = new Set([2, 4, 10]);
@@ -261,7 +261,7 @@ describe('songs, thresholds and the report', () => {
   });
 });
 
-describe('instruments (instruments round)', () => {
+describe('instruments', () => {
   test('live take names: the guitar keeps its round-4 names, every other instrument has its own', () => {
     assert.equal(INSTRUMENTS, CONTRACT_INSTRUMENTS);
     assert.deepEqual(liveTakeFiles('guitar', 'part-drift'), { wav: 'live-guitar-part-drift.wav', truth: 'live-truth-part-drift.json' });

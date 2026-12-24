@@ -472,7 +472,7 @@ describe('take control log packing (js/bench/takes.js)', () => {
 });
 
 // =============================================================================================
-describe('time-map trimming (fix round 4, T4: the follower worker\'s control log)', () => {
+describe('time-map trimming (the follower worker\'s control log)', () => {
   // The follower's merge (Follower#applyTimemap, restated): replace every piece from the message's first t0 on and
   // truncate the one that straddles it.
   const applyTimemap = (held, segs) => {
@@ -631,7 +631,7 @@ describe('time-map trimming (fix round 4, T4: the follower worker\'s control log
 });
 
 // =============================================================================================
-describe('the bench per instrument (instruments round, D35)', () => {
+describe('the bench per instrument (D35)', () => {
   /** The guitar texts of TAKE_TEXT, literally. */
   const OLD_TAKE_TEXT = {
     busy: 'A take is already recording.',

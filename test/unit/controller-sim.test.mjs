@@ -881,7 +881,7 @@ describe('seeks and gating (§8.5 items 3–4)', () => {
   });
 
   test('a 10 s low-confidence window (c = 0.3, as R2 measured early in chorus 2): no seeks, no bias learning, the band keeps following', () => {
-    // §8.5 weights the phase correction and the κ̂ update by c and gates κ_meas at c ≥ 0.5. The follower's c sits
+    // GF weights the phase correction and the κ̂ update by c and gates κ_meas at c ≥ 0.5. The follower's c sits
     // near 0 for 10–20 s in choruses while its position is accurate, so in TRACK the controller uses
     // max(c, 1) once the 4 s probation is over and κ_meas uses every TRACK/SETTLE update; c still gates seeks and
     // the bias. A player who changes tempo inside such a window is still followed.
@@ -953,7 +953,7 @@ describe('seeks and gating (§8.5 items 3–4)', () => {
   });
 });
 
-describe('resumed run (fix round 4, T3)', () => {
+describe('resumed run', () => {
   // Follow switched back on mid-run: follow-service seeds the follower at the player's extrapolated position and
   // starts the run with newRun({resume: true}). Here the band plays at rate 1 (a = t) and the player is `offsetS`
   // ahead; the follower reports SETTLE until `trackAt`, then TRACK with confidence c. A seek of δ applies at its
@@ -1012,7 +1012,7 @@ describe('resumed run (fix round 4, T3)', () => {
   });
 });
 
-describe('latency guard (fix round 4, T4): a measured round trip with the bias estimator on', () => {
+describe('latency guard: a measured round trip with the bias estimator on', () => {
   // The configuration the spiral guard leaves unarmed (§8.5 item 6). A round trip that is off by more than
   // the estimator's ±60 ms (the output changed after calibrating: Bluetooth headphones add 150–250 ms) made the band
   // and a compliant player spiral (κ 1.116–1.119 after 180 s at +120 ms). "RT error" here is the
@@ -1164,7 +1164,7 @@ function rig(o = {}) {
 const tick = { now: 10, tS: 10.2, aPlan: (t) => t, beatLenAtA: () => 0.5, kappaRef: 1, rPrev: 1, rateLimits: [0.75, 1.5], clipActive: false, navPending: false };
 const flush = () => new Promise((r) => setTimeout(r, 20));
 
-describe('follow-service: the latency warning and the output check (fix round 4, T4)', () => {
+describe('follow-service: the latency warning and the output check', () => {
   test('a latency-guard tick puts its warning in the follow panel (store.follow.warning) and announces it once; a later spiral tick does not replace it', async () => {
     const { svc, store, said, engine } = rig();
     assert.equal(await svc.enable(), true);
@@ -1246,7 +1246,7 @@ describe('follow-service: the latency warning and the output check (fix round 4,
   });
 });
 
-describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)', () => {
+describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
   /** A follower-reference entry; the legacy stem's is stem-less. */
   const ref = (modelId, stem) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, file: 'x', ...(stem ? { stem } : {}) });
   /**
@@ -1593,7 +1593,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
   });
 });
 
-describe('the output device setting reaches the AudioContext (fix round 4, T4: settings-view.js)', () => {
+describe('the output device setting reaches the AudioContext (settings-view.js)', () => {
   test('a new settings.sinkId switches the running context (EV.SINK_CHANGED follows); a device that cannot be opened is reported and the setting goes back', async () => {
     const subs = new Set();
     const vals = new Map([['sinkId', '']]);
@@ -1629,7 +1629,7 @@ describe('the output device setting reaches the AudioContext (fix round 4, T4: s
   });
 });
 
-describe('the mixer\'s note on what muting "your part" also mutes (fix round 4, T4: mixer-view.js partNote)', () => {
+describe('the mixer\'s note on what muting "your part" also mutes (mixer-view.js partNote)', () => {
   test('SCNet: "Other" is the guitar plus the keys and everything but drums, bass and vocals; HTDemucs: the guitar stem can carry some keys and other instruments', () => {
     const sc = partNote('scnet4', 'other', 'guitar');
     assert.match(sc, /^SCNet /);
@@ -1641,7 +1641,7 @@ describe('the mixer\'s note on what muting "your part" also mutes (fix round 4, 
   });
 });
 
-test('no simulate() run of this file fired the latency guard unless it expected to (fix round 4)', () => {
+test('no simulate() run of this file fired the latency guard unless it expected to', () => {
   summary.unexpectedLatency = { fired: unexpectedLatency.length, runsChecked: simRuns.unexpecting, runsAll: simRuns.all };
   assert.deepEqual(unexpectedLatency, [], `latency guard fired in: ${JSON.stringify(unexpectedLatency)}`);
 });

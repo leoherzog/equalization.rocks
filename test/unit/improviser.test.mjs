@@ -410,7 +410,7 @@ describe('R1: extend the solo', () => {
   });
 });
 
-describe('R1 per instrument (instruments round D34)', () => {
+describe('R1 per instrument (D34)', () => {
   test('R1_POLICY: drums off, vocals inst sections only, every other stem as before', () => {
     assert.deepEqual(R1_POLICY, { drums: 'off', vocals: 'inst' });
     assert.ok(Object.isFrozen(R1_POLICY));
@@ -745,7 +745,7 @@ describe('R3: intensity layering', () => {
     assert.equal(q.targets[n].level, 'mid');
   });
 
-  test('the instrument stem is never touched, for every stem (instruments round): the gains go to the other five', async () => {
+  test('the instrument stem is never touched, for every stem: the gains go to the other five', async () => {
     const levels = (_t, x) => ({ levelDb: -20, gateDb: x < 16 ? -20 : x < 28 ? -34 : -8, lp: -18, onsetRate: 4, gateOpen: true });
     for (const stem of STEMS) {
       const q = rig({ a: soloSong(), x0: 0, I: null, settings: { improvise: false, intensityFollow: true }, levels, instrumentStem: stem });

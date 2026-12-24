@@ -36,8 +36,8 @@ function analysis(revision) {
   });
 }
 
-describe('outdated analyses are re-analysed on open (§4.7, integration round 4)', () => {
-  test('ANALYSIS_REVISION is 2 (fix round 4); an analysis without a revision is revision 1', () => {
+describe('outdated analyses are re-analysed on open (§4.7)', () => {
+  test('ANALYSIS_REVISION is 2; an analysis without a revision is revision 1', () => {
     assert.equal(ANALYSIS_REVISION, 2);
     assert.equal(analysisOutdated(analysis(undefined)), true);
     assert.equal(analysisOutdated(analysis(1)), true);
@@ -71,7 +71,7 @@ describe('outdated analyses are re-analysed on open (§4.7, integration round 4)
     assert.equal(need({ ...applied, tempoScale: 2 }, { sectionsSource: 'truth' }), false, 'a truth analysis is never re-run');
   });
 
-  test('repairNeeds per stem (instruments round): the reference and the rates of the player\'s stem', () => {
+  test('repairNeeds per stem: the reference and the rates of the player\'s stem', () => {
     const legacyEntry = (modelId) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, file: `analysis/a1/follower-44100-f${FEATURE_VERSION}-${modelId}.bin` });
     const stemEntry = (modelId, stem) => ({ ...legacyEntry(modelId), file: `analysis/a1/follower-44100-f${FEATURE_VERSION}-${modelId}-${stem}.bin`, stem });
     const sep = (modelId) => ({ separation: { status: 'done', modelId }, followerRefs: [legacyEntry(modelId)] });

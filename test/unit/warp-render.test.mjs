@@ -114,7 +114,7 @@ function medianG(G) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-describe('Tier B bleed estimate per part (instruments round, D35)', () => {
+describe('Tier B bleed estimate per part (D35)', () => {
   test('mutedMic is deterministic and equals the render’s mic without the part, sample for sample', () => {
     const r = render({ seconds: 3 });
     const bleed0 = Float32Array.from(r.bleed);

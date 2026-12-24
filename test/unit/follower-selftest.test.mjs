@@ -561,7 +561,7 @@ function scoreTake(ups, lt, beatS, durS) {
   };
 }
 
-describe('fix round 4: relock (T3)', () => {
+describe('relock', () => {
   test('a wrong lock inside a long inst span is corrected (inst sections ask stronger evidence instead of none)', () => {
     // The uncued jump (the player repeats chorus 1) inside one `inst` section spanning bars 8–36 (56 s): with
     // a blanket exemption the coarse tier would only log suggestions there and the follower stay a section
@@ -883,7 +883,7 @@ describe('determinism and cost', () => {
 });
 
 // =============================================================================================
-describe('follower profiles (instruments round)', () => {
+describe('follower profiles', () => {
   /** The bass part, its bass-profile reference and a default-profile reference of the same audio. */
   const bp = /** @type {{part: ReturnType<typeof bassPart>, bass: any, guitarOnBass: any}} */ ({});
   before(() => {
