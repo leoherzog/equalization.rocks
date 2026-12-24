@@ -1,4 +1,4 @@
-// Helpers shared by the browser specs (DESIGN I.2): the step filter, and the ways into the app that every spec
+// Helpers shared by the browser specs: the step filter, and the ways into the app that every spec
 // uses. Session Musician is one tab of the page and its markup is cloned on first activation, so "the app is
 // ready" means: the kit loaded, Session's features mounted, and every component in its markup is defined.
 

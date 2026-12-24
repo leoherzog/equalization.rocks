@@ -1,4 +1,4 @@
-// B2 bench spec (ARCHITECTURE.md §10.2–10.4, §12 B2, §13.1): a fixed-rate take through the real bench UI on
+// bench spec (ARCHITECTURE.md §10.2–10.4, §13.1): a fixed-rate take through the real bench UI on
 // `basic`, its files, its score, its replay, and the Self-tests card.
 //
 //   node tools/run-browser-tests.mjs bench --profile b2-bench
@@ -6,22 +6,22 @@
 // Setup (test hooks only, no getUserMedia, §13.1):
 //   - `basic` is seeded into OPFS with its truth stems under the HTDemucs names and its truth analysis, then
 //     `importer.repair()` writes the follower reference from the guitar stem (the separated guitar of the synthetic
-//     songs is near silent, S3).
+//     songs is near silent).
 //   - The instrument is the truth guitar stem made into a different "player": tanh drive 4 and −4 dB, then a
 //     60 ms DelayNode (the simulated round trip), into a mono GainNode given to `input.setTestSource`. It starts at
 //     the run's tStart + 60 ms at song position 8 s (bar 4), so it plays in time with what the band emits:
 //     g(tCap) = a_engine(tCap − RT) holds by construction.
 //   - Calibration injected for the test source's key: {method: 'cable', rttFrames: 2646 (60 ms), engineOffsetMs: 0}.
-// Checks (§12 B2): the take starts at bar 4 and covers ≥ 8 bars of guitar (≥ 18 s); every take file exists
+// Checks: the take starts at bar 4 and covers ≥ 8 bars of guitar (≥ 18 s); every take file exists
 // including control.json; mic.f32 and back.f32 hold exactly `frames` samples; gaps are listed; score.json's median
 // error ≤ 100 ms; a replay reproduces follower.json exactly and two replays are identical; the Results card lists
 // the take and Show fills the detail list and the plot; the Self-tests card runs `istft` and a one-row benchmark
 // and shows their rows; no alerts or EV.ERROR.
-// Web Awesome (DESIGN F.9): the controls are wa-select / wa-radio-group / wa-button hosts, set through wa.mjs
+// Web Awesome: the controls are wa-select / wa-radio-group / wa-button hosts, set through wa.mjs
 // (setValue, enabled); #take-progress counts 0 to 100; a running take can be cancelled (takes.cancel, which leaving
 // the tab calls) and leaves no files; a self-test shows a wa-spinner on its button and a wa-tag status, and a
 // second click while it runs still arrives and gives a "Refused" row.
-// Fix round 4 (T4):
+// Follow mode and the output device:
 //   - a follow-mode take of 3 minutes (sections 1–4 of `basic` looped, the "player" looping the same span in time
 //     with the band): the follower worker's control log, as `fol/record` returns it, stays ≤ 5 MB per minute (the
 //     follow service now forwards only the changed part of each time map; before, about 34 MB per minute), and a
@@ -43,7 +43,7 @@ const SHOTS = scratch ? path.join(scratch, 'b2', 'shots') : null;
 const RT_FRAMES = 2646;
 const X0 = 8; // bar 4 of basic (120 BPM, 2 s bars)
 const COVER_S = 18; // at least 8 bars of guitar plus a margin
-const FOLLOW_TAKE_S = 180; // fix round 4: the follow-mode take
+const FOLLOW_TAKE_S = 180; // The follow-mode take
 const LOOP = { fromSection: 1, toSection: 4, x0: 8, x1: 72 }; // Verse 1 … Chorus 2 of basic
 
 export default async ({ page, baseURL, log }) => {
@@ -112,7 +112,7 @@ export default async ({ page, baseURL, log }) => {
       const load = async (u) => decodeWav(await (await fetch(u)).arrayBuffer());
       const songs = S.services.songs;
       const id = truth.songId;
-      // A full run shares one origin (and OPFS) across specs: drop a `basic` an earlier spec left (integration round 3).
+      // A full run shares one origin (and OPFS) across specs: drop a `basic` an earlier spec left.
       const del = await songs.delete(id);
       if (del.ok === false) throw new Error(`delete basic: ${JSON.stringify(del)}`);
       const p = songs.paths(id);
@@ -430,7 +430,7 @@ export default async ({ page, baseURL, log }) => {
     await until((id) => !document.querySelector(`#results-rows tr[data-take="${id}"]`), r.takeId, 10000, 'no Results row for the cancelled take');
   });
 
-  // ---- 5. fix round 4: a 3-minute follow-mode take, its control log and its replay ------------------------------
+  // ---- 5. a 3-minute follow-mode take, its control log and its replay ------------------------------
   let followTake = null;
   await step('follow-mode take of 3 minutes: control log ≤ 5 MB per minute; the replay is identical', async () => {
     const start = await page.evaluate(async ({ rttFrames, loop, seconds }) => {
@@ -439,7 +439,7 @@ export default async ({ page, baseURL, log }) => {
       const eng = s.engine;
       await s.setLoop({ enabled: true, fromSection: loop.fromSection, toSection: loop.toSection });
       await s.seek(loop.x0, { quantize: 'none' });
-      // The engine's own time-map messages (what the follower got before fix round 4), for comparison.
+      // The engine's own time-map messages (what the follower would get untrimmed), for comparison.
       window.__tm = { n: 0, pieces: 0, bytes: 0, on: false };
       eng.addEventListener('timemap', (e) => {
         if (!window.__tm.on) return;
@@ -526,7 +526,7 @@ export default async ({ page, baseURL, log }) => {
     check(res.meta.mode === 'follow' && res.meta.complete && minutes * 60 >= FOLLOW_TAKE_S, `follow take: ${JSON.stringify(res.meta)}`);
     check(cl && cl.bytesPerMinute <= 5e6, `control log ${cl?.bytesPerMinute} bytes per minute (> 5 MB)`);
     // The band followed a player whose tempo keeps moving, so the controller changed the rate on most ticks: the engine's
-    // own time-map messages, which the follow service forwarded whole before fix round 4, were far over the bound.
+    // own time-map messages, forwarded whole, would be far over the bound.
     check(untrimmedPerMin > 5e6 && untrimmedPerMin > 10 * cl.bytesPerMinute, `untrimmed ${untrimmedPerMin} vs trimmed ${cl.bytesPerMinute} bytes per minute`);
     check((res.states.TRACK ?? 0) > 0.5 * res.updates, `TRACK on ${res.states.TRACK} of ${res.updates} updates`);
     const rep = await page.evaluate(async (takeId) => {
@@ -538,7 +538,7 @@ export default async ({ page, baseURL, log }) => {
     check(rep.identical && rep.compared === res.updates && rep.n === res.updates, `follow take replay: ${JSON.stringify(rep)}`);
   });
 
-  // ---- 6. fix round 4: the output device changes after calibrating ----------------------------------------------
+  // ---- 6. the output device changes after calibrating ----------------------------------------------
   await step('output device change after calibration: refused with a clear message, or that output\'s calibration is used', async () => {
     const r = await page.evaluate(async ({ rttFrames }) => {
       const S = window.__session;

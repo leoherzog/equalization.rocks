@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Optional real-song test suite (fix round 4, T5; ARCHITECTURE.md §13.7).
+// Optional real-song test suite (ARCHITECTURE.md §13.7).
 //
 //   node tools/run-realsong-tests.mjs --tier excerpt|full [--instrument LIST] [--work DIR] [--from DIR]
 //        [--root DIR] [--keep-profile] [--json FILE]
@@ -16,7 +16,7 @@
 // follower on the live takes). Prints every measured value next to its threshold (test/realsongs/
 // thresholds.mjs) and exits 1 when a check fails.
 //
-// Instruments round: the separation and follower checks run per instrument. By default for the guitar and
+// The separation and follower checks run per instrument. By default for the guitar and
 // every instrument the song has live takes for (live-<instrument>-<take>.wav next to the guitar's); the
 // reference of any stem but the legacy one is built in Node with the tree's own stage B, so --root judges
 // what that tree would build.

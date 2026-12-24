@@ -1,4 +1,4 @@
-// S4: DBN downbeat tracker and grid building (ARCHITECTURE.md §12 S4, [ANA §2.4–2.5]).
+// DBN downbeat tracker and grid building ([ANA §2.4–2.5]).
 // Run: node --test test/unit/dbn.test.mjs
 
 import { test, describe } from 'node:test';

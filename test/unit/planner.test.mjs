@@ -1,5 +1,5 @@
 // Unit tests for js/engine/planner.js on test/fixtures/analysis-basic.json (32 s, 4/4, 120 BPM,
-// 16 bars of 2 s) with simulated 25 ms ticks (ARCHITECTURE.md §7.3, §7.4, §12 S6).
+// 16 bars of 2 s) with simulated 25 ms ticks (ARCHITECTURE.md §7.3, §7.4).
 //
 // Every scenario sends what the planner returns to a simulated Signalsmith node (patched
 // `schedule()` semantics: a segment replaces every queued segment at or after its output) and checks
@@ -172,8 +172,8 @@ describe('transport', () => {
   });
 
   test('count-in on a frame-quantised 180 BPM grid: clicks one beat (0.3333 s ± 1 ms) apart (fix round 4)', () => {
-    // Beats as the DBN reports them: 180 BPM on the 20 ms frame grid (16 or 17 frames apart). Before fix
-    // round 4 the beat length was a median interval (0.34 s), so a 1-bar count-in ran at 176.5 BPM.
+    // Beats as the DBN reports them: 180 BPM on the 20 ms frame grid (16 or 17 frames apart). A
+    // median interval (0.34 s) as the beat length would run a 1-bar count-in at 176.5 BPM.
     const beats = Array.from({ length: 240 }, (_, k) => Math.round((0.3 + k / 3) * 50) / 50);
     const bars = [];
     for (let j = 0; j < beats.length; j += 4) bars.push({ i: bars.length, start: beats[j], end: j + 4 < beats.length ? beats[j + 4] : 81, firstBeat: j, beatCount: Math.min(4, beats.length - j) });
@@ -383,7 +383,7 @@ describe('edges', () => {
   });
 
   test('a position a later stretch reaches again is not superseded (backward and forward committed jumps)', () => {
-    // Added by N2 (§9.1 vamp coexistence). A vamp loop 3 → 2 (x 6 → 4) passes three times while a next at
+    // §9.1 vamp coexistence. A vamp loop 3 → 2 (x 6 → 4) passes three times while a next at
     // bar 5 (x 10, after the loop end) waits: each pass replays the song up to x 6 and on, so the next stays
     // ready (before, the first pass commit cancelled it `superseded`) and fires after the last pass. A forward
     // jump 4 → 7 lets a later edge beyond its landing in and still skips the bars in between.

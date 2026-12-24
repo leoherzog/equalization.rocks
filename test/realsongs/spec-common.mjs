@@ -1,4 +1,4 @@
-// Real-song suite (fix round 4, T5): the body shared by the runner specs of the opt-in `realsong` group.
+// Real-song suite: the body shared by the runner specs of the opt-in `realsong` group.
 import { formatReport, runTier } from './suite.mjs';
 
 /**

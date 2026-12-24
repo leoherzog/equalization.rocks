@@ -1,10 +1,10 @@
-// Synthetic per-instrument follow (instruments round, D36): the bass, keys, vocals and drums drift takes
+// Synthetic per-instrument follow (D36): the bass, keys, vocals and drums drift takes
 // that tools/make-test-song.py re-synthesises for `basic` (another timbre on the `drift` curve, live/song tempo
 // 1.0 → 1.05 → 0.97, 12 ms onset jitter), followed offline against a reference built from the song's truth stem
 // with that stem's profile: instrumentStem('htdemucs6s', inst), so keys follow the `piano` stem with the default
 // profile. The run is the real-song suite's (test/realsongs/follow-eval.mjs): headphones (no bleed term), x0 = 0,
 // 128-sample chunks, scored by its scoreUpdates against live-truth-<inst>-drift.json (gate-open frames from the
-// entry, last 4 s excluded). ARCHITECTURE §13.3 and §13.5 as built describe the takes and this test, §8.3 as built
+// entry, last 4 s excluded). ARCHITECTURE §13.3 and §13.5 describe the takes and this test, §8.3
 // its measured values.
 //
 // Skipped unless SESSION_TESTSONGS is set: the takes are generated, not in the repository. Prints a JSON summary.
@@ -27,7 +27,7 @@ const SR = 44100;
 const MODEL = 'htdemucs6s';
 
 /**
- * Floors fixed before the first measurement (instruments round, D36): the thresholds below, set from that
+ * Floors fixed before the first measurement (D36): the thresholds below, set from that
  * measurement, may only be stricter, and a missed floor is reported, never lowered.
  */
 const FLOOR = Object.freeze({ withinClick: 0.97, longestOffS: 2, within100ms: 0.85 });

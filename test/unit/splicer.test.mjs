@@ -1,4 +1,4 @@
-// Unit tests for js/engine/splicer.js (ARCHITECTURE.md §7.3, §12 S6).
+// Unit tests for js/engine/splicer.js (ARCHITECTURE.md §7.3).
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 

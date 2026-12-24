@@ -1,7 +1,7 @@
-// Follower self-test, Tier A [GF §10.1] (ARCHITECTURE.md §10.4, §12 R2 "follower-selftest"):
+// Follower self-test, Tier A [GF §10.1] (ARCHITECTURE.md §10.4):
 // deterministic Karplus-Strong fixtures streamed through the same modules the worker uses, with
 // GF's thresholds; the headphones, estimated-bleed, x0 = 40 s and post-pause variants; the §8.3 edge
-// rules; live-versus-replay determinism; per-frame cost. Fix round 4 (T3, relock): a wrong lock inside
+// rules; live-versus-replay determinism; per-frame cost. Relock: a wrong lock inside
 // a long `inst` span, a break the live part does not resemble, the TRACK cross-check, the multi-part song
 // `parts` ($SESSION_TESTSONGS) and the real song ($SESSION_REALSONGS); the last two skip, with a reason,
 // when their files are not there. Prints a JSON summary (also written to $S/results/follower-selftest.json
@@ -176,7 +176,7 @@ describe('Tier A fixtures (GF §10.1 thresholds)', () => {
       const fx = makeFixture(name);
       const { f, ups } = stream(fx);
       const m = metrics(fx, ups);
-      // Confidence (GF §5.3 with confQ0 = 1.75): high on accurate TRACK frames, so R3's c ≥ 0.5 gates
+      // Confidence (GF §5.3 with confQ0 = 1.75): high on accurate TRACK frames, so the controller's c ≥ 0.5 gates
       // (κ_meas, seeks) open while tracking is right, and low where the follower is more than a beat off.
       const track = ups.filter((u) => u.state === 'TRACK' && u.gateOpen && Number.isFinite(fx.gtRefSec(u.tCap)));
       const err = (/** @type {any} */ u) => Math.abs(u.refSec - fx.gtRefSec(u.tCap));
@@ -263,9 +263,9 @@ describe('Tier A fixtures (GF §10.1 thresholds)', () => {
   });
 
   test('fol/start pre-seeds the live onset scale with the reference\'s own history at x0 and never resets the extractors', () => {
-    // Fix round 4: the history is the reference's causal one at frames(x0) (≤ 500 frames, none borrowed from
-    // later; R2 extended it forward near a song start), so both sides scale alike right after an intro tacet.
-    // A reference without an onset-scale floor (written before integration round 3) keeps the forward window.
+    // The history is the reference's causal one at frames(x0) (≤ 500 frames, none borrowed from
+    // later), so both sides scale alike right after an intro tacet.
+    // A reference without an onset-scale floor keeps the forward window.
     const fx = makeFixture('steady', { prefixS: 20 });
     const raw = shared.ref.onsetRaw;
     const floor = /** @type {any} */ (shared.ref.meta).onsetScaleFloor;
@@ -497,7 +497,7 @@ describe('re-entry and gated frames (GF §4.2, §4.3)', () => {
 
 
 // =============================================================================================
-// Fix round 4 (T3): relocking. Helpers for whole-song takes with a live-truth file.
+// Relocking. Helpers for whole-song takes with a live-truth file.
 
 /**
  * Stream a mono take through a follower from x0 = 0 (headphones, no timemap), as the real-song evaluation
@@ -549,7 +549,7 @@ function scoreTake(ups, lt, beatS, durS) {
       ep = null;
     }
   }
-  // An episode still open at the end of the take counts too (integration round 4; T3 verifier).
+  // An episode still open at the end of the take counts too.
   if (ep !== null) longest = Math.max(longest, last - ep);
   e.sort((a, b) => a - b);
   return {
@@ -564,7 +564,7 @@ function scoreTake(ups, lt, beatS, durS) {
 describe('fix round 4: relock (T3)', () => {
   test('a wrong lock inside a long inst span is corrected (inst sections ask stronger evidence instead of none)', () => {
     // The uncued jump (the player repeats chorus 1) inside one `inst` section spanning bars 8–36 (56 s): with
-    // R2's blanket exemption the coarse tier only logged suggestions there and the follower stayed a section
+    // a blanket exemption the coarse tier would only log suggestions there and the follower stay a section
     // off; the bounded rule relocates with rel < 0.65 after 3 confirmations.
     const fx = makeFixture('jump');
     const grid = structuredClone(shared.grid);
@@ -668,7 +668,7 @@ describe('fix round 4: relock (T3)', () => {
   // (found by its truth.json, test/realsongs/songs.mjs) with the one-part and whole-stem drift takes, and its
   // browser import with the separated stems: SESSION_REALSONGS_IMPORT, else the newest import the real-song
   // suite wrote (tools/run-realsong-tests.mjs --tier full). No song name, tempo or scratch path is written
-  // here (integration round 4). The reference is rebuilt with the current code (stage B's an/follower-ref
+  // here. The reference is rebuilt with the current code (stage B's an/follower-ref
   // path) from the separated guitar stem.
   const REAL_NEED = ['manifest.json', 'analysis.json', 'stems/guitar.s16'];
   const realImport = songImports().find((x) => x.song.tier === 'full' && ['part-drift', 'drift'].every((t) => x.song.takes.includes(t)) && REAL_NEED.every((f) => existsSync(path.join(x.dir, f)))) ?? null;
@@ -831,7 +831,7 @@ describe('determinism and cost', () => {
   });
 
   test('after a 4-bar tacet in the reference and the take (basic\'s intro), the follower locks at the entry, not a bar ahead', () => {
-    // Integration round 3: without the onset-scale floor the reference's first strums after the tacet saturated
+    // Without the onset-scale floor the reference's first strums after the tacet saturated
     // (p95 over a history of silence), and the fine tier locked one bar ahead (638 of 674 TRACK frames > 0.5 s off).
     const fx = makeFixture('steady', { headphones: true });
     const pre = 8 * SR;

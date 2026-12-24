@@ -1,12 +1,12 @@
-// Integration round 4: songs analysed before the current ANALYSIS_REVISION are re-analysed on open
+// Songs analysed before the current ANALYSIS_REVISION are re-analysed on open
 // (ARCHITECTURE.md §4.7): `an/regrid` from the cached Beat This! logits (grid, sub-frame beats, LinkSeg sections,
 // then stage B and the follower reference), never separation. Run: node --test test/unit/reanalyse.test.mjs
 //
 // The browser side (the open song's automatic regrid, the stems untouched) is checked by the play spec's step
 // "an analysis from before this revision is re-run on open".
 //
-// Instruments round (D27, D29): repairNeeds takes the player's stem, so opening a song with another part repairs
-// that part's follower reference and rates; without a stem it is the check from before the round.
+// Per instrument (D27, D29): repairNeeds takes the player's stem, so opening a song with another part repairs
+// that part's follower reference and rates; without a stem it is the model-only check.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,7 +27,7 @@ function manifest(over = {}) {
     ...over,
   });
 }
-/** An analysis by the app's own models; `revision` as given (undefined = written before fix round 4). */
+/** An analysis by the app's own models; `revision` as given (undefined = revision 1). */
 function analysis(revision) {
   return /** @type {any} */ ({
     ...(revision === undefined ? {} : { revision }),
@@ -122,14 +122,14 @@ describe('outdated analyses are re-analysed on open (§4.7, integration round 4)
     assert.equal(need(old, withRates('htdemucs6s', bassRates), 'bass'), true);
     assert.equal(need(manifest({ ...sep('htdemucs6s'), followerRefs: [{ ...legacyEntry('htdemucs6s'), sr: 48000 }] }), htA, 'guitar'), true);
 
-    // The call without a stem is the check from before the instruments round (the legacy stem), whatever the rates.
+    // The call without a stem checks the legacy stem, whatever the rates.
     for (const [m, a] of [[ht, htA], [htBass, htA], [old, htA], [sc, scA], [manifest(), analysis(undefined)], [manifest({ followerRefs: [] }), htA]]) {
       assert.deepEqual(repairNeeds(m, a), repairNeeds(m, a, m.separation.modelId === 'scnet4' ? 'other' : 'guitar'));
       const hasRef = m.followerRefs.some((r) => r.sr === SAMPLE_RATE && r.featureVersion === FEATURE_VERSION && r.modelId === m.separation.modelId);
       assert.equal(repairNeeds(m, a).followerRef, !hasRef);
     }
     assert.equal(repairNeeds(ht, htA, null).followerRef, false, 'null = the legacy stem');
-    // Without a separation model only the model-only match applies (no stem to resolve), as before.
+    // Without a separation model only the model-only match applies (no stem to resolve).
     const none = manifest({ separation: { status: 'running', modelId: null }, followerRefs: [] });
     assert.equal(repairNeeds(none, null).followerRef, true);
     assert.equal(repairNeeds(none, null, 'bass').followerRef, true);

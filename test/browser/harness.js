@@ -1,4 +1,4 @@
-// In-page test harness for test/browser/*.html (ARCHITECTURE.md §12 F3).
+// In-page test harness for test/browser/*.html (ARCHITECTURE.md §13.2).
 //
 //   import { test, assert, approx, metric, log, finish } from './harness.js';
 //   test('adds', () => { assert(1 + 1 === 2, 'math'); });

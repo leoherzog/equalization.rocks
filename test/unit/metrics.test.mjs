@@ -1,5 +1,5 @@
-// Bench metrics and ground truth (ARCHITECTURE.md §10.3, §12 B2): js/bench/metrics.js and js/bench/ground-truth.js
-// on synthetic error series and synthetic signals with known answers. Instruments round (D35): the bench per part
+// Bench metrics and ground truth (ARCHITECTURE.md §10.3): js/bench/metrics.js and js/bench/ground-truth.js
+// on synthetic error series and synthetic signals with known answers, and (D35) the bench per part
 // (js/bench/takes.js: refStemOf, takeText, partOfSession, the takes service's reference, refusals, meta and list
 // row per instrument, the silver truth and onsets with the reference's follower profile; replay.js: the reference
 // a replay reads; ground-truth.js: liveFeatures/liveOnsets with a profile; js/ui/bench-view.js: songCell, the
@@ -632,7 +632,7 @@ describe('time-map trimming (fix round 4, T4: the follower worker\'s control log
 
 // =============================================================================================
 describe('the bench per instrument (instruments round, D35)', () => {
-  /** TAKE_TEXT as it was before this round (c4a06f3), literally. */
+  /** The guitar texts of TAKE_TEXT, literally. */
   const OLD_TAKE_TEXT = {
     busy: 'A take is already recording.',
     'no-song': 'Choose a song first.',
@@ -663,7 +663,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
   });
 
   test('takeText: the guitar texts are unchanged; the reference and the empty-stem texts name the part', () => {
-    // Every text from before this round, byte for byte and in the same order, also through takeText.
+    // Every guitar text, byte for byte and in the same order, also through takeText.
     assert.deepEqual(Object.keys(TAKE_TEXT).slice(0, Object.keys(OLD_TAKE_TEXT).length), Object.keys(OLD_TAKE_TEXT));
     for (const [k, v] of Object.entries(OLD_TAKE_TEXT)) {
       assert.equal(TAKE_TEXT[k], v, k);
@@ -686,10 +686,10 @@ describe('the bench per instrument (instruments round, D35)', () => {
   });
 
   test('songCell: the Results song cell names the part for every take but a guitar one, whose cell is as before', () => {
-    /** The song cell before this round (c4a06f3), literally. */
+    /** A guitar row's song cell, literally. */
     const oldCell = (t) => t.title || (t.songId ?? '').slice(0, 12);
     const id = 'ab'.repeat(32);
-    // A guitar row and a row without an instrument read exactly as before, with or without a title.
+    // A guitar row and a row without an instrument read as the song alone, with or without a title.
     for (const base of [{ title: 'basic', songId: id }, { title: '', songId: id }, { title: null, songId: null }]) {
       for (const row of [base, { ...base, instrument: 'guitar' }, { ...base, instrument: null }]) {
         assert.equal(songCell(row), oldCell(row), JSON.stringify(row));
@@ -818,7 +818,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
     assert.ok(plot.e.length > 500, `${plot.e.length} errors`);
     const worst = Math.max(...plot.e.map((e) => Math.abs(e)));
     assert.ok(worst < 1e-9, `updates on the bass-profile truth are off by ${worst} s`);
-    // A take recorded before this round (no refStem) reads the legacy reference, which this song does not have.
+    // A take without a refStem reads the legacy reference, which this song does not have.
     const { refStem: _drop, ...old } = meta;
     await assert.rejects(scoreParts({ meta: old, engine: {}, follower: ups }, { opfs }), (e) => e.name === 'NotFoundError' && /follower-44100-f2-htdemucs6s\.bin$/.test(e.message));
   });
@@ -881,7 +881,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
 
   describe('the takes service: reference, refusals and meta per instrument', () => {
     const SONG = 'cd'.repeat(32);
-    /** The take meta keys before this round, in order (a guitar take's meta keeps exactly these). */
+    /** The meta keys of a guitar take, in order. */
     const OLD_META_KEYS = ['takeId', 'songId', 'createdAt', 'mode', 'rate0', 'calibration', 'sampleRate', 'firstFrame', 'frames', 'gaps',
       'settings', 'appVersion', 'complete', 'title', 'refModelId', 'featureVersion', 'followerGrid', 'headphones', 'stateFile', 'context',
       'follower', 'audio'];
@@ -959,7 +959,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
       const t = await take();
       assert.deepEqual(t.load.refPath, songPaths(SONG).followerRef(SAMPLE_RATE, 'htdemucs6s'));
       assert.equal(t.load.refPath.at(-1), 'follower-44100-f2-htdemucs6s.bin');
-      // The local configureArgs of before this round, literally.
+      // The guitar `fol/configure` arguments, literally.
       assert.deepEqual(t.configure, { rtFrames: 2646, bleedG: [0.1, 0.2], noiseFloorDb: -70, adaptBleed: true, coarse: 'lost-only' });
       assert.equal(JSON.stringify(t.configure), JSON.stringify({ rtFrames: 2646, bleedG: [0.1, 0.2], noiseFloorDb: -70, adaptBleed: true, coarse: 'lost-only' }));
       assert.deepEqual(Object.keys(t.started), OLD_META_KEYS, 'the meta written at the start');
@@ -967,7 +967,7 @@ describe('the bench per instrument (instruments round, D35)', () => {
       assert.equal(refStemOf(t.meta), 'guitar');
       assert.equal(t.row.instrument, 'guitar');
       assert.equal(songCell(t.row), 'basic', 'the Results song cell as before');
-      // The settings are Settings' snapshot, as before.
+      // The settings are Settings' snapshot.
       assert.equal(JSON.stringify(t.meta.settings), JSON.stringify({ headphones: false, instrument: 'guitar', sinkId: '' }));
       // A silent guitar stem is never refused (the legacy stem is exempt from part-missing).
       const silent = await takeRig({ levels: { guitar: -90 } }).take();

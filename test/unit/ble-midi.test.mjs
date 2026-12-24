@@ -1,6 +1,6 @@
 // Unit tests for the BLE-MIDI parser (js/input/ble-midi.js) and the two MIDI sources that use the MIDI
 // mapping: Web MIDI (js/input/sources/midi.js) and Web Bluetooth BLE-MIDI (js/input/sources/ble-midi.js),
-// driven through fake navigator objects (ARCHITECTURE.md §2.12, §12 N1; [IN §2, §3]).
+// driven through fake navigator objects (ARCHITECTURE.md §2.12; [IN §2, §3]).
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 

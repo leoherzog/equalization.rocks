@@ -1,4 +1,4 @@
-// S4: LinkSeg inputs and decoding, sections, Foote fallback (ARCHITECTURE.md §12 S4, [ANA §3.2–3.5]).
+// LinkSeg inputs and decoding, sections, Foote fallback ([ANA §3.2–3.5]).
 // Run: node --test test/unit/structure.test.mjs
 
 import { test, describe } from 'node:test';
@@ -9,8 +9,8 @@ import {
   linksegInputs, linksegBeatTimes, decodeSegments, psame, LINKSEG_LABELS, LS_MAX_BEATS,
 } from '../../js/analysis/linkseg.js';
 import { toSections, refineBoundaries, groupLetter, numberNames, SECTION_NAMES, meanBlock, beatRange } from '../../js/analysis/structure.js';
-// Fix round 4 additions, imported as namespaces so that the behavioural tests below also run (and fail)
-// against the round-3 modules, which lack them.
+// Imported as namespaces so that the behavioural tests below also run (and fail)
+// against modules that lack these exports.
 import * as structure from '../../js/analysis/structure.js';
 import * as linkseg from '../../js/analysis/linkseg.js';
 import * as timeline from '../../js/ui/timeline-canvas.js';
@@ -263,7 +263,7 @@ describe('toSections [ANA §3.4]', () => {
   });
 });
 
-// ---------------------------------------------------------------- weak same-label boundaries (fix round 4)
+// ---------------------------------------------------------------- weak same-label boundaries
 
 /**
  * A LinkSeg-like song at `bpm` (4/4) for the §A3.4 step 3b tests. `form` lists the true sections, each
@@ -441,7 +441,7 @@ describe('weak same-label boundaries [ANA §3.4 step 3b, fix round 4]', () => {
       { from: 0, to: 3, label: 'intro', group: 'i' }, ...form.map((f) => ({ ...f, from: f.from ? f.from + 3 : 3, to: f.to + 3 })),
     ], [[3, 0.9], [19, 0.9]]);
     assert.deepEqual(toSections(three.seg, three.grid).map((x) => x.startBar), [0, 3, 19]);
-    // at 120 BPM a 2-bar intro is 4 s and stays, as before
+    // at 120 BPM a 2-bar intro is 4 s and stays
     const slow = linksegSong(120, [{ from: 0, to: 2, label: 'intro', group: 'i' }, { from: 2, to: 10, label: 'verse', group: 'v' }], [[2, 0.9]]);
     assert.deepEqual(shape(toSections(slow.seg, slow.grid)), [[0, 2, 'intro', 'Intro'], [2, 10, 'verse', 'Verse']]);
     assert.equal(structure.MIN_SECTION_S, 3.5);
@@ -562,10 +562,10 @@ describe('timeline section captions [fix round 4]', () => {
   });
 });
 
-// ---------------------------------------------------------------- real song (SESSION_REALSONGS, fix round 4)
+// ---------------------------------------------------------------- real song (SESSION_REALSONGS)
 
-// Licensed real-song material is never copied into the repository, and no fact about it is written here
-// (integration round 4). The imports come from test/realsongs/songs.mjs `songImports`: SESSION_REALSONGS_IMPORT
+// Licensed real-song material is never copied into the repository, and no fact about it is written here.
+// The imports come from test/realsongs/songs.mjs `songImports`: SESSION_REALSONGS_IMPORT
 // (import directories, separated by the path delimiter), else the newest imports the real-song suite wrote
 // (tools/run-realsong-tests.mjs). Each holds the app's analysis.json and LinkSeg's raw outputs on its beats (run
 // in the page: WASM EP, 4 threads, as the analysis worker) in `linkseg/` (bt.f64, bound.f32, label.f32,
@@ -644,7 +644,7 @@ describe('real song: LinkSeg outputs to sections [ANA §3.4 step 3b, fix round 4
     assert.ok(Math.abs(chorus.start - want) <= bar.end - bar.start + 1e-6, `first chorus at ${chorus.start.toFixed(2)} s`);
   });
 
-  // The accepted sections (integration round 4): a step-3b change that merges more or less than fix round 4
+  // The accepted sections: a step-3b change that merges more or less than these counts
   // (for example joining Verse 1 and Verse 2 through classes 1 + 2 instead of P(same segment)) fails here even
   // when the count, the arrangement share and the optimum below still hold.
   test('full song: the accepted sections (count, labels, every start within a bar)', { skip: Array.isArray(fullRef?.expectedSections) ? false : noRef('expectedSections') }, (t) => {
@@ -670,12 +670,12 @@ describe('real song: LinkSeg outputs to sections [ANA §3.4 step 3b, fix round 4
       return changes.some((c) => Math.abs(c - x) <= b.end - b.start + tolS);
     });
     t.diagnostic(`${near.length}/${starts.length} boundaries within one bar of an arrangement change`);
-    // round 3 (22 sections): 13/21 = 0.62
+    // without the merge (22 sections): 13/21 = 0.62
     assert.ok(near.length / starts.length >= 0.8, `${near.length}/${starts.length}`);
   });
 
   // Step 3b only removes same-label boundaries, so the boundaries before it (the kept ones plus info.merged;
-  // on this song exactly round 3's) bound what any label-preserving merge can keep: every label change stays,
+  // on this song 22 sections) bound what any label-preserving merge can keep: every label change stays,
   // and the remaining budget of (sections − 1) boundaries can hold at most that many same-label ones.
   test('full song: the boundaries kept are the best a label-preserving merge to that many sections can keep', { skip: Array.isArray(fullRef?.arrangementChanges) ? false : noRef('arrangementChanges') }, (t) => {
     const r = rebuild(/** @type {any} */ (full).dir);
@@ -707,7 +707,7 @@ describe('real song: LinkSeg outputs to sections [ANA §3.4 step 3b, fix round 4
     assert.ok(r.sections.every((s) => LINKSEG_LABELS.includes(s.label)));
     assert.ok(r.sections.length <= r.decoded);
     assertNoWeakSameLabel(r.info);
-    // LinkSeg's label head calls the excerpt's second verse "chorus" (context-dependent; T2 handback), so
+    // LinkSeg's label head calls the excerpt's second verse "chorus" (context-dependent), so
     // the first chorus is reported, not asserted
     t.diagnostic(`first chorus at ${r.sections.find((s) => s.label === 'chorus')?.start.toFixed(2)} s (reference ${refOf(excerpt)?.firstChorusS ?? 'none'} s)`);
   });

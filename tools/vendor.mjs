@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reproducible vendoring of Session's third-party runtime files (ARCHITECTURE.md §1, §7.9, §12 F2).
+// Reproducible vendoring of Session's third-party runtime files (ARCHITECTURE.md §1, §7.9).
 //
 //   node tools/vendor.mjs [--dl-root DIR]
 //       Downloads the pinned npm tarballs (onnxruntime-web 1.31.1, signalsmith-stretch 1.3.2,

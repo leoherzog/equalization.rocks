@@ -1,7 +1,7 @@
-// Instruments round, the play side (ARCHITECTURE §14.3 D26, D29, D31, D32, D34): the saved mix remembers its part
+// Instruments, the play side (ARCHITECTURE §14.3 D26, D29, D31, D32, D34): the saved mix remembers its part
 // (js/play/session.js songMix / savedMixPart / mixPartFor), the mixer's "your part" note per instrument and model
 // (js/ui/mixer-view.js partNote, songPartNote), the Settings select in index.html, the singer misfire that
-// analysisForPart fixes (with guitar rates, R2 made the band wait for a singer who is correctly silent in the
+// analysisForPart fixes (with guitar rates, the improviser's rule R2 would make the band wait for a singer who is correctly silent in the
 // intro), and the SongSession's instrument switch itself, driven on a stand-in engine (the last two blocks: the
 // switch, and a reopen that fails).
 // Run: node --test test/unit/instruments-play.test.mjs
@@ -43,7 +43,7 @@ describe('the saved mix remembers its part (D32)', () => {
     const m = songMix(STEMS_6, 'bass', saved, 'guitar');
     assert.deepEqual([m.bass, m.guitar, m.drums], [MUTED, OPEN, { mute: false, solo: false, volDb: -6 }]);
     assert.deepEqual([m.other, m.vocals, m.piano], [OPEN, OPEN, OPEN]);
-    // Before the round the saved rows applied whatever the part (the call without savedPart): bass played at 0 dB.
+    // The call without savedPart applies the saved rows whatever the part: bass plays at 0 dB.
     assert.deepEqual(songMix(STEMS_6, 'bass', saved).bass, OPEN, 'without savedPart every saved row applies');
   });
 
@@ -106,7 +106,7 @@ describe('the saved mix remembers its part (D32)', () => {
 });
 
 describe('the mixer note per instrument and model (§2.10 as built, D31)', () => {
-  // Exact texts. Guitar and SCNet's "Other" are the texts from before the round, byte for byte.
+  // Exact texts. Guitar and SCNet's "Other" keep these texts byte for byte.
   const HT_GUITAR = 'HTDemucs’s guitar stem can also carry some keys and other instruments in the same range, so muting it takes part of those away too.';
   const SC_GUITAR = 'SCNet makes only 4 stems, so “Other” is your guitar together with the keys and every other instrument except drums, bass and vocals: muting it mutes all of them.';
   const SC_KEYS = 'SCNet makes only 4 stems, so “Other” is your keys together with the guitars and every other instrument except drums, bass and vocals: muting it mutes all of them.';
@@ -130,7 +130,7 @@ describe('the mixer note per instrument and model (§2.10 as built, D31)', () =>
         assert.equal(partNote(model, stem, inst, {}), byInst[inst], `${model} ${inst}: unknown presence counts as present`);
       }
     }
-    // The fix round 4 call shapes stay (controller-sim and the play spec call it with two or three arguments).
+    // The shorter call shapes work too (controller-sim and the play spec call it with two or three arguments).
     assert.equal(partNote('htdemucs6s', 'guitar'), HT_GUITAR);
     assert.equal(partNote('scnet4', 'other'), SC_GUITAR);
     assert.equal(partNote('scnet4', 'other', 'piano'), SC_KEYS, 'a stored "piano" reads as keys');
@@ -284,7 +284,7 @@ describe('the singer misfire (D29): R2 reads the player\'s part rates', () => {
   });
 
   test('the improviser: no R2 decision at Intro → Verse 1 for a singer on the resolved analysis; the old guitar rates misfired', () => {
-    // Before the round the session handed nav the raw analysis (guitar rates) with the vocals stem: the misfire.
+    // The raw analysis (guitar rates) with the vocals stem gives the misfire.
     const misfire = atVerse(withVocals(), 'vocals');
     assert.equal(misfire.req?.kind, 'improv', 'control: the band waits for the singer');
     assert.deepEqual([misfire.req.cutBar, misfire.req.landBar], [2, 0]);
@@ -1069,7 +1069,7 @@ describe('a reopen that fails is not retried (SongSession on a stand-in engine)'
     await settle(rig);
     assert.deepEqual([rig.session.songId, rig.session.status, rig.session.busy, engineLoads(rig)], [null, '', false, before]);
 
-    // A switch that reopens the song (§14.4: the regrid then leaves the reload to the reopen, as before).
+    // A switch that reopens the song (§14.4: the regrid then leaves the reload to the reopen).
     const r = sessionRig(t);
     r.addSong('r', { refs: ['guitar', 'bass'] });
     await r.session.open('r');

@@ -1,6 +1,6 @@
-// Real-song suite (fix round 4, T5): separation quality against the truth stems.
+// Real-song suite: separation quality against the truth stems.
 //
-// A Node port of the real-song evaluation script used in fix round 3 (`sep_eval.py`, numpy), restated as
+// A Node port of the real-song evaluation script `sep_eval.py` (numpy), restated as
 // streaming accumulators so a whole song never has to be in memory:
 // - SDR per truth stem (whole song, both channels) and the median of 1 s window SDRs (windows where the truth
 //   stem is within 40 dB of its loudest window). Separated stems map to truth stems by name; the player's

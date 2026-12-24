@@ -1,4 +1,4 @@
-// Instruments round spec (package P9; ARCHITECTURE.md §2.10, §8.6, §10.2 as built; §13.5 as built lists its checks):
+// Instruments spec (ARCHITECTURE.md §2.10, §8.6, §10.2; §13.5 lists its checks):
 // bass, keys, vocals and drums as "your instrument" through the real app, on the synthetic songs.
 //
 //   node tools/run-browser-tests.mjs instruments
@@ -7,7 +7,7 @@
 //   - `basic` is seeded into OPFS under a song id of its own as an HTDemucs song made of its truth stems (drums,
 //     bass, vocals and guitar; piano = the keys stem; other silent) and its truth analysis (stage B 'skipped').
 //     `importer.repair()` then runs stage B with the instrument setting at Guitar: one stem-less guitar reference.
-//   - The player is `$S/testsongs/basic/live-<inst>-drift.wav` (P7: the part re-synthesised with another timbre at the
+//   - The player is `$S/testsongs/basic/live-<inst>-drift.wav` (the part re-synthesised with another timbre at the
 //     drifting tempo), played by an AudioBufferSourceNode through `ctx.services.input.setTestSource` and started at
 //     the run's tStart (live time 0 = song position 0), scored against `live-truth-<inst>-drift.json`.
 //   - Calibration injected for the test source's key: {method: 'cable', rttFrames: 0, biasMs: 0}; headphones off.
@@ -44,9 +44,9 @@
 // the page when its timeout fires, so the steps stop CLEANUP_RESERVE_S before it (a step still running then is
 // abandoned) and every cleanup action has a time limit; when the page itself is gone (closed or crashed), the cleanup
 // runs again in a fresh page of the context.
-// Known limitation (P4), not asserted otherwise: a switch while a regrid of the song runs leaves the new stem without
+// Known limitation, not asserted otherwise: a switch while a regrid of the song runs leaves the new stem without
 // a reference until the next open. This spec never regrids.
-// Web Awesome (DESIGN F.6, I.4): the instrument is switched through the Settings dialog (#instrument with setValue,
+// Web Awesome: the instrument is switched through the Settings dialog (#instrument with setValue,
 // then Save), a seeded song is opened from its library row (wa.mjs openSong), the vocals volume is set on its
 // wa-slider with setValue, the "your part" mark is the wa-badge #mix-part-mark, and the mute box's note is read
 // as the aria-description of its inner input (innerAttr). Seeding stays a test hook: the songs are made of truth
@@ -76,9 +76,9 @@ const ID = { basic: idOf('basic'), short: idOf('short') };
 const MODEL = 'htdemucs6s';
 const LIVE_RUN_S = 55;
 /**
- * Floors fixed before any measurement and never loosened (ARCHITECTURE §13.5 as built records them): TRACK within
- * 3 s of the entry, as in follow.spec (§12 R3); within a click ≥ 0.95, the same as the real-song suite's bass
- * drift-take floor (§13.7 as built). The limits below were measured first and set with margin.
+ * Floors fixed before any measurement and never loosened (ARCHITECTURE §13.5 records them): TRACK within
+ * 3 s of the entry, as in follow.spec; within a click ≥ 0.95, the same as the real-song suite's bass
+ * drift-take floor (§13.7). The limits below were measured first and set with margin.
  */
 const TRACK_WITHIN_S = 3;
 const WITHIN_CLICK_MIN = 0.95;
@@ -105,7 +105,7 @@ const P40_MAX_MS = { bass: 21 };
 /**
  * Step 4b, the bench take as Bass: fixed rate from bar 4 of `basic` (as bench.spec's guitar take) for TAKE_S of song
  * time, kept short because the take only has to show that the bench runs a non-guitar part end to end (bench.spec
- * measures the take itself). Its median error has bench.spec's guitar floor (§12 B2), fixed before any measurement.
+ * measures the take itself). Its median error has bench.spec's guitar floor, fixed before any measurement.
  */
 const TAKE_X0 = 8;
 const TAKE_S = 8;
@@ -412,7 +412,7 @@ export default async ({ page, context, baseURL, log }) => {
         return orig.call(this, songId, o);
       };
     }
-    // The profile reaching the follower: fol/load answers with the profile id of the reference it loaded (P2).
+    // The profile reaching the follower: fol/load answers with the profile id of the reference it loaded.
     window.__folLoads = [];
     const { getWorker } = await import('/js/util/worker-pool.js');
     const client = getWorker('follower');
@@ -681,11 +681,11 @@ export default async ({ page, context, baseURL, log }) => {
       check(same(nav.session.activeFrac, nav.raw.parts?.bass?.activeFrac) && same(nav.session.onsetRate, nav.raw.parts?.bass?.onsetRate),
         `session.analysis rates are not intensity.parts.bass: ${JSON.stringify(nav.session).slice(0, 200)}`);
       check(!same(nav.session.activeFrac, pairBefore.activeFrac), 'session.analysis still holds the guitar rates');
-      // The worker merges the rates the reference was built with (P3): the .bin header and parts.bass agree.
+      // The worker merges the rates the reference was built with: the .bin header and parts.bass agree.
       check(same(ref.rates, parts.bass), `parts.bass differs from the bass header's rates: ${JSON.stringify(ref.rates).slice(0, 120)}`);
     });
 
-    // ---- 3b. the Stems card as the converted markup draws it (DESIGN F.5, F.6, L rows 10 and 14) ------------
+    // ---- 3b. the Stems card as the converted markup draws it ------------
     await step('3b. Stems card: control names, slider length, meters, the your-part tooltip, the footer slot', async () => {
       const vp0 = page.viewportSize();
       await page.setViewportSize({ width: 1280, height: 900 });
@@ -778,7 +778,7 @@ export default async ({ page, context, baseURL, log }) => {
         const ac = await S.getAudioContext();
         if (ac.state !== 'running') await ac.resume();
         window.__liveIn = new GainNode(ac, { gain: 1 });
-        // Keep the test instrument rendered while Follow mode is off (follow.spec, fix round 4).
+        // Keep the test instrument rendered while Follow mode is off (follow.spec).
         window.__liveIn.connect(new AnalyserNode(ac));
         S.services.input.setTestSource(window.__liveIn);
         S.settings.set('headphones', false);
@@ -1110,7 +1110,7 @@ export default async ({ page, context, baseURL, log }) => {
     // ---- 10. short re-seeded as SCNet: keys share Other, bass gets its own reference -------------------------
     await step('10. short as SCNet: guitar → keys keeps the Other stem, → bass adds the scnet4 bass reference', async () => {
       await settle();
-      // Delete the open song: the session closes it and forgets its part (P4 polish).
+      // Delete the open song: the session closes it and forgets its part.
       const del = await page.evaluate((songId) => window.__session.services.songs.delete(songId), ID.short);
       check(del.ok === true, `delete the open short: ${JSON.stringify(del)}`);
       await until(() => window.__session.store.get('song') === null && window.__session.services.session.songId === null, null, 10000, 'the deleted song to close');

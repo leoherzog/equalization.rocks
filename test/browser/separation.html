@@ -288,7 +288,7 @@
         });
         d.perRun[0].forEach((v, s) => metric(`parity.run0.snrDb.${names[s]}`, dbStr(v), 'dB'));
         d.perRunRaw[0].forEach((v, s) => metric(`parity.run0.rawSnrDb.${names[s]}`, dbStr(v), 'dB'));
-        // The literal §12 S3 (2) wording, without the floor: reported, not asserted (S3 handback deviation 1).
+        // The plain per-stem 40 dB bound, without the floor: reported, not asserted.
         const rawMin = Math.min(...d.perRunRaw.flat());
         metric('parity.minRawSnrDbVsWasm', dbStr(rawMin), 'dB');
         metric('parity.literal40dbPerStemMet', rawMin >= PARITY_MIN_SNR_DB);

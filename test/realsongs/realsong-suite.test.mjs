@@ -1,4 +1,4 @@
-// Unit tests of the real-song suite's own helpers (fix round 4, T5), on synthetic data only: no licensed
+// Unit tests of the real-song suite's own helpers, on synthetic data only: no licensed
 // material is needed or read. Not part of the default unit suite (test/unit); run with
 //   node --test 'test/realsongs/*.test.mjs'
 
@@ -378,7 +378,7 @@ describe('instruments (instruments round)', () => {
       for (const [inst, vals] of Object.entries(want)) {
         assert.deepEqual(keys.map((k) => threshold(k, tier, /** @type {any} */ (inst))), vals, `${inst}/${tier}`);
       }
-      // the guitar (explicit or by default) resolves exactly as before
+      // the guitar (explicit or by default) resolves to THRESHOLDS
       for (const k of Object.keys(THRESHOLDS)) assert.equal(threshold(k, tier, 'guitar'), threshold(/** @type {any} */ (k), tier), k);
       assert.equal(threshold('sdrDb', tier), undefined, 'the instrument keys are not the guitar\'s');
     }

@@ -1,5 +1,5 @@
-// S5: CQT plan and transform, ChordMini windows, smoothing and beat chords
-// (ARCHITECTURE.md §12 S5, [ANA §4.1–4.3]).
+// CQT plan and transform, ChordMini windows, smoothing and beat chords
+// ([ANA §4.1–4.3]).
 // Run: node --test test/unit/cqt.test.mjs   (plan-file tests skip when SESSION_MODELS is unset)
 
 import { test, describe } from 'node:test';

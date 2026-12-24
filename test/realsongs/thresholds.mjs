@@ -1,9 +1,9 @@
-// Real-song suite (fix round 4, T5): every threshold of the suite, in one place.
+// Real-song suite: every threshold of the suite, in one place.
 //
 // A value is either one number for both tiers or `{ excerpt, full }`; `null` for a tier means the value is
 // measured and printed there but not asserted. The comment after each threshold gives the value measured
-// with the fix-round-4 code (excerpt / full), and in brackets the round-3 value (the plan's, or measured with
-// this suite on the round-3 code or outputs). Measured on 2026-12-06: Chrome for Testing 159 headless, WebGPU
+// (excerpt / full), and in brackets the baseline value, measured without the sub-frame tempo, the merge of weak
+// same-label boundaries and the follower's relock. Measured with Chrome for Testing 159 headless, WebGPU
 // separation (HTDemucs 6-stem), Apple M2 Pro; the same numbers in every run (the pipeline is deterministic).
 
 export const THRESHOLDS = Object.freeze({
@@ -23,28 +23,28 @@ export const THRESHOLDS = Object.freeze({
   /** Share of downbeats on the most common click phase, ≥ (all of them). Measured 1.0 / 1.0 [1.0 / 1.0]. */
   downbeatPhaseShare: 1,
 
-  // ---- sections (T2's acceptance; the first chorus and the arrangement changes need structure-reference.json)
-  /** Number of sections, ≤. Measured 4 / 12 [5 / 22]. The excerpt is reported only (T2 set no count for it). */
+  // ---- sections (the first chorus and the arrangement changes need structure-reference.json)
+  /** Number of sections, ≤. Measured 4 / 12 [5 / 22]. The excerpt is reported only (it has no agreed count). */
   maxSections: { excerpt: null, full: 12 },
   /** Neighbours with the same label across a weak boundary (§A3.4 step 3b), ≤. Measured 0 / 0 [1 / 10]. */
   weakSameLabel: 0,
   /**
    * Share of section boundaries within one bar (+ 50 ms) of an arrangement change measured on the multitrack,
-   * ≥. Measured 0.667 / 0.818 [0.5 / 0.619]. T2's "keep ≥ 90 % of the good boundaries" cannot hold
-   * together with ≤ 12 sections (T2 handback); this is the restated criterion T2 and its verifier proposed.
+   * ≥. Measured 0.667 / 0.818 [0.5 / 0.619]. "Keep ≥ 90 % of the good boundaries" cannot hold
+   * together with ≤ 12 sections, so the share is asserted instead.
    * The excerpt is reported only.
    */
   nearChangeShare: { excerpt: null, full: 0.8 },
   /**
-   * The second half of the restated T2 criterion (accepted by the architect): the kept boundaries are the
+   * The second half of that criterion: the kept boundaries are the
    * label-preserving optimum for the section count. Good boundaries (near an arrangement change) the optimum
-   * keeps minus those kept, ≤. Measured – / 0 (9 of 13 kept, the optimum for 12 sections) [round 3: 13 of 13
-   * with 22 sections]. Added in integration round 4. The excerpt is reported only.
+   * keeps minus those kept, ≤. Measured – / 0 (9 of 13 kept, the optimum for 12 sections) [baseline: 13 of 13
+   * with 22 sections]. The excerpt is reported only.
    */
   optimumShortfall: { excerpt: null, full: 0 },
   /**
    * Distance of the first chorus from the reference, in bars of the grid at the chorus, ≤. Measured 11.09 /
-   * 0.007 bars [10.94 / 0.0]. LinkSeg's label head calls the excerpt's second verse "chorus" (T2 handback), so
+   * 0.007 bars [10.94 / 0.0]. LinkSeg's label head calls the excerpt's second verse "chorus", so
    * the excerpt is reported only.
    */
   firstChorusBars: { excerpt: null, full: 1 },
@@ -65,8 +65,8 @@ export const THRESHOLDS = Object.freeze({
   /** Whole stem with drift: median error, ≤ ms. Measured 4.3 / 5.2 ms [4.3 / 5.2 ms]. */
   wholeDriftMedianMs: 8,
   /**
-   * One part with drift: share within one click, ≥. T3 achieved 93.3 / 95.6 % and met its ≥ 90 %, so that is
-   * the threshold. Measured 93.3 / 95.6 % [83.6 / 69.2 %].
+   * One part with drift: share within one click, ≥.
+   * Measured 93.3 / 95.6 % [83.6 / 69.2 %].
    */
   partDriftWithinClick: 0.9,
   /** One part with drift: longest TRACK stretch more than a click off, ≤ s. Measured 1.68 / 1.18 s [3.52 / 26.5 s]. */
@@ -74,8 +74,8 @@ export const THRESHOLDS = Object.freeze({
 });
 
 /**
- * The other instruments (instruments round, D36; ARCHITECTURE.md §13.7 as built), one block per instrument with
- * the same keys. Measured with the instruments-round code on the round-4 saved imports (HTDemucs 6-stem; the same
+ * The other instruments (D36; ARCHITECTURE.md §13.7), one block per instrument with
+ * the same keys. Measured on saved imports (HTDemucs 6-stem; the same
  * separated stems as the harness measurements, md5-verified), the separated stem as the follower reference, the
  * instrument's own re-synthesised take with drift; values excerpt / full, the same in every run. In brackets the
  * same take with the default follower profile (FOLLOW_PROFILES emptied): every profile has a follower threshold
@@ -92,8 +92,8 @@ export const INSTRUMENT_THRESHOLDS = Object.freeze({
     /** Bass truth in the separated other stem, ≤ dB. Measured −48.44 / −48.43: ≤ −30, so −25 (the guitar's). */
     inOtherDb: -25,
     /**
-     * Gate-open frames within 100 ms, ≥. Measured 95.9 / 91.5 % [78.0 / 35.7 %]. The round-start code, which
-     * follows every part against the guitar reference, gives 91.7 / 64.5 %: on the excerpt the bass and the
+     * Gate-open frames within 100 ms, ≥. Measured 95.9 / 91.5 % [78.0 / 35.7 %]. Following
+     * every part against the guitar reference gives 91.7 / 64.5 %: on the excerpt the bass and the
      * guitar play the same rhythm, so only the full song catches it there.
      */
     driftWithin100ms: 0.88,

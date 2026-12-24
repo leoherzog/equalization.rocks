@@ -1,4 +1,4 @@
-// Playwright launcher helpers for Session's browser tests (ARCHITECTURE.md §12 F3, §13.1).
+// Playwright launcher helpers for Session's browser tests (ARCHITECTURE.md §13.1).
 //
 // Playwright is not a dependency of the repository. It is installed once into a scratch
 // directory named by SESSION_PW (see §13.2):

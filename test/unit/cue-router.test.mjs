@@ -1,8 +1,8 @@
-// Unit tests for js/nav/bar-graph.js and js/nav/cue-router.js (ARCHITECTURE.md §9.1–9.2, §12 N2) on
+// Unit tests for js/nav/bar-graph.js and js/nav/cue-router.js (ARCHITECTURE.md §9.1–9.2) on
 // test/fixtures/analysis-basic.json: 32 s, 4/4, 120 BPM, 16 bars of 2 s; sections intro 0–2, verse 1 2–6,
 // chorus 6–10, verse 2 10–14, outro 14–16 (bar numbers are 0-based bar lines).
 //
-// The "fake engine" wraps the real S6 Planner and TimeMap (pure modules) with the PlaybackEngine methods the
+// The "fake engine" wraps the real Planner and TimeMap (pure modules) with the PlaybackEngine methods the
 // router uses (requestEdge, cancelEdges, earliestCutBar, contextTimeAt, xAtT, audibleTime, audibleState,
 // state) and its events (edge-committed / edge-passed / edge-cancelled / transport). Time is virtual: the
 // engine ticks every 25 ms, the heard time equals the clock, and performance.now() ms = context time × 1000.
@@ -206,7 +206,7 @@ describe('BarGraph quality and the §9.2 policy', () => {
     assert.equal(new BarGraph(noOutro).outroTarget().startBar, 14);
     const noSections = { ...analysis, sections: [] };
     assert.deepEqual(new BarGraph(noSections).outroTarget(), { section: 0, startBar: 14 });
-    // With two sections labelled outro, the target is the last one (§9.1), not the first (integration round 3).
+    // With two sections labelled outro, the target is the last one (§9.1), not the first.
     const twoOutros = { ...analysis, sections: analysis.sections.map((s) => (s.i === 1 ? { ...s, label: 'outro', name: 'Outro 1' } : s)) };
     const t2 = new BarGraph(twoOutros);
     assert.equal(t2.outroTarget().startBar, 14, 'the last outro');
@@ -269,7 +269,7 @@ describe('CueRouter on analysis-basic.json (fake engine around the real planner)
     await r.run(1, [{ t: 0.5, fn: async () => { res = await r.cue('next'); } }]);
     assert.deepEqual([res.plan.cutBar, res.plan.landBar, res.edge.cutX, res.edge.landX], [4, 6, 8, 12]);
     assert.match(r.router.status, /^Next: Chorus, lands at bar 5$/);
-    // store.cues.pending[].section is the target section (S8's data-queued), not the one being played.
+    // store.cues.pending[].section is the target section (play-view.js's data-queued), not the one being played.
     assert.deepEqual(r.router.snapshot().pending.map((q) => [q.cue, q.atBar, q.section, q.landBar]), [['next', 4, 2, 6]]);
     await r.run(4);
     const [c] = r.engine.committed('next');
@@ -588,7 +588,7 @@ describe('CueRouter on analysis-basic.json (fake engine around the real planner)
     r.engine.pause();
     const res = await r.cue('next');
     assert.deepEqual([res.ok, res.reason, res.message], [false, 'stopped', 'Cues work while the song plays.']);
-    // Without a song nothing happens and nothing is announced (as S8's commands); the bus still hears it.
+    // Without a song nothing happens and nothing is announced (as the transport commands); the bus still hears it.
     const said = [];
     const bus = new EventTarget();
     const rejected = [];

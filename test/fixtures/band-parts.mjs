@@ -1,4 +1,4 @@
-// Band-part fixtures for the follower profiles (instruments round, js/follow/profile.js): a Karplus-Strong bass
+// Band-part fixtures for the follower profiles (js/follow/profile.js): a Karplus-Strong bass
 // line and the ks-guitar drum part, each rendered as a reference "stem" at the reference tempo and as a live take
 // of another timbre on ks-guitar's drift tempo curve, with exact truth (live time → reference seconds).
 //

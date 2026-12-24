@@ -1,6 +1,6 @@
 // Unit tests for js/input/footswitch-manager.js ([IN §7] cases plus the three §2.12 changes), the
 // default bindings, the keyboard and on-screen sources, and the footswitch service's bus/store wiring
-// (ARCHITECTURE.md §2.12, §9.3, §12 N1). Timers and the clock are simulated.
+// (ARCHITECTURE.md §2.12, §9.3). Timers and the clock are simulated.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -134,7 +134,7 @@ describe('FootswitchManager: hold rules (§2.12 change 2)', () => {
   });
 
   test('a non-vamp cue bound only to a long press fires when the hold threshold is reached, not on the press', () => {
-    // Architect decision (N2): "Long press" of next/out/… waits for holdMs; vamp keeps hold-start on the press.
+    // "Long press" of next/out/… waits for holdMs; vamp keeps hold-start on the press.
     const { at, seen, clock, cues } = setup([B('keyboard', 'keyboard', 'key:KeyK', null, 'out'), CC80(null, 'next')]);
     at(100, key('KeyK', true));
     assert.deepEqual(seen(), [], 'nothing on the press');
@@ -679,7 +679,7 @@ describe('keyboard source rules (§2.12)', () => {
     assert.equal(decideKey({ code: 'PageDown', altKey: true }, { learning: false, bound: true, inLearnControls: false }), 'ignore');
   });
 
-  test('an open dialog: no cue, learn or monitor; Escape still cancels a learn ([UI §3f])', () => {
+  test('an open dialog: no cue, learn or monitor; Escape still cancels a learn', () => {
     const inDialog = (code, learning, bound = true) => decideKey({ code, target: el('input', { type: 'radio' }) }, { learning, bound, inLearnControls: false, inDialog: true });
     assert.equal(inDialog('PageDown', false), 'ignore');
     assert.equal(inDialog('KeyT', false), 'ignore');

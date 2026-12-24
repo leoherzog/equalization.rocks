@@ -1,5 +1,5 @@
-// Real-song suite (fix round 4, T5): import a prepared song through the real UI and copy out what the app
-// stored. Restated from the round-3 real-song UI script (`ui-run.mjs`).
+// Real-song suite: import a prepared song through the real UI and copy out what the app
+// stored. Restated from the real-song UI script `ui-run.mjs`.
 //
 // In one fresh browser profile (a new origin, so OPFS starts empty):
 // 1. open the Songs view, pick the song's mix.wav with #song-file, wait for the announcer's "Ready to play";
@@ -214,7 +214,7 @@ export async function importThroughUi({ launch, startServer, song, profileDir, o
     const analysisText = await opfsText(page, [...songSegs, ...adir, 'analysis.json']);
     fs.writeFileSync(path.join(outDir, 'analysis.json'), analysisText);
     const tc = Date.now();
-    // The Beat This! logits the analysis came from (for the gated grid-tempo unit test; integration round 4).
+    // The Beat This! logits the analysis came from (for the gated grid-tempo unit test).
     await opfsCopy(page, [...songSegs, ...adir, 'beat-logits.f32'], path.join(outDir, 'beat-logits.f32')).catch((/** @type {any} */ e) => log(`no beat-logits.f32 (${e?.message ?? e})`));
     for (const st of manifest.separation?.stems ?? []) await opfsCopy(page, [...songSegs, ...String(st.file).split('/')], path.join(outDir, 'stems', `${st.name}.s16`));
     const ref = legacyRefEntry(manifest, manifest.separation?.modelId);

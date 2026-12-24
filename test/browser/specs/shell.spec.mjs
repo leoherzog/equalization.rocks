@@ -1,6 +1,6 @@
-// F4 shell spec: node tools/run-browser-tests.mjs shell
+// shell spec: node tools/run-browser-tests.mjs shell
 // Checks the §11.2 id and attribute contract, routing, the Web Awesome dialogs and alerts, shortcuts, the composition root's
-// broken feature modules and every §11.3 gate case (ARCHITECTURE.md §12 F4). Session Musician is the
+// broken feature modules and every gate case (ARCHITECTURE.md §2.4, §11.3). Session Musician is the
 // first tab of the host page: its views are a nested tab group, and its gate shows inside its own panel.
 
 import path from 'node:path';
@@ -73,12 +73,12 @@ const HOOKS = {
   'search > wa-input#library-filter[type="search"][label="Find a song"][with-clear]': 1,
   'h2#library-title.wa-heading-l[tabindex="-1"]': 1,
   'wa-card#import > h3[slot="header"]#import-title': 1,
-  // A native file input on purpose (DESIGN F.3); one file per pick.
+  // A native file input on purpose; one file per pick.
   'wa-card#import > form#import-form > input#song-file[type="file"]:not([multiple])': 1,
   'wa-card#library-card > h3[slot="header"]#library-list-title': 1,
   'wa-card#library-card wa-scroller > table#library-table': 1,
   '#library-card [slot="footer"] meter#storage-use.level-row[aria-labelledby="storage-use-label"]': 1,
-  // Headings (DESIGN C.7): h2 view titles that take focus, h3 card titles in the cards' header slot.
+  // Headings: h2 view titles that take focus, h3 card titles in the cards' header slot.
   'h2#play-title.wa-heading-l[tabindex="-1"]': 1,
   'h2#footswitch-title.wa-heading-l[tabindex="-1"]': 1,
   'h2#bench-title.wa-heading-l[tabindex="-1"]': 1,
@@ -117,7 +117,7 @@ const HOOKS = {
   'wa-details#grid-tools wa-button-group[label="Where the one falls"] > wa-button[data-grid="shift-back"]': 1,
   'wa-details#grid-tools wa-button-group[label="Where the one falls"] > wa-button[data-grid="shift-forward"]': 1,
   'wa-details#grid-tools wa-select#meter-select[name="meter"][label="Meter"][value="auto"]': 1,
-  // Play: cues (two nested grids, DESIGN G.1 rule 5)
+  // Play: cues (two nested grids)
   '#cues wa-button[data-cue]': 4,
   '#cue-buttons.wa-grid > .wa-grid > wa-button[size="xl"][data-cue]': 4,
   '#cue-buttons > .wa-grid:first-child > wa-button[data-cue="again"] + wa-button[data-cue="next"]': 1,
@@ -207,16 +207,16 @@ const HOOKS = {
   'wa-dialog#error-dialog[label="Session Musician stopped working"][light-dismiss] #error-body': 1,
   'wa-dialog#error-dialog wa-button[data-choice="close"]': 1,
   'wa-dialog#error-dialog wa-button[data-choice="reload"]': 1,
-  // No submit button anywhere in Session: Enter is handled where it is wanted (DESIGN F.0 rule 5).
+  // No submit button anywhere in Session: Enter is handled where it is wanted.
   '#session-overlays [type="submit"]': 0,
   '#session-overlays dialog, #session-overlays select, #session-overlays details, #session-overlays fieldset': 0,
 };
 
 // Hooks for cards that are `hidden` until their owner's mount() shows them (§11.2): expected 0 once that owner has
-// loaded (B2 shows the Self-tests card).
+// loaded (bench-view.js shows the Self-tests card).
 const HIDDEN_UNTIL_OWNER = {
   'wa-card#selftests[hidden]': './ui/bench-view.js',
-  // N3's mount() un-hides its three controls and their two wrappers (§2.13, DESIGN F.5); their cards (#cues,
+  // The improviser's mount() un-hides its three controls and their two wrappers (§2.13); their cards (#cues,
   // #mixer-card) stay hidden without a song. It also gives #mixer-footer its slot, so that hook reads 0 as well.
   'wa-switch#improvise[name="improvise"][hidden]': './nav/improviser.js',
   'wa-card#mixer-card > div#mixer-footer[hidden]:not([class]):not([slot])': './nav/improviser.js',
@@ -240,7 +240,7 @@ const ATTRS = [
   ['#settings-form [name="countInBars"]', { label: 'Default count-in length' }],
   ['#instrument', { label: 'Your instrument' }],
   ['#output-device', { label: 'Output device' }],
-  // Key hints are declared on the host and copied to the inner control by applyInnerAria (DESIGN F.0 rule 7).
+  // Key hints are declared on the host and copied to the inner control by applyInnerAria.
   ['#cues wa-button[data-cue="again"]', { appearance: 'outlined', 'data-aria-keyshortcuts': 'PageUp' }],
   ['#cues wa-button[data-cue="next"]', { variant: 'brand', 'data-aria-keyshortcuts': 'PageDown' }],
   ['#cues wa-button[data-cue="vamp"]', { variant: 'brand', appearance: 'outlined', 'data-aria-keyshortcuts': 'V' }],
@@ -260,7 +260,7 @@ const OPTIONS = [
   ['#latency-method', [['cable', 'Cable from an output to an input'], ['acoustic', 'Microphone near a speaker']]],
   ['#meter-select', [['auto', 'As detected'], ['3', '3/4'], ['4', '4/4']]],
   ['#take-rate', [['0.9', '90%'], ['1', '100%'], ['1.1', '110%']]],
-  // Instruments round (D26): the five instruments, none disabled (checked below).
+  // Per instrument (D26): the five instruments, none disabled (checked below).
   ['#instrument', [['guitar', 'Guitar'], ['bass', 'Bass'], ['keys', 'Keys'], ['vocals', 'Vocals'], ['drums', 'Drums']]],
   ['#default-count-in-bars', [['1', '1 bar'], ['2', '2 bars']]],
   ['#output-device', [['', 'System default']]],
@@ -437,7 +437,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       }
       for (const name of SETTINGS_FIELDS) if (form.querySelectorAll(`[name="${name}"]`).length !== 1) out.fields.push(name);
       // Every `hidden` element of Session really is hidden: the kit keeps some elements displayed, and no stylesheet
-      // rule of ours forces it (DESIGN F.0 rule 1).
+      // rule of ours forces it.
       const hiddenEls = [...document.querySelectorAll('#app [hidden], #session-overlays [hidden]')];
       out.hiddenCount = hiddenEls.length;
       out.hiddenShown = hiddenEls.filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.id || el.localName);
@@ -550,7 +550,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       check(new RegExp(`^\\s*- ${role}\\b`, 'm').test(snap), `accessibility snapshot lacks ${role}`);
       check(await page.getByRole(role).count() === 1, `${role} count ≠ 1`);
     }
-    // The host page has no footer: no contentinfo landmark (DESIGN C.7).
+    // The host page has no footer: no contentinfo landmark.
     check(!/^\s*- contentinfo\b/m.test(snap), 'accessibility snapshot has a contentinfo landmark');
     check(await page.getByRole('contentinfo').count() === 0, 'contentinfo count ≠ 0');
   });
@@ -572,7 +572,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       check(s.hash === `#session/${view}`, `${view}: hash ${s.hash}`);
       check(s.title === `${VIEW_LABELS[view]}${SITE_TITLE}`, `${view}: title ${s.title}`);
     }
-    // Play layout (DESIGN G.1 rule 5): a wa-flank whose right column is fixed and drops below when Transport would
+    // Play layout: a wa-flank whose right column is fixed and drops below when Transport would
     // get less than 55 % of the row.
     await go('play');
     const boxes = {};
@@ -596,7 +596,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     await go('library');
   });
 
-  // ------------------------------------------------------------------ mount (DESIGN L row 13)
+  // ------------------------------------------------------------------ mount
   await step('mount', async () => {
     // A second load of the same page: the kit and Session's modules come from the cache, so this is the warm case.
     await openApp(page);
@@ -619,7 +619,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(m.mountMs !== null && m.mountMs < 1500, `warm mountSession() took ${m.mountMs} ms`);
   });
 
-  // ------------------------------------------------------------------ adapter (DESIGN L row 4)
+  // ------------------------------------------------------------------ adapter
   await step('adapter: inner ARIA survives a re-render', async () => {
     await page.evaluate(async () => {
       const wa = await import('/js/ui/wa.js');
@@ -1054,7 +1054,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     await dialogHidden(page, 'settings');
 
     // Space on a focused wa-switch toggles it; Space, Home and End on a focused wa-slider are the slider's.
-    // No command either way (DESIGN L row 3). The views are not converted yet, so the two controls are made here.
+    // No command either way. The two controls are made here.
     await page.evaluate(async () => {
       const box = document.createElement('div');
       box.id = 'spec-controls';
@@ -1159,7 +1159,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     }
     await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur(); });
     // Control: a key the shell does not handle does scroll this page. (ArrowDown: PageDown is the
-    // footswitch's default Next cue once N1 is installed, which claims it, §11.4.)
+    // footswitch's default Next cue once the footswitch service is installed, which claims it, §11.4.)
     await page.keyboard.press('ArrowDown');
     await sleep(300);
     const scrolled = await page.evaluate(() => window.scrollY);
@@ -1208,7 +1208,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     await page.setViewportSize({ width: 1280, height: 900 });
 
     // Home on a focused range: the browser moves the slider, no command. (The Transport card is shown here
-    // as S8's mount would.)
+    // as play-view.js's mount would.)
     await go('play');
     await page.evaluate(() => { document.getElementById('practice').hidden = false; });
     await page.evaluate(() => { document.getElementById('tempo').value = 120; });

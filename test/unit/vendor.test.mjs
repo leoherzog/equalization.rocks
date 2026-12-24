@@ -1,4 +1,4 @@
-// Unit tests for package F2 (vendor): ARCHITECTURE.md §12 F2 acceptance.
+// Unit tests for the vendored files (ARCHITECTURE.md §1, §7.9).
 // Offline: checks the files under vendor/ against vendor/VENDOR.md and the architecture's pins,
 // imports the vendored ES modules in Node, and exercises tools/patch-stretch.py.
 
@@ -28,7 +28,7 @@ const STRETCH = 'signalsmith-stretch/1.3.2/SignalsmithStretch.mjs';
 const FFT = 'fft.js/4.0.4/fft.mjs';
 const STRETCH_UPSTREAM_SHA256 = '97530b11d5bc01015af4cde40d6aa55ff10c40aa1294ca4c8c5762027d517a46';
 
-/** Shipped SHA-256 pins from ARCHITECTURE.md §12 F2 / §7.9 [RT, UI §1]. */
+/** Shipped SHA-256 pins from ARCHITECTURE.md §7.9 [RT]. */
 const PINS = {
   [STRETCH]: '99652fb3168210f992423c4538f43631d4b3b830200d38967699e13f838463c8',
   [FFT]: '8d2fd1f37385f571fbc8ea7cf43f967fc9f4349ef466f7ab5ca88b3b6a32536d',

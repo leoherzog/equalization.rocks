@@ -1,4 +1,4 @@
-// Unit tests for S1 model-cache: node --test test/unit/model-cache.test.mjs (ARCHITECTURE.md §12 S1,
+// Unit tests for model-cache: node --test test/unit/model-cache.test.mjs (ARCHITECTURE.md
 // §2.5, §5.4). ensureModel runs against an in-memory OPFS fake (with the platform's exclusive-lock
 // rule) and a scripted fake fetch that can fail mid-stream, honour or ignore Range, and corrupt data.
 // Also covers the pure helpers of pcm-file.js, hash.js and song-store.js that need no browser.
@@ -720,7 +720,7 @@ describe('hash and song-store helpers', () => {
     const songId = 'cd'.repeat(32);
     const p = songPaths(songId);
     const dir = ['songs', songId, 'analysis', 'a1'];
-    // every reference written before the instruments round keeps its name
+    // the legacy stem's reference keeps its unsuffixed name
     assert.deepEqual(p.followerRef(44100, 'htdemucs6s'), [...dir, 'follower-44100-f2-htdemucs6s.bin']);
     assert.deepEqual(p.followerRef(44100, 'htdemucs6s', 'guitar'), [...dir, 'follower-44100-f2-htdemucs6s.bin']);
     assert.deepEqual(p.followerRef(undefined, 'htdemucs6s_full'), [...dir, 'follower-44100-f2-htdemucs6s_full.bin']);

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Synthetic multi-instrument test songs with exact ground truth (ARCHITECTURE.md §13.3, package F5).
+"""Synthetic multi-instrument test songs with exact ground truth (ARCHITECTURE.md §13.3).
 
 Renders the four songs `short`, `basic`, `drift` and `waltz` (drums, bass, keys, guitar, vocals, each
-its own stem), plus the multi-part follow fixture `parts` (fix round 4: a 180 BPM song whose guitar stem
+its own stem), plus the multi-part follow fixture `parts` (a 180 BPM song whose guitar stem
 holds three distinct guitar parts), and writes, under `--out/<song>/`:
 
   mix.wav                    44.1 kHz stereo PCM16, peak -1 dBFS, = the quantized sum of the float stems
@@ -84,7 +84,7 @@ SONGS = {
 }
 SPEC_DRIFT_S = 115.0              # §13.3 gives "≈ 115 s" for drift (reported, not asserted)
 
-# Multi-part follow fixture (fix round 4). 180 BPM: a beat is 1/3 s, not a whole number of 20 ms follower
+# Multi-part follow fixture. 180 BPM: a beat is 1/3 s, not a whole number of 20 ms follower
 # frames. The guitar stem is the sum of three distinct parts (PARTS_GUITAR); the live takes play only the
 # `rhythm` part, which has its own gaps and, in the drum-and-hits break, a sparse figure the other two parts
 # drown out in the stem (the shape of the real-song failure: a single part that stops resembling the stem
@@ -130,7 +130,7 @@ BASS_TIMBRE = dict(lp_hz=700.0)                   # one-pole low-pass on the saw
 KEYS_TIMBRE = dict(partials=6, decay=(1.0, 0.9))  # partial k decays at decay[0] + decay[1]·k per second
 VOWELS = {'ah': ((730.0, 90.0), (1090.0, 110.0)), 'oh': ((570.0, 80.0), (840.0, 100.0))}
 VOCALS_TIMBRE = dict(vowels=VOWELS, vibrato_hz=5.5)
-# Live timbres (instruments round): every instrument's drift take is re-synthesised from its score with another
+# Live timbres: every instrument's drift take is re-synthesised from its score with another
 # sound, so the follower is tested on a different instrument than the reference stem, as guitar's takes are
 # (§13.3). `drive` is a tanh drive over the whole take, as guitar's; the drums' noise comes from the take's own RNG.
 LIVE_TIMBRES = {
@@ -657,7 +657,7 @@ LIVE_RENDER = {'drums': render_drums, 'bass': render_bass, 'keys': render_keys, 
 
 
 def render_live_instrument(st, curve, inst, ref_mono, seed):
-    """An instrument's part re-played live (instruments round): the song's score for `inst` rendered with
+    """An instrument's part re-played live: the song's score for `inst` rendered with
     LIVE_TIMBRES[inst] at the warped tempo of `curve` with a per-event jitter, at LIVE_LEVEL_DB relative to
     `ref_mono` (the song's stem at its mix level, before panning) over the active spans. Returns mono float32
     and its truth, as render_live does, plus `instrument`; the onsets are the events' beats, once each."""
@@ -996,7 +996,7 @@ def make_song(name, seed, out_dir, with_live, log):
             live, ltruth = render_live(st, curve, events, song_onsets, guitar_ref, seed)
             files[f'live-guitar-{curve}.wav'] = wav_bytes(live, 'float32')
             files[f'live-truth-{curve}.json'] = json_bytes(ltruth)
-        # The other instruments' drift takes (instruments round): their own RNG names, so nothing above changes.
+        # The other instruments' drift takes: their own RNG names, so nothing above changes.
         for inst in LIVE_INSTRUMENTS:
             live, ltruth = render_live_instrument(st, 'drift', inst, mono[inst] * g, seed)
             files[f'live-{inst}-drift.wav'] = wav_bytes(live, 'float32')

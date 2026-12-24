@@ -1,4 +1,4 @@
-"""Generate the S4 golden fixtures in test/fixtures/analysis-a/ (ARCHITECTURE.md §12 S4).
+"""Generate the golden fixtures in test/fixtures/analysis-a/ (ARCHITECTURE.md §A2.6).
 
 Run with the scratch venv that has numpy, scipy and onnxruntime, in isolated mode:
 
@@ -10,14 +10,14 @@ Run with the scratch venv that has numpy, scipy and onnxruntime, in isolated mod
 
 What it writes:
   frontend-x.f32, frontend-S.f32   seeded 1.5 s test signal at 22,050 Hz and its Beat This! log-mel
-                                   (the scout's numpy transcription of LogMelSpect, frontend.py) [ANA §2.2]
+                                   (a numpy transcription of LogMelSpect, frontend.py) [ANA §2.2]
   dbn-logits-<case>.f32            interleaved [beatLogit, downbeatLogit] × T float32 (little endian)
   dbn-golden.json                  per case: the openmirlab beat-this-infer bar_tracking result
                                    (BarTracker, beats_per_bar [3, 4], min_bpm 55, max_bpm 215, fps 50,
                                    transition_lambda 100, fed exactly like Beat This! postp_dbn), the
                                    Viterbi log-probability of each meter, and the Beat This! 'minimal'
                                    postprocessor result on the same logits.
-The real-song logits come from the registry Beat This! small0 ONNX (onnxruntime CPU) on the F5 test
+The real-song logits come from the registry Beat This! small0 ONNX (onnxruntime CPU) on the test
 songs, through the same front end and split_piece / keep_first chunking (chunk 1500, border 6).
 """
 import argparse

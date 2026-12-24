@@ -1,4 +1,4 @@
-// S5: key estimation from beat chords (ARCHITECTURE.md §12 S5, [ANA §4.6]).
+// Key estimation from beat chords ([ANA §4.6]).
 // Run: node --test test/unit/key.test.mjs
 
 import { test } from 'node:test';

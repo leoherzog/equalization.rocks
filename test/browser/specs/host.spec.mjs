@@ -1,7 +1,7 @@
 // Host shell spec: node tools/run-browser-tests.mjs host
 // The three tabs, the tab and hash owner (tabs.js), the lazy start of Session Musician, and what Session does at
-// page level: keys only on its own tab, its own errors only, the host theme, and leaving the tab (DESIGN C.1 to
-// C.3, E, I.4). No models; the leave step seeds one song from the test files straight into storage.
+// page level: keys only on its own tab, its own errors only, the host theme, and leaving the tab.
+// No models; the leave step seeds one song from the test files straight into storage.
 //
 // Step names are fixed: SESSION_STEPS selects steps by substring, and the first two ("mixer restores",
 // "signal-chain restores") are run on their own while Session's views are being converted. No other step name
@@ -198,7 +198,7 @@ export default async ({ page, baseURL, log }) => {
     await ready();
     metrics.preloadDefined = await page.evaluate(() => Object.fromEntries(
       document.getElementById('app').dataset.waPreload.split(' ').map((tag) => [tag, Boolean(customElements.get(tag))])));
-    // mountSession() waits at most 2 s for the components (DESIGN B.2); on a slow kit fetch one may still be loading.
+    // mountSession() waits at most 2 s for the components; on a slow kit fetch one may still be loading.
     metrics.undefinedAtReady = await page.evaluate(() => [...new Set([...document.querySelectorAll('#app :not(:defined), #session-overlays :not(:defined)')].map((e) => e.localName))]);
     await page.waitForFunction(() => !document.querySelector('#app :not(:defined), #session-overlays :not(:defined)'), null, { timeout: 15000 }).catch(() => {});
     const s = await state();
@@ -843,7 +843,7 @@ export default async ({ page, baseURL, log }) => {
     await inject();
     await until(() => window.__cues.length > 0, null, 3000, 'a cue after returning').catch(() => {});
     check(JSON.stringify(await page.evaluate(() => window.__cues)) === '["next:tap"]', `the cue after returning: ${JSON.stringify(await page.evaluate(() => window.__cues))}`);
-    // DESIGN L row 9: after the suspend and resume, Play starts from script (no click) and the Bluetooth output
+    // After the suspend and resume, Play starts from script (no click) and the Bluetooth output
     // check still answers once a second of audio has been output.
     const replay = await page.evaluate(async () => {
       const S = window.__session;

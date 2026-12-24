@@ -231,7 +231,7 @@
       assert(vocals[0] < -90 && vocals[5] > -40, 'vocals silent in the intro, present in the verse');
       metric('basic.intensity.drumOnsetsPerBeat.mean', round(t.drumOnsetsPerBeat.reduce((s, v) => s + v, 0) / t.drumOnsetsPerBeat.length, 3));
 
-      // Follower reference (R2 present).
+      // Follower reference.
       const name = followerRefFile(44100, MODEL);
       assert(JSON.stringify(res.followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, file: `analysis/a1/${name}` }), `followerRef ${JSON.stringify(res.followerRef)}`);
       assert(JSON.stringify(p.file(res.followerRef.file)) === JSON.stringify(p.followerRef(44100, MODEL)), 'the file is songs.paths().followerRef()');
@@ -298,7 +298,7 @@
         metric('bass.followerRef.bytes', bin.byteLength);
         assert(ref.nRef === Math.ceil(frames / 882) && ref.meta.modelId === MODEL && ref.meta.stem === 'bass' && ref.meta.songId === songId, `ref header ${JSON.stringify({ nRef: ref.nRef, modelId: ref.meta.modelId, stem: ref.meta.stem })}`);
         assert(ref.meta.profile?.id === 'bass' && ref.meta.onsetRawF === true && ref.onsetRawF?.length === ref.nRef, `profile ${JSON.stringify(ref.meta.profile)}, onsetRawF ${ref.onsetRawF?.length}`);
-        // analysis.json: parts.bass per bar; the legacy pair and the rest of the table as before (same JSON).
+        // analysis.json: parts.bass per bar; the legacy pair and the rest of the table unchanged (same JSON).
         const after = await readJson([...p.analysisDir, 'analysis.json']);
         assert(validateAnalysis(after).length === 0, `validateAnalysis: ${validateAnalysis(after).slice(0, 3).join('; ')}`);
         const nBars = after.bars.length;
@@ -316,7 +316,7 @@
         const { intensity: _b, ...otherBefore } = before;
         assert(JSON.stringify(otherAfter) === JSON.stringify(otherBefore), 'only intensity changed in analysis.json');
         assert((await sha256Hex(await readFile(p.followerRef(44100, MODEL)))) === guitarSha, 'the guitar .bin bytes are unchanged');
-        // The default stem again (no stem: as before this round) keeps the bass part.
+        // The default stem again (no stem) keeps the bass part.
         await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stemPaths, frames, sr: 44100, dir: p.analysisDir });
         again = await readJson([...p.analysisDir, 'analysis.json']);
         assert(JSON.stringify(again.intensity.parts) === JSON.stringify(parts), 'a default-stem an/follower-ref keeps intensity.parts.bass');

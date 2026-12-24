@@ -1,8 +1,8 @@
-// S8 play spec (ARCHITECTURE.md §2.10, §7.5–7.7, §9.1, §11, §12 S8): the Play view through the real UI.
+// play spec (ARCHITECTURE.md §2.10, §7.5–7.7, §9.1, §11): the Play view through the real UI.
 //
 //   node tools/run-browser-tests.mjs play --profile s8-play
 //
-// Imports `short` (and later `waltz`) itself: every run is a new origin with an empty OPFS (S7 note).
+// Imports `short` (and later `waltz`) itself: every run is a new origin with an empty OPFS.
 //  1. Open `short` from the library: section buttons with names; mixer controls named "Mute Drums",
 //     "Volume Guitar", … (accessibility snapshot); guitar first, muted and marked "your part".
 //  2. Space with the focus on the body starts with a count-in (transport count-in → playing).
@@ -19,13 +19,13 @@
 //     'done' (stage-b.js answers 200), while playback continues.
 // 12. manifest.user.tempoPct persists across a reload.
 // 13. A second song (`waltz`, 3/4) and back again: both play.
-// 14. Fix round 4 (T4): the instrument row's note on what muting "your part" also mutes, per separation model: the
+// 14. The instrument row's note on what muting "your part" also mutes, per separation model: the
 //     imported `short` (HTDemucs) and `short` seeded as an SCNet song (4 stems, "Other" first); the text, its id and
 //     the mute box's aria-description; screenshots light, dark and 390 px under $S/shots/round4/.
-// 15. DESIGN L rows 6 and 11 and the layout: #position never turns invalid while written every frame, and no long
+// 15. The scrubber, the section colours and the layout: #position never turns invalid while written every frame, and no long
 //     animation frame comes from it; seven section groups drawn by the real canvas code are told apart (ΔE ≥ 10)
 //     in light and dark; two columns at 1280 px (left wider), stacked at 600 px. Shots: $S/shots/z3-*.png.
-// Chords and key (added after integration round 4): the header line ends with the detected key; the chord at the
+// Chords and key: the header line ends with the detected key; the chord at the
 // position is in #position-readout (shown symbol aria-hidden, spoken copy visually hidden), in the scrubber's
 // spoken value and in the timeline's hover title (`chordProbe`), on `short` after its import (1), on `waltz` (13),
 // and around the stage-B repair (11): absent while the analysis has no chords and key, present once it finishes.
@@ -217,7 +217,7 @@ export default async ({ page, baseURL, log }) => {
     await page.waitForFunction(() => {
       const e = window.__session.services.session.engine;
       // A pause in the run's first quantum lands at its tStart, where the lead-in x already equals resumeX:
-      // also wait until the run's start (= that stop) is audible (integration round 3).
+      // also wait until the run's start (= that stop) is audible.
       return ['paused', 'stopped'].includes(e.state) && e.audibleTime() >= (e.planner.run?.tStart ?? 0)
         && e.audibleState().x === e.planner.resumeX;
     }, null, { timeout: 5000, polling: 20 });
@@ -299,7 +299,7 @@ export default async ({ page, baseURL, log }) => {
     for (const n of info.names) check(sectionsSnap.includes(`button "${n}"`), `aria snapshot lacks button "${n}": ${sectionsSnap}`);
     for (const [stem, label] of [['drums', 'Drums'], ['bass', 'Bass'], ['other', 'Other'], ['vocals', 'Vocals'], ['guitar', 'Guitar'], ['piano', 'Keys']]) {
       check(info.song.stems.includes(stem), `song lacks stem ${stem}`);
-      // Names from mixer-view.js per DESIGN F.6, seen in Z3: checkbox "Mute Drums", checkbox "Solo Drums",
+      // Names from mixer-view.js: checkbox "Mute Drums", checkbox "Solo Drums",
       // slider "Volume Drums" and meter "Level Drums".
       for (const pre of ['Mute', 'Solo']) check(mixerSnap.includes(`checkbox "${pre} ${label}"`), `aria snapshot lacks checkbox "${pre} ${label}"`);
       check(mixerSnap.includes(`slider "Volume ${label}"`), `aria snapshot lacks slider "Volume ${label}"`);
@@ -311,7 +311,7 @@ export default async ({ page, baseURL, log }) => {
     check(info.rows.slice(1).every((r) => !r.mute && r.vol === 0), `other rows: ${JSON.stringify(info.rows.slice(1))}`);
     check(info.mix.guitar?.mute === true && info.engineGuitar.mute === true, `guitar mix: ${JSON.stringify(info.mix.guitar)} / engine ${JSON.stringify(info.engineGuitar)}`);
     check(info.song.instrumentStem === 'guitar' && info.song.songId === ids.short, `store.song: ${JSON.stringify(info.song)}`);
-    // Fix round 4: the note on what muting "your part" also mutes, worded for the song's model.
+    // The note on what muting "your part" also mutes, worded for the song's model.
     const note = await page.evaluate(async () => {
       const { partNote } = await import('/js/ui/mixer-view.js');
       const song = window.__session.store.get('song');
@@ -674,7 +674,7 @@ export default async ({ page, baseURL, log }) => {
     metric('tapTempo.600ms', tapped, '%');
     check(tapped === 83, `tap tempo 600 ms at 120 BPM → ${tapped}%`);
     // Ignored in Follow mode.
-    await page.evaluate(() => { const f = window.__session.services.follow; if (f?.setTestEnabled) f.setTestEnabled(true); else window.__session.store.set('follow', { ...window.__session.store.get('follow'), enabled: true }); }); // R3 hook when present
+    await page.evaluate(() => { const f = window.__session.services.follow; if (f?.setTestEnabled) f.setTestEnabled(true); else window.__session.store.set('follow', { ...window.__session.store.get('follow'), enabled: true }); }); // Follow mode's test hook when present
     await cue('tap-tempo', 5000);
     await cue('tap-tempo', 5500);
     await cue('tap-tempo', 6000);
@@ -728,11 +728,11 @@ export default async ({ page, baseURL, log }) => {
       return {
         user: window.__session.store.get('mix').guitar.mute, engine: window.__session.services.session.engine.mixer.getStem('guitar').mute,
         checked: box.checked, disabled: box.disabled, hint: hint.hidden ? null : hint.textContent,
-        // The guide hint, then the part note, as one description on the inner input (DESIGN F.6).
+        // The guide hint, then the part note, as one description on the inner input.
         description: desc === null ? null : desc === [hint.textContent, note].filter(Boolean).join(' ') ? 'hint+note' : desc === note ? 'note' : desc,
       };
     });
-    // store.follow has one writer (R3): with its service installed, use its test hook; otherwise write the path.
+    // store.follow has one writer: with its service installed, use its test hook; otherwise write the path.
     const setFollow = (on) => page.evaluate((v) => {
       const f = window.__session.services.follow;
       if (f?.setTestEnabled) f.setTestEnabled(v);
@@ -763,7 +763,7 @@ export default async ({ page, baseURL, log }) => {
     r = await g();
     check(r.engine === false && !r.disabled, `follow off: ${JSON.stringify(r)}`);
     // Reopened while forced, then Follow off with no other follow write in between: the guide comes back
-    // (integration round 2; before the fix the engine kept the guitar muted).
+    // (the engine must not keep the guitar muted).
     await setFollow(true);
     await page.evaluate(async () => { const s = window.__session.services.session; await s.open(s.songId); });
     await sleep(50);
@@ -904,8 +904,8 @@ export default async ({ page, baseURL, log }) => {
     checkChords(after, 'after stage B');
   });
 
-  // ---- 11b. an outdated analysis is re-run on open (integration round 4, §4.7) ----------------------------
-  // `short`'s analysis without its `revision` stands for one written before fix round 4: opening the song runs
+  // ---- 11b. an outdated analysis is re-run on open (§4.7) ----------------------------
+  // `short`'s analysis without its `revision` stands for an outdated one: opening the song runs
   // an/regrid from the cached logits in the background (grid, sections, stage B, follower reference) and never
   // touches the stems; the next open does nothing.
   await step('an analysis from before this revision is re-run on open (an/regrid; stems untouched)', async () => {
@@ -1073,7 +1073,7 @@ export default async ({ page, baseURL, log }) => {
     await pauseNow();
   });
 
-  // ---- 14. the "your part" note per separation model (fix round 4, T4) --------------------------------------
+  // ---- 14. the "your part" note per separation model --------------------------------------
   await step('mixer note per separation model: HTDemucs (imported short) and SCNet (seeded), light, dark, 390 px', async () => {
     const shot4 = async (name, { full = false } = {}) => {
       if (!SHOTS4) return;
@@ -1169,7 +1169,7 @@ export default async ({ page, baseURL, log }) => {
     const ax = await page.locator('#stems').ariaSnapshot();
     metric('aria.mixerScnet', ax);
     check(ax.includes('checkbox "Mute Other"'), 'aria snapshot lacks checkbox "Mute Other"');
-    // The row header is named "Other your part", without the note (integration round 4).
+    // The row header is named "Other your part", without the note.
     check(ax.includes('rowheader "Other your part"') && !/rowheader "[^"]*SCNet makes/.test(ax), 'the instrument row header is named by the stem and the mark only');
     for (const scheme of ['light', 'dark']) {
       await setTheme(scheme);
@@ -1188,8 +1188,8 @@ export default async ({ page, baseURL, log }) => {
     await shot4('play-scnet-390-light', { full: true });
     metric('partNote.scnet390', { scrollW: narrowSc.scrollW, clientW: narrowSc.clientW, cardW: narrowSc.cardW });
     check(narrowSc.scrollW <= narrowSc.clientW + 1, `390 px: ${JSON.stringify(narrowSc)}`);
-    // Back to short (HTDemucs) at 390 px for its narrow shot (through the session, as before
-    // the relocation), then the original size and scheme.
+    // Back to short (HTDemucs) at 390 px for its narrow shot (through the session), then
+    // the original size and scheme.
     await page.evaluate((songId) => window.__session.services.session.open(songId), ids.short);
     await page.waitForFunction((songId) => {
       const s = window.__session.services.session;
@@ -1205,7 +1205,7 @@ export default async ({ page, baseURL, log }) => {
     await page.evaluate((dark) => document.documentElement.classList.toggle('wa-dark', dark), darkBefore);
   });
 
-  // ---- 15. DESIGN L rows 6 and 11, and the Play layout -------------------------------------------------------
+  // ---- 15. the scrubber, the section colours and the Play layout -------------------------------------------------------
   await step('position slider stays valid while playing; seven timeline colours in both themes; Play layout', async () => {
     const shotZ3 = async (name, locator = null) => {
       if (!SHOTS_Z3) return;

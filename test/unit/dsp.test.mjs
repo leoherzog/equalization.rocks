@@ -1,4 +1,4 @@
-// Unit tests for S2 dsp: node --test test/unit/dsp.test.mjs (ARCHITECTURE.md §12 S2, §2.6).
+// Unit tests for dsp: node --test test/unit/dsp.test.mjs (ARCHITECTURE.md §2.6).
 // The mel reference comparison reads $SESSION_REFDATA/{mel-filterbank.bin, mel-fb.json} and is
 // skipped with a warning when SESSION_REFDATA is unset.
 import { test, describe } from 'node:test';

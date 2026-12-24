@@ -1,4 +1,4 @@
-// Real-song suite (fix round 4, T5): where the songs and the scratch output live.
+// Real-song suite: where the songs and the scratch output live.
 //
 // Licensed real-song material is never copied into the repository. The suite reads it from the directory
 // named by SESSION_REALSONGS: one sub-directory per song, laid out like tools/make-test-song.py output
@@ -7,9 +7,9 @@
 // every other song to the `full` tier. Song names, paths and timings are never written into the repository;
 // they are only read at run time.
 //
-// Instruments round: the other instruments' takes sit next to the guitar's, as live-<instrument>-<take>.wav
-// with live-truth-<instrument>-<take>.json (bass, keys, vocals, drums). The guitar keeps its round-4 names
-// (live-truth-<take>.json without the instrument), so every prepared song stays valid.
+// Per instrument: the other instruments' takes sit next to the guitar's, as live-<instrument>-<take>.wav
+// with live-truth-<instrument>-<take>.json (bass, keys, vocals, drums). The guitar's names have no instrument
+// (live-truth-<take>.json), so every prepared song stays valid.
 //
 // Scratch output (copies of what the app wrote to OPFS, results, browser profiles) goes to
 // SESSION_REALSONGS_WORK, default `<parent of SESSION_REALSONGS>/work/realsong-tests`. It must be outside the
@@ -35,7 +35,7 @@ export const SONG_FILES = Object.freeze(['mix.wav', 'truth.json']);
 export const LIVE_TAKES = Object.freeze(['drift', 'part-drift', 'orig', 'part-orig']);
 
 /**
- * File names of one live take of an instrument, in the song directory. The guitar keeps its round-4 names;
+ * File names of one live take of an instrument, in the song directory. The guitar's have no instrument;
  * the other instruments' are the names the instruments harness writes (`live-<instrument>-<take>.wav`,
  * `live-truth-<instrument>-<take>.json`).
  * @param {import('../../js/contracts/types.js').Instrument} instrument
@@ -137,7 +137,7 @@ export function runId(tier, now = new Date()) {
 }
 
 /**
- * Imports of prepared songs for the gated unit tests (integration round 4), so that no test names a song, a
+ * Imports of prepared songs for the gated unit tests, so that no test names a song, a
  * time or a scratch path. An explicit `SESSION_REALSONGS_IMPORT` (import directories separated by the path
  * delimiter, each one import: the app's
  * `analysis.json`, `manifest.json`, `stems/`, … as `tools/run-realsong-tests.mjs` copies them out of OPFS)

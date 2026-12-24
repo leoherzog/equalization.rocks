@@ -1,6 +1,6 @@
-// S5: jump graph, vocal phrases, intensity and stage B orchestration
-// (ARCHITECTURE.md §12 S5, §2.8, §6.3, [ANA §5]); stage B, an/follower-ref and the import pipeline's job
-// stem per instrument stem (instruments round, D27-D29).
+// Jump graph, vocal phrases, intensity and stage B orchestration
+// (ARCHITECTURE.md §2.8, §6.3, [ANA §5]); stage B, an/follower-ref and the import pipeline's job
+// stem per instrument stem (D27-D29).
 // Run: node --test test/unit/jumpgraph.test.mjs
 
 import { test, describe } from 'node:test';
@@ -684,7 +684,7 @@ describe('stage B', () => {
     assert.equal(env50[40], JUMP.floorDb);
   });
 
-  // ---- per instrument stem (instruments round, D27-D29) ----
+  // ---- per instrument stem (D27-D29) ----
 
   /** One default-stem (guitar) stage B, shared by the per-stem tests below. */
   let guitarRun = null;
@@ -911,7 +911,7 @@ describe('stage B', () => {
     assert.deepEqual(t2.parts.vocals, t1.parts.vocals, 'the vocals part is kept');
     assert.deepEqual(t2.parts.bass, { onsetRate: rb.instrumentOnsetRate, activeFrac: rb.instrumentActiveFrac });
     assert.equal(JSON.stringify([t2.instrumentOnsetRate, t2.instrumentActiveFrac]), pair, 'legacy pair still untouched');
-    // The legacy stem (no stem in the args, as before this round) writes the pair exactly as the old worker line did.
+    // The legacy stem (no stem in the args) writes the pair and leaves the parts alone.
     const rg = await follow(undefined);
     const old = (intensity, res) => ({ ...intensity, instrumentOnsetRate: res.instrumentOnsetRate ?? null, instrumentActiveFrac: res.instrumentActiveFrac ?? null });
     assert.equal(JSON.stringify(mergeFollowerRefResult(g.intensity, rg, { modelId })), JSON.stringify(old(g.intensity, rg)));

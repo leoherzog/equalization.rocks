@@ -1,7 +1,7 @@
-// Real-song suite (fix round 4, T5): the app's analysis.json against a song with a click track.
+// Real-song suite: the app's analysis.json against a song with a click track.
 //
-// A Node port of the parts of the round-3 real-song evaluation script (`ana_eval.py`) that the suite asserts,
-// plus the section checks of fix round 4 (T2):
+// A Node port of the parts of the real-song evaluation script `ana_eval.py` that the suite asserts,
+// plus the section checks:
 // - beats against the click (F-measure, ±70 ms, greedy nearest matching, over the click span: from 1 s after
 //   the first click to the last click; beats after the music stops would otherwise count as false positives);
 // - the song tempo against the click tempo;
@@ -235,7 +235,7 @@ export function sectionMetrics(analysis, dump, reference) {
 }
 
 /**
- * The second half of the restated T2 criterion (integration round 4): step 3b only removes same-label
+ * The second half of the sections criterion (thresholds.mjs): step 3b only removes same-label
  * boundaries, so the boundaries before it (the kept ones plus `info.merged`) bound what any label-preserving
  * merge can keep. Every label change stays, and the remaining budget of (sections − 1) boundaries holds at most
  * that many same-label ones; the kept good boundaries must reach that optimum. Same rule as the gated

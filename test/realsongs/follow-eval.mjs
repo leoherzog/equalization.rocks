@@ -1,6 +1,6 @@
-// Real-song suite (fix round 4, T5): the follower, offline, on the prepared live takes.
+// Real-song suite: the follower, offline, on the prepared live takes.
 //
-// A Node port of the round-3 real-song follower script (`follow-run.mjs`) with fix round 4's metrics (T3):
+// A Node port of the real-song follower script `follow-run.mjs`:
 // the follower core (js/follow/follower.js of the tree under test) is driven with 128-sample chunks, as the
 // headphone configuration (no bleed term), from x0 = 0, with the reference file the import wrote and the
 // import's analysis as its grid. Scores against the take's live truth (live time → song position, 100 Hz):
@@ -8,10 +8,10 @@
 // - the longest stretch in which the follower reports TRACK or SETTLE while more than one click off (an
 //   episode still open at the end of the take counts too).
 //
-// Instruments round: the reference of the player's stem (instrumentReference). The legacy stem's is the one
+// Per instrument: the reference of the player's stem (instrumentReference). The legacy stem's is the one
 // the import wrote; any other stem's is computed here with the tree's own stage B (runFollowerRef with the
 // stem, as `an/follower-ref` does in the app) from the import's separated stems, so a tree whose stage B
-// ignores the stem (the round-start code) is judged on what it would really build.
+// ignores the stem is judged on what it would really build.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,8 +43,8 @@ export function legacyRefEntry(manifest, modelId, legacyStem = contractLegacyRef
 
 /**
  * The follower modules of a code tree: the Follower and decodeRef, stage B's runFollowerRef, and the tree's
- * legacy reference stem (its js/contracts/instruments.js; a tree without it, such as the round-start one,
- * built every reference from instrumentStem(modelId, 'guitar')).
+ * legacy reference stem (its js/contracts/instruments.js; a tree without it
+ * builds every reference from instrumentStem(modelId, 'guitar')).
  * @param {string} root
  * @returns {Promise<{ Follower: any, decodeRef: (b: Uint8Array) => any, runFollowerRef: (env: any) => Promise<any>,
  *   legacyRefStem: (modelId: string) => string }>}

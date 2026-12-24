@@ -1,6 +1,6 @@
-// Unit tests for the follower front end (ARCHITECTURE.md §12 R2 "features"): bands, levels, chroma,
+// Unit tests for the follower front end (ARCHITECTURE.md §8.2): bands, levels, chroma,
 // gain invariance, the onset scale and its pre-seeding, the shared onset picker, the reference gate,
-// the low-resolution features, the coarse tier's dense candidates and activity masking (fix round 4),
+// the low-resolution features, the coarse tier's dense candidates and activity masking,
 // the Framer, the `.bin` format and module purity.
 //
 //   node --test test/unit/features.test.mjs
@@ -215,7 +215,7 @@ describe('onset picker', () => {
   });
 
   test('the whole 38-bar score: every strum except right after the riff, the riff notes, few extra picks', () => {
-    // Known limitation (documented in the handback): the riff's single notes reach ΣO/scale of 6–18
+    // Known limitation: the riff's single notes reach ΣO/scale of 6–18
     // and hold the 10 s p95 scale high into the first two bars of the second chorus (bars 28–29),
     // where the quieter up-strums fall below the threshold. Everything else is found within 1 frame.
     const part = renderPart({ fromBar: 0, toBar: 38 });
@@ -766,7 +766,7 @@ describe('follower profiles: extractor, gates, coarse guard, dead reckoning (ins
   });
 
   /**
-   * refActivity as the round-start code (git c4a06f3) wrote it, for the identity check of the default path.
+   * refActivity without a hold, written out independently for the identity check of the default path.
    * @param {ArrayLike<number>} levelDb
    */
   function refActivityR4(levelDb, fps = 50) {
@@ -983,7 +983,7 @@ describe('follower profiles: extractor, gates, coarse guard, dead reckoning (ins
       assert.ok(Math.abs(tr.cur - 439) <= 1, `tracking at ${tr.cur}`);
       return tr;
     };
-    // Gated frames: off (null) holds, on advances by round(c0 + adv·k); adv 0 holds as before.
+    // Gated frames: off (null) holds, on advances by round(c0 + adv·k); adv 0 holds too.
     const hold = settled(null);
     const c0 = hold.cur;
     for (let k = 0; k < 20; k++) assert.equal(hold.step(null, false, 0.9).cur, c0, 'GF: gated frames hold');

@@ -1,4 +1,4 @@
-// Unit tests for the loopback calibration maths and store (ARCHITECTURE.md §10.1, §12 B1, [IN §9]).
+// Unit tests for the loopback calibration maths and store (ARCHITECTURE.md §10.1, [IN §9]).
 // Run: node --test test/unit/latency-math.test.mjs
 
 import { test, describe } from 'node:test';
@@ -380,10 +380,10 @@ describe('calibrate: bleed and bias per instrument (instruments round D33)', () 
     renderQuantumSize: 128, baseLatency: 0.0053, outputLatency: 0.012, engineOffsetMs: 0.2, loopChannel: 1,
     headphones: false, inputLabel: 'Scarlett 2i2 USB', sinkId: '', date: '2026-12-06T12:00:00.000Z',
   });
-  /** The fields makeCalibration wrote before this round, in order. */
+  /** The fields a guitar record keeps, in order. */
   const FIELDS_BEFORE = ['rttFrames', 'rttMs', 'jitterMs', 'polarity', 'psr', 'runs', 'sampleRate', 'renderQuantumSize', 'baseLatency',
     'outputLatency', 'engineOffsetMs', 'bleedG', 'noiseFloorDb', 'headphones', 'biasMs', 'loopChannel', 'inputLabel', 'sinkId', 'date', 'method'];
-  /** fol/configure as Follow mode built it before this round (follow-service.js:624 at c4a06f3). */
+  /** The `fol/configure` arguments guitar must keep, written out literally. */
   const configureBefore = (cal, headphones) => ({
     rtFrames: Math.max(0, Number(cal.rttFrames) || 0),
     bleedG: headphones ? null : (Array.isArray(cal.bleedG) ? cal.bleedG : null),
@@ -418,7 +418,7 @@ describe('calibrate: bleed and bias per instrument (instruments round D33)', () 
     const cal = { ...base(), biasMs: -12 };
     const key = saveCalibration(cal, { storage });
     const json0 = JSON.stringify(cal);
-    // Guitar: exactly the update of before this round.
+    // Guitar: the top-level fields only.
     assert.deepEqual(partPatch(cal, 'guitar', { biasMs: 5 }), { biasMs: 5 });
     assert.deepEqual(partPatch(cal, 'guitar', { bleedG: [0.01], noiseFloorDb: -55, channel: 1 }), { bleedG: [0.01], noiseFloorDb: -55 });
     assert.deepEqual(partPatch(cal, undefined, { biasMs: 5 }), { biasMs: 5 });
@@ -495,7 +495,7 @@ describe('calibrate: bleed and bias per instrument (instruments round D33)', () 
     const date = '2026-12-06T12:00:00.000Z';
     const head = statusText(base(), true).split(' No timing bias')[0];
     const cal = { ...base(), date, biasMs: -12, bleedG: [0.01], parts: { vocals: { ...vocals, biasMs: 0 }, drums: { bleedG: null, noiseFloorDb: null, channel: null, biasMs: 4 } } };
-    // Guitar: the sentences of before this round.
+    // Guitar: the plain sentences.
     assert.equal(statusText(base(), false), `${head} No timing bias learned yet. Speaker bleed not measured yet.`);
     assert.equal(statusText(cal, false), `${head} Learned timing bias: −12 ms. Speaker bleed measured.`);
     assert.equal(statusText(cal, true), `${head} Learned timing bias: −12 ms.`);
@@ -536,7 +536,7 @@ describe('calibrate: bleed and bias per instrument (instruments round D33)', () 
     assert.deepEqual(loadCalibration(key, { storage }), last);
     assert.deepEqual(svc.current, last, 'published');
     assert.deepEqual(validateCalibration(last), []);
-    // No calibration for this input yet: nothing to save, as before.
+    // No calibration for this input yet: nothing to save.
     values.input = { ...values.input, label: 'Another input' };
     assert.equal(svc.saveBias(5, 'vocals'), null);
     assert.equal(svc.saveBias(5), null);
@@ -611,7 +611,7 @@ describe('calibrate: bleed and bias per instrument (instruments round D33)', () 
 
   test('estimateBleed stores the bleed for the player\'s instrument: guitar\'s top-level fields as before; another part\'s slot with the Follow input channel', async () => {
     {
-      // Guitar: exactly the update of before this round (no channel, no parts).
+      // Guitar: the top-level fields only (no channel, no parts).
       const { svc, cal, stored, log } = bleedRig({ instrument: 'guitar', channel: 1 });
       const next = await svc.estimateBleed({ seconds: 5 });
       assert.equal(JSON.stringify(stored()), JSON.stringify({ ...cal, ...BLEED }));
@@ -757,7 +757,7 @@ describe('calibrate: bleed and bias per instrument (instruments round D33)', () 
       assert.match(status.textContent, /Speaker bleed not measured for your vocals on input 2 yet\.$/);
     }
     {
-      // Guitar: the prompt and the messages of before this round.
+      // Guitar: the plain prompt and messages.
       const { ctx, svc, said } = bleedRig({ instrument: 'guitar', channel: 1 });
       const { els, doc } = page();
       mount(/** @type {any} */ (ctx), doc);

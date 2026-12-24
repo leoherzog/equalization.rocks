@@ -1,4 +1,4 @@
-// Follower profiles per stem (instruments round, js/follow/profile.js, ARCHITECTURE.md D30): the profile table,
+// Follower profiles per stem (js/follow/profile.js, ARCHITECTURE.md D30): the profile table,
 // the reference header that carries a profile (and stays byte-identical for the default one), the live front end
 // that applies it, and the band-part fixtures (test/fixtures/band-parts.mjs) followed with each stem's profile.
 // Prints a JSON summary of the measured band-part results.
@@ -104,7 +104,7 @@ describe('the reference header per profile', () => {
       assert.equal(by[stem].buf.byteLength, by.guitar.buf.byteLength);
       for (const k of ['F', 'active', 'lowres', 'onsetRaw']) assert.equal(sha1(by[stem].ref[k]), sha1(by.guitar.ref[k]), `${stem} ${k}`);
     }
-    // SHA-1 of the encoded references as the round-start code (git c4a06f3) writes them: any change to the default
+    // SHA-1 of the encoded default-profile references: any change to the default
     // path changes these, and needs a FEATURE_VERSION bump (profile.js).
     assert.equal(sha1(by.guitar.buf), 'b6d2d577ec60594d32346c6e73ba46d46b59eb9e', 'guitar .bin');
     assert.equal(sha1(by.piano.buf), '744f2d8e8172c4017ded3e6b93da3c263b36abc1', 'piano .bin');

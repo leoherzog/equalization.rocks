@@ -1,4 +1,4 @@
-// Real-song suite (fix round 4, T5): block readers for long stereo files, so a five-minute song's ten or so
+// Real-song suite: block readers for long stereo files, so a five-minute song's ten or so
 // stereo stems never have to be in memory at once.
 //
 // - WAV: PCM16 or IEEE float32, interleaved (the layout of tools/make-test-song.py: mix.wav PCM16, stems

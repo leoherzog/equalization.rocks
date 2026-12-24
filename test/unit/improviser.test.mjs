@@ -1,6 +1,6 @@
-// Unit tests for js/nav/improviser.js (ARCHITECTURE.md §9.4, §12 N3).
+// Unit tests for js/nav/improviser.js (ARCHITECTURE.md §9.4).
 //
-// The improviser runs against a "fake engine" around the real S6 Planner and TimeMap (pure modules): every 25 ms
+// The improviser runs against a "fake engine" around the real Planner and TimeMap (pure modules): every 25 ms
 // tick goes through `planner.tick`, the planner's `bar-ahead` events drive `Improviser.onBar`, its requests go
 // through `planner.requestEdge`, and the commits, passes and cancels come back through `onEdge`, as in
 // `install()`. A synthetic follower posts a FollowerUpdate every 20 ms whose state is a function of the time and
@@ -550,7 +550,7 @@ describe('explicit cues, R4 and the switch', () => {
   test('no decision within 8 bars after an explicit jump lands; 8 bar lines after it, decisions resume', async () => {
     // Jump 5 → 10 lands 6 bar lines before the solo end (16): blocked there.
     const near = rig({ a: soloSong(), x0: 6, I: 0.9 });
-    // Run to t = 22: bar line 16's bar-ahead event (the R1 decision point) comes at t ≈ 17.6 s (integration round 3).
+    // Run to t = 22: bar line 16's bar-ahead event (the R1 decision point) comes at t ≈ 17.6 s.
     await near.run(22, [{ t: 2.5, fn: explicit(near, 5, 10) }]);
     assert.deepEqual(near.engine.committed('next').length, 1);
     assert.equal(near.engine.requests.filter((r) => r.kind === 'improv').length, 0, 'R1 blocked at bar line 16 (6 lines after the landing)');
@@ -644,9 +644,9 @@ describe('explicit cues, R4 and the switch', () => {
 
 describe('R1 driven by the real IntensityFollower (§9.5 → §9.4)', () => {
   // SOLO song: reference rate 4/s in the verses, 8/s in the solo (twice the song's median density). The player follows
-  // the recording at 2.5× the reference rate (R2: the live picker counts strums 2.5–3.5× as often) at their usual
+  // the recording at 2.5× the reference rate (the live picker counts strums 2.5–3.5× as often) at their usual
   // level of −20 dB, from verse 1 on; `boost` and `denser` change bars of the solo. FollowLevels come at 10 Hz with the
-  // live rate averaged over the 2 s window, as R2's picker reports it.
+  // live rate averaged over the 2 s window, as the follower's picker reports it.
   const refRate = (b) => (b < 4 ? 0 : b >= 8 && b < 16 ? 8 : 4);
   const take = ({ boost = () => 0, denser = () => 1 } = {}) => (_t, x) => {
     const b = Math.floor(x / BAR);

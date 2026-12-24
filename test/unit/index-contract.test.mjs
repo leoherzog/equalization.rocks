@@ -1,14 +1,14 @@
 // Text checks of index.html, the one document of the site: the host shell, and Session Musician's markup in two
-// templates (DESIGN B.1, C.1, F.0). No browser: the file is scanned as text.
+// templates. No browser: the file is scanned as text.
 //   node --test test/unit/index-contract.test.mjs
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-/** True since Session's markup is the converted one (DESIGN F); false skipped the final-state group during the transplant. */
+/** False skips the final-state group (markup not converted to Web Awesome). */
 const FINAL = true;
 
-// DESIGN F.0 rule 3. KEPT: every id of the old Session page that survives (the form `mixer` became `stems`).
+// KEPT: the ids that existed before the Web Awesome conversion (the form `mixer` is `stems`).
 const KEPT_IDS = `
   alerts allow-input announcer app band-intensity bench bench-title ble-why calibration-status click-volume
   confirm-body confirm-dialog connect connect-title count-in count-in-bars cue-status cues
@@ -96,7 +96,7 @@ const where = (el) => `<${el.tag}${el.attrs.id ? ` id="${el.attrs.id}"` : ''}> a
 const SESSION_TEMPLATES = ['tpl-session', 'tpl-session-gate'];
 const inSession = (el) => SESSION_TEMPLATES.some((id) => inside(el, one(id)));
 
-/** DESIGN F.0 rule 1: where the kit lets the `hidden` attribute hide an element. */
+/** Where the kit lets the `hidden` attribute hide an element. */
 function hiddenAllowed(el) {
   if (el.tag.startsWith('wa-')) return true;
   if (/(^|\s)wa-(stack|cluster|grid|flank|split|frame)\b/.test(el.attrs.class ?? '')) return false;
@@ -306,7 +306,7 @@ describe('index.html: Session Musician templates', () => {
     assert.doesNotMatch(html, /type="submit"/);
   });
 
-  // The state after the conversion to Web Awesome components (DESIGN F). Enabled by the package that finishes it.
+  // The markup built from Web Awesome components.
   describe('final state', { skip: !FINAL && 'Session markup is still the transplanted native markup' }, () => {
     test('every hidden attribute is on an element the kit hides', () => {
       for (const el of els.filter((e) => 'hidden' in e.attrs)) assert.ok(hiddenAllowed(el), where(el));
@@ -342,7 +342,7 @@ describe('index.html: Session Musician templates', () => {
       }
     });
 
-    test('ids (DESIGN F.0 rule 3): kept and new ids exactly once, removed ids gone, nothing else', () => {
+    test('ids: kept and new ids exactly once, removed ids gone, nothing else', () => {
       for (const id of [...KEPT_IDS, ...NEW_IDS]) one(id);
       for (const id of REMOVED_IDS) assert.equal(byId(id).length, 0, `removed id "${id}"`);
       const known = new Set([...KEPT_IDS, ...NEW_IDS]);

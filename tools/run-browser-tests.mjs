@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Browser test runner (ARCHITECTURE.md §12 F3, §13.1–13.2).
+// Browser test runner (ARCHITECTURE.md §13.1–13.2).
 //
 //   node tools/run-browser-tests.mjs [filter] [--profile NAME] [--chrome-beta] [--headed] [--with-full] [--realsongs]
 //
@@ -22,7 +22,7 @@
 //   none of whose steps match fails with "0 steps ran", and the summary line names the filter.
 // - Prints one JSON line per test and a summary line on stdout, writes $S/results/<test>.json,
 //   and exits 1 on any failure.
-// - Opt-in real-song group (fix round 4, T5): with --realsongs the specs in test/realsongs/*.spec.mjs are
+// - Opt-in real-song group: with --realsongs the specs in test/realsongs/*.spec.mjs are
 //   discovered too (filter `realsong` selects only them). They need SESSION_REALSONGS (licensed songs kept
 //   outside the repository, ARCHITECTURE.md §13.7) and report a skip without it. Without --realsongs nothing
 //   changes.

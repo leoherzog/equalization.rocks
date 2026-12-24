@@ -1,6 +1,6 @@
 // Unit tests for the generic HID/USB byte/bit decoder (js/input/raw-byte-decoder.js) and the WebHID and
 // WebUSB sources built on it (js/input/sources/hid.js, usb.js), driven through fake devices
-// (ARCHITECTURE.md §2.12, §12 N1; [IN §4, §5]).
+// (ARCHITECTURE.md §2.12; [IN §4, §5]).
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 

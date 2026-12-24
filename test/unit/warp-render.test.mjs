@@ -1,4 +1,4 @@
-// Tier B's bleed estimate per part (js/bench/warp-render.js, instruments round D35): the follower's bleed gain and
+// Tier B's bleed estimate per part (js/bench/warp-render.js, D35): the follower's bleed gain and
 // noise floor come from the first TIER_B.calibS of a mic in which the part is silent. 'start' takes the render's
 // mic itself, which holds only where the part is tacet there; 'muted' rebuilds the exact instrument-muted mic from
 // the render's own delayed bleed and the noise it added (`mutedMic`). The render itself needs Web Audio; these

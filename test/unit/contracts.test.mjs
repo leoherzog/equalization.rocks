@@ -1,4 +1,4 @@
-// Unit tests for F1 contracts: node --test test/unit/contracts.test.mjs
+// Unit tests for contracts: node --test test/unit/contracts.test.mjs
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -395,7 +395,7 @@ describe('instruments', () => {
   });
 
   test('mergeFollowerRefs equals the old model-only merge on stem-less entries', () => {
-    // pipeline.js mergeRefs before this round
+    // the model-only merge rule
     const oldMerge = (list, ref) => {
       const keep = (list ?? []).filter((r) => !(ref && r.sr === ref.sr && r.featureVersion === ref.featureVersion && r.modelId === ref.modelId));
       return ref ? [...keep, ref] : keep;
@@ -568,7 +568,7 @@ describe('instruments', () => {
     assert.equal(followerRefMissing(man([L6]), withBass, 'bass'), true, 'rates but no entry');
     assert.equal(followerRefMissing(man([L6, BASS6]), { ...a, stageB: 'pending', intensity: null }, 'bass'), false);
     assert.equal(followerRefMissing(man([L4], 'scnet4'), a, instrumentStem('scnet4', 'keys')), false, 'SCNet keys uses the legacy other reference');
-    // for every song imported before this round it is today's model-only check
+    // for a song with only the legacy stem's reference it is the model-only check
     const hadRef = (m) => (m.followerRefs ?? []).some((x) => x.sr === 44100 && x.featureVersion === C.FEATURE_VERSION && x.modelId === m.separation?.modelId);
     for (const m of [man([L6]), man([]), man([L4]), man([L4], 'scnet4'), man([{ ...L6, featureVersion: 1 }]), man([L6], null), man([L6], 'htdemucs6s_full')]) {
       assert.equal(followerRefMissing(m, a, undefined), !hadRef(m), JSON.stringify(m));
@@ -888,7 +888,7 @@ describe('schema: follower update, jump edge, calibration', () => {
     assert.deepEqual(validateJumpEdge({ id: 'e2', kind: 'next', cutX: 8, landX: 12, xfadeS: 0.12, quality: Infinity, stemPolicy: {}, status: 'ready' }), []);
     assert.deepEqual(validateCalibration(calib()), []);
     assert.deepEqual(validateCalibration({ ...calib(), method: 'estimate', runs: 0, loopChannel: null, bleedG: [1.2, 0.5], noiseFloorDb: -70 }), []);
-    // optional outputLabel (fix round 4): a name, or '' when unknown
+    // optional outputLabel: a name, or '' when unknown
     assert.deepEqual(validateCalibration({ ...calib(), outputLabel: 'Default - Wired headphones' }), []);
     assert.deepEqual(validateCalibration({ ...calib(), outputLabel: '' }), []);
   });

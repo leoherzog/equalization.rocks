@@ -1,5 +1,5 @@
-// Unit tests for S3 separation DSP: node --test test/unit/separation-dsp.test.mjs
-// (ARCHITECTURE.md §12 S3, §2.7, §5.3). Pure modules only; the models are replaced by deterministic
+// Unit tests for separation DSP: node --test test/unit/separation-dsp.test.mjs
+// (ARCHITECTURE.md §2.7, §5.3). Pure modules only; the models are replaced by deterministic
 // fake sessions (pure functions of the segment input), so the segment loop, overlap-add, resume,
 // parity and spot check run exactly as in the worker.
 import { test, describe } from 'node:test';
@@ -270,7 +270,7 @@ describe('policy.js', () => {
     assert.equal(policy.PARITY_REPEAT_MIN_SNR_DB, 60);
     assert.equal(policy.PARITY_GPU_RUNS, 3);
     assert.equal(policy.SPOT_CHECK_MIN_SNR_DB, 60);
-    // Not in §2.7: S3 deviation 1, awaiting the architect. Pinned so that the tolerance cannot loosen silently.
+    // Pinned so that the tolerance cannot loosen silently.
     assert.equal(policy.STEM_SNR_FLOOR_DB, 10);
     assert.equal(policy.HTDEMUCS_WEBGPU_OPT, 'disabled');
     assert.equal(policy.WASM_OPT, 'all');

@@ -1,4 +1,4 @@
-// B2 soak spec (ARCHITECTURE.md §10.4 "Soak", §12 B2, §13.1, §14.1): full load in real time on `basic`.
+// soak spec (ARCHITECTURE.md §10.4 "Soak", §13.1, §14.1): full load in real time on `basic`.
 //
 //   node tools/run-browser-tests.mjs soak --profile b2-soak
 //
@@ -12,7 +12,7 @@
 //   A  60 s, the import of `drift` separating (paused while playing) and analysing (stage A, never paused),
 //      pauseSeparationWhilePlaying on → asserted: playbackStats.underrunEvents 0 and capture DROPPED 0
 //   B  pauseSeparationWhilePlaying off  → reported as metrics (not asserted): the separation runs while playing
-//   C  audio-graph churn (INTEGRATION-1 open item 8): every 1.5 s one of mute/unmute and solo/unsolo stems, a seek,
+//   C  audio-graph churn: every 1.5 s one of mute/unmute and solo/unsolo stems, a seek,
 //      the section loop on/off, pause/play, plus main-thread GainNode create/connect/disconnect churn, while the
 //      stretchers, capture and follower run → asserted: underrunEvents 0 and DROPPED 0
 // Underruns come from `AudioContext.playbackStats` (updated once a second: each window is read after 1.2 s idle
@@ -105,7 +105,7 @@ export default async ({ page, baseURL, log }) => {
       const load = async (u) => decodeWav(await (await fetch(u)).arrayBuffer());
       const songs = S.services.songs;
       const id = truth.songId;
-      // A full run shares one origin (and OPFS) across specs: drop a `basic` an earlier spec left (integration round 3).
+      // A full run shares one origin (and OPFS) across specs: drop a `basic` an earlier spec left.
       const del = await songs.delete(id);
       if (del.ok === false) throw new Error(`delete basic: ${JSON.stringify(del)}`);
       const p = songs.paths(id);
@@ -257,13 +257,13 @@ export default async ({ page, baseURL, log }) => {
 
   // ---- A0: playback starts during the first-use GPU/CPU parity check (reported, not asserted) ---------------
   // The device's first import runs the parity check (5 GPU runs and one WASM reference run). `sep/throttle` holds the
-  // separation only between runs (S3: at most one run late, ≈ 0.65 s on WebGPU, ≈ 2.6 s for the WASM run on four
+  // separation only between runs (at most one run late, ≈ 0.65 s on WebGPU, ≈ 2.6 s for the WASM run on four
   // CPU threads), and stage A's analysis is never throttled, so the first seconds of a play started during the
   // check can overlap a running inference. The first import (`short`) is used for this, then finishes.
   await step('window A0: 20 s started during the first import’s parity check (metrics only)', async () => {
     await page.evaluate(() => window.__session.settings.set('pauseSeparationWhilePlaying', true));
     // A full run shares one origin (and OPFS) across specs: earlier specs leave the device's parity verdict and
-    // `short` behind. Remove both, so that this import is the device's first use again (integration round 3).
+    // `short` behind. Remove both, so that this import is the device's first use again.
     await page.evaluate(async () => {
       const S = window.__session;
       const { remove } = await import('/js/storage/opfs.js');

@@ -1,4 +1,4 @@
-// Unit tests for F4 shell: node --test test/unit/shell.test.mjs
+// Unit tests for shell: node --test test/unit/shell.test.mjs
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

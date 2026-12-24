@@ -1,4 +1,4 @@
-// Unit tests for the F3 dev server and test harness (ARCHITECTURE.md §12 F3):
+// Unit tests for the dev server and test harness (ARCHITECTURE.md §13.2):
 // classifyConsole and the runner's pure helpers, tools/serve.py over real HTTP (headers, MIME
 // types, path traversal, Range, mounts), tools/fetch-models.py argument checks, pw.mjs guards,
 // and test/browser/harness.js semantics in Node.

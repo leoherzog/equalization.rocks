@@ -1,8 +1,8 @@
-// Unit tests for js/nav/intensity-follow.js (ARCHITECTURE.md §9.5, §12 N3).
+// Unit tests for js/nav/intensity-follow.js (ARCHITECTURE.md §9.5).
 //
-// Synthetic level streams (10 Hz, 2 s bars) drive the IntensityFollower directly; the last suite streams R2's
+// Synthetic level streams (10 Hz, 2 s bars) drive the IntensityFollower directly; the last suite streams the
 // Karplus-Strong fixture (test/fixtures/ks-guitar.mjs) through the real LiveFrontEnd (features, gate, onset picker)
-// and checks the levels the band would take, which is what N3's refinement of §9.5 was measured on.
+// and checks the levels the band would take, which is what the refinement of §9.5 was measured on.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -175,8 +175,8 @@ describe('IntensityFollower', () => {
     const b = f.targetsForBar(11, { tBar: 22.2 });
     assert.equal(b.level, 'low');
     assert.equal(b.changed, false);
-    // From high with a low target (two steps away), the repeat must not take the second step (integration round 3:
-    // mid → low above is a single step, so it could not show a missing guard).
+    // From high with a low target (two steps away), the repeat must not take the second step
+    // (mid → low above is a single step, so it cannot show a missing guard).
     const g = new IntensityFollower({ analysis: analysis(40), stems: STEMS, instrumentStem: 'guitar' });
     const c2 = { t: 0 };
     feed(g, { from: 0, bars: 8, db: -20, clock: c2 });
@@ -327,14 +327,14 @@ describe('IntensityFollower', () => {
 
   test('a player who follows the recording reads dense 0.5 in every section, whatever the section’s density', () => {
     // Reference: 4/s in bars 0–7 (the song's median), 8/s in bars 8–15, 2/s in bars 16–23, 4/s again from 24. The player
-    // plays 2.5× the reference rate (R2's live/reference gap), reported over the live 2 s window, at the usual level.
+    // plays 2.5× the reference rate (the live/reference gap), reported over the live 2 s window, at the usual level.
     const ref = (b) => (b < 8 ? 4 : b < 16 ? 8 : b < 24 ? 2 : 4);
     const a = analysis(32, { rate: ref, active: () => 1 });
     const f = new IntensityFollower({ analysis: a, stems: STEMS, instrumentStem: 'guitar' });
     close(f.diag.refMed, 4, 1e-12);
     /**
      * The live rate over the 2 s window ending at x: k × the reference, × factor from bar `from` on (time-weighted; in
-     * the first 2 s of the stream over the time so far, as R2's LiveFrontEnd reports it).
+     * the first 2 s of the stream over the time so far, as LiveFrontEnd reports it).
      */
     const windowRate = (x, k = 2.5, from = Infinity, factor = 1) => {
       let r = 0;
@@ -412,7 +412,7 @@ describe('measured on R2’s Karplus-Strong fixture through the real LiveFrontEn
     const fx = makeFixture('steady', { headphones: true });
     const g = fixtureGrid(fx.ref.length / SR);
     const ref = computeReference(fx.ref, { sr: SR, grid: g });
-    // As stage B builds it: per-bar onset rate and activity from the reference, barDb from the instrument stem (S5).
+    // As stage B builds it: per-bar onset rate and activity from the reference, barDb from the instrument stem.
     const refDb = barLevelsDb(fx.ref, { bars: g.bars, duration: fx.ref.length / SR }, { sampleRate: SR });
     const a = { bars: g.bars, intensity: { stems: STEMS, barDb: STEMS.map((s) => (s === 'guitar' ? refDb : refDb.map(() => -30))), instrumentOnsetRate: Array.from(ref.instrumentOnsetRate), instrumentActiveFrac: Array.from(ref.instrumentActiveFrac) } };
     const guitar = Float32Array.from(fx.live, (v, k) => v - fx.liveBleed[k]);

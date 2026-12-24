@@ -115,7 +115,7 @@
     }
 
     /**
-     * Fix round 4: the analysis' tempo against truth.json's tempo curve. The song tempo is compared with
+     * The analysis' tempo against truth.json's tempo curve. The song tempo is compared with
      * the truth's 60 / median interval; every localBpm of a beat inside the music with the curve at the
      * nearest truth beat. Relative errors.
      */
@@ -189,7 +189,7 @@
           assert(analysis.sectionsSource === 'linkseg', `${song}: sections from ${analysis.sectionsSource} (${info?.linksegError})`);
           if (recall < 0.6) log(`${song}: section recall ${recall} is below the expected 0.6`);
           if (song === 'basic') assert(ms <= 20000, `stage A of basic took ${ms} ms > 20 s`);
-          // Fix round 4: songBpm and every localBpm within 0.5 % of the truth tempo curve.
+          // songBpm and every localBpm within 0.5 % of the truth tempo curve.
           const te = tempoVsTruth(analysis, truth);
           metric(`${song}.truthSongBpm`, round(te.truthSong, 4));
           metric(`${song}.songBpmErrPct`, round(100 * te.song, 3), '%');

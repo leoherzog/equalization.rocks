@@ -1,4 +1,4 @@
-// R3 follow spec (ARCHITECTURE.md §8.4–8.6, §12 R3, §13.1): Follow mode through the real app on `basic`.
+// follow spec (ARCHITECTURE.md §8.4–8.6, §13.1): Follow mode through the real app on `basic`.
 //
 //   node tools/run-browser-tests.mjs follow --profile r3-follow
 //
@@ -6,12 +6,12 @@
 //   - `basic` is seeded into OPFS with its truth stems under the HTDemucs names (drums, bass, keys → other, vocals,
 //     guitar; piano silent) and its truth analysis (stage B 'skipped'), then `importer.repair()` runs stage B, which
 //     writes the follower reference from the guitar stem. (The separated guitar stem of the synthetic songs is
-//     near silent, S3/S7 notes, so a real import would give no usable reference.)
+//     near silent, so a real import would give no usable reference.)
 //   - The instrument is `$S/testsongs/basic/live-guitar-drift.wav` (the guitar re-rendered with another timbre at a
 //     drifting tempo, §13.3) played by an AudioBufferSourceNode through `ctx.services.input.setTestSource`. It is
 //     started exactly at the run's `tStart` (live time 0 = song position 0 emitted).
 //   - Calibration injected for the test source's key: {method: 'cable', rttFrames: 0, biasMs: 0}; headphones off.
-// Checks (§12 R3):
+// Checks:
 //   0. Before any input: `#input-device` (a wa-select) has no options and is disabled; with the test source it
 //      offers exactly "Test source". The knob `#follow-lead` (a wa-slider) stores `followKnob` and speaks its value
 //      through `valueFormatter`.
@@ -21,11 +21,11 @@
 //      |x_engine − x_live| ≤ 80 ms over [entry + 8 s, end − 4 s]; |κ̂/κ_truth − 1| ≤ 10 % from entry + 16 s; the
 //      guitar's mute box is checked and disabled while following without headphones.
 //   3. Run 2: follow off at entry + 20 s (the rate returns to κ_ref), on again 5 s later (back to TRACK within 3 s).
-//      Fix round 4 (T3): over the 10 s after that TRACK, mean |follower − player| ≤ 100 ms (round 3: 498 ms) and
-//      the band's mean |x_engine − x_live| ≤ 150 ms (round 3: 363 ms; the resumed run's catch-up seek, §8.5).
-//   4. Fix round 4 (T3): a follower reference written by older code (header version 1, no onset-scale floor, listed
+//      Over the 10 s after that TRACK, mean |follower − player| ≤ 100 ms and
+//      the band's mean |x_engine − x_live| ≤ 150 ms (the resumed run's catch-up seek, §8.5).
+//   4. A follower reference written by older code (header version 1, no onset-scale floor, listed
 //      under featureVersion 1) is detected when the song is reopened and rebuilt at FEATURE_VERSION.
-//   5. Leaving the Session Musician tab switches follow mode off (DESIGN E.3); coming back restarts nothing.
+//   5. Leaving the Session Musician tab switches follow mode off; coming back restarts nothing.
 // The song is seeded straight into storage rather than imported through wa.mjs importSong: the follower needs the
 // truth guitar stem as its reference (see above), which an import cannot give. It is opened from the library row
 // with openSong, the way a user does.
@@ -146,7 +146,7 @@ export default async ({ page, baseURL, log }) => {
       const load = async (u) => decodeWav(await (await fetch(u)).arrayBuffer());
       const songs = S.services.songs;
       const id = truth.songId;
-      // A full run shares one origin (and OPFS) across specs: drop a `basic` an earlier spec left (integration round 3).
+      // A full run shares one origin (and OPFS) across specs: drop a `basic` an earlier spec left.
       const del = await songs.delete(id);
       if (del.ok === false) throw new Error(`delete basic: ${JSON.stringify(del)}`);
       const p = songs.paths(id);
@@ -273,13 +273,13 @@ export default async ({ page, baseURL, log }) => {
       w.channels.forEach((c, i) => buf.getChannelData(i).set(c));
       window.__liveBuf = buf;
       window.__liveIn = new GainNode(ac, { gain: 1 });
-      // Keep the test instrument rendered while Follow mode is off (fix round 4). Chrome renders only what a
+      // Keep the test instrument rendered while Follow mode is off. Chrome renders only what a
       // destination or an automatically pulled node reaches: with the capture gone, the AudioBufferSourceNode's
       // playhead stalled, so after re-enabling the "player" was as far behind the live truth as Follow had been off
       // (5.0 s for a 5.1 s pause, measured from a fol/record of run 2). A real input does not stall. An AnalyserNode
       // is pulled without being connected to anything.
       window.__liveIn.connect(new AnalyserNode(ac));
-      // A full run shares one origin: an earlier spec may have saved a calibration for "Test source" (integration round 3).
+      // A full run shares one origin: an earlier spec may have saved a calibration for "Test source".
       localStorage.removeItem('session.latency.v1');
       S.services.calibration.refresh();
       S.services.input.setTestSource(window.__liveIn);
@@ -394,7 +394,7 @@ export default async ({ page, baseURL, log }) => {
   });
 
   if (run1?.run && scratch) {
-    // The raw run (updates, controller ticks, engine samples) for the handback's analysis.
+    // The raw run (updates, controller ticks, engine samples) for later analysis.
     fs.mkdirSync(path.join(scratch, 'results'), { recursive: true });
     fs.writeFileSync(path.join(scratch, 'results', 'follow-run1.json'), JSON.stringify({ entry, liveEnd, ...run1 }));
   }
@@ -428,7 +428,7 @@ export default async ({ page, baseURL, log }) => {
       });
       check(win.length > 1500, `only ${win.length} alignment samples`);
       check(mean(absX) <= 0.080, `mean |x_engine − x_live| ${(mean(absX) * 1000).toFixed(1)} ms > 80 ms`);
-      // Per 10 s of live time (for the handback).
+      // Per 10 s of live time.
       const per = [];
       for (let a = Math.ceil(entry + 8); a < liveEnd - 4; a += 10) {
         const w = win.filter((s) => s[0] - t0 >= a && s[0] - t0 < a + 10).map((s) => Math.abs(s[1] - xLive(s[0] - t0)));
@@ -441,7 +441,7 @@ export default async ({ page, baseURL, log }) => {
       const kMax = Math.max(...kErr);
       metric('run1.kappa', { ticks: kd.length, maxRelErrPct: Number((kMax * 100).toFixed(2)), meanRelErrPct: Number((mean(kErr) * 100).toFixed(2)) });
       check(kd.length > 1000 && kMax <= 0.10, `max |κ̂/κ_truth − 1| ${(kMax * 100).toFixed(2)} %`);
-      // States, confidence and the controller per section (R2: low confidence early in chorus 2).
+      // States, confidence and the controller per section (confidence is low early in chorus 2).
       const sections = [['verse 1', 8, 24], ['chorus 1', 24, 40], ['verse 2', 40, 56], ['chorus 2', 56, 72], ['solo', 72, 88], ['chorus 3', 88, 104], ['outro', 104, 112]];
       const bySection = sections.map(([name, xa, xb]) => {
         const u = ups.filter((v) => v[2] >= xa && v[2] < xb);
@@ -531,7 +531,7 @@ export default async ({ page, baseURL, log }) => {
     const eng = rec.samples.filter((v) => v[0] >= onAt && v[0] <= onAt + 10).map((v) => Math.abs(v[1] - xLive(v[0] - t0)));
     const avg = (a) => (a.length ? Number(((a.reduce((x, y) => x + y, 0) / a.length) * 1000).toFixed(1)) : null);
     metric('run2.afterReenable', { updates: after.length, trackPct: Math.round((100 * err.length) / Math.max(1, after.length)), followerMeanErrMs: avg(err), engineMeanErrMs: avg(eng), engineMaxErrMs: eng.length ? Number((Math.max(...eng) * 1000).toFixed(1)) : null });
-    // Fix round 4: the 10 s after the follower is back in TRACK.
+    // The 10 s after the follower is back in TRACK.
     const afterT = rec.updates.filter((u) => u[0] >= tr.tCap && u[0] <= tr.tCap + 10);
     const errT = afterT.filter((u) => u[1] === 'TRACK').map((u) => Math.abs(u[2] - xLive(u[0] - t0)));
     const errAll = afterT.map((u) => Math.abs(u[2] - xLive(u[0] - t0)));
@@ -540,7 +540,7 @@ export default async ({ page, baseURL, log }) => {
     check(errT.length > 300 && /** @type {number} */ (avg(errT)) <= 100, `follower after re-enabling: mean ${avg(errT)} ms over ${errT.length} TRACK updates (> 100 ms)`);
     // The band's error: it played at κ_ref, ≈ 0.23 s behind the accelerating player, while follow was off. The run is a
     // resumed one (seeded at the player's extrapolated position), so the controller closes that lag with one catch-up
-    // seek once the first lock has held 1 s (§8.5 as built, fix round 4); without it the probation's ramp left the
+    // seek once the first lock has held 1 s (§8.5); without it the probation's ramp leaves the
     // band 152–169 ms off over these 10 s.
     const catchUp = rec.diags.filter((d) => d[0] >= onAt && d[5] !== null).map((d) => ({ afterTrackS: Number((d[0] - tr.tCap).toFixed(2)), deltaS: Number(d[5].toFixed(3)) }));
     metric('run2.seeksAfterReenable', catchUp);
@@ -555,7 +555,7 @@ export default async ({ page, baseURL, log }) => {
     check(cal && Number.isFinite(cal.biasMs), `calibration after switching off: ${JSON.stringify(cal)}`);
   });
 
-  // ---- 4. a reference written by older code is rebuilt on open (fix round 4) ------------------------------
+  // ---- 4. a reference written by older code is rebuilt on open ------------------------------
   await step('an old-version follower reference is detected on reopening and rebuilt at FEATURE_VERSION', async () => {
     const r = await page.evaluate(async (id) => {
       const S = window.__session;
@@ -600,7 +600,7 @@ export default async ({ page, baseURL, log }) => {
     await until(() => window.__session.store.get('follow')?.available === true, null, 20000, 'follow mode available with the rebuilt reference');
   });
 
-  // ---- 5. leaving the tab (DESIGN E.3) -----------------------------------------------------------------
+  // ---- 5. leaving the tab -----------------------------------------------------------------
   await step('leaving the tab switches follow mode off; returning restarts nothing', async () => {
     await setChecked(page, '#follow-toggle', true);
     await until(() => window.__session.store.get('follow')?.phase === 'on', null, 20000, 'follow mode on before leaving');

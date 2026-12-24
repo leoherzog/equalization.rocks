@@ -1,12 +1,12 @@
-// T1 (fix round 4): song tempo, local tempo and beat length from frame-quantised beats.
+// Song tempo, local tempo and beat length from frame-quantised beats.
 // Run: node --test test/unit/grid-tempo.test.mjs
 //
-// Beat times come from the DBN on the 20 ms Beat This! frame grid. Before fix round 4 the tempo was
-// a median of inter-beat intervals and snapped to a few values (an exact 180 BPM click read as
+// Beat times come from the DBN on the 20 ms Beat This! frame grid. A median of
+// inter-beat intervals snaps to a few values there (an exact 180 BPM click reads as
 // 176.47 BPM). These tests go through the public paths every consumer uses: `buildGrid().tempo`
 // (analysis.json), `Grid.beatLenAt` (planner, cue router, follower, controller), the planner's
 // count-in, `tapTempoPct` with the session's local tempo, and `SongStore.loadAnalysis`/`list` for
-// songs analysed before the fix.
+// songs stored with a median tempo.
 //
 // Optional data (each test skips, visibly, when its variable is unset):
 // - SESSION_TESTSONGS: the synthetic songs' truth.json (`drift`, `waltz`, `basic`, ARCHITECTURE.md §13.3).
@@ -15,7 +15,7 @@
 //   real-song suite wrote (tools/run-realsong-tests.mjs --tier full; analysis.json and beat-logits.f32 as the
 //   app wrote them to OPFS); its truth is the song whose truth.json has the same songId (test/realsongs/
 //   songs.mjs `songImport`). No song name, tempo or path is written here, and nothing from these songs is
-//   ever copied into the repository (integration round 4).
+//   ever copied into the repository.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -103,7 +103,7 @@ function curveTimes(bpmAt, nBeats, t0) {
   return out;
 }
 
-/** The round-3 values, to simulate an analysis.json written before the fix (medians of intervals). */
+/** Median-of-interval values, to simulate an analysis.json that stored them. */
 function round3Tempo(beats) {
   const ibi = beats.slice(1).map((t, i) => t - beats[i]);
   const localBpm = beats.map((_, j) => Math.round((60 / median(ibi.slice(Math.max(0, j - 4), Math.min(beats.length - 1, j + 4)))) * 1e4) / 1e4);
@@ -263,7 +263,7 @@ describe('songs analysed before the fix (load-time migration)', () => {
     };
   }
 
-  /** A song whose stored analysis.json carries the round-3 tempo values. */
+  /** A song whose stored analysis.json carries the median tempo values. */
   async function storeWith(analysis, songId, modelId = null) {
     const opfs = memoryOpfs();
     const songs = new SongStore({ opfs: /** @type {any} */ (opfs) });
@@ -299,7 +299,7 @@ describe('songs analysed before the fix (load-time migration)', () => {
     assert.deepEqual((await cur.loadAnalysis(songId)).tempo, analysis.tempo);
   });
 
-  // The real song's import with the tempo a round-3 import stored: the median of intervals of beats on the
+  // The real song's import with the tempo an older import stored: the median of intervals of beats on the
   // 20 ms frame grid (the stored beats are kept: the load-time migration derives the tempo from them).
   const realImport = songImport('full', ['analysis.json']);
   test('a real song imported before the fix shows the corrected tempo after reload', { skip: realImport ? false : importSkipReason('full', ['analysis.json']) }, async () => {
@@ -363,7 +363,7 @@ describe('real song with a click track (SESSION_REALSONGS)', () => {
     const BPM = 60 / median(clicks.slice(1).map((t, i) => t - clicks[i]));
     assert.ok(relErr(BPM, truthBpm(song.truth)) < 1e-4, `click tempo ${BPM}`);
 
-    // The logits file is the one this analysis came from: the DBN reproduces the stored beats of a round-3
+    // The logits file is the one this analysis came from: the DBN reproduces the stored beats of an older
     // import (frame grid), and the DBN plus the sub-frame refinement those of an import by the current code.
     const dbn = dbnDownbeats(beatL, downL);
     const onFrames = stored.beats.every((/** @type {number} */ t) => Math.abs(t * FPS - Math.round(t * FPS)) < 1e-6);

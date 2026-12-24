@@ -1,4 +1,4 @@
-// S4: Beat This! front end, chunking and the minimal peak picker (ARCHITECTURE.md §12 S4, [ANA §2.2–2.4a]).
+// Beat This! front end, chunking and the minimal peak picker ([ANA §2.2–2.4a]).
 // Run: node --test test/unit/beatthis.test.mjs
 
 import { test, describe } from 'node:test';

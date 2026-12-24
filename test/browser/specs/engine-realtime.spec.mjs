@@ -1,4 +1,4 @@
-// Real-time engine check (ARCHITECTURE.md §12 S6, §13.4): a real AudioContext (autoplay allowed by
+// Real-time engine check (ARCHITECTURE.md §13.4): a real AudioContext (autoplay allowed by
 // the runner's flag) from js/audio/context.js, six Signalsmith nodes, 30 s of playback with
 // audibleState() checked against the wall clock and playbackStats underruns counted; then three song
 // loads in a row (6-stem 20 s, 4-stem 30 s, 6-stem 10 s) reusing the same six nodes, and the third

@@ -1,4 +1,4 @@
-// S7 import spec (ARCHITECTURE.md §2.9, §5.1, §12 S7): the whole import flow through the real UI.
+// import spec (ARCHITECTURE.md §2.9, §5.1): the whole import flow through the real UI.
 //
 //   node tools/run-browser-tests.mjs import --profile s7-import
 //
@@ -16,7 +16,7 @@
 // 6. `waltz/mix.wav`: Delete during the import cancels the job first, then removes the song folder.
 // 7. A dropped (and a picked) `.txt` sets aria-invalid and the helper text; a valid file clears them.
 // 8. The filter (#library-filter, a wa-input) narrows the rows by title or file name; its clear button shows them all.
-// The view is Web Awesome (DESIGN F.3): job cards are wa-cards whose stages pair a wa-progress-bar with a state text,
+// The view is Web Awesome: job cards are wa-cards whose stages pair a wa-progress-bar with a state text,
 // row actions are wa-buttons in a wa-button-group named after the song, and #song-file stays a native file input.
 
 import { createHash } from 'node:crypto';
@@ -419,7 +419,7 @@ export default async ({ page, baseURL, log }) => {
     check(said.some((x) => /Ready to play/.test(x)), `re-import announcements: ${said.join(' | ')}`);
   });
 
-  // ---- 4. repair and regrid (extras for S8) ----------------- ------------------------------------------
+  // ---- 4. repair and regrid ------------------------------------------
   await step('repair after stageB = skipped; regrid', async () => {
     const r = await page.evaluate(async (id) => {
       const { songs, importer } = window.__session.services;

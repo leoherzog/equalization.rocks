@@ -1,11 +1,11 @@
-// Real-song suite (fix round 4, T5): run one tier and judge it.
+// Real-song suite: run one tier and judge it.
 //
 // For every prepared song of the tier (see songs.mjs): import it through the UI in a fresh profile (or reuse a
 // saved import with `from`), then evaluate in Node: the analysis against the click, the sections, the
 // separated stems against the truth stems and the follower on the live takes. Each check compares one
 // measured value with one threshold from thresholds.mjs and is printed with both.
 //
-// Instruments round: besides the guitar (checks unchanged), every requested instrument with live takes is
+// Per instrument: besides the guitar (checks unchanged), every requested instrument with live takes is
 // judged on its own stem: separation.<instrument>.* and follow.<instrument>.* (the drift take against
 // INSTRUMENT_THRESHOLDS; orig takes are reported only). The reference of a stem other than the legacy one is
 // built with the tree's own stage B from the import's stems (follow-eval.mjs instrumentReference) into the
@@ -267,8 +267,8 @@ export async function judgeSong({ song, tier, importDir, ui, uiWhy = 'the UI did
   } else {
     c.fail('sections.evidence', 'LinkSeg outputs of the import', `no ${dumpDir}`);
   }
-  // A reference check this tier asserts fails when its input is missing (integration round 4: it used to be
-  // reported as "not run" while the tier still passed); a tier that only reports it says "not run".
+  // A reference check this tier asserts fails when its input is missing, since
+  // "not run" would let the tier pass; a tier that only reports it says "not run".
   const noInput = (/** @type {string} */ id, /** @type {string} */ title, /** @type {keyof typeof THRESHOLDS} */ key, /** @type {string} */ why) => {
     if (threshold(key, tier) === null) c.missing(id, title, why);
     else c.fail(id, title, why);

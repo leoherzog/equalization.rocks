@@ -1,4 +1,4 @@
-// Controller closed-loop simulation (ARCHITECTURE.md §8.5, §12 R3, §13.5; GF §7.2–§7.3).
+// Controller closed-loop simulation (ARCHITECTURE.md §8.5, §13.5; GF §7.2–§7.3).
 //
 //   node --test test/unit/controller-sim.test.mjs
 //
@@ -6,7 +6,7 @@
 // project's own prototype, restated in JS): a beat-level sensorimotor "virtual player" (phase correction
 // α = 0.4, period correction β = 0.08, pull γ to its preferred tempo, 8 ms motor noise), a follower that
 // reports the player's position 56 ms late with 20 ms of noise every 20 ms, and the engine. Additions to the
-// prototype, as §12 R3 asks:
+// prototype:
 //   - the engine model schedules the controller's rate L_sched = 0.2 s ahead (§7.4) and can seek: a seek cuts at
 //     the next reachable beat (or bar), the song position jumps while the arrangement position stays
 //     continuous, and the follower remaps at tCap ≥ tBar + RT (§8.3, §8.4), which is when the controller gets
@@ -21,7 +21,7 @@
 // The JS PRNG (xoshiro128** + Box–Muller from test/fixtures/ks-guitar.mjs) cannot reproduce numpy's streams, so
 // GF's numbers are matched within the stated tolerances, not digit for digit.
 //
-// Fix round 4 (T4): every simulate() call records whether the latency guard fired (`latencyAt`); a run that does
+// Every simulate() call records whether the latency guard fired (`latencyAt`); a run that does
 // not expect it (`expectLatency` unset) and sees it is listed in `unexpectedLatency`, which the last test asserts
 // empty, so no exact-RT, drift, open-loop or seek case of this file may fire it.
 //
@@ -130,7 +130,7 @@ class SimEngine {
   }
 }
 
-/** Runs in which the latency guard fired without `expectLatency` (fix round 4; asserted empty at the end). */
+/** Runs in which the latency guard fired without `expectLatency` (asserted empty at the end). */
 const unexpectedLatency = [];
 /** simulate() runs so far, and those without `expectLatency` (the ones the final assertion covers). */
 const simRuns = { all: 0, unexpecting: 0 };
@@ -448,7 +448,7 @@ describe('controller units', () => {
 
   test('the controller feeds κ_meas with arrSec − remapSec: a seek remap leaves it continuous', () => {
     // Updates through onUpdate (TRACK, c = 1) of a player at 1.03; at update 300 the follower applies a 0.15 s seek
-    // remap (arrSec and remapSec step together, as R2's follower reports them).
+    // remap (arrSec and remapSec step together, as the follower reports them).
     const c = new TempoController();
     let remap = 0;
     let maxDev = 0;
@@ -882,7 +882,7 @@ describe('seeks and gating (§8.5 items 3–4)', () => {
 
   test('a 10 s low-confidence window (c = 0.3, as R2 measured early in chorus 2): no seeks, no bias learning, the band keeps following', () => {
     // §8.5 weights the phase correction and the κ̂ update by c and gates κ_meas at c ≥ 0.5. The follower's c sits
-    // near 0 for 10–20 s in choruses while its position is accurate (R3 handback), so in TRACK the controller uses
+    // near 0 for 10–20 s in choruses while its position is accurate, so in TRACK the controller uses
     // max(c, 1) once the 4 s probation is over and κ_meas uses every TRACK/SETTLE update; c still gates seeks and
     // the bias. A player who changes tempo inside such a window is still followed.
     const rows = [];
@@ -909,7 +909,7 @@ describe('seeks and gating (§8.5 items 3–4)', () => {
   });
 
   test('seeks need c ≥ 0.5 (§8.5 item 4): a seek-worthy error inside a c = 0.3 window gets no seek; the same error at c = 1 does', () => {
-    // Integration round 3: the low-confidence test above has no seek-worthy error, so it could not catch a missing c gate.
+    // The low-confidence test above has no seek-worthy error, so it could not catch a missing c gate.
     const offs = [[64, 0.7]];
     const low = simulate({ seed: 1, scripted: scripted(1), offsets: offs, lowConf: [[60, 75]], seconds: 80 });
     const high = simulate({ seed: 1, scripted: scripted(1), offsets: offs, seconds: 80 });
@@ -922,7 +922,7 @@ describe('seeks and gating (§8.5 items 3–4)', () => {
 
   test('a follower that locks a bar ahead right after its seed (probation): band leads, no seek, the band stays with the player', () => {
     // The follower re-seeds at the band's position after a tacet; 0.2 s into TRACK it reports the player a bar ahead
-    // for 8 s, then slides back (as R2's follower did after the first entry of basic's verse in the follow spec).
+    // for 8 s, then slides back (as the follower can after the first entry of basic's verse in the follow spec).
     const rows = [];
     for (const seed of [1, 2, 3]) {
       const slide = [];
@@ -944,7 +944,7 @@ describe('seeks and gating (§8.5 items 3–4)', () => {
       const r = simulate({ seed, scripted: (t) => t, tacets: [[0, 8]], offsets: [[9.2, 2], ...slide], seconds: 60, kappa0: 0.97 });
       const lead = r.diags.filter((d) => d.bandLeads);
       const lateAlign = Math.max(...r.diags.filter((d) => d.t > 40 && d.t < 60).map((d) => Math.abs(r.eng.xAt(d.t - SIM.lOut) - d.t)));
-      // (The band then sits 50–70 ms behind: the bias estimator absorbed the lag of κ̂ catching up, R3 handback.)
+      // (The band then sits 50–70 ms behind: the bias estimator absorbed the lag of κ̂ catching up.)
       rows.push({ seed, drift: true, seeks: r.seeks.length, bandLeadsUntil: lead.length ? round(lead[lead.length - 1].t, 2) : null, lateMaxAbsAlignMs: ms(lateAlign), biasMs: ms(r.biasEnd) });
       assert.ok(lead.length && lead[lead.length - 1].t < 26, `seed ${seed}: band leads until ${lead[lead.length - 1]?.t}`);
       assert.ok(lateAlign < 0.08, `seed ${seed}: alignment ${lateAlign} s after the suspicion ended`);
@@ -998,7 +998,7 @@ describe('resumed run (fix round 4, T3)', () => {
     // c < 0.5 for the whole probation: the chance ends with it (later seeks follow the ordinary rule only).
     const low = run({ cLow: 0.3, cUntil: 1 + P + 0.5 });
     assert.ok(low.every((s) => s.t >= 1 + P + 0.5), `low confidence: ${JSON.stringify(low)}`);
-    // The chance belongs to the first lock (T3 verification round 2, problem 2): a first lock that ends inside its
+    // The chance belongs to the first lock: a first lock that ends inside its
     // probation (here 1.5 s at c 0.3, then LOST for 1 s) leaves none for the next lock, whose seeks follow the
     // ordinary rule (after its own probation).
     const carry = run({ cLow: 0.3, cUntil: 2.5, stateAt: (t) => (t < 1 ? 'SETTLE' : t < 2.5 ? 'TRACK' : t < 3.5 ? 'LOST' : 'TRACK'), seconds: 10 });
@@ -1013,9 +1013,9 @@ describe('resumed run (fix round 4, T3)', () => {
 });
 
 describe('latency guard (fix round 4, T4): a measured round trip with the bias estimator on', () => {
-  // The configuration the spiral guard leaves unarmed (§8.5 as built item 6). A round trip that is off by more than
+  // The configuration the spiral guard leaves unarmed (§8.5 item 6). A round trip that is off by more than
   // the estimator's ±60 ms (the output changed after calibrating: Bluetooth headphones add 150–250 ms) made the band
-  // and a compliant player spiral (κ 1.116–1.119 after 180 s at +120 ms, R3 verification). "RT error" here is the
+  // and a compliant player spiral (κ 1.116–1.119 after 180 s at +120 ms). "RT error" here is the
   // calibrated round trip minus the true one, as in the rest of this file.
   test('RT error +120 ms: fires within 90 s on all 5 seeds and κ̂ ends within 0.03 of the player\'s tempo; the warning flag is raised', () => {
     const rows = [];
@@ -1026,7 +1026,7 @@ describe('latency guard (fix round 4, T4): a measured round trip with the bias e
         rows.push({ kind, seed, firedAt: r.latencyAt, kappaEnd: round(r.kappaEnd, 4), playerTempoEnd: round(r.tempoEnd, 4), bAfterMs: fire ? ms(fire.b) : null, bEndMs: ms(r.biasEnd), knob: fire?.knob ?? null });
         assert.ok(r.latencyAt !== null && r.latencyAt <= 90, `${kind} seed ${seed}: the guard fired at ${r.latencyAt}`);
         assert.ok(fire.spiral === true && fire.knob === 0.3, `${kind} seed ${seed}: the firing tick ${JSON.stringify(fire)}`);
-        // The criterion: κ̂ ends within 0.03 of the player's tempo (integration round 4: asserted directly; the
+        // The criterion: κ̂ ends within 0.03 of the player's tempo (asserted directly; the
         // player's own tempo is 1.0 (pref), and both also end near it).
         assert.ok(Math.abs(r.kappaEnd - r.tempoEnd) <= 0.03, `${kind} seed ${seed}: κ̂ ${r.kappaEnd} against the player's ${r.tempoEnd}`);
         assert.ok(Math.abs(r.kappaEnd - 1) <= 0.03, `${kind} seed ${seed}: κ̂ ends at ${r.kappaEnd}`);
@@ -1037,7 +1037,7 @@ describe('latency guard (fix round 4, T4): a measured round trip with the bias e
         assert.equal(r.ctl.storedBiasS, null);
       }
     }
-    // Without any guard the same runs spiral (the round-3 controller's behaviour).
+    // Without any guard the same runs spiral.
     const off = [1, 2, 3].map((seed) => simulate({ seed, rtErr: 0.12, spiralGuard: false }));
     for (const r of off) assert.ok(r.kappaEnd > 1.09 && r.latencyAt === null, `unguarded κ̂ ${r.kappaEnd}`);
     summary.latencyGuard = { rt120: rows, unguardedKappaEnd: off.map((r) => round(r.kappaEnd, 4)) };
@@ -1055,7 +1055,7 @@ describe('latency guard (fix round 4, T4): a measured round trip with the bias e
     }
     // A calibrated round trip that is too short (the sign of "wired calibration, then Bluetooth"): the band slows down.
     // The estimator learns that offset only when the player's tempo agrees with κ̂ early on, so the guard sees it in
-    // some runs only (T4 handback); recorded, not asserted. Follow-service's output check is the first defence there.
+    // some runs only; recorded, not asserted. Follow-service's output check is the first defence there.
     const neg = [];
     for (const rtErr of [-0.12, -0.2]) {
       for (const seed of [1, 2, 3, 4, 5]) {
@@ -1067,7 +1067,7 @@ describe('latency guard (fix round 4, T4): a measured round trip with the bias e
   });
 
   test('no evidence where the spiral guard was already armed, nor for steady open-loop players off κ_ref', () => {
-    // Steady open-loop players at 0.95 / 1.05 / 1.08 pin b at 60 ms (R3 trade-off, item 7) but κ̂ settles: no firing
+    // Steady open-loop players at 0.95 / 1.05 / 1.08 pin b at 60 ms but κ̂ settles: no firing
     // (the final assertion of this file checks every simulate() call; these runs are added for it).
     for (const k of [0.95, 1.05, 1.08]) simulate({ seed: 1, scripted: (t) => k * t, seconds: 180 });
     // With the browser's estimate (not measured) or the estimator off, the spiral guard keeps its job: +60 ms fires it,
@@ -1102,7 +1102,7 @@ const RIG_SONG = 'ab'.repeat(32);
 /**
  * A follow service on fakes (no audio, no worker): a loaded song with a follower reference, a granted input, a
  * calibration measured with output delay 20 ms on "Default - Wired headphones", and an engine that records its
- * rate source. Instruments round: options set the song's model, references and intensity table, the session's
+ * rate source. The options set the song's model, references and intensity table, the session's
  * instrument and stem, Settings, the calibration fields and the input channel; the worker calls, the saved biases
  * and the settings subscriptions are recorded or live, and the session dispatches its events.
  * @param {{ modelId?: string, refs?: any[], intensity?: any, instrument?: string, stem?: string, busy?: boolean,
@@ -1247,7 +1247,7 @@ describe('follow-service: the latency warning and the output check (fix round 4,
 });
 
 describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)', () => {
-  /** A follower-reference entry; the legacy stem's is stem-less, exactly as before this round. */
+  /** A follower-reference entry; the legacy stem's is stem-less. */
   const ref = (modelId, stem) => ({ sr: SAMPLE_RATE, featureVersion: FEATURE_VERSION, modelId, file: 'x', ...(stem ? { stem } : {}) });
   /**
    * An intensity table of 8 bars with every stem at −10 dB except the ones given, as stage B writes it (one
@@ -1260,7 +1260,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
   });
   /** The arguments of a rig's worker calls of one op. */
   const callsOf = (calls, op) => calls.filter((c) => c.op === op).map((c) => c.args);
-  /** fol/configure as Follow mode built it before this round (follow-service.js:624 at c4a06f3). */
+  /** The `fol/configure` arguments guitar must keep, written out literally. */
   const configureBefore = (cal, headphones) => ({
     rtFrames: Math.max(0, Number(cal.rttFrames) || 0),
     bleedG: headphones ? null : (Array.isArray(cal.bleedG) ? cal.bleedG : null),
@@ -1314,7 +1314,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
       assert.deepEqual([store.get('follow').code, store.get('follow').reason], ['no-analysis', FOLLOW_TEXT['no-analysis']]);
     }
     {
-      // No session instrument (a session from before this round): the setting names the part.
+      // No session instrument: the setting names the part.
       const { store } = rig({ stem: 'vocals', settings: { instrument: 'vocals' } });
       assert.equal(store.get('follow').reason, 'Follow mode needs the song’s vocal reference, which is not ready yet. Reopen the song to prepare it.');
     }
@@ -1329,7 +1329,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
 
   test('a stem-less (legacy) entry is the guitar reference, and the keys one on scnet4; a stem entry counts only for its stem; featureVersion 1 counts for none', async () => {
     for (const o of [
-      {}, // guitar, no instrument anywhere (as before this round)
+      {}, // guitar, no instrument anywhere
       { instrument: 'guitar', stem: 'guitar', refs: [ref('htdemucs6s')] },
       { modelId: 'scnet4', instrument: 'guitar', stem: 'other', refs: [ref('scnet4')] },
       { modelId: 'scnet4', instrument: 'keys', stem: 'other', refs: [ref('scnet4')] },
@@ -1457,7 +1457,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
       assert.deepEqual([args.bleedG, args.noiseFloorDb, args.adaptBleed], [null, null, true], JSON.stringify(o));
       await svc.disable();
     }
-    // Guitar: the top-level fields on any input, as before this round (with and without headphones).
+    // Guitar: the top-level fields on any input (with and without headphones).
     for (const [headphones, channel] of [[false, 0], [false, 1], [true, 1]]) {
       const { svc, calls, calibration } = await configured({ channel, settings: { headphones } });
       const args = callsOf(calls, OP.FOL_CONFIGURE)[0];
@@ -1565,7 +1565,7 @@ describe('follow-service per instrument (instruments round §8.6: D27, D31, D33)
       await svc.disable();
     }
     {
-      // Every other notice still hides the availability warning, as before this round (here 'estimate').
+      // Every other notice still hides the availability warning (here 'estimate').
       const { svc, store } = rig({ cal: { method: 'estimate' } });
       assert.equal(store.get('follow').warning, FOLLOW_TEXT.estimate);
       assert.equal(await svc.enable(), true);
@@ -1648,7 +1648,7 @@ test('no simulate() run of this file fired the latency guard unless it expected 
 
 test('summary', () => {
   const line = JSON.stringify(summary);
-  // A machine-readable record of the measured numbers (the R3 handback quotes them).
+  // A machine-readable record of the measured numbers.
   process.stdout.write(`controller-sim summary ${line}\n`);
   if (process.env.S) {
     const dir = path.join(process.env.S, 'results');

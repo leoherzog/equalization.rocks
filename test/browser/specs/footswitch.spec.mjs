@@ -1,5 +1,5 @@
-// N1 footswitch spec: node tools/run-browser-tests.mjs footswitch
-// (ARCHITECTURE.md §2.12, §9.3, §11.4, §12 N1). No hardware exists and no device chooser is opened:
+// footswitch spec: node tools/run-browser-tests.mjs footswitch
+// (ARCHITECTURE.md §2.12, §9.3, §11.4). No hardware exists and no device chooser is opened:
 // the keyboard and on-screen sources are driven with real key and mouse input; the MIDI path runs
 // against a fake Web MIDI installed by an init script; the Connect buttons are checked with the
 // browser's real APIs and again with every opt-in API removed. The view's controls are Web Awesome hosts

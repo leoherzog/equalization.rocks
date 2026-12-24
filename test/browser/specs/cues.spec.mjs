@@ -1,4 +1,4 @@
-// N2 cues spec (ARCHITECTURE.md §9.1–9.2, §11.2, §12 N2): the Cues card on `basic` through the real UI.
+// cues spec (ARCHITECTURE.md §9.1–9.2, §11.2): the Cues card on `basic` through the real UI.
 //
 //   node tools/run-browser-tests.mjs cues --profile n2-cues
 //
@@ -14,13 +14,13 @@
 //  3. Vamp toggled on (on-screen, aria-pressed) in Verse 2 for 3 s: every position stays inside one 2-bar
 //     group (and it wraps at least once); toggled off: playback continues past the group.
 //  4. Out in Chorus 2: the jump lands on the last section, the truth's outro start.
-//  5. Keyboard (N1 → N2): PageDown queues Next, then PageUp replaces it with Again ("Next was replaced by
+//  5. Keyboard: PageDown queues Next, then PageUp replaces it with Again ("Next was replaced by
 //     Again" announced); pausing clears the queue.
 //  6. Vamp coexistence (§9.1): with phrase quantize and 1-bar vamps, Next pressed while vamping in Verse 1 cuts
 //     at the phrase boundary after the loop end; it stays queued while the vamp loops and fires after the
 //     vamp is turned off (nothing cancels it).
-// The cue buttons are four across at 1280 px and two by two at 400 px, each filling its grid cell (DESIGN L row 10;
-// shots $S/shots/z3-cues-*.png).
+// The cue buttons are four across at 1280 px and two by two at 400 px, each filling its grid cell.
+//
 // The improviser's controls (the Improvise switch in this card, the Stems footer with Follow my intensity and
 // the band intensity meter) are shown once a song is open, and the switch drives `settings.improvise`.
 // The cue buttons are wa-button hosts: their pressed state is read from the button inside (innerAttr), and
@@ -128,7 +128,7 @@ export default async ({ page, baseURL, log }) => {
     await page.waitForFunction(() => {
       const e = window.__session.services.session.engine;
       // A pause in the run's first quantum lands at its tStart, where the lead-in x already equals resumeX:
-      // also wait until the run's start (= that stop) is audible (integration round 3).
+      // also wait until the run's start (= that stop) is audible.
       return ['paused', 'stopped'].includes(e.state) && e.audibleTime() >= (e.planner.run?.tStart ?? 0)
         && e.audibleState().x === e.planner.resumeX;
     }, null, { timeout: 5000, polling: 20 });
@@ -255,7 +255,7 @@ export default async ({ page, baseURL, log }) => {
     await shot('01-open-basic');
   });
 
-  // DESIGN L row 10 and G.1 rule 5: four across when wide, two by two when narrow, never three and one; each xl
+  // Four across when wide, two by two when narrow, never three and one; each xl
   // button fills its grid cell.
   await step('the cue buttons: four across at 1280 px, two by two at 400 px, filling their cells', async () => {
     const layout = () => page.evaluate(() => {
@@ -315,7 +315,7 @@ export default async ({ page, baseURL, log }) => {
     metric('improviser.controls', JSON.stringify(v));
     check(!v.improvise && !v.follow && !v.row, `improviser controls hidden: ${JSON.stringify(v)}`);
     // The footer slot is set late; the card then draws its footer (withFooter) with the switch and the meter inside
-    // it (DESIGN L row 14; instruments.spec step 3b checks that no bar shows without the slot).
+    // it.
     check(!v.footerHidden && v.slot === 'footer' && v.withFooter && v.footerHeight > 0, `Stems footer: ${JSON.stringify(v)}`);
     check(v.setting === false && (await isChecked(page, '#improvise')) === false, `improvise starts ${v.setting}`);
     try {

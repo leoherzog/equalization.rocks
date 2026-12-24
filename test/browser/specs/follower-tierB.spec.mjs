@@ -1,12 +1,11 @@
-// T3 (fix round 4) Tier B acceptance spec: runs the report-only page test/browser/follower-tierB.html (ARCHITECTURE.md
+// Tier B acceptance spec: runs the report-only page test/browser/follower-tierB.html (ARCHITECTURE.md
 // §10.4: `basic`'s truth guitar re-rendered through the patched Signalsmith Stretch in an OfflineAudioContext, drift,
-// step and a cued and an uncued jump, corrupted and mixed with speaker bleed) and asserts what fix round 4 promises:
-//   - drift, step and the cued jump stay within 10 % (relative) of the integration-round-3 numbers and make no false
+// step and a cued and an uncued jump, corrupted and mixed with speaker bleed) and asserts:
+//   - drift, step and the cued jump stay within 10 % (relative) of the baseline numbers (R3 below) and make no false
 //     relocation;
-//   - the uncued jump (the player repeats chorus 1 without a pedal) is relocated and recovered within 15 s
-//     (round 3: 0 relocations, 45.4 s).
+//   - the uncued jump (the player repeats chorus 1 without a pedal) is relocated and recovered within 15 s.
 // The step variant's tempo metric is reported, not asserted: κ_meas is confidence-gated and undefined for ≈ 40 s
-// after the +15 % step, and B2's metric interpolates across that gap (see the T3 handback, problem 6).
+// after the +15 % step, and the bench's metric interpolates across that gap.
 //
 //   node tools/run-browser-tests.mjs follower-tierB --profile t3-tierb
 //
@@ -15,7 +14,7 @@
 export const timeout = 900;
 
 /**
- * Integration round 3 (INTEGRATION-3.md, the round-3 code measured by T3 on the same renders): equivalence-aware,
+ * The baseline, measured on the same renders without the dense coarse candidates and the relock: equivalence-aware,
  * gate-open frames, the last 4 s excluded. median / p95 in ms, pct in %.
  */
 const R3 = {
@@ -48,8 +47,8 @@ export default async ({ page, log }) => {
   for (const [name, base] of Object.entries(R3)) {
     const got = { median: v(`${name}.median`), p95: v(`${name}.p95`), pct100: v(`${name}.pct100`), pctBeat: v(`${name}.pctBeat`), relocations: v(`${name}.relocations`) };
     metrics[name] = got;
-    // No worse than round 3 by more than 10 % relative: errors at most 10 % larger (1 ms of slack on the medians,
-    // which are a few ms), and for the "% within" shares the share outside at most 10 % larger than round 3's
+    // No worse than the baseline by more than 10 % relative: errors at most 10 % larger (1 ms of slack on the medians,
+    // which are a few ms), and for the "% within" shares the share outside at most 10 % larger than the baseline's
     // (100 − got ≤ 1.1 · (100 − base) + PCT_SLACK points: drift's ≤ 100 ms passes at 99.0 % and fails at 98.9 %, a
     // ≤ 1 beat of 100 % passes at 99.8 % and fails at 99.7 %).
     const pctOk = (g, b) => 100 - g <= 1.1 * (100 - b) + PCT_SLACK + 1e-9;
