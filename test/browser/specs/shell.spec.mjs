@@ -19,7 +19,7 @@ const IDS = [
   // global and views (the router needs every view's <h2 id="<view>-title">)
   'app', 'session-views', 'alerts', 'announcer', 'debug-overlay', 'library', 'play', 'footswitch', 'bench', 'bench-title',
   // songs
-  'library-title', 'import', 'import-title', 'import-form', 'song-file', 'song-file-help', 'import-jobs', 'tpl-import-job',
+  'library-title', 'import-form', 'song-file', 'song-file-help', 'import-jobs', 'tpl-import-job',
   'library-card', 'library-list-title', 'library-filter', 'library-table', 'library-rows', 'tpl-library-row', 'library-empty',
   'storage-use', 'storage-use-label', 'storage-use-text',
   // play header
@@ -72,9 +72,8 @@ const HOOKS = {
   '#import-jobs ~ template#tpl-import-job': 1,
   'search > wa-input#library-filter[type="search"][label="Find a song"][with-clear]': 1,
   'h2#library-title.wa-heading-l[tabindex="-1"]': 1,
-  'wa-card#import > h3[slot="header"]#import-title': 1,
   // A native file input on purpose; one file per pick.
-  'wa-card#import > form#import-form > input#song-file[type="file"]:not([multiple])': 1,
+  '#library-card form#import-form > input#song-file[type="file"]:not([multiple])': 1,
   'wa-card#library-card > h3[slot="header"]#library-list-title': 1,
   'wa-card#library-card wa-scroller > table#library-table': 1,
   '#library-card [slot="footer"] meter#storage-use.level-row[aria-labelledby="storage-use-label"]': 1,
@@ -83,7 +82,7 @@ const HOOKS = {
   'h2#footswitch-title.wa-heading-l[tabindex="-1"]': 1,
   'h2#bench-title.wa-heading-l[tabindex="-1"]': 1,
   '#app h1': 0,
-  '#app wa-card[id] > h3.wa-heading-m[slot="header"][id$="-title"]': 14,
+  '#app wa-card[id] > h3.wa-heading-m[slot="header"][id$="-title"]': 13,
   '#app wa-card[aria-labelledby]': 0,
   // Nothing native is left where a component exists; the file input is native on purpose.
   '#app :is(article, fieldset, hgroup, details, select, progress, button)': 0,
@@ -506,7 +505,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(JSON.stringify(r.rangeEnds) === '["Leads","Follows"]', `range ends: ${r.rangeEnds}`);
     check(JSON.stringify(r.mainChildren) === '["play-left","play-right"]', `#play-main children: ${r.mainChildren}`);
     check(r.followFooter?.endsWith('Session Musician never plays your input back.'), `Follow card footer: ${r.followFooter}`);
-    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Add a song', 'Your songs', 'Transport', 'Cues', 'Tempo, count-in and loop', 'Stems', 'Follow mode',
+    check(JSON.stringify(r.cardTitles) === JSON.stringify(['Your songs', 'Transport', 'Cues', 'Tempo, count-in and loop', 'Stems', 'Follow mode',
       'Connect a pedal', 'Devices', 'Pedal mapping', 'Latency calibration', 'Record a take', 'Results',
       'Self-tests']), `card titles: ${r.cardTitles}`);
     check(JSON.stringify(r.leftCards) === '["transport","cues","practice"]', `#play-left cards: ${r.leftCards}`);

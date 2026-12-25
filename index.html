@@ -205,16 +205,39 @@
             <h2 id="library-title" class="wa-heading-l" tabindex="-1">Songs</h2>
             <p>Add a song, and Session Musician plays the band without your part.</p>
 
-            <!-- A native file input on purpose: wa-file-input has no showPicker() and no cancel event,
-                 drops files outside accept without a word, and stops drops from reaching the card. -->
-            <wa-card id="import" hidden>
-              <h3 slot="header" id="import-title" class="wa-heading-m">Add a song</h3>
-              <form id="import-form" class="wa-stack wa-gap-xs">
-                <label for="song-file" class="wa-form-control-label">Audio file</label>
-                <input type="file" id="song-file" name="song" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" aria-describedby="song-file-help">
-                <small id="song-file-help" class="wa-form-control-hint">Or drop a file on this card. The song is separated on this computer and never uploaded. The first song also downloads about 250 MB of models.</small>
-                <p class="wa-caption-s">Your instrument: <strong id="import-instrument">Guitar</strong>. You can change it in Settings.</p>
-              </form>
+            <wa-card id="library-card" hidden>
+              <h3 slot="header" id="library-list-title" class="wa-heading-m">Your songs</h3>
+              <div class="wa-stack wa-gap-m">
+                <search>
+                  <wa-input id="library-filter" name="q" type="search" label="Find a song" placeholder="Title or file name" with-clear>
+                    <wa-icon slot="start" name="magnifying-glass"></wa-icon>
+                  </wa-input>
+                </search>
+                <wa-scroller>
+                  <table id="library-table" class="wa-zebra-rows wa-hover-rows wa-tabular-nums" aria-labelledby="library-list-title">
+                    <thead><tr>
+                      <th scope="col">Song</th><th scope="col">Actions</th><th scope="col">Length</th>
+                      <th scope="col">Tempo</th><th scope="col">Stems</th><th scope="col">On this computer</th>
+                    </tr></thead>
+                    <tbody id="library-rows"></tbody>
+                  </table>
+                </wa-scroller>
+                <p id="library-empty">No songs yet. Add one below.</p>
+                <wa-divider></wa-divider>
+                <!-- A native file input on purpose: wa-file-input has no showPicker() and no cancel event,
+                     drops files outside accept without a word, and stops drops from reaching the card. -->
+                <form id="import-form" class="wa-stack wa-gap-xs">
+                  <label for="song-file" class="wa-form-control-label">Add a song</label>
+                  <input type="file" id="song-file" name="song" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" aria-describedby="song-file-help">
+                  <small id="song-file-help" class="wa-form-control-hint">Or drop a file on this card. The song is separated on this computer and never uploaded. The first song also downloads about 250 MB of models.</small>
+                  <p class="wa-caption-s">Your instrument: <strong id="import-instrument">Guitar</strong>. You can change it in Settings.</p>
+                </form>
+              </div>
+              <div slot="footer" class="wa-stack wa-gap-2xs">
+                <span class="wa-form-control-label" id="storage-use-label">Storage used by this site</span>
+                <meter id="storage-use" class="level level-row" min="0" max="1" high="0.8" value="0" aria-labelledby="storage-use-label"></meter>
+                <span id="storage-use-text" class="wa-caption-s"></span>
+              </div>
             </wa-card>
 
             <div id="import-jobs" class="wa-stack wa-gap-m"></div>
@@ -269,31 +292,6 @@
               </wa-card>
             </template>
 
-            <wa-card id="library-card" hidden>
-              <h3 slot="header" id="library-list-title" class="wa-heading-m">Your songs</h3>
-              <div class="wa-stack wa-gap-m">
-                <search>
-                  <wa-input id="library-filter" name="q" type="search" label="Find a song" placeholder="Title or file name" with-clear>
-                    <wa-icon slot="start" name="magnifying-glass"></wa-icon>
-                  </wa-input>
-                </search>
-                <wa-scroller>
-                  <table id="library-table" class="wa-zebra-rows wa-hover-rows wa-tabular-nums" aria-labelledby="library-list-title">
-                    <thead><tr>
-                      <th scope="col">Song</th><th scope="col">Actions</th><th scope="col">Length</th>
-                      <th scope="col">Tempo</th><th scope="col">Stems</th><th scope="col">On this computer</th>
-                    </tr></thead>
-                    <tbody id="library-rows"></tbody>
-                  </table>
-                </wa-scroller>
-                <p id="library-empty">No songs yet. Add one above.</p>
-              </div>
-              <div slot="footer" class="wa-stack wa-gap-2xs">
-                <span class="wa-form-control-label" id="storage-use-label">Storage used by this site</span>
-                <meter id="storage-use" class="level level-row" min="0" max="1" high="0.8" value="0" aria-labelledby="storage-use-label"></meter>
-                <span id="storage-use-text" class="wa-caption-s"></span>
-              </div>
-            </wa-card>
             <template id="tpl-library-row">
               <tr>
                 <th scope="row" data-field="title"></th>
@@ -324,9 +322,9 @@
                 <wa-card id="transport" hidden>
                   <h3 slot="header" id="transport-title" class="wa-heading-m">Transport</h3>
                   <div class="wa-stack wa-gap-m">
-                      <div id="chord-strip" class="wa-font-size-s" aria-hidden="true" hidden><div></div></div>
                     <figure class="wa-stack wa-gap-xs">
                       <canvas id="timeline" class="wa-font-size-2xs" aria-hidden="true"></canvas>
+                      <div id="chord-strip" class="wa-font-size-s" aria-hidden="true" hidden><div></div></div>
                       <wa-slider id="position" name="position" label="Position" min="0" step="0.01" value="0"></wa-slider>
                       <figcaption><output id="position-readout" for="position" aria-live="off"></output></figcaption>
                     </figure>

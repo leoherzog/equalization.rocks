@@ -259,8 +259,8 @@ meter.level-row {
   max-block-size: 15lh;
 }
 
-/* The whole Add a song card is the drop target of the native file input; a card has no drop highlight of its own. */
-#import[data-dropping] {
+/* The whole Your songs card is the drop target of the native file input; a card has no drop highlight of its own. */
+#library-card[data-dropping] {
   outline: var(--wa-border-width-m) dashed var(--wa-color-brand-border-loud);
   outline-offset: calc(-1 * var(--wa-space-xs));
 }

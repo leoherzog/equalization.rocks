@@ -408,16 +408,16 @@ export class ImportPipeline extends EventTarget {
     return this.#refreshing;
   }
 
-  // ---- DOM wiring (#import, #song-file) -----------------------------------------------------------
+  // ---- DOM wiring (#library-card, #song-file) -----------------------------------------------------------
 
   /**
-   * Wire the file input and the drop target of `#import`. Safe to call once per document.
+   * Wire the file input and the drop target `#library-card`. Safe to call once per document.
    * @param {Document} doc
    */
   attach(doc) {
     const input = /** @type {HTMLInputElement|null} */ (doc.getElementById('song-file'));
     const help = doc.getElementById('song-file-help');
-    const card = doc.getElementById('import');
+    const card = doc.getElementById('library-card');
     this.#dom = { input, help, card, helpText: help?.textContent ?? '' };
     // No aria-invalid until a bad file is chosen: an aria-invalid="false" would claim something about a file input
     // nobody has used yet.
@@ -1324,7 +1324,7 @@ export class ImportPipeline extends EventTarget {
 
 /**
  * Feature entry point (js/features.js): registers `ctx.services.importer`, wires `#song-file` and the
- * `#import` drop target, and writes `store.library`.
+ * `#library-card` drop target, and writes `store.library`.
  * @param {AppContext} ctx
  */
 export async function install(ctx) {

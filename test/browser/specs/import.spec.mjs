@@ -193,7 +193,7 @@ export default async ({ page, baseURL, log }) => {
       if (f.wav) window.__dropBytes = bytes;
       dt.items.add(new File([bytes], f.name, { type: f.type }));
     }
-    const card = document.getElementById('import');
+    const card = document.getElementById('library-card');
     const fire = (type) => card.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
     fire('dragenter');
     fire('dragover');
@@ -222,7 +222,6 @@ export default async ({ page, baseURL, log }) => {
 
   await step('view mounted', async () => {
     const v = await page.evaluate(() => ({
-      importHidden: document.getElementById('import').hidden,
       cardHidden: document.getElementById('library-card').hidden,
       empty: !document.getElementById('library-empty').hidden,
       importer: Boolean(window.__session.services.importer),
@@ -230,7 +229,7 @@ export default async ({ page, baseURL, log }) => {
       view: window.__session.features['./ui/library-view.js'],
       invalid: document.getElementById('song-file').getAttribute('aria-invalid'),
     }));
-    check(!v.importHidden && !v.cardHidden, `cards not shown: ${JSON.stringify(v)}`);
+    check(!v.cardHidden, `card not shown: ${JSON.stringify(v)}`);
     check(v.empty, 'the empty-library message is hidden');
     check(v.importer && v.feature === 'loaded' && v.view === 'loaded', `features: ${JSON.stringify(v)}`);
     check(v.invalid === null, `aria-invalid at start: ${v.invalid}`);

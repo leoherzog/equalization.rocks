@@ -8,7 +8,7 @@
 //   (the picked file's SHA-256 must be the song id).
 // - Renders `store.imports` (queued, running and failed jobs) into `#import-jobs` from `#tpl-import-job`:
 //   one wa-card per job, one `<li data-stage>` per §5.1 stage with a labelled wa-progress-bar and its state text.
-// - Shows the storage meter `#storage-use` and the player's instrument in the import card.
+// - Shows the storage meter `#storage-use` and the player's instrument under the file input.
 // The importer (js/import/pipeline.js) wires the file input and the drop target. No DOM access at
 // import time.
 
@@ -388,15 +388,13 @@ class LibraryView {
 }
 
 /**
- * Feature mount (js/features.js): shows the import and library cards and binds the library, the job cards,
+ * Feature mount (js/features.js): shows the library card and binds the library, the job cards,
  * the filter and the storage meter.
  * @param {AppContext} ctx
  */
 export function mount(ctx) {
-  for (const id of ['import', 'library-card']) {
-    const el = document.getElementById(id);
-    if (el) el.hidden = false;
-  }
+  const card = document.getElementById('library-card');
+  if (card) card.hidden = false;
   const instrument = document.getElementById('import-instrument');
   const showInstrument = () => { if (instrument) setText(instrument, INSTRUMENT_LABELS[ctx.settings.get('instrument')]); };
   ctx.settings.subscribe('instrument', showInstrument);

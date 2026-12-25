@@ -13,7 +13,7 @@ const KEPT_IDS = `
   error-body error-dialog error-plot follow follow-confidence follow-confidence-label follow-form follow-lead
   follow-position follow-state follow-tempo follow-title follow-toggle follow-warning follow-warning-text footswitch
   footswitch-title gate gate-get-browser gate-missing gate-reason gate-title grid-tools grid-uncertain headphones
-  hid-why hold-ms import import-form import-jobs import-title improvise input-channel input-device input-level
+  hid-why hold-ms import-form import-jobs improvise input-channel input-device input-level
   instrument intensity-follow latency-allow-input latency-card latency-channel latency-input latency-method
   latency-offset latency-title library library-card library-empty library-filter library-list-title library-rows
   library-table library-title loop loop-from loop-to mapping mapping-card mapping-rows mapping-title measure-bleed
