@@ -1,6 +1,6 @@
 // Chord lane and key names for the Play view (ARCHITECTURE.md §2.10 "Chord lane and key"):
 // js/ui/chord-names.js (key and chord spelling, chord symbols, the cleaned lane) and the lane's label fitting in
-// js/ui/timeline-canvas.js (`fitChordCaptions`, the section names' rule shared as `fitCaptionLevels`).
+// js/ui/chord-strip.js (`fitChordCaptions`, the section names' rule shared as `fitCaptionLevels`).
 // Run: node --test test/unit/chord-names.test.mjs
 
 import { test, describe } from 'node:test';
@@ -12,7 +12,8 @@ import {
   CHORD_MIN_S, FLAT, QUALITY_SYMBOLS, SHARP, chordAt, chordLane, chordName, keyName,
   keySignature, keyTonic, parseChordLabel, spellPitch, spokenNotes,
 } from '../../js/ui/chord-names.js';
-import { fitCaptionLevels, fitChordCaptions, fitSectionCaptions } from '../../js/ui/timeline-canvas.js';
+import { fitChordCaptions } from '../../js/ui/chord-strip.js';
+import { fitCaptionLevels, fitSectionCaptions } from '../../js/ui/timeline-canvas.js';
 import { CHORD_LABELS, CHORD_QUALITIES } from '../../js/analysis/chords.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');

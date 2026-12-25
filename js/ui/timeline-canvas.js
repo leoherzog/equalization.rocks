@@ -2,16 +2,11 @@
 //
 // `TimelineCanvas` draws, from back to front: section blocks (one Web Awesome colour token per section group), the
 // waveform overview of the backing (min/max bins), bar ticks (taller at section starts), section names, the
-// chord lane, the loop range, queued-edge markers and the playhead. Everything but the playhead lives in a cached
+// loop range, queued-edge markers and the playhead. Everything but the playhead lives in a cached
 // layer that is redrawn only when the song, size, theme, loop or markers change, so a frame is one drawImage plus
 // a line. Clicking or dragging on the canvas seeks (a pointer shortcut only: the canvas is aria-hidden and the
 // `#position` range carries the same information for everyone).
-// Chord lane (§2.10): when `setSong` gets a lane
-// with at least one named chord (`chordLane()` in chord-names.js), a 16 px strip under the waveform (which shrinks
-// to make room, so the canvas never changes size) shows a tick at every chord change and the chord names that fit,
-// one abbreviation level per chord across the lane (`fitChordCaptions`, the section names' rule, shared as
-// `fitCaptionLevels`); section start lines stop at the lane so they never cross a name. Without chords the strip
-// is absent. The hover title adds the chord under the pointer.
+// The hover title names the section and the chord under the pointer; js/ui/chord-strip.js draws the chord names.
 // No DOM access at import time.
 
 import { chordAt } from './chord-names.js';
@@ -100,7 +95,7 @@ export function fitSectionCaptions(sections, rooms, measure) {
 }
 
 /**
- * The shared rule of `fitSectionCaptions` and `fitChordCaptions`: item i may show one of `lists[i]` (longest
+ * The shared rule of `fitSectionCaptions` and `fitChordCaptions` (chord-strip.js): item i may show one of `lists[i]` (longest
  * first) within `rooms[i]`; items with the same key use one level, the shortest that any of them needs; an item
  * with no room even for its shortest form gets '' and does not shorten the others.
  * @param {readonly (readonly string[])[]} lists
@@ -124,21 +119,6 @@ export function fitCaptionLevels(lists, keys, rooms, measure) {
     return '';
   });
 }
-
-/**
- * Chord names for the lane: per chord the longest deliberate form that fits (`chordName().captions`), one level
- * per chord across the lane (so "CΔ7 … Cmaj7" never appear together), '' for blank segments and where nothing fits.
- * @param {readonly LaneChord[]} lane
- * @param {readonly number[]} rooms
- * @param {(text: string) => number} measure
- * @returns {string[]}
- */
-export function fitChordCaptions(lane, rooms, measure) {
-  return fitCaptionLevels(lane.map((c) => c.name?.captions ?? []), lane.map((c) => c.label), rooms, measure);
-}
-
-/** Height of the chord lane in CSS pixels. */
-export const CHORD_LANE_PX = 16;
 
 export class TimelineCanvas {
   /** @type {HTMLCanvasElement} */ #canvas;
@@ -264,7 +244,7 @@ export class TimelineCanvas {
     });
   }
 
-  /** @param {{ grid: Grid|null, peaks?: Peaks|null, chords?: LaneChord[]|null }} o chords: the chord lane, or none */
+  /** @param {{ grid: Grid|null, peaks?: Peaks|null, chords?: LaneChord[]|null }} o chords: for the hover title */
   setSong({ grid, peaks = null, chords = null }) {
     this.#grid = grid;
     this.#peaks = peaks;
@@ -349,7 +329,7 @@ export class TimelineCanvas {
     else this.draw({ x: 0, playing: false });
   }
 
-  /** Redraw the cached layer: sections, waveform, bar ticks, names, chord lane, loop range, markers. */
+  /** Redraw the cached layer: sections, waveform, bar ticks, names, loop range, markers. */
   #paintLayer() {
     const W = this.#canvas.width;
     const H = this.#canvas.height;
@@ -387,13 +367,10 @@ export class TimelineCanvas {
     }
     g.globalAlpha = 1;
 
-    // Waveform (min/max bins of the backing), centred between the captions and the colour bar, or the chord
-    // lane when there is one (the canvas keeps its size: the waveform gives the lane its room).
-    const lane = this.#chords.some((c) => c.name) ? this.#chords : null;
-    const laneH = lane ? CHORD_LANE_PX * dpr : 0;
+    // Waveform (min/max bins of the backing), centred between the captions and the colour bar.
     const peaks = this.#peaks;
     const top = 16 * dpr;
-    const bottom = 4 * dpr + laneH;
+    const bottom = 4 * dpr;
     const mid = top + (H - top - bottom) / 2;
     const amp = (H - top - bottom - 2 * dpr) / 2;
     if (peaks && peaks.min.length) {
@@ -421,36 +398,7 @@ export class TimelineCanvas {
       g.fillRect(0, mid - dpr / 2, W, dpr);
     }
 
-    // Chord lane above the colour bar: a hairline under the waveform, a tick at every chord change (at least
-    // 3 px apart, except before a named chord) and the names that fit; blank segments ('N', 'X') stay empty.
-    // Section start lines stop at the lane, so a chord name that straddles a section start is never crossed out.
-    const laneTop = H - 3 * dpr - laneH;
-    if (lane) {
-      const y0 = laneTop;
-      const x0s = lane.map((c) => px(Math.min(Math.max(c.start, 0), D)));
-      const x1s = lane.map((c) => px(Math.min(c.end, D)));
-      // Tighter than the section names (2 px after the tick, 1 px before the next), so one-letter chords fit
-      // one-bar segments of a 2-minute song at 1280 px.
-      const capXs = x0s.map((x) => x + 2 * dpr);
-      const chordRooms = lane.map((c, i) => x1s[i] - capXs[i] - dpr);
-      g.font = font;
-      const names = fitChordCaptions(lane, chordRooms, (t) => g.measureText(t).width);
-      g.fillStyle = col[LINES];
-      g.fillRect(0, y0, W, Math.max(1, Math.round(dpr)));
-      const tickGap = 3 * dpr;
-      let lastTick = -Infinity;
-      lane.forEach((c, i) => {
-        const x = Math.round(x0s[i]);
-        if (x <= 0 || x >= W || (x - lastTick < tickGap && !names[i])) return;
-        lastTick = x;
-        g.fillRect(x, y0, Math.max(1, dpr), laneH);
-      });
-      g.fillStyle = col[TEXT];
-      g.textBaseline = 'middle';
-      names.forEach((text, i) => { if (text) g.fillText(text, capXs[i], y0 + laneH / 2 + dpr / 2); });
-    }
-
-    // Bar ticks: short for bars, full height at section starts (down to the chord lane when there is one).
+    // Bar ticks: short for bars, full height at section starts.
     const starts = new Set(grid.sections.map((s) => s.startBar));
     g.fillStyle = col[LINES];
     const minGap = 3 * dpr;
@@ -463,7 +411,7 @@ export class TimelineCanvas {
       if (isSection) {
         g.fillStyle = col[TEXT];
         g.globalAlpha = 0.5;
-        g.fillRect(x, 0, Math.max(1, dpr), lane ? laneTop : H);
+        g.fillRect(x, 0, Math.max(1, dpr), H);
         g.globalAlpha = 1;
         g.fillStyle = col[LINES];
       } else {

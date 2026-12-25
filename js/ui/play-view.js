@@ -12,9 +12,10 @@
 //   hint); the song's count-in override; the section loop.
 // - `#debug-overlay` shows engine timing while Settings → `debugOverlay` is on.
 // - Chords and key (§2.10): `renderSong` builds the
-//   chord lane from `analysis.chords` and `analysis.key` (`chordLane`, chord-names.js) and hands it to the timeline,
+//   chord lane from `analysis.chords` and `analysis.key` (`chordLane`, chord-names.js) and hands it to the
+//   chord strip (chord-strip.js) and to the timeline's hover title,
 //   so it appears, changes or goes with every 'loaded' and 'analysis' event (stage B after a repair, a regrid). The
-//   chord at the position is the canvas's accessible equivalent: appended to `#position-readout` ("Bar 14.3 · 0:27.1
+//   chord at the position is the strip's accessible equivalent: appended to `#position-readout` ("Bar 14.3 · 0:27.1
 //   of 1:54 · B♭m7", with a spoken copy for screen readers; not during the count-in) and to the scrubber's
 //   spoken value ("…, chord B flat minor seven"). The header line under "Play" ends with the detected key
 //   ("· C major"), whatever its confidence.
@@ -26,6 +27,7 @@ import { chordAt, chordLane, keyName, spokenNotes } from './chord-names.js';
 import { barBeat, fmtBpm, fmtIsoDuration, fmtTime } from './format.js';
 import { sessionActive } from './host-tab.js';
 import { onViewChange } from './router.js';
+import { ChordStrip } from './chord-strip.js';
 import { TimelineCanvas } from './timeline-canvas.js';
 import { applyInnerAria, setInnerAria, setOptions } from './wa.js';
 
@@ -101,6 +103,7 @@ class PlayView {
     /** Transport, and the tempo, count-in and loop card below the cues. */
     this.cards = [$('transport'), $('practice')].filter(Boolean);
     /** @type {HTMLCanvasElement} */ this.canvas = $('timeline');
+    this.chordStrip = new ChordStrip($('chord-strip'));
     /** wa-slider @type {any} */ this.position = $('position');
     this.readout = $('position-readout');
     /** wa-button @type {any} */ this.playBtn = $('play-pause');
@@ -260,6 +263,7 @@ class PlayView {
     this.committed.clear();
     this.chords = [];
     this.timeline?.setSong({ grid: null });
+    this.chordStrip.setSong([], 0);
     // The cards are hidden now; their controls go back to the markup's state (disabled only while loading).
     this.setDisabled(false);
     if (this.readout) this.readout.textContent = '';
@@ -312,6 +316,7 @@ class PlayView {
     const a = this.session.analysis;
     this.chords = chordLane(a?.chords, a?.key);
     this.timeline?.setSong({ grid, peaks: this.session.peaks, chords: this.chords });
+    this.chordStrip.setSong(this.chords, a?.tempo?.songBpm ?? 0);
     this.renderQueued();
     this.lastReadout = '';
     this.lastValueText = '';
@@ -494,13 +499,14 @@ class PlayView {
 
   /**
    * Position readout "Bar 12.3 · 1:02.5 of 3:42 · Am7" (with the chord at the position when the song has chords:
-   * the timeline's chord lane in text). The scrubber speaks `positionText` through its formatter.
+   * the chord strip in text). The scrubber speaks `positionText` through its formatter.
    * @param {number} x
    * @param {{ preview?: boolean, state?: string, bar?: number, beat?: number, playing?: boolean }} [o]
    */
   renderReadout(x, o = {}) {
     const grid = this.session.grid;
     if (!grid || !this.readout) return;
+    this.chordStrip.draw(x);
     const mp = o.bar === undefined ? grid.musicalPos(x) : { bar: o.bar, beat: o.beat ?? 0 };
     const D = grid.duration;
     const prefix = o.state === 'count-in' ? 'Counting in · ' : '';

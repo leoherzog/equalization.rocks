@@ -25,7 +25,7 @@ const IDS = [
   // play header
   'play-title', 'play-song-title', 'play-empty', 'play-status', 'play-main', 'play-left', 'play-right',
   // transport
-  'transport', 'transport-title', 'timeline', 'position', 'position-readout', 'play-pause', 'stop', 'to-start', 'song-sections',
+  'transport', 'transport-title', 'timeline', 'chord-strip', 'position', 'position-readout', 'play-pause', 'stop', 'to-start', 'song-sections',
   'section-list', 'tpl-section-item', 'transport-settings', 'tempo', 'tempo-readout', 'tempo-warning', 'count-in',
   'count-in-bars', 'loop', 'loop-from', 'loop-to', 'grid-tools', 'meter-select', 'grid-uncertain',
   'practice', 'practice-title',
@@ -98,7 +98,7 @@ const HOOKS = {
   // Without a song these two cards stay hidden.
   'wa-card#cues[hidden]': 1,
   'wa-card#follow[hidden]': 1,
-  'figure > canvas#timeline[aria-hidden="true"] + wa-slider#position[label="Position"] + figcaption > output#position-readout[aria-live="off"]': 1,
+  'figure > canvas#timeline[aria-hidden="true"] + div#chord-strip[aria-hidden="true"] + wa-slider#position[label="Position"] + figcaption > output#position-readout[aria-live="off"]': 1,
   'wa-button-group[label="Transport"] > wa-button': 3,
   'wa-button-group[label="Transport"] > wa-button#play-pause[variant="brand"]': 1,
   'wa-button#stop': 1,

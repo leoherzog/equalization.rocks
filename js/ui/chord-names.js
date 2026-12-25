@@ -1,6 +1,6 @@
 // Chord and key names for the Play view (ARCHITECTURE.md §2.10).
 //
-// Used by the timeline's chord lane, the position readout and the Play header:
+// Used by the chord strip, the position readout and the Play header:
 // - Key names: the tonic is spelt with the fewer accidentals in its key signature (D♭ E♭ A♭ B♭ major, C♯ G♯ B♭
 //   minor …); the six-accidental tie goes to sharps (F♯ major, D♯ minor). `keyName(key)` → "B♭ major".
 // - Chord roots are spelt by their degree in the detected key (B♭ in G or D major, D♯ in B major, A in B major),

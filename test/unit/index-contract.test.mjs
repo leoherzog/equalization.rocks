@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 
 // KEPT: the ids that existed before the Web Awesome conversion (the form `mixer` is `stems`).
 const KEPT_IDS = `
-  alerts allow-input announcer app band-intensity bench bench-title ble-why calibration-status click-volume
+  alerts allow-input announcer app band-intensity bench bench-title ble-why calibration-status chord-strip click-volume
   confirm-body confirm-dialog connect connect-title count-in count-in-bars cue-status cues
   cues-title debug-overlay default-count-in-bars default-xfade devices-card devices-rows devices-title engine-offset
   error-body error-dialog error-plot follow follow-confidence follow-confidence-label follow-form follow-lead

@@ -185,6 +185,7 @@ export default async ({ page, baseURL, log }) => {
       // The wa-slider renders its formatter's text on the role=slider element in its shadow root.
       readoutShown: textWithout(ro, '.wa-visually-hidden'), valuetext: document.getElementById('position').shadowRoot?.querySelector('[role="slider"]')?.getAttribute('aria-valuetext') ?? null,
       titleShown: textWithout(small, '.wa-visually-hidden'), titleSpoken: textWithout(small, '[aria-hidden="true"]'),
+      strip: document.querySelector('#chord-strip [data-current]')?.textContent ?? null, wantCaptions: want?.captions ?? null,
       hover: canvas.title, hoverWant: chordAt(lane, hx)?.name?.symbol ?? null,
     };
   }, atX);
@@ -197,6 +198,7 @@ export default async ({ page, baseURL, log }) => {
       check(pr.named === 0 && pr.key === '', `${label}: chords or key before stage B: ${JSON.stringify(pr)}`);
       check(!/major|minor/.test(pr.titleShown ?? ''), `${label}: header "${pr.titleShown}" names a key before stage B`);
     }
+    check(pr.want ? pr.strip === '' || pr.wantCaptions.includes(pr.strip) : pr.strip === null, `${label}: chord strip marks "${pr.strip}" for ${JSON.stringify(pr.want)}`);
     if (pr.want) {
       check(pr.shown === pr.want.symbol && pr.said === `chord ${pr.want.spoken}` && pr.readoutShown?.endsWith(` · ${pr.want.symbol}`),
         `${label}: readout "${pr.readoutShown}" / "${pr.said}" for ${JSON.stringify(pr.want)}`);

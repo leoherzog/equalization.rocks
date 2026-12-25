@@ -203,6 +203,41 @@ meter.level-row {
   touch-action: pan-y;
 }
 
+/* No component scrolls content past a fixed line: the track moves under the playhead at 20%. */
+#chord-strip {
+  position: relative;
+  block-size: 1lh;
+  line-height: 2.25;
+  overflow: clip;
+  border-radius: var(--wa-border-radius-m);
+  background: var(--wa-color-surface-lowered);
+}
+
+#chord-strip::before,
+#chord-strip > div {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 20%;
+}
+
+#chord-strip::before {
+  z-index: 1;
+  border-inline-start: var(--wa-border-width-m) solid var(--wa-color-brand-fill-loud);
+}
+
+#chord-strip span {
+  position: absolute;
+  inset-block: 0;
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--wa-color-surface-border);
+  white-space: nowrap;
+}
+
+#chord-strip [data-current] {
+  color: var(--wa-color-brand-on-quiet);
+}
+
 /* The timing overlay is a fixed developer panel with no component; it sets no display, so `hidden` still hides it. */
 #debug-overlay {
   position: fixed;
