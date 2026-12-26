@@ -9,7 +9,7 @@
 // one after another, and one that cannot be opened leaves the previous input selected. The stream is
 // open only while at least one chain is open; allow() opens it once (from a click) to obtain
 // permission and device labels. An input that drops out is opened again when it is chosen or when the
-// browser lists it again, or by reopen().
+// browser lists it again, or by reopen(), which never takes another one in its place.
 //
 // Writes `store.input` = `{granted, deviceId, label, channel, channels, silent, test}` (§2.3; `channels` 0 = not
 // known; `silent` says why nothing comes in from an open input; `test` is
@@ -170,11 +170,12 @@ export function createInputService(ctx, {
 
   /** @returns {InputState} */
   function published() {
-    const silent = stopped ? 'stopped' : null;
+    const halted = stopped ? 'stopped' : null;
     if (testSource) {
-      return { granted: true, deviceId: TEST_DEVICE_ID, label: 'Test source', channel: state.channel, channels: 1, silent, test: true };
+      return { granted: true, deviceId: TEST_DEVICE_ID, label: 'Test source', channel: state.channel, channels: 1, silent: halted, test: true };
     }
-    return { ...state, silent: silent ?? (ended ? 'ended' : live?.track.muted ? 'muted' : null), test: false };
+    // What is wrong with the track comes first: it stays when the audio runs again.
+    return { ...state, silent: ended ? 'ended' : live?.track.muted ? 'muted' : halted, test: false };
   }
 
   function publish() {
@@ -330,12 +331,13 @@ export function createInputService(ctx, {
 
   /**
    * Open a device (falling back to a device with the same label, then the default input when the deviceId
-   * is gone).
+   * is gone, unless `only` this one will do).
    * @param {string} deviceId
    * @param {string} label
+   * @param {boolean} only
    * @returns {Promise<InstrumentInput>}
    */
-  async function openDevice(deviceId, label) {
+  async function openDevice(deviceId, label, only) {
     try {
       return await (automatic ? openBest() : openInput(deviceId || undefined));
     } catch (e) {
@@ -345,7 +347,7 @@ export function createInputService(ctx, {
         publish();
         throw e;
       }
-      if (!deviceId || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) throw e;
+      if (only || !deviceId || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) throw e;
       const byLabel = label ? (await listInputs()).find((d) => d.label === label && d.deviceId !== deviceId) : undefined;
       if (byLabel) {
         try { return await openInput(byLabel.deviceId); } catch { /* fall through to the default */ }
@@ -357,10 +359,10 @@ export function createInputService(ctx, {
 
   /**
    * Open a device and make it the current input. A rejection leaves the selection as it was.
-   * @param {string} deviceId @param {string} label
+   * @param {string} deviceId @param {string} label @param {boolean} [only] no other device in its place
    */
-  function open(deviceId, label) {
-    opening = openDevice(deviceId, label)
+  function open(deviceId, label, only = false) {
+    opening = openDevice(deviceId, label, only)
       .then((input) => adopt(input, { deviceId, label }))
       .finally(() => { opening = null; });
     return opening;
@@ -420,15 +422,20 @@ export function createInputService(ctx, {
     }
   }
 
+  /** The selected input as the browser lists it now, by its id or else by its name; undefined while it is not connected. */
+  async function findSelected() {
+    const { deviceId, label } = state;
+    const inputs = await listInputs();
+    return inputs.find((d) => d.deviceId === deviceId && (!label || d.label === label))
+      ?? inputs.find((d) => label !== '' && d.label === label);
+  }
+
   /** Open the selected input again once the browser lists it after its track ended. */
   async function reopenIfBack() {
     if (live || opening || !streamNeeded()) return;
-    const { deviceId, label } = state;
-    const inputs = await listInputs();
-    const back = inputs.find((d) => d.deviceId === deviceId && (!label || d.label === label))
-      ?? inputs.find((d) => label !== '' && d.label === label);
+    const back = await findSelected();
     if (!back || live || opening || !streamNeeded()) return;
-    await open(back.deviceId, back.label);
+    await open(back.deviceId, back.label, true);
     releaseIfUnused();
     ctx.announce?.('The audio input is connected again.');
   }
@@ -576,12 +583,17 @@ export function createInputService(ctx, {
       };
     },
 
-    /** Open the selected input again: its track has ended, or the system keeps it muted. Rejects as select() does. */
+    /**
+     * Open the selected input again: its track has ended, or the system keeps it muted. One that is not connected
+     * stays selected and is opened when it is back. Rejects as select() does.
+     */
     async reopen() {
       if (!testSource) {
         await queueDevice(async () => {
           while (opening) await opening.catch(() => {});
-          await open(state.deviceId, state.label);
+          const back = automatic || !state.deviceId ? state : await findSelected();
+          if (!back) return;
+          await open(back.deviceId, back.label, true);
           releaseIfUnused();
         });
       }
@@ -613,6 +625,7 @@ export function createInputService(ctx, {
     on(ctx.bus, EV.AUDIO_LIFE, (/** @type {any} */ d) => {
       stopped = d.state !== 'running';
       publish();
+      if (!stopped) void findChannels(); // the search needs a context that runs
     });
   }
 
