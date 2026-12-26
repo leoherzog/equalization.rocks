@@ -878,6 +878,29 @@ describe('attempts.js', () => {
     assert.equal(kill(page), null);
   });
 
+  test('done() ends the row as well as the next step does, and leaves nothing behind', async () => {
+    localStorage.data.clear();
+    let page = await openPage();
+    page.beginAttempt('import', { step: 'separation', rung: 'cpu6' });
+    page = await openPage();
+    page.beginAttempt('import', { step: 'separation', rung: 'cpu4' }).done();
+    assert.deepEqual(kill(page), ['separation', 'cpu6', 1], 'a lighter way');
+    page.beginAttempt('import', { step: 'separation', rung: 'cpu6' }).done();
+    assert.equal(kill(page), null);
+    assert.equal(kill(await openPage()), null);
+  });
+
+  test('a page that ends its job leaves the job of another window alone', async () => {
+    localStorage.data.clear();
+    const page = await openPage();
+    const mine = page.beginAttempt('import', { step: 'decode' });
+    await settle(2);
+    const other = await openWindow();
+    other.beginAttempt('import', { step: 'analysis' });
+    mine.end();
+    assert.deepEqual(kill(await openPage()), ['analysis', null, 1]);
+  });
+
   test('a page that is alive beside a second window takes back the death that the other one saw', async () => {
     localStorage.data.clear();
     let page = await openPage();

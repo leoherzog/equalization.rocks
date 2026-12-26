@@ -45,6 +45,11 @@ function withdraw(kills, kind, at) {
   if (kill?.at === at) kills[kind] = kill.last;
 }
 
+/** Take out the attempt that began at `at`. One of another window stays. @param {State['running']} running @param {string} kind @param {number} at */
+function drop(running, kind, at) {
+  if (running[kind]?.at === at) delete running[kind];
+}
+
 /** What an earlier page left behind was not ended by it: a kill, unless the page was hidden. Once per page. */
 function start() {
   if (started) return;
@@ -67,7 +72,7 @@ function save(present = true) {
     for (const [kind, attempt] of own) {
       withdraw(kills, kind, attempt.at);
       if (present) running[kind] = { ...attempt, hidden };
-      else delete running[kind];
+      else drop(running, kind, attempt.at);
     }
   });
 }
@@ -89,8 +94,8 @@ const onVisibility = () => {
  * Record that a heavy job runs. The record is written at once, since a kill leaves no time for it.
  * @param {Kind} kind
  * @param {{ step: Step, rung?: string|null }} o rung: the way that this step is done
- * @returns {{ step(next: Step, rung?: string|null): void, end(): void }} `end()` for every end: done, failed, cancelled.
- *  It keeps the last kill; `clearKills()` forgets it.
+ * @returns {{ step(next: Step, rung?: string|null): void, done(): void, end(): void }} `done()` when the last step went well,
+ *  `end()` for every other end: failed, cancelled, stopped. It keeps the last kill; `clearKills()` forgets it.
  */
 export function beginAttempt(kind, { step, rung = null }) {
   start();
@@ -101,27 +106,27 @@ export function beginAttempt(kind, { step, rung = null }) {
   if (own.has(kind)) save(); // the last write for a job that did not end
   own.set(kind, attempt);
   save();
+  /** @param {boolean} well the step went well */
+  const leave = (well) => {
+    if (own.get(kind) !== attempt) return;
+    own.delete(kind);
+    update(({ running, kills }) => {
+      drop(running, kind, attempt.at);
+      withdraw(kills, kind, attempt.at);
+      // It went well in the same way as it died before, so the row of deaths is over.
+      if (well && kills[kind]?.step === attempt.step && kills[kind].rung === attempt.rung) delete kills[kind];
+    });
+  };
   return {
     step(next, nextRung = null) {
       if (own.get(kind) !== attempt) return;
-      const { step: done, rung: way } = attempt;
-      // The step went well in the same way as it died before, so the row of deaths is over.
-      update(({ kills }) => {
-        withdraw(kills, kind, attempt.at);
-        if (kills[kind]?.step === done && kills[kind].rung === way) delete kills[kind];
-      });
+      leave(true);
       attempt = { step: next, rung: nextRung, at: Date.now() };
       own.set(kind, attempt);
       save();
     },
-    end() {
-      if (own.get(kind) !== attempt) return;
-      own.delete(kind);
-      update(({ running, kills }) => {
-        delete running[kind];
-        withdraw(kills, kind, attempt.at);
-      });
-    },
+    done: () => leave(true),
+    end: () => leave(false),
   };
 }
 
