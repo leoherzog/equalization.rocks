@@ -696,6 +696,25 @@ export default async ({ page, baseURL, log }) => {
     await sleep(50);
     let x = (await state()).x;
     check(Math.abs(x - 10) < 0.01, `scrubber to 10 s → x ${x}`);
+    // The arrow keys on it go bar by bar, also while the song plays; the keys of the kit's slider that jump stay.
+    const barAt = (i) => page.evaluate((n) => window.__session.services.session.grid.barStart(n), i);
+    const bar = await page.evaluate(() => window.__session.services.session.grid.barAt(10).bar);
+    await page.focus('#position [role="slider"]');
+    for (const [key, want] of [['ArrowRight', bar + 1], ['ArrowUp', bar + 2], ['ArrowLeft', bar + 1], ['ArrowDown', bar]]) {
+      await page.keyboard.press(key);
+      await sleep(50);
+      x = (await state()).x;
+      check(Math.abs(x - await barAt(want)) < 0.01, `${key} on the scrubber → x ${x}, bar ${want + 1} starts at ${await barAt(want)}`);
+    }
+    await page.keyboard.press('Home');
+    await sleep(50);
+    check((await state()).x === 0, `Home on the scrubber → x ${(await state()).x}`);
+    await playAndWait(0.2);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+    await sleep(700); // less than a bar: the song alone does not get there
+    x = (await state()).x;
+    await pauseNow();
+    check(x > await barAt(3) && x < await barAt(4), `three times ArrowRight while playing in the first bar → x ${x}, bar 4 starts at ${await barAt(3)}`);
     const sec = await page.evaluate(() => window.__session.services.session.grid.sections.map((q) => q.start));
     await page.click(`#section-${sec.length - 1}`);
     await sleep(50);
@@ -1320,6 +1339,13 @@ export default async ({ page, baseURL, log }) => {
       const c = colours[scheme];
       check(c.minDeltaE >= 10, `${scheme}: section colours ${c.pair} differ by only ΔE ${c.minDeltaE}: ${JSON.stringify(c.px)}`);
     }
+
+    // What is there for fingers does not show with a mouse, and nothing sticks to the window.
+    const extra = await page.evaluate(() => ({
+      shown: ['mini-play', 'cue-play', 'bar-steps', 'quick-keys', 'tempo-steps'].filter((id) => document.getElementById(id).checkVisibility()),
+      cues: getComputedStyle(document.getElementById('cues')).position, status: document.getElementById('cue-status').textContent,
+    }));
+    check(!extra.shown.length && extra.cues !== 'sticky' && extra.status === '', `with a mouse: ${JSON.stringify(extra)}`);
 
     // The Play layout: two columns with the left one wider at 1280 px, one column at 600 px.
     const cols = () => page.evaluate(() => {
