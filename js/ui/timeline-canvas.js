@@ -208,7 +208,8 @@ export class TimelineCanvas {
     /** The pointer that scrubs: a second finger on the canvas does nothing. @type {number|null} */
     let scrubber = null;
     const down = (/** @type {PointerEvent} */ e) => {
-      if (!this.#grid || e.button !== 0 || scrubber !== null) return;
+      // The same pointer may start again: a mouse can lose its release, to a context menu for one.
+      if (!this.#grid || e.button !== 0 || (scrubber !== null && scrubber !== e.pointerId)) return;
       scrubber = e.pointerId;
       canvas.setPointerCapture?.(e.pointerId);
       this.#dragX = xAt(e);
