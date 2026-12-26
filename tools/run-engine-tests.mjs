@@ -141,7 +141,7 @@ const engines = {
     },
     open(url) {
       // Firefox does not watch its stdin, so a shell does: it ends Firefox when the pipe closes.
-      const watch = 'exec 3<&0; "$0" "$@" </dev/null 3<&- & p=$!; { cat <&3 >/dev/null; kill $p; } & w=$!; wait $p; kill $w';
+      const watch = 'exec 3<&0; "$0" "$@" </dev/null 3<&- & p=$!; { cat <&3 >/dev/null; kill $p; } 2>/dev/null & w=$!; wait $p; kill $w 2>/dev/null';
       return spawn('/bin/sh', ['-c', watch, FIREFOX, '--headless', '--no-remote', '--profile', this.profile,
         '--window-size', `${VIEW.width},${VIEW.height}`, url], { stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     },
@@ -296,6 +296,7 @@ export async function main(argv) {
       const r = await watchPart(part, { child, timeoutS, readReports });
       await closeBrowser(child);
       child = null;
+      if (stopped) return 130;
       if (r.skipped) missing = r.skipped;
       const { tests = [], metrics = {}, logs = [] } = r.result ?? {};
       const line = {

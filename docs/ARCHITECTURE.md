@@ -1660,7 +1660,7 @@ Also in the host section: `wa-card > :is(h2, h3)[slot="header"] { margin: 0; }`,
 - The server sends COEP `require-corp`, whatever its default, because WebKit does not know `credentialless`.
 - WebKit is an off-screen `WKWebView` in a small program, `tools/engine-host.swift`, compiled with the installed `swiftc` into `$S/engine-host`. It keeps its storage in a data store of its own, which is deleted after the run, is never treated as covered (a covered web view is slowed down) and stops when its standard input closes, so it ends with the runner however the runner ends. Firefox is the installed one, headless, with its volume at 0 and a fresh profile in `$S/pw-profiles/engine-firefox`.
 - An injected script posts the state of the page to `/_report` once a second. A part fails on a failed test, a killed page, a browser that ended, its timeout, or a minute of silence, which is how a hung page shows.
-- While `BRAND_UNTIL_GATE` in `flow.js` is true, the page also gets the Chrome brand, because the gate lets in only Chromium.
+- While `BRAND_UNTIL_GATE` in `flow.js` is true, the page also gets the Chrome brand, because the gate asks for it.
 - A missing `swiftc`, a private WebKit call that is gone or a missing Firefox skips every part, with the reason, and is no failure. Results: `$S/results/<part>.<engine>.json`.
 
 ## 13. Verification strategy
