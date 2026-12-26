@@ -265,7 +265,7 @@ export default async ({ page, baseURL, log }) => {
         const cs = getComputedStyle(cell);
         const inner = cell.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
         const colGap = parseFloat(cs.columnGap) || 0;
-        return { cue: b.dataset.cue, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), cellW: Math.round((inner - colGap) / 2) };
+        return { cue: b.dataset.cue, touch: getComputedStyle(b).touchAction, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), cellW: Math.round((inner - colGap) / 2) };
       });
       return { bs, scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth };
     });
@@ -292,6 +292,7 @@ export default async ({ page, baseURL, log }) => {
     check(rows(wide) === 1 && wide.bs.map((b) => b.x).every((x, i, a) => i === 0 || x > a[i - 1]), `1280 px: not four across: ${JSON.stringify(wide.bs)}`);
     check(rows(narrow) === 2 && narrow.bs[0].y === narrow.bs[1].y && narrow.bs[2].y === narrow.bs[3].y && narrow.bs[2].y > narrow.bs[0].y,
       `400 px: not two by two: ${JSON.stringify(narrow.bs)}`);
+    check(wide.bs.every((b) => b.touch === 'none'), `on a computer a finger that rolls on a cue scrolls the page: ${JSON.stringify(wide.bs)}`);
     check(filled(wide) && filled(narrow), `cue buttons do not fill their cells: ${JSON.stringify(out)}`);
     check(narrow.scrollW <= narrow.clientW + 1, `400 px: the page scrolls sideways (${narrow.scrollW} > ${narrow.clientW})`);
   });

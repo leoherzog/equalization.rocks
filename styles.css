@@ -237,6 +237,12 @@ wa-page > main {
   --min-column-size: 7rem;
 }
 
+/* A finger's cue goes out when it lifts, so one that rolls must not scroll the page, also on a computer with a touch
+   screen. Only the four: the page must scroll from Play and from the card. */
+#cue-buttons wa-button {
+  touch-action: none;
+}
+
 /* A mouse has the keys and the scrubber for what these do. */
 @media not (pointer: coarse) {
   :is(#cue-play, #quick-keys, #bar-steps, #tempo-steps) {
@@ -535,11 +541,6 @@ td wa-button-group::part(button-group) {
     --wa-form-control-height: 4rem;
     --wa-form-control-padding-inline: var(--wa-space-xs);
     font-size: clamp(1rem, 5vw, 1.25rem);
-  }
-
-  /* Only the four cues: the page must scroll from Play and from the card. */
-  #cue-buttons wa-button {
-    touch-action: none;
   }
 
   #cues .wa-flank {
