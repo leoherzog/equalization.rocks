@@ -114,7 +114,8 @@ export function modelForRung(rung) {
  * The way that the separation starts with on a phone or tablet, or null when the device cannot split songs (and on
  * desktop, which has no ladder).
  * - The Settings policy and the stored `choice` win over the instrument. Of the two the lighter one counts, because each
- *   can say that this device did not manage the heavier one.
+ *   can say that this device did not manage the heavier one. So the caller forgets `choice` when the user changes the
+ *   setting, or six stems in Settings would do nothing for good after one answer of four.
  * - A kill in the separation wins over both: only the ways after the one that died are left. One in another step changes
  *   nothing.
  * @param {{ tier: import('../../shared/device.js').Tier, instrument?: string, policy?: string,
@@ -134,8 +135,9 @@ export function startRung({ tier, instrument, policy = 'auto', kill = null, choi
 
 /**
  * What follows a `LowMemoryError`: the next rung (null = this device cannot split songs) and what it needs. The heap of the
- * worker that failed stays full (§5.4), so that is a new worker, or a new page on iOS before Safari 27.3, where a worker
- * that ended may keep its memory. Store `rung` as the choice (`LS.rung`), so that the next page starts with it.
+ * worker that failed stays full (§5.4), so that is a new worker. On iOS before Safari 27.3 a worker that ended may keep its
+ * memory, also after a reload, so there it is a new page ('page'): the user closes the tab and opens the site again.
+ * Store `rung` as the choice (`LS.rung`), so that the next page starts with it.
  * @param {SepRung} rung the way that failed
  * @param {{ beforeSafari273: boolean }} device
  * @returns {{ rung: SepRung|null, needs: 'worker'|'page' }}

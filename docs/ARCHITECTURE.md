@@ -706,9 +706,9 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 | Op | Addition | Meaning |
 |---|---|---|
 | `sep/init` | `profile: 'desktop'|'light'`, `rung: 'cpu6'|'cpu4'`, `maxPages`; the result gains `rung`, with `reason: 'light'` | the light model and runtime (§5.3); without `profile` the path above. A worker keeps the profile of its first init |
-| `sep/fetch` | `{rung, modelSource}` → `{}` | only downloads and checks the model file, with `sep/progress {phase: 'download'}`. Needs no `sep/init` and waits for no other op, so it can run beside `an/stage-a` |
+| `sep/fetch` | `{rung, modelSource}` → `{}` | only downloads and checks the model file, with `sep/progress {phase: 'download'}`. Needs no `sep/init` and waits for no other op, so it can run beside `an/stage-a`. Without memory for the file it fails with `LowMemoryError {rung, workerSpent: false}` (§5.3) |
 | `sep/separate` | `mixPath` instead of `pcm`, with the light profile | reads `mix.s16` by segment |
-| `sep/throttle` | `reason: 'playing'|'hidden'` | why it waits. For every profile the `paused` event comes after the segment at hand is saved, so the caller may cancel, `sep/release` or end the worker from then on |
+| `sep/throttle` | `reason: 'playing'|'hidden'` | why it waits. For every profile the `paused` event comes after the segment at hand is saved, so from then on the caller may cancel the job (and then call `sep/release`) or end the worker |
 | `an/init` | `profile`, `maxPages`, `beatFrames`, `linkseg: {whole, window, hop}` | the limits of the tier |
 | `an/stage-a` | `mixPath` instead of `pcm` | reads the song in blocks |
 | `an/stage-b` | `modelId: 'mix'`, `stemPaths: {mix}` | chords and jump points from the full mix |
@@ -977,11 +977,11 @@ Each stage maps to one `<li data-stage="…">` of the import-job card (the `data
 - **HTDemucs-6s**: [SEP §3] steps 0–7 exactly. Whole-track normalisation on (parity with `demucs.api`); `L = 343,980`, stride 257,985, triangular weights; outputs `/Pad_2_output_0` and `/Add_4_output_0`; JS iSTFT (periodic Hann, ×64, read from offset 3584) plus the time branch; stem order drums, bass, other, vocals, **guitar**, piano.
 - **SCNet**: [SEP §4] steps 0–8 with step 0.5 (45 segments for 4 min).
 - **Pipelining** (WebGPU): start `run(k+1)` before the JS iSTFT of segment `k`; never two `run()` calls in flight on a session [SEP §6.6]. The JS iSTFT yields a macrotask before each source, or ORT's WebGPU EP (which continues through promise callbacks) gets no overlap (§2.7). On the WASM EP a run blocks the worker's thread to its end, so nothing would overlap and segment `k` would reach the disk only after the run of `k+1`: there each segment is saved before the next one starts, and a worker or page that ends at any time repeats one finished segment.
-- **Pause**: when `sep/throttle` asks for one, no new run starts, the segment at hand is decoded and saved, and only then the loop waits.
+- **Pause**: when `sep/throttle` asks for one, no new run starts, not even the first one, the segment at hand is decoded and saved, and only then the loop waits.
 - **Memory**: `SlidingAccumulator` holds about two segment spans per stem-channel (≈ 33 MB for six stereo stems); finalized ranges go straight into `S16Writer`s [SEP §5].
 - **Resume**: restart at the last completed segment, never only the next one (§2.7). The run always reads the quantised mix, and `mu`, `sigma`, `border` and `padded` come from `progress.json`, so a resumed run matches an uninterrupted one.
 - **Light profile** (`sep/init {profile: 'light', rung, maxPages}`, phones and tablets, §15.3): the rewritten model of the rung on ORT's plain build (§5.4), `mixPath` instead of the song as float, no WebGPU probe, parity check, mirror or spot check. `sep/release` drops the session and the work arrays while the user plays; the next `sep/separate` makes them again on the same runtime and goes on from `progress.json`.
-- **Memory that runs out** on the light profile (`std::bad_alloc` from ORT, or a `RangeError` for an array or a WebAssembly memory) becomes a `LowMemoryError {rung, workerSpent: true}`. ORT keeps the memory of the failed run (§5.4), so no smaller model fits into that worker any more, and it answers each later `sep/init` and `sep/separate` with the same error at once. `afterLowMemory(rung, device)` tells what comes next: the next rung in a new worker, or, on iOS before Safari 27.3, where a worker that ended may keep its memory, in a new life of the page. The caller stores that rung as the choice (`LS.rung`), and `startRung()` begins with it.
+- **Memory that runs out** on the light profile (`std::bad_alloc` from ORT, a `RangeError` for an array or a WebAssembly memory, or a trap: ORT writes an input to address 0 when the heap has no room for it) becomes a `LowMemoryError {rung, workerSpent: true}`. ORT keeps the memory of the failed run (§5.4), so no smaller model fits into that worker any more, and it answers each later `sep/init` and `sep/separate` with the same error at once. `afterLowMemory(rung, device)` tells what comes next: the next rung in a new worker (`needs: 'worker'`), or, on iOS before Safari 27.3, where a worker that ended may keep its memory also after a reload, in a new page (`needs: 'page'`): the user has to close the tab and open the site again. The caller stores that rung as the choice (`LS.rung`), and `startRung()` begins with it.
 - **Output check**: every output tensor is NaN-checked; a NaN aborts with "The stem splitter returned invalid audio, so separation stopped. Choose SCNet under Settings, Stem separation, and import the song again."; the tensor details go to the console.
 - **Stems of the 4-stem model**: `drums, bass, other, vocals`; the instrument stem becomes `other` (guitar plus keys), and the mixer note says so (§2.10) [SEP §4 "Using it for play-along"].
 
@@ -2045,7 +2045,7 @@ On `mid`, `low` and `mini` the models run on the processor, one after the other 
 | `mid` | `cpu6` |
 | `low` | `cpu4` for bass, drums and vocals, which it has as stems of their own; else `cpu6` |
 | `mini` | none, or `cpu4` when the user asks for a separation |
-| the model in Settings, or a stored choice (`LS.rung`) | that one, whatever the instrument; the lighter one when they differ |
+| the model in Settings, or a stored choice (`LS.rung`) | that one, whatever the instrument; the lighter one when they differ. A change of the setting must remove the stored choice, or it would have no effect |
 | the last kill of the page was in the separation | only the rungs after the one that died, whatever the user chose; after `cpu4` none |
 | the last kill was in the decoding or the analysis | no change |
 

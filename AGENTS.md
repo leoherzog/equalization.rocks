@@ -308,7 +308,7 @@ The gate asks for features, storage and isolation, never for a brand, so WebKit 
 
 ### Light Models
 
-Where `limits.light` is true, the models run on the processor: HTDemucs-6s with a rewritten graph and six stems (`cpu6`), or SCNet with four (`cpu4`). WebGPU is not used there, because it can fail silently on a phone. `shared/onnx-rewrite.js` makes the light graph in memory from the checked model file; over a whole song every stem is the same to at least 100 dB. `startRung()` in `js/separation/policy.js` picks the first way and goes one lower after a kill in the separation. A runtime whose heap was full once gives nothing back: after a `LowMemoryError` end the worker, and before Safari 27.3 on iOS the page, before a smaller model starts (`afterLowMemory()`).
+Where `limits.light` is true, the models run on the processor: HTDemucs-6s with a rewritten graph and six stems (`cpu6`), or SCNet with four (`cpu4`). WebGPU is not used there, because it can fail silently on a phone. `shared/onnx-rewrite.js` makes the light graph in memory from the checked model file; over a whole song every stem is the same to at least 100 dB. `startRung()` in `js/separation/policy.js` picks the first way and goes one lower after a kill in the separation. A runtime whose heap was full once gives nothing back: after a `LowMemoryError` end the worker before a smaller model starts (`afterLowMemory()`). On iOS before Safari 27.3 the user has to close the tab and open the site again, since a reload does not free the memory there.
 
 ### Import
 
