@@ -31,6 +31,13 @@ export const NODE_OPTIONS = Object.freeze({ numberOfInputs: 1, numberOfOutputs: 
 const factories = new WeakMap();
 
 /**
+ * STRETCH_URL with the start of the file's SHA-256, so a changed file has a new URL. Browsers may keep a script for
+ * hours, and this one is only fetched when a song opens: beside new modules, an older copy that does not know int16
+ * chunks would play them 16,384 times too loud.
+ */
+const STRETCH_SRC = `${STRETCH_URL}?db2a2576`;
+
+/**
  * Add the processor module once per context and return the library's node factory.
  * @param {BaseAudioContext} ctx
  * @returns {Promise<Function>}
@@ -39,7 +46,7 @@ function stretchFactory(ctx) {
   let p = factories.get(ctx);
   if (!p) {
     p = (async () => {
-      const url = appUrl(STRETCH_URL);
+      const url = appUrl(STRETCH_SRC);
       await ctx.audioWorklet.addModule(url);
       const mod = await import(url);
       return mod.default;

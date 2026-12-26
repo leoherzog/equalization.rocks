@@ -1149,7 +1149,7 @@ class PlaybackEngine extends EventTarget {
 | 6 | the filter of hunk 3: `typeof SharedArrayBuffer !== 'undefined' &&` before `b instanceof SharedArrayBuffer` | without cross-origin isolation the name does not exist, so `dropBuffers()` threw `ReferenceError` and never replied |
 | 7 | the read loop in `process()`, after the samples of a chunk are copied into the block: an `Int16Array` chunk's samples are multiplied by 2/32767 (`PCM_SCALE`) | the stems stay in memory as int16 (§3.5); the scale is that of the `.s16` files, so the output equals that of float32 stems bit for bit (`engine-offline`) |
 
-The result's SHA-256 is `db2a2576ab611569ac1edb9285b40dd28ccbe27185d3ac70bbfa01b95432da8f`.
+The result's SHA-256 is `db2a2576ab611569ac1edb9285b40dd28ccbe27185d3ac70bbfa01b95432da8f`. `js/engine/stretch-bank.js` loads the file as `STRETCH_URL` plus `?` and the first eight digits of that hash, and a unit test holds the two together. The live site lets browsers keep a script for four hours, and the stretcher is fetched only when a song opens, so a returning visitor could otherwise run new modules with an older stretcher; without hunk 7 it plays int16 stems 16,384 times too loud.
 
 Tests drive the engine deterministically: they call `planner.tick(t)` for every 25 ms step of a planned timeline **before** rendering an `OfflineAudioContext`, collect the segments and clicks, then render (§13.4).
 

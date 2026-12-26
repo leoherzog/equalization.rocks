@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { StretchBank } from '../../js/engine/stretch-bank.js';
 import { MODEL } from '../../separation-model.js';
 import { ORT_WASM as MIXER_ORT_WASM } from '../../separation-runtime.js';
 
@@ -387,6 +388,16 @@ test('fft.mjs imports in Node; a 2048-point real FFT of 1 kHz at 44.1 kHz peaks 
   let err = 0;
   for (let i = 0; i < n; i++) err = Math.max(err, Math.abs(back[2 * i] - input[i]));
   assert.ok(err < 1e-9, `inverse error ${err}`);
+});
+
+test('the URL of the stretcher changes with the file, so no browser plays int16 stems with a cached older one', async () => {
+  /** @type {URL[]} */
+  const asked = [];
+  const context = { sampleRate: 44100, audioWorklet: { addModule: async (url) => { asked.push(new URL(url)); } } };
+  await StretchBank.create(/** @type {any} */ (context));
+  assert.equal(asked.length, 1);
+  assert.equal(fileURLToPath(asked[0]), join(VENDOR, STRETCH));
+  assert.equal(asked[0].search, `?${sha256(readFileSync(join(VENDOR, STRETCH))).slice(0, 8)}`);
 });
 
 test('the patched SignalsmithStretch.mjs imports in Node without touching globals', async () => {
