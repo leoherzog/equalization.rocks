@@ -988,6 +988,23 @@ describe('memory', () => {
     assert.equal(rig.session.loaded, true);
   });
 
+  test('the stems wait until an import has made room for them', async (t) => {
+    const rig = await sessionRig(t);
+    const room = Promise.withResolvers();
+    let held = 0;
+    t.after(onPlaying((list) => { held = list.length; }));
+    rig.services.importer.makeRoom = () => {
+      log.push(`make room, ${held} held`);
+      return room.promise;
+    };
+    const opened = rig.session.open('a');
+    await settle();
+    assert.deepEqual(log, ['make room, 1 held']);
+    room.resolve();
+    await opened;
+    assert.deepEqual(log, ['make room, 1 held', 'stems', 'load']);
+  });
+
   test('another song does not wait for that repair', async (t) => {
     const rig = await sessionRig(t);
     rig.manifests.get('a').analysis.stageB = 'pending';

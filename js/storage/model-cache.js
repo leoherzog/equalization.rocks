@@ -77,6 +77,9 @@ export class ModelFetchError extends Error {
   }
 }
 
+/** Whether a model file did not arrive, or found no room on the disk. An error from a worker has only its name. @param {unknown} e */
+export const isNoFile = (e) => ['ModelFetchError', 'ModelIntegrityError', 'QuotaExceededError'].includes(/** @type {any} */ (e)?.name);
+
 /** A failure that a new request (resuming the partial file) may fix. */
 class RetryableError extends Error {
   /** @param {string} message @param {{ restart?: boolean, cause?: unknown }} [o] */

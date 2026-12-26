@@ -12,6 +12,7 @@ import { buildGrid, gridFlags, refineBeats } from './grid-build.js';
 import { linksegInputs, runLinkSegSong, decodeSegments, psame, LS_MIN_BEATS, LS_LIMITS } from './linkseg.js';
 import { toSections } from './structure.js';
 import { footeSections } from './foote.js';
+import { isNoFile } from '../storage/model-cache.js';
 import { LIMITS } from '../../shared/device.js';
 
 /** @typedef {import('../contracts/types.js').AnalysisA} AnalysisA */
@@ -84,11 +85,6 @@ export function normalizeUser(user) {
 
 function isAbort(/** @type {any} */ e) {
   return e?.name === 'AbortError';
-}
-
-/** The model file did not arrive (js/storage/model-cache.js), or there is no room for it. */
-function isNoFile(/** @type {any} */ e) {
-  return ['ModelFetchError', 'ModelIntegrityError', 'QuotaExceededError'].includes(e?.name);
 }
 
 /**

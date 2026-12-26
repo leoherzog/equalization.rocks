@@ -3,7 +3,7 @@
 // somebody else needs the device; then it goes on by itself. A record says which step ran when the page died.
 // Pure at import time.
 
-import { beginAttempt, clearKills } from '../../shared/attempts.js';
+import { beginAttempt } from '../../shared/attempts.js';
 import { note } from '../../shared/flight-log.js';
 import { onPlaying, withHeavyLock } from '../../shared/heavy-lock.js';
 import { holdAwake } from '../../shared/wake-lock.js';
@@ -54,8 +54,7 @@ export class Lifecycle {
   #sounds = false;
   /** @type {any} */ #quiet = null;
   /** @type {any} */ #away = null;
-  /** @type {ReturnType<typeof beginAttempt>|null} */ #attempt = null;
-  /** The current turn with the lock. @type {Promise<unknown>} */ #turn = Promise.resolve();
+  /** The current turn with the lock, or the end of a model after it. @type {Promise<unknown>} */ #turn = Promise.resolve();
 
   /**
    * @param {{ store: import('../contracts/types.js').Store, limits: import('../../shared/device.js').Limits, quietMs?: number }} o
@@ -118,6 +117,17 @@ export class Lifecycle {
     return this.#turn;
   }
 
+  /** A song comes into the memory. Settles when the import, unless it may stay beside it, has saved its segment and given up its model. */
+  async makeRoom() {
+    if (this.#why.has('open')) await this.#turn;
+  }
+
+  /** @template T @param {Promise<T>} work @returns {Promise<T>} */
+  #track(work) {
+    this.#turn = work.catch(() => {});
+    return work;
+  }
+
   /** @param {boolean} serves @returns {Why|undefined} */
   #reason(serves) {
     return REASONS.find((why) => this.#why.has(why) && !(serves && ['repair', 'playing', 'open'].includes(why)));
@@ -147,24 +157,33 @@ export class Lifecycle {
   async heavy(step, { signal, serves = false, onWait, onPause, onGo }) {
     /** @type {Promise<{ ok: boolean, value?: any, error?: any }>|null} */ let running = null;
     let stop = new AbortController();
+    /** Whether the model is gone, also that of the step before this one. */
+    let dropped = false;
     /** Give up the model. A result that came at the last moment is kept. @param {'release'|'end'} how */
     const drop = async (how) => {
       stop.abort();
       const last = await running;
-      if (signal.aborted || !(last?.ok || last?.error?.name === 'AbortError')) return last;
+      if (signal.aborted || (last && !last.ok && last.error?.name !== 'AbortError')) return last;
       running = null;
+      dropped = true;
       await step.drop?.(how);
-      return last.ok ? last : null;
+      return last?.ok ? last : null;
     };
     const turn = async () => {
       await null; // withHeavyLock tells of others that wait only after it has called this
       if (this.#reason(serves)) return null;
       onGo?.();
-      if (this.#attempt) this.#attempt.step(step.kind, step.rung);
-      else this.#attempt = beginAttempt('import', { step: step.kind, rung: step.rung });
+      const attempt = beginAttempt('import', { step: step.kind, rung: step.rung });
+      const last = await go();
+      if (last?.ok) attempt.done();
+      else attempt.end();
+      return last;
+    };
+    const go = async () => {
       if (running) await step.hold?.(false, 'playing');
       else {
         stop = new AbortController();
+        dropped = false;
         running = settled(step.start(AbortSignal.any([signal, stop.signal])));
       }
       if (!step.hold) return running;
@@ -176,41 +195,29 @@ export class Lifecycle {
       note('import stops', why);
       const done = await Promise.race([running, settled(step.hold(true, why === 'hidden' ? 'hidden' : 'playing')).then(() => null)]);
       const how = this.#how(why);
-      const last = how === 'pause' ? done : await drop(how);
-      this.#attempt?.end();
-      this.#attempt = null;
-      return last;
-    };
-    const run = () => {
-      const lap = turn();
-      this.#turn = lap.catch(() => {});
-      return lap;
+      return how === 'pause' ? done : drop(how);
     };
     try {
       for (;;) {
         for (let why = this.#reason(serves); why; why = this.#reason(serves)) {
           const how = this.#how(why);
-          const last = running && how !== 'pause' ? await drop(how) : null;
+          const last = how !== 'pause' && !dropped ? await this.#track(drop(how)) : null;
           if (last) return finish(last);
           onPause?.(why);
           await Promise.race([this.#changed.promise, aborted(signal)]);
           signal.throwIfAborted();
         }
-        const last = await withHeavyLock('import', run, { signal, onWait, onAsked: () => this.set('asked', true) });
-        this.set('asked', false);
-        if (last) return finish(last);
+        try {
+          const last = await withHeavyLock('import', () => this.#track(turn()), { signal, onWait, onAsked: () => this.set('asked', true) });
+          if (last) return finish(last);
+        } finally {
+          this.set('asked', false);
+        }
       }
     } finally {
       stop.abort();
       await running; // cancelled while it waited: the worker closes its files first
     }
-  }
-
-  /** The job is over. @param {boolean} ok it went well, so the next one starts in the normal way */
-  end(ok) {
-    this.#attempt?.end();
-    this.#attempt = null;
-    if (ok) clearKills('import');
   }
 }
 

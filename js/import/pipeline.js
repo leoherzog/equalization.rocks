@@ -44,7 +44,7 @@ import { mergeFollowerRefs, followerRefMissing, normalizeInstrument } from '../c
 import { holdsLock, onLockAsked } from '../lock.js';
 import * as separationPolicy from '../separation/policy.js';
 import { sha256Hex } from '../storage/hash.js';
-import { missingModels } from '../storage/model-cache.js';
+import { isNoFile, missingModels } from '../storage/model-cache.js';
 import * as realOpfs from '../storage/opfs.js';
 import { s16Bytes } from '../storage/pcm-file.js';
 import { freshWorker, getWorker, terminateWorker } from '../util/worker-pool.js';
@@ -113,6 +113,8 @@ const NEW_TAB = 'Close this tab and open the site again, then press Resume.';
 const PUBLISH_MS = 150;
 /** How long a cancelled job may take to settle before its workers are terminated. */
 const CANCEL_GRACE_MS = 20000;
+/** The same where the page gets no second worker: it is ended only when the longest segment would be over. */
+const CANCEL_GRACE_ONLY_WORKER_MS = 120000;
 
 // ---------------------------------------------------------------------------------------------
 // Errors
@@ -195,6 +197,8 @@ const writeInWorker = (path, data) => (data instanceof ArrayBuffer
 
 /** @param {unknown} e */
 const isAbort = (e) => /** @type {any} */ (e)?.name === 'AbortError';
+/** Whether the job makes a song, and does not work for one that is there. @param {{ kind: JobKind }} job */
+const isWhole = ({ kind }) => kind === 'import' || kind === 'resume';
 /** @param {unknown} e */
 const messageOf = (e) => (e instanceof Error ? e.message : String(e ?? 'Unknown error'));
 /** @param {string} message */
@@ -485,11 +489,12 @@ export class ImportPipeline extends EventTarget {
       this.#publish(job, job.stage);
       job.ctrl.abort(abortError('Cancelled'));
       // A worker that never answers (crashed after its first reply) must not block Delete forever.
+      const grace = this.#device.beforeSafari273 ? CANCEL_GRACE_ONLY_WORKER_MS : CANCEL_GRACE_MS;
       const timer = setTimeout(() => {
         if (job === this.#current && this.#lent) return; // it has stopped and waits for the analysis of the open song
-        console.warn(`import: job ${job.id} did not stop within ${CANCEL_GRACE_MS} ms; terminating its workers`);
+        console.warn(`import: job ${job.id} did not stop within ${grace} ms; terminating its workers`);
         this.#terminate(job, true);
-      }, CANCEL_GRACE_MS);
+      }, grace);
       job.ended.finally(() => clearTimeout(timer));
     }
     return job.ended;
@@ -721,6 +726,11 @@ export class ImportPipeline extends EventTarget {
     }
   }
 
+  /** A song comes into the memory: a phone's import saves its segment and gives up its model first. */
+  makeRoom() {
+    return this.#life?.makeRoom();
+  }
+
   /** Another tab takes over: save what the running import has. Its files stay, so that the other tab can go on. */
   async save() {
     this.#leaving = true;
@@ -747,7 +757,7 @@ export class ImportPipeline extends EventTarget {
     };
     for (const s of STAGES) job.stages[s] = { state: 'waiting', value: 0, max: 1, label: '' };
     job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
-    if (kind === 'import' || kind === 'resume') job.promise.catch(() => {}); // reported through the bus instead
+    if (isWhole(job)) job.promise.catch(() => {}); // reported through the bus instead
     job.ended = new Promise((resolve) => { job.end = resolve; });
     return job;
   }
@@ -762,7 +772,7 @@ export class ImportPipeline extends EventTarget {
       job.received.catch(() => {}); // the job reports it
     }
     this.#publish(job, 'hash');
-    if (job.kind === 'import' || job.kind === 'resume') {
+    if (isWhole(job)) {
       // The song and an import do not fit into a phone together.
       if (this.#life && this.#device.limits.whilePlaying !== 'pause') void this.#closeSong();
     } else if (job.kind !== 'task') this.#askTurn();
@@ -795,7 +805,7 @@ export class ImportPipeline extends EventTarget {
 
   /** On a phone the analysis of the open song does not wait for an import: that stops and lends the device. */
   #askTurn() {
-    if (!this.#life || !this.#current || !['import', 'resume'].includes(this.#current.kind)) return;
+    if (!this.#life || !this.#current || !isWhole(this.#current)) return;
     this.#life.set('repair', true);
     if (this.#current.idle) this.#lend();
   }
@@ -830,7 +840,7 @@ export class ImportPipeline extends EventTarget {
     job.status = 'running';
     job.startedAt = performance.now();
     this.#publish(job, 'hash');
-    if (job.kind === 'import' || job.kind === 'resume') this.#ctx.announce(`Importing “${job.title}”.`);
+    if (isWhole(job)) this.#ctx.announce(`Importing “${job.title}”.`);
     /** @type {any} */ let result;
     /** @type {unknown} */ let error = null;
     try {
@@ -844,7 +854,8 @@ export class ImportPipeline extends EventTarget {
     // Clean up before anything is announced: workers gone, song released, library current.
     if (job === this.#current) await this.#lent;
     this.#terminate(job);
-    if (job.kind !== 'task') this.#life?.end(error === null);
+    // After a death of the page the next import starts in the normal way again, unless this one left out the analysis that died.
+    if (this.#life && isWhole(job) && error === null && !(result.warning === NO_ANALYSIS && lastKill('import')?.step === 'analysis')) clearKills('import');
     this.#release(job);
     if (job.kind !== 'task') await this.refreshLibrary();
     const cancelled = error !== null && job.ctrl.signal.aborted && isAbort(error);
@@ -856,9 +867,9 @@ export class ImportPipeline extends EventTarget {
       this.#drop(job);
       if (job.kind !== 'task') {
         emit(this.#ctx.bus, EV.IMPORT_DONE, { jobId: job.id, songId: job.songId, kind: job.kind, ...result });
-        if (job.kind === 'import' || job.kind === 'resume') {
-          this.#ctx.announce(result?.warning ? `Ready to play: “${job.title}” (${result.warning}).` : `Ready to play: “${job.title}”.`);
-        }
+        if (isWhole(job) && result.warning === NO_ANALYSIS && this.#libraryRow(result.songId)?.status !== 'ready') {
+          this.#ctx.announce(`The stems of “${job.title}” are ready, but this device could not find its bars and chords.`);
+        } else if (isWhole(job)) this.#ctx.announce(result.warning ? `Ready to play: “${job.title}” (${result.warning}).` : `Ready to play: “${job.title}”.`);
       }
       job.resolve(result);
     } else if (cancelled) {
@@ -868,7 +879,7 @@ export class ImportPipeline extends EventTarget {
       if (job.kind !== 'task') {
         emit(this.#ctx.bus, EV.IMPORT_PROGRESS, { jobId: job.id, songId: job.songId, stage: job.stage, state: 'cancelled', value: 0, max: 1, label: 'Cancelled' });
         emit(this.#ctx.bus, EV.IMPORT_FAILED, { jobId: job.id, songId: job.songId, kind: job.kind, error: 'Cancelled', cancelled: true });
-        if (job.kind === 'import' || job.kind === 'resume') this.#ctx.announce(`Import of “${job.title}” cancelled.`);
+        if (isWhole(job)) this.#ctx.announce(`Import of “${job.title}” cancelled.`);
       }
       job.reject(error);
     } else {
@@ -958,8 +969,9 @@ export class ImportPipeline extends EventTarget {
     if (!this.#device.beforeSafari273) this.#importWorker = null;
   }
 
-  /** Give up the model of the import worker, and with 'end' the worker. @param {'release'|'end'} how */
+  /** Give up the model of the import worker, and with 'end' the worker. One that only downloads has none. @param {'release'|'end'} how */
   async #dropModel(how) {
+    if (this.#threads === null) return;
     const worker = this.#importWorker;
     await worker?.call(OP.SEP_RELEASE, {});
     if (how === 'end') this.#endImportWorker();
@@ -1051,7 +1063,7 @@ export class ImportPipeline extends EventTarget {
 
   /** @param {Job} job @param {string} id */
   #announceStage(job, id) {
-    if (job.kind !== 'import' && job.kind !== 'resume') return;
+    if (!isWhole(job)) return;
     if (id === 'analyze-a' && ['running', 'paused'].includes(job.stages.separate.state)) {
       this.#ctx.announce('Separating stems and finding beats, bars and sections.');
     } else if (ANNOUNCE[/** @type {keyof typeof ANNOUNCE} */ (id)]) {
@@ -1875,7 +1887,7 @@ export class ImportPipeline extends EventTarget {
 
   /**
    * an/stage-b for the job's stem. A failure does not fail the job (playback works; navigation and Follow
-   * degrade, §5.1).
+   * degrade, §5.1), but for a model file that did not arrive in an import on a phone or tablet: Resume gets it.
    * @param {Job} job @param {SongManifest} m
    * @returns {Promise<{ stageB: string, followerRef: any }>}
    */
@@ -1900,9 +1912,10 @@ export class ImportPipeline extends EventTarget {
       this.#stage(job, 'analyze-b', { state: 'done', label: key ? `Key: ${key}` : '' });
       return { stageB: 'done', followerRef: r?.followerRef ?? null };
     } catch (e) {
-      if (isAbort(e) && signal.aborted) {
+      const cancelled = isAbort(e) && signal.aborted;
+      if (cancelled || (this.#life && isWhole(job) && isNoFile(e))) {
         await this.#songs.patch(songId, { analysis: { status: 'stage-a', stageB: 'pending' } }).catch(() => {});
-        this.#stage(job, 'analyze-b', { state: 'cancelled', label: 'Cancelled' });
+        this.#stage(job, 'analyze-b', { state: cancelled ? 'cancelled' : 'failed', label: cancelled ? 'Cancelled' : messageOf(e) });
         throw e;
       }
       console.warn('import: stage B failed; the song plays without chords and jump points', e);

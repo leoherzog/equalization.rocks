@@ -371,7 +371,7 @@ describe('an import on a phone', { concurrency: false }, () => {
     const p = await page({ missing: ALL });
     p.importer.importFile(song());
     await until('the question', () => p.job()?.question);
-    assert.deepEqual(p.w.ops, []);
+    assert.deepEqual([p.w.ops, p.attempt()], [[], undefined], 'the decode is over: a page that ends here did not die in it');
     const { options, text } = p.job().question;
     assert.deepEqual([options.map((o) => o.rung), text], [['cpu6', 'cpu4'], 'Session Musician has to download its models once.']);
     assert.equal(p.job().status, 'paused', 'the screen may go off');
@@ -688,6 +688,75 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual([p.w.alerts, (await p.songs.get(songId)).analysis.stageB], [[], 'done']);
   });
 
+  test('Safari before 27.3: Cancel gives the only worker 120 s for its segment', async (t) => {
+    const p = await page({ over: { beforeSafari273: true } });
+    p.w.hooks.segment = (k) => (k === 1 ? pause(40) : undefined);
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    await pause(6);
+    const { setTimeout: real } = globalThis;
+    t.after(() => { globalThis.setTimeout = real; });
+    globalThis.setTimeout = (fn, ms) => real(fn, ms === 20000 ? 5 : ms === 120000 ? 30 : ms);
+    const slow = p.importer.cancel(p.job().jobId);
+    await pause(15);
+    assert.equal(p.w.alive, 1, 'still there when others are ended');
+    await slow;
+    assert.equal(p.w.alive, 0, 'one that does not answer goes in the end');
+  });
+
+  test('a song that opens waits until the segment is saved and the model is gone', async () => {
+    const p = await page();
+    assert.equal(await p.importer.makeRoom(), undefined, 'no import');
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    const letGo = holdPlaying('session', 200 * 2 ** 20);
+    await p.importer.makeRoom();
+    assert.deepEqual([p.w.alive, p.w.ops.slice(-2)], [0, ['sep/release', 'end']]);
+    letGo();
+    await p.importer.whenIdle();
+    // A small song, and any song on a large tablet, stays beside the import.
+    for (const [tier, mb] of [['low', 20], ['mid', 200]]) {
+      const q = await page({ tier, over: { phone: false } });
+      q.importer.importFile(song());
+      await until('segment 1', () => q.w.segments.length === 1);
+      const go = holdPlaying('session', mb * 2 ** 20);
+      await q.importer.makeRoom();
+      assert.ok(q.w.segments.length < SEGMENTS && q.w.alive === 1, tier);
+      await q.importer.whenIdle();
+      go();
+    }
+  });
+
+  test('a song that opens between two steps: the model of the first one makes room too', async () => {
+    const p = await page();
+    let letGo;
+    p.store.subscribe('imports', () => {
+      if (p.job()?.stages.separate.state === 'done') letGo ??= holdPlaying('session', 200 * 2 ** 20);
+    });
+    p.importer.importFile(song());
+    await until('the pause', () => p.job()?.stage === 'analyze-b' && p.label() === 'Paused while a song is open');
+    await until('the end of the worker', () => p.w.alive === 0);
+    letGo();
+    await p.importer.whenIdle();
+    assert.deepEqual([p.w.segments, p.row().status], [[0, 1, 2, 3, 4, 5], 'ready']);
+  });
+
+  test('the lock is taken away while the Mixer waits: the next import does not wait for the Mixer', async () => {
+    const p = await page();
+    let mixer;
+    p.w.hooks.segment = (k) => {
+      if (k !== 1) return;
+      mixer = withHeavyLock('mixer-load', () => 'loaded');
+      void navigator.locks.request('equalization-heavy-work', { steal: true }, () => {});
+    };
+    p.importer.importFile(song());
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.equal(await mixer, 'loaded');
+    p.w.hooks = {};
+    p.importer.resume(p.row().songId);
+    await until('the song', () => p.row().status === 'ready');
+  });
+
   test('models that are gone are asked for before the analysis of the open song too', async () => {
     const missing = [];
     const p = await page({ missing });
@@ -703,6 +772,23 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.equal(p.w.ops.length, ops);
     p.importer.answer(p.job().jobId, null);
     assert.deepEqual((await repair).ran, ['stage-b']);
+  });
+
+  test('the chord models do not arrive: Songs offers Resume, which gets them', async () => {
+    const p = await page();
+    p.w.hooks.stageB = () => { throw Object.assign(new Error('the download stopped'), { name: 'ModelFetchError' }); };
+    p.importer.importFile(song());
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.deepEqual([p.job().error, p.row().status], ['the download stopped', 'incomplete']);
+    p.w.hooks = {};
+    p.importer.resume(p.row().songId);
+    await until('the song', () => p.row().status === 'ready');
+    assert.deepEqual([p.w.segments.length, (await p.songs.get(p.row().songId)).analysis.stageB], [SEGMENTS, 'done']);
+    // Any other fault leaves a song that plays without chords.
+    p.w.hooks.stageB = () => { throw new Error('x'); };
+    await finish(p, song('b.wav', 2));
+    const b = p.store.get('library').find((r) => r.title === 'b');
+    assert.deepEqual([b.status, (await p.songs.get(b.songId)).analysis.stageB], ['ready', 'failed']);
   });
 
   test('memory runs out: at once the lighter model in a new worker, and it is remembered', async () => {
@@ -825,13 +911,27 @@ describe('an import on a phone', { concurrency: false }, () => {
     await next.importer.whenIdle();
     let m = await next.songs.get(songId);
     assert.deepEqual([m.separation.status, m.analysis.error, next.w.ops.includes('an/stage-a')], ['done', NO_ANALYSIS, false]);
+    assert.equal(next.w.said.at(-1), 'The stems of “a” are ready, but this device could not find its bars and chords.');
     await assert.rejects(next.importer.repair(songId), { message: NO_ANALYSIS });
     // "Try again"
     assert.deepEqual(next.importer.resumable().map((r) => r.songId), [songId]);
+    const inits = next.w.inits.length;
     await next.importer.continueJob(songId);
     await next.importer.whenIdle();
+    assert.equal(next.w.inits[inits].numThreads, 1, 'still the careful way');
     m = await next.songs.get(songId);
     assert.deepEqual([m.analysis.status, m.analysis.stageB, next.row().status, next.killed()], ['done', 'done', 'ready', undefined]);
+  });
+
+  test('the page dies in the separation of one song: the analysis of another one does not forget that', async () => {
+    const p = await page();
+    await finish(p);
+    const { songId } = p.row();
+    p.importer.importFile(song('b.wav', 2));
+    await until('segment 1', () => p.w.segments.length === SEGMENTS + 1);
+    const next = await page(await die(p));
+    await next.importer.repair(songId, { stem: 'bass' });
+    assert.equal(next.killed()?.step, 'separation');
   });
 
   test('the careful analysis goes well: the separation gets its threads back in a new worker', async () => {

@@ -859,6 +859,8 @@ export class SongSession extends EventTarget {
         await this.#release();
         if (stale()) return;
         this.#hold(stems.length * 2 * manifest.frames * Int16Array.BYTES_PER_ELEMENT);
+        await importer?.makeRoom?.();
+        if (stale()) return;
         /** @type {Partial<Record<StemName, Pcm>>} */
         const targets = {};
         for (const s of stems) targets[s] = createPcm(manifest.frames, 2, undefined, { format: 's16' });
