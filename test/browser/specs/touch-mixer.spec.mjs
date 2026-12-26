@@ -1,8 +1,8 @@
 // The Mixer under two thumbs: node tools/run-browser-tests.mjs touch-mixer
 //
 //  - A file that is no audio gets a sentence.
-//  - The compact desk on a phone and on a tablet that lies: a whole strip and the transport are in view at once, held
-//    either way; two faders move at once; a track's name opens its nine controls. A tablet that stands has the whole desk.
+//  - The compact desk on a phone and on a tablet held sideways: a whole strip and the transport are in view at once, held
+//    either way; two faders move at once; a track's name opens its nine controls. An upright tablet has the whole desk.
 //  - A reload brings the last mix back with its desk and place, and a second tab leaves it alone.
 //  - A call stops the mix, keeps the place and never leaves Start waiting. The system's Play button starts it.
 //  - An import and the Mixer take turns, tried with a stand-in for the import.

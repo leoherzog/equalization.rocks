@@ -523,7 +523,7 @@ td wa-button-group::part(button-group) {
     clip-path: inset(50%);
   }
 
-  /* An opened panel leaves the faders in view on a phone that stands, and lies right below the toolbar on one that lies. */
+  /* An opened panel leaves the faders in view on an upright phone, and starts right below the toolbar on one held sideways. */
   #mx-panel {
     scroll-margin-block-start: max(4rem, 100vh - 24rem);
   }

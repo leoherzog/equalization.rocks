@@ -52,7 +52,7 @@ const STEMS = [
 ];
 const LEVEL_ATTRS = `class="level" min="${FLOOR_DB}" max="0" low="-18" high="-3" optimum="${FLOOR_DB}" value="${FLOOR_DB}"`;
 const FADER_ATTRS = `class="fader wa-visually-hidden-hint" orientation="vertical" size="xs" label="Volume" min="${FLOOR_DB}" max="6" step="0.5" tooltip-placement="right"`;
-// A phone or a tablet that lies has no room for whole strips, so it gets the compact desk; styles.css has the same query.
+// A phone or a tablet held sideways has no room for whole strips, so it gets the compact desk, as in styles.css.
 const compact = matchMedia('(pointer: coarse) and ((width < 48rem) or (height < 50rem))');
 
 const TIPS = {
