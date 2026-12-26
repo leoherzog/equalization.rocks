@@ -322,7 +322,7 @@ describe('connectBleMidi with a fake Web Bluetooth', { timeout: 10_000 }, () => 
     assert.equal(BLE_MIDI_SERVICE, BLE_MIDI_SERVICE.toLowerCase());
     assert.equal(await bleUnavailableReason({}), 'Web Bluetooth is not available in this browser.');
     assert.equal(await bleUnavailableReason({ bluetooth: { requestDevice() {}, getAvailability: async () => false } }),
-      'Bluetooth is off, or this computer has no Bluetooth adapter.');
+      'Bluetooth is off, or this device has no Bluetooth adapter.');
     assert.equal(await bleUnavailableReason({ bluetooth: { requestDevice() {}, getAvailability: async () => true } }), null);
     assert.equal(bleDeviceKey({ name: '', id: 'x' }), 'ble-midi:x');
   });
