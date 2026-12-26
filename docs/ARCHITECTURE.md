@@ -104,9 +104,17 @@ equalization.rocks/
       bar-graph.js cue-router.js improviser.js intensity-follow.js
     bench/
       calibration-flow.js takes.js metrics.js ground-truth.js replay.js warp-render.js
+  shared/                          modules for all three tabs of the site (§15); import nothing from js/
+    device.js                      device tiers and their limits, the only platform checks
+    accept.js                      `accept` lists of the file pickers
+    audio-session.js               kind of audio session, waking and watching a context, media controls
+    wake-lock.js  heavy-lock.js    one screen wake lock; one heavy job at a time, and who plays
+    attempts.js  flight-log.js     the step in which the page died; the last events
   workers/
     separation-worker.js           ORT separation and stem files (one instance per job, terminated after it)
     analysis-worker.js             ORT analysis, stages A and B (one instance per job)
+    import-worker.js               both in one worker and one heap, for phones and tablets
+    separation-ops.js  analysis-ops.js   the ops that these three serve
     io-worker.js                   long-lived OPFS reader: stem loading for playback
     follower-worker.js             live follower, take recording, offline replay
   worklets/
@@ -141,7 +149,7 @@ The host's own root files are described in AGENTS.md. Generated data (models, te
 ### Deployment
 
 Session Musician is published as part of https://equalization.rocks/ on Cloudflare Pages (AGENTS.md "Publishing"):
-- `tools/build-site.mjs` copies the published files byte for byte into `dist/`: `SITE` (`index.html`, `404.html`, `styles.css`, the host's root modules, `js/`, `workers/`, `worklets/`, `vendor/`, `assets/`, `robots.txt`, `sitemap.xml`) and `PAGES_CONFIG` (`_headers`). `NOT_SITE` lists the root entries that stay off the site (the docs, tests, tools, `README.md`, `AGENTS.md`, `package*.json`). It fails on a file over 25 MiB. No bundler, no transformation. Until the Pages project is switched to this build with the output directory `dist` (steps in AGENTS.md "Publishing"), Pages publishes the repository root as it is, so `docs/`, `test/` and `tools/` are public. They hold no secret, but two test pages remove saved `session.*` settings in the browser that runs them.
+- `tools/build-site.mjs` copies the published files byte for byte into `dist/`: `SITE` (`index.html`, `404.html`, `styles.css`, the host's root modules, `js/`, `shared/`, `workers/`, `worklets/`, `vendor/`, `assets/`, `robots.txt`, `sitemap.xml`) and `PAGES_CONFIG` (`_headers`). `NOT_SITE` lists the root entries that stay off the site (the docs, tests, tools, `README.md`, `AGENTS.md`, `package*.json`). It fails on a file over 25 MiB. No bundler, no transformation. Until the Pages project is switched to this build with the output directory `dist` (steps in AGENTS.md "Publishing"), Pages publishes the repository root as it is, so `docs/`, `test/` and `tools/` are public. They hold no secret, but two test pages remove saved `session.*` settings in the browser that runs them.
 - `404.html`: Pages answers a missing path with it and status 404. Without that file Pages would answer with `index.html` and status 200. It uses root-absolute URLs only, because Pages serves it at any path depth.
 - `_headers`: COOP `same-origin` and COEP `credentialless` on every response, as `tools/serve.py` sends them by default. No CORP header, which makes no difference to the page. Pages reads the file and does not serve it.
 - **ORT's binary.** Cloudflare serves no static file over 25 MiB, so `ort-wasm-simd-threaded.asyncify.wasm` (28,747,738 bytes) is not in `vendor/`. `js/util/ort.js` `importOrt({source})` imports the vendored entry, fetches the binary in parallel and sets `env.wasm.wasmBinary`, so ORT fetches nothing itself and its pthread workers receive the compiled module. Source `'hf'` tries jsDelivr, then unpkg, with Subresource Integrity, `credentials: 'omit'` and `referrerPolicy: 'no-referrer'`. Source `'local'` (the same switch as the models, §2.2) fetches `/_models/onnxruntime-web@1.31.1/ort-wasm-simd-threaded.asyncify.wasm` under the same integrity; `tools/fetch-models.py` downloads it as id `ortwasm`. The pin is `js/contracts/ort-wasm.json`, and `tools/vendor.mjs` checks it against the file in the npm tarball. The separation backend, the analysis worker and the test pages load ORT through `importOrt`, once per realm and source; the browser's HTTP cache keeps the binary between the per-job workers (§2.2).
@@ -200,7 +208,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 | `js/contracts/schema.js` | Hand-written validators returning `string[]` of problems (empty = valid): `validateManifest(o)`, `validateAnalysis(o)`, `validateFollowerUpdate(o)`, `validateJumpEdge(o)`, `validateCalibration(o)`. Used by tests and, in debug mode, at module boundaries. |
 | `js/contracts/grid.js` | `class Grid` (pure queries over an `Analysis`): `constructor(analysis)`; getters `nBars`, `nBeats`, `meter`, `duration`; `barStart(i)`, `barEnd(i)` (i may equal `nBars` → duration), `beatTime(j)`; `barAt(x) → {bar, frac}` (bar −1 = pickup), `beatAt(x) → {beat, frac}`; `beatLenAt(x)`, `barLenAt(x)` (the confidence-weighted local regression slope below, not a median of intervals); `nextBarLine(x, minAheadS=0) → bar` (first bar whose start > x + minAheadS; `nBars` if none); `sectionAt(x)`, `sectionAtBar(bar) → index`, `section(i) → Section`; `phraseBoundaryAfter(bar, n=4) → bar` (multiples of n bars from the section start, capped at the section end); `musicalPos(x) → {bar, beat, phase}`. Also the tempo estimator below. |
 | `js/util/rpc.js` | `createRpcClient(target: Worker|MessagePort) → RpcClient` with `call(op, args, {transfer, signal, onEvent}) → Promise<result>`, `on(evtOp, fn) → unsubscribe`, `terminate()`; `serveRpc(scope, handlers: Record<op, (args, {emit, signal}) => Promise<result>>)`. Envelope in §3.2. Errors are re-thrown on the client as `Error` with the worker's `name`/`message`/`stack`. |
-| `js/util/worker-pool.js` | `getWorker(name: 'separation'|'analysis'|'follower'|'io') → RpcClient` (lazily `new Worker(new URL('../../workers/<name>-worker.js', import.meta.url), {type:'module', name})`), `terminateWorker(name)`, `isAlive(name)`. At most one instance of each name at a time. **Lifetimes:** `separation` and `analysis` live for one job (an import, a repair, a regrid, a self-test or one benchmark row) and the job owner terminates them afterwards, because ORT fixes its WASM thread count once per worker (`initializeWebAssembly()` throws on a second call; `numThreads` is read once) and WebAssembly memory never shrinks (HTDemucs on WASM grows the heap to 1–1.5 GB). Jobs that need one of these workers run one at a time (the import pipeline's job queue, §5.1). `io` and `follower` live for the page. |
+| `js/util/worker-pool.js` | `getWorker(name: 'separation'|'analysis'|'import'|'follower'|'io') → RpcClient` (lazily `new Worker(new URL('../../workers/<name>-worker.js', import.meta.url), {type:'module', name})`), `terminateWorker(name)`, `isAlive(name)`. At most one instance of each name at a time. **Lifetimes:** `separation`, `analysis` and `import` live for one job (an import, a repair, a regrid, a self-test or one benchmark row) and the job owner terminates them afterwards, because ORT fixes its WASM thread count once per worker (`initializeWebAssembly()` throws on a second call; `numThreads` is read once) and WebAssembly memory never shrinks (HTDemucs on WASM grows the heap to 1–1.5 GB). Jobs that need one of these workers run one at a time (the import pipeline's job queue, §5.1). `io` and `follower` live for the page. |
 | `js/util/ort.js` | ORT for every thread that runs a model (§1 Deployment): `importOrt({source: 'hf'|'local'}) → ort` (the vendored `ort.webgpu.min.mjs` with `env.wasm.wasmBinary` set; one import per realm and source, a failed one is forgotten), `fetchOrtWasm({source, origin}) → ArrayBuffer`, `ortWasmUrls(source, origin) → string[]`, `ORT_WASM` (the pin, `js/contracts/ort-wasm.json`), `ORT_WASM_INTEGRITY`, `ORT_WASM_LOCAL_PATH`. Callers set `numThreads`, `proxy` and `logLevel` before their first session. Pure at import. |
 | `tools/validate-json.mjs` | `node tools/validate-json.mjs <manifest|analysis|calibration> <file>`; exits 1 and prints problems if invalid. |
 | `test/fixtures/analysis-basic.json` | A valid `Analysis` for a synthetic 32 s song: 4/4, 120 BPM steady, 16 bars, no pickup; sections intro 0–2 (A), verse 2–6 (B), chorus 6–10 (C), verse 10–14 (B), outro 14–16 (D); `chords`, `key` and `jump` present with simple values (every bar C major except chorus G; jump edges chorus-end → chorus-start q 0.4, verse-end → verse-start q 0.6); `intensity` present, with `parts.guitar`: `activeFrac` 0 in the intro and 1 elsewhere, `onsetRate` 4 in active bars. |
@@ -311,7 +319,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 | `js/ui/key-target.js` | Pure: `innerTarget(e)`, `dialogOpen(doc)`, `inPopup(e)`, `pathElements(e)`, shared by `shortcuts.js` and the keyboard cue source. |
 | `js/ui/host-tab.js` | Pure: `sessionActive()`, `onSessionTab(fn)` (changes only, not called on joining), from the host's `tabs.js`. |
 | `js/ui/leave.js` | `installLeave(ctx)`: what leaving the tab does (§11.1). |
-| `js/ui/wake-lock.js` | `installWakeLock(ctx)`: holds a screen wake lock while `store.transport` is `count-in` or `playing`, or while an import is queued or running, and the page is visible. |
+| `js/ui/wake-lock.js` | `installWakeLock(ctx)`: holds the screen wake lock of `shared/wake-lock.js` while `store.transport` is `count-in` or `playing`, on phones and tablets also for `limits.awakeAfterStopMs` after that, and while an import is queued or running (§15.6). |
 | `js/ui/wa.js` | The Web Awesome adapter (§11.2): `readControl`, `writeControl`, `setOptions`, `setInnerAria`, `applyInnerAria`, `setPressed`, `setProgress`, `readoutRow`, `setText`, `innerControl`. |
 
 ### 2.5 Storage
@@ -348,7 +356,8 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 | `js/separation/htdemucs.js` | Pure DSP for HTDemucs-6s [SEP §3]: `HT = {SR, L, NFFT, HOP, NB, NT, PAD, CTR, OFF}`; `trackStats(x0, x1) → {mu, sigma}`; `segmentInput(x, start, L, {mu, sigma}) → Float32Array(2L)` (normalises on the fly); `class HtIstft { constructor(); run(Z: Float32Array, XT: Float32Array, out: Float32Array[6][2]) }` (4,080 inverse FFTs per segment, packed real IFFT); `specForSelfTest(x) → Z` (JS `_spec` for self-test 1). Handles the `stems` single-output variant (`io:'full'`) by skipping the iSTFT. `stemSnrDb(ref, est, n, floorEnergy)` compares two runs of one stem. The Mixer's `separation-worker.js` imports this file and `ola.js`, so neither may import anything that needs JSON modules. |
 | `js/separation/scnet.js` | Pure DSP for SCNet [SEP §4]: `SC = {L, NFFT, HOP, NB, NT, PADDED}`; `stftSegment(seg: Float32Array[2]) → Float32Array` (`[1,4,2049,476]`, no window, ×1/64, centred reflect); `istftSources(Y) → Float32Array[4][2]`. |
 | `js/separation/separator.js` | `separate({ort, session, modelId, pcm: Float32Array[2], frames, writers: Record<StemName, S16Writer>, resume: Progress|null, saveProgress(Progress), spotCheck, onProgress, signal, waitIfPaused}) → {segments, segmentsRun, firstSegment, seconds, rtf, spotCheckDb, mu, sigma, resumed}`. `pcm` always holds the **int16-quantised** mix (§5.1), so fresh and resumed runs see identical input. HTDemucs path: whole-track normalisation; for each segment start `run(k+1)` before computing the iSTFT of `k` (never two runs in flight) [SEP §3 step 6, §6.6]; NaN check per output; finalized ranges go straight to the writers; writes `progress.json` (`Progress = {segmentsDone, segments, starts, finalizedUntil, mu, sigma, border, padded}`, `padded` the number 0 or 1) after each finalize; `await waitIfPaused()` between segments (§5.1 throttle). **Resume** restarts at segment `segmentsDone − 1`: it recomputes that segment, adds it to a fresh accumulator, discards everything below `finalizedUntil` (already on disk) and continues, so the overlap `[starts[k+1], starts[k] + L)` gets both contributions (re-running only `k+1` would leave that range with one weight, and SCNet's fade-in weight 0 would divide by zero). **Spot check** (WebGPU only): after the last segment, re-run the first segment computed in this job (segment 0 for a fresh run, `segmentsDone − 1` for a resume) and compare it over `[0, hop)` with a float copy kept in memory from this job's first pass (≈ 12 MB; the int16 files cannot stand in for it); below `SPOT_CHECK_MIN_SNR_DB` → throw `GpuMismatchError` (§5.2). SCNet path per [SEP §4]. Also `runOneSegment(...)` used by the parity check, self-tests and the benchmark. |
-| `workers/separation-worker.js` | `serveRpc` with the `sep/*` ops in §3.3. Holds at most one session per (model, EP). Created per job and terminated by the job owner (§2.2). |
+| `workers/separation-ops.js` | `SEP_OPS`, the handlers of the `sep/*` ops in §3.3. Holds at most one session per (model, EP). |
+| `workers/separation-worker.js` | `serveRpc(self, SEP_OPS)`. Created per job and terminated by the job owner (§2.2). |
 
 - The parity check, its repeat check and the spot check judge each stem's error against `max(stem energy, segment-mix energy − STEM_SNR_FLOOR_DB)` (§5.2 step 2, D21).
 - With the spot check on, the final Progress (`segmentsDone = segments`) is written only after the check passes; a `GpuMismatchError` resets `progress.json` to `segmentsDone: 0`.
@@ -374,7 +383,8 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 | `js/analysis/jumpgraph.js` | `beatFeatures(backing22k, harmChroma, grid, beatConf) → BeatFeatures`; `vocalPhrases(vocalsRms) → [start, end][]`; `jumpDetails({features, grid, sections, beatTriad, beatChordConf, vocalsRms, vocalFps?, boundaryExempt?})` (Dbeat, Dbar, Dseam, hard and soft rules, adaptive τ, cue tables) [ANA §5]: `.jump` is the `Jump` stored in the analysis, the rest exposes `dseam`, the block reasons, `q(c, l)` and τ. The chord rule compares triads, so C against Cmaj7 is no violation. `outroSectionIndex(sections)` is the `out` target rule of §A5.4, which `js/nav/bar-graph.js` applies too. All constants are in `JUMP`. |
 | `js/analysis/intensity.js` | `barLevelsDb` (per-bar RMS dB of a mono22k stem); `drumOnsets` and `onsetsPerBeat` (drum onsets per beat from spectral-flux peaks of the drums stem over `ln(1 + 100·|X|)`, 1024-point FFT, hop 256, peaks ≥ 50 ms apart above `median + 3·MAD` of the flux; treat `drumOnsetsPerBeat` as indicative). The instrument's onset rate and activity per bar come from the follower reference (`js/follow/reference.js`), so live and reference rates use one detector (§9.5). |
 | `js/analysis/stage-b.js` | `runStageB(env) → {chords, key, jump, intensity, followerRef, info}` with `env = {songId, modelId, stem, stemPaths, frames, dir, analysisA, ort, getSession(id), getModelBytes(id), readStem(name) → Promise<[L, R]>, onProgress(stage, value, max), signal}`. `readStem` is async (the worker opens a read-only sync handle) and never has two reads outstanding. Reads **one stem at a time** (≈ 85 MB stereo for 4 min) and immediately reduces it to mono: running sums for `harm22k`/`backing22k`, a mono22k per stem for intensity and `vocalsRms`, and `instrument44k` for the follower reference, so peak memory stays ≈ 0.3 GB instead of 0.5 GB of stereo stems. Then it computes the follower reference (§8.2), writes the `.bin`, and merges the reference's per-bar rates into the intensity table. |
-| `workers/analysis-worker.js` | `serveRpc` with the `an/*` ops (§3.3). Loads ORT on `an/init` with the caller's `numThreads` (honoured only on a worker's first init, §2.2), creates WASM sessions lazily [ANA §0 recommendation]. Imports the stage-B handlers statically. Writes `analysis.json` and `beat-logits.f32` (interleaved `[beat, down] × T` float32 at 50 fps), and reads `mix.s16` in chunks for a regrid. A counting `Worker` subclass in its own scope reports ORT's pthread count in `an/init` (diagnostic only). Created per job and terminated by the job owner. |
+| `workers/analysis-ops.js` | `AN_OPS`, the handlers of the `an/*` ops (§3.3). Loads ORT on `an/init` with the caller's `numThreads` (honoured only on a worker's first init, §2.2), creates WASM sessions lazily [ANA §0 recommendation]. Imports the stage-B handlers statically. Writes `analysis.json` and `beat-logits.f32` (interleaved `[beat, down] × T` float32 at 50 fps), and reads `mix.s16` in chunks for a regrid. A counting `Worker` subclass, set in the first `an/init`, reports ORT's pthread count (diagnostic only). |
+| `workers/analysis-worker.js` | `serveRpc(self, AN_OPS)`. Created per job and terminated by the job owner. |
 
 **Grid and section details.**
 - Fewer than 2 DBN beats give a uniform 120 BPM grid with `gridFlags.uncertain` (`fallback: true`). `inputs.stemsModelId` is `null` after stage A. `gridFlags` compares the frame-grid DBN beats, not the refined ones, with the minimal peaks.
@@ -596,6 +606,9 @@ separation-worker (module Worker, per job)   analysis-worker (module Worker, per
   HTDemucs-6s / SCNet + JS STFT/iSTFT        CQT, ChordMini, key, jump graph, intensity,
   writes stems *.s16                         follower reference features (stage B)
                                              writes analysis.json, beat-logits.f32, follower-*.bin
+import-worker (module Worker, per job; phones and tablets instead of the two above, §15.3)
+  the ops of both, one stage after the other, with one ORT and one heap
+
 io-worker (module Worker, page lifetime)
   io/load-stems: OPFS (read-only handles) → stem Pcm SABs
 
@@ -645,6 +658,7 @@ Why this split:
 | `sep/init` | `{policy: 'auto'|'htdemucs6s'|'scnet4', modelSource: 'hf'|'local', numThreads = ORT_THREADS, backend?: 'wasm'}` (`numThreads` is honoured only on a worker's first init; `backend: 'wasm'` forces WASM for the re-run after a gpu-mismatch) | `{backend: 'webgpu'|'wasm', modelId, adapter: {vendor, architecture, description}|null, parity: {ok, snrDb, cached: true}|null, reason}` (`parity` is the cached verdict, `null` when this device has none yet) | `sep/progress {phase: 'download', loaded, total}` |
 | `sep/separate` | `{songId, modelId, frames, pcm: Pcm, paths: {stems: Record<StemName, string[]>, progress}, resume: boolean}` (`pcm` = the quantised mix, §5.1) | `{modelId, backend, segments, seconds, rtf, parity, spotCheckDb}` | `sep/progress {phase: 'download'|'prepare'|'parity'|'separate'|'spot-check'|'finalize'|'paused', loaded?, total?, segment?, segments?, rtf?, etaS?}` |
 | `sep/throttle` | `{paused: boolean}` (handled concurrently with `sep/separate`) | `{}` | — |
+| `sep/release` | `{}`; waits for a running op, so the caller cancels `sep/separate` first | `{}`: the model sessions are released; the worker, its runtime and its heap stay, and the next op opens its session again | — |
 | `sep/selftest` | `{tests: ('istft'|'gpu-vs-cpu'|'full-parity')[], pcm: Pcm}` | `{results: {name, ok, metric, unit, detail}[]}` | `sep/progress` |
 | `sep/benchmark` | `{models: ModelId[], backends: ('webgpu'|'wasm')[], segments: 3, pcm?: Pcm}`; the worker's thread count is the one it was initialised with | `{rows: {modelId, backend, threads, msPerSegment, rtf, msSessionCreate}[]}` | `sep/progress` |
 
@@ -665,6 +679,22 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 | `an/stage-b` | `{songId, modelId, stem, stemPaths, frames, dir}` | `AnalysisB & {followerRef: FollowerRef}` (merged into `analysis.json`, `stageB: 'done'`) | `an/progress {stage: 'chords'|'download'|'jump'|'intensity'|'follower-ref', value, max}` |
 | `an/regrid` | `{songId, dir, modelId, stem, stemPaths, frames, mixPath, user: {meter, tempoScale, downbeatShift}}` | full `Analysis` + `followerRef`: the grid is rebuilt from the cached `beat-logits.f32`, LinkSeg re-runs on the new beats (it reads `mix.s16`), and stage B and the follower reference re-run in full (≈ 15 s for 4 min) | `an/progress` |
 | `an/follower-ref` | `{songId, modelId, stem, stemPaths, frames, sr, dir}` | `{followerRef: FollowerRef, stem, instrumentOnsetRate, instrumentActiveFrac}` (also merged into `analysis.json`'s `intensity`) | `an/progress` |
+
+**import-worker**: the `sep/*` and the `an/*` ops above. Each family has its own queue.
+
+**Additions for phones and tablets (§15).** Names and arguments are fixed in `js/contracts/`. An op without a handler fails with `RpcError`, and a new argument that a handler does not know yet has no effect.
+
+| Op | Addition | Meaning |
+|---|---|---|
+| `sep/init` | `profile: 'desktop'|'light'`, `rung: 'cpu6'|'cpu4'`, `maxPages`; the result gains `rung` | the light model and runtime; without `profile` the path above |
+| `sep/fetch` | `{rung, modelSource}` | only downloads and checks the model file, with `sep/progress {phase: 'download'}` |
+| `sep/separate` | `mixPath` instead of `pcm` | reads `mix.s16` by segment |
+| `sep/throttle` | `reason: 'playing'|'hidden'` | why it waits |
+| `an/init` | `profile`, `maxPages`, `beatFrames`, `linkseg: {whole, window, hop}` | the limits of the tier |
+| `an/stage-a` | `mixPath` instead of `pcm` | reads the song in blocks |
+| `an/stage-b` | `modelId: 'mix'`, `stemPaths: {mix}` | chords and jump points from the full mix |
+| `an/throttle` | `{paused}` → `{}` | the worker waits between windows and runs |
+| `io/write` | `{path, buffer}` or `{path, file}` → `{bytes}` | writes a large file through `<name>.tmp`; one write per path at a time; a short count or an `InvalidStateError` from a write fails as `disk-full` |
 
 The analysis worker is the only writer of `analysis.json`; the main thread's SongStore is the only writer of `manifest.json` and patches `followerRefs` and `analysis.stageB` from these results.
 
@@ -728,6 +758,7 @@ No other SharedArrayBuffers exist besides ORT's internal ones. Control and param
 | `cue` | `CueEvent` | footswitch service |
 | `cue-queued` / `cue-rejected` | `{cue, edgeId, label, atBar, section, landBar}` / `{cue, reason, message}` (reasons `already`, `none`, `no-song`, `stopped`, `max`, `error`, `superseded` and the engine's refusal reasons) | cue router |
 | `follow-state` | `{state, display, conf, enabled}` | follow service |
+| `audio-life` | `{state: 'running'|'interrupted'|'blocked', restarted?: true, crackling?: true}` (`AudioLife`, also `store.audioLife`): what the system does to the sound (§15.6) | session |
 | `error` | `{message, detail?, fatal: boolean}` | anyone |
 
 High-rate data (follower updates, meters, position) is never sent on the bus. Views pull it in `requestAnimationFrame` from the owning service.
@@ -802,7 +833,7 @@ About 4.6 MB for a 4-minute song [GF §1].
   durationS, frames, sampleRate: 44100, source: { sampleRate, channels },
   mix: { file: 'mix.s16' },
   separation: {
-    status: 'none'|'running'|'done'|'failed'|'cancelled',
+    status: 'none'|'running'|'done'|'failed'|'cancelled'|'skipped',   // 'skipped': the song plays as one full mix (§15.13)
     modelId, modelSha256, backend: 'webgpu'|'wasm',
     stems: [{ name, file }],                         // file relative to the song dir
     segmentsDone, segments, seconds, rtf, error?,
@@ -823,7 +854,7 @@ About 4.6 MB for a 4-minute song [GF §1].
 ```js
 {
   schema: 1, version: ANALYSIS_VERSION, songId, durationS,
-  inputs: { stemsModelId: ModelId|null, models: { beatthis: sha256, linkseg: sha256|null, chordmini: sha256|null } },
+  inputs: { stemsModelId: ModelId|'mix'|null, models: { beatthis: sha256, linkseg: sha256|null, chordmini: sha256|null } },
   // stage A
   beats: number[], beatInBar: number[], beatConf: number[], meter: 3|4, pickupBeats: number,
   bars: [{ i, start, end, firstBeat, beatCount }],
@@ -843,7 +874,7 @@ About 4.6 MB for a 4-minute song [GF §1].
 }
 ```
 
-`sections[].label` may be `'unknown'` (Foote fallback). `validateAnalysis` accepts it.
+`sections[].label` may be `'unknown'` (Foote fallback). `validateAnalysis` accepts it. With `separation.status: 'skipped'`, `validateManifest` wants `modelId`, `modelSha256` and `backend` null and `stems` empty.
 
 **Per-stem references, part rates and the mix's part.**
 - **`followerRefs[]`** entries are keyed by (sr, featureVersion, modelId, stem): one per stem the player has used.
@@ -862,10 +893,13 @@ Arrays are plain JSON arrays (a 4-minute song has about 500 beats; `jump.edges` 
 | `session.latency.v1` | `Record<calibrationKey, Calibration>` |
 | `session.dev.modelSource` | `'local'` to use `/_models/` (dev and tests) |
 | `session.input.v1` | `{deviceId, label, channel}`: the Follow input selection [IN §8.1] (`LS.input`) |
+| `session.open.v1` | `{songId, x, at}`: the open song and its place, for phones and tablets (`LS.open`, §15.6) |
+| `session.opening.v1` | `{songId, at}` while a song loads; left over when the page died in the load (`LS.opening`) |
+| `session.rung.v1` | the remembered answer to the question before the first model download (`LS.rung`, §15.5) |
 
-There is no colour-scheme key: the host's header theme menu stores its own `colorScheme`. No `session.*` key collides with the host's keys.
+There is no colour-scheme key: the host's header theme menu stores its own `colorScheme`. No `session.*` key collides with the host's keys. The modules of `shared/` keep `equalization.device`, `equalization.attempts` and `equalization.log` for the whole site (§15).
 
-`DEFAULT_SETTINGS = { modelPolicy: 'auto', instrument: 'guitar', sinkId: '', clickVolume: 0.6, renderSize: 'default', countIn: true, countInBars: 1, followKnob: 0.6, feelOffsetMs: 0, headphones: false, vampBars: 2, nextQuantize: 'bar', defaultXfadeMs: 30, improvise: false, intensityFollow: false, pauseSeparationWhilePlaying: true, letterShortcuts: true, debugOverlay: false }`. `countIn`/`countInBars` are the global defaults; a song's transport controls write a per-song override into `manifest.user.countIn` (§7.6).
+`DEFAULT_SETTINGS = { modelPolicy: 'auto', instrument: 'guitar', sinkId: '', clickVolume: 0.6, renderSize: 'default', audioBuffer: 'fast', countIn: true, countInBars: 1, followKnob: 0.6, feelOffsetMs: 0, headphones: false, vampBars: 2, nextQuantize: 'bar', defaultXfadeMs: 30, improvise: false, intensityFollow: false, pauseSeparationWhilePlaying: true, letterShortcuts: true, debugOverlay: false }`. `countIn`/`countInBars` are the global defaults; a song's transport controls write a per-song override into `manifest.user.countIn` (§7.6). `audioBuffer: 'steady'` stands for a longer audio buffer (`latencyHint: 'playback'`), on Android only, read when a context is made.
 
 **Instrument values and calibration slots.** `settings.instrument` is one of `'guitar'` (default), `'bass'`, `'keys'`, `'vocals'`, `'drums'`; any other stored value reads as `'guitar'` (§2.4). In `session.latency.v1`, each instrument has a slot in its `Calibration`, `parts[instrument] = {bleedG, noiseFloorDb, channel, biasMs}` (`channel` = the input channel the bleed was measured on: `0`, `1`, `'sum'` or null), created the first time that instrument's bleed or bias is saved (§10.1). The calibration key has no channel, which is why a slot records its own. A stored record that `validateCalibration` rejects counts as not measured.
 
@@ -1725,6 +1759,7 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Area | Unit (`node --test …`) | Browser (`run-browser-tests.mjs …`) |
 |---|---|---|
 | Contracts | `contracts` (the `instruments.js` rules included) | — |
+| Modules of all tabs (`shared/`) | `shared`, `wake-lock` | — |
 | Vendored files | `vendor` | — |
 | Dev server, runner, browser lock | `runner`, `pw-lock` | `smoke` |
 | Deployment | `deploy` (§1 Deployment) | — |
@@ -1903,6 +1938,75 @@ Ordered by how much a real user would notice. The item numbers are fixed, becaus
 18. **The first-use GPU parity check while playing can underrun**, because its WASM reference run cannot be paused.
 19. **The improviser rarely moves.** Every R1/R2 seam of the project's test songs is q > 1, and R1's I ≥ 0.7 needs about +5 dB (§9.4).
 20. **Refused seeks are not reported to the rate source** (2 bars + 1.5 s lockout timeout, §8.5 item 8).
+
+## 15. Phones and tablets
+
+What differs on iPhones, iPads and Android devices, in all three tabs. The modules of `shared/` import nothing from `js/`, do nothing at import, load in Node, and need neither isolation nor an API newer than Chrome 103, Firefox 114 and Safari 16.4.
+
+### 15.1 Tiers and limits
+
+`shared/device.js` puts each device into a tier, and `LIMITS` says per tier how much work it can take; after reports from real devices only that table and the first rung change.
+
+| Tier | Devices |
+|---|---|
+| `desktop` | everything that is not iOS or Android: also Windows and ChromeOS computers with touch |
+| `mid` | iPads with 8 cores or more; Android with `deviceMemory` 8 or more |
+| `low` | iPhones and other iPads; Android with `deviceMemory` 4 to 8, or unknown |
+| `mini` | Android with less |
+
+An iPhone ends a page at about 2 GiB with all its workers, so one heavy thing at a time runs on a phone or tablet: decode, then analysis, then separation, then playing. `shared/heavy-lock.js` holds this across the tabs with a Web Lock; playing takes no lock and is announced with `holdPlaying()`. The user's choice under "This device" (`equalization.device`) replaces the tier after a reload; `handheld`, `ios` and `android` stay what the platform is.
+
+### 15.2 Gate, isolation and lock
+
+The gate (§11.3) tests features, storage and isolation, not the brand. iOS ignores `Cross-Origin-Embedder-Policy: credentialless` (measured with iOS 27.2 in the simulator), so only `require-corp` isolates the page and its workers there.
+
+### 15.3 Light models and separation
+
+On `mid`, `low` and `mini` the models run on the processor, one after the other in one worker with one heap that has a hard maximum (`maxPages`). The ladder is `cpu6` (HTDemucs-6s with a rewritten graph), then `cpu4` (SCNet), then the full mix. `shared/attempts.js` names the step in which the page died while it was visible, so that only that step starts lower the next time. No WebGPU there: it can fail without an error.
+
+### 15.4 Analysis in a small heap
+
+`limits.beatFrames` and `limits.linkseg` give the windows in which the beat and the section model run, and `an/stage-a` can read the song from OPFS by `mixPath` (§3.3).
+
+### 15.5 Import and storage
+
+`shared/accept.js` has the picker's list: on iOS extensions only, because `audio/*` makes the Files app offer videos. `limits.hiddenPauseMs` and `limits.whilePlaying` say when an import pauses; the finished segment is saved first.
+
+### 15.6 Audio session and interruptions
+
+`shared/audio-session.js` is the one owner of `navigator.audioSession`, of every `resume()` and of the media controls. It tells a stop by the system (a call, another app) from one that the app asked for, and the system's Play button from a touch on the page that wakes the context. An interruption ends in "paused". On Android a silent looping `<audio>` element gives the page audio focus and media controls while it plays; on iOS it is off (`ANCHOR`) until a test on a device.
+
+### 15.7 Play view on touch
+
+Rules for touch depend on `(pointer: coarse)`, not on the tier. `shared/touch-sliders.js` guards every `wa-slider` against a finger that scrolls.
+
+### 15.8 Cues and pedals
+
+iOS has no Web MIDI, Web Bluetooth, WebHID or WebUSB, so only pedals that send keys work there.
+
+### 15.9 Microphone and Follow mode
+
+`holdMic()` comes before `getUserMedia()`, which WebKit refuses with `InvalidStateError` while the audio session is `playback`.
+
+### 15.10 Mixer
+
+It shares the memory of the page with Session Musician, so its loads and splits take the same lock; `limits.splitMinutes` is the longest song that it splits.
+
+### 15.11 Signal Chain
+
+It decodes nothing into memory, so it needs no lock.
+
+### 15.12 Tabs, history and settings
+
+`shared/flight-log.js` keeps the last 200 events of the page's life in localStorage, for a report that the user can copy; it is never sent.
+
+### 15.13 Full mix and song files
+
+`separation.status: 'skipped'` and `inputs.stemsModelId: 'mix'` (§4.5) describe a song that plays as one full mix, with chords and jump points from it.
+
+### 15.14 Tests
+
+`test/unit/shared.test.mjs` runs the modules of `shared/` with stand-ins for the browser, and imports every file without the optional APIs.
 
 ## Appendix A. Analysis-model facts (ANA)
 
