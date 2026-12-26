@@ -39,7 +39,7 @@ import {
 import { getWorker } from '../util/worker-pool.js';
 import { createCapture } from './capture.js';
 import { BLUETOOTH_LATENCY_S, outputLooksBluetooth } from '../audio/context.js';
-import { OUTPUT_LATENCY_TOL_S, followConfigureArgs, partCalibration } from '../audio/calibrate.js';
+import { OUTPUT_LATENCY_TOL_S, followConfigureArgs, partCalibration, wake } from '../audio/calibrate.js';
 import { inputErrorText } from '../audio/input-service.js';
 import { TempoController, CONTROL, knobParams } from './controller.js';
 import { SETUP_TEXT, createFollowSetup } from './setup.js';
@@ -172,16 +172,14 @@ export function outputMismatch(cal, { outputLatency = null, label = null } = {})
 }
 
 /**
- * What the output's delay says about following on it: 'bluetooth' refuses it, 'delay' warns. On a computer everything above
- * 60 ms is taken for Bluetooth. Phones have such delays without it, so there a measurement made at this delay
- * settles it, and only more than 120 ms without one refuses.
+ * What the output's delay says about following on it on a phone or tablet: 'bluetooth' refuses it, 'delay' warns. On a
+ * computer everything above 60 ms is taken for Bluetooth (outputLooksBluetooth). Phones have such delays without it, so there
+ * a measurement made at this delay settles it, and only more than 120 ms without one refuses.
  * @param {number} latencyS the output latency, once it can be trusted
  * @param {any} cal the calibration, or null
- * @param {boolean} handheld a phone or tablet
  * @returns {'bluetooth'|'delay'|null}
  */
-export function outputDelay(latencyS, cal, handheld) {
-  if (!handheld) return latencyS > BLUETOOTH_LATENCY_S ? 'bluetooth' : null;
+export function outputDelay(latencyS, cal) {
   if (isMeasured(cal) && Math.abs(cal.outputLatency - latencyS) <= OUTPUT_LATENCY_TOL_S) return null;
   if (latencyS > LATE_OUTPUT_S) return 'bluetooth';
   return latencyS > BLUETOOTH_LATENCY_S ? 'delay' : null;
@@ -332,6 +330,8 @@ export function createFollowService(ctx, deps = {}) {
   let delay = /** @type {ReturnType<typeof outputDelay>|undefined} */ (undefined);
   /** Why the microphone could not be opened for the last enable(), or null. */
   let denied = /** @type {string|null} */ (null);
+  /** The microphone is being opened for a Follow mode that is not on yet. closeSetup() ends that wait. */
+  let asking = false;
   /** The calibration does not describe the output in use (`outputMismatch`), or null. */
   let outputChanged = /** @type {ReturnType<typeof outputMismatch>} */ (null);
   let btTimer = /** @type {any} */ (null);
@@ -492,7 +492,7 @@ export function createFollowService(ctx, deps = {}) {
       available: avail.ok,
       startable: startable(),
       setup: setup.state,
-      denied: avail.code === 'no-permission' ? denied : null,
+      denied,
       reason: avail.ok ? null : avail.reason,
       code: avail.ok ? null : avail.code,
       ...warnings(),
@@ -535,8 +535,7 @@ export function createFollowService(ctx, deps = {}) {
     }
     btTries = 0;
     services.calibration?.refresh?.(); // the delay is known now, and the calibration may be found by it
-    const { handheld } = getDevice();
-    const next = handheld ? outputDelay(ac.outputLatency, calibration(), handheld) : v ? 'bluetooth' : null;
+    const next = getDevice().handheld ? outputDelay(ac.outputLatency, calibration()) : v ? 'bluetooth' : null;
     if (next !== delay) {
       delay = next;
       refresh();
@@ -560,8 +559,8 @@ export function createFollowService(ctx, deps = {}) {
       console.debug('follow: no output name', e);
     }
     const next = outputMismatch(cal, { outputLatency: typeof ac?.outputLatency === 'number' ? ac.outputLatency : null, label });
-    // Back on the calibrated output: the switch-off notice no longer applies.
-    if (!next && notice === 'output-changed') {
+    // Back on the calibrated output: the switch-off notice no longer applies. An output without a calibration is another one.
+    if (cal && !next && notice === 'output-changed') {
       notice = null;
       publish(true);
     }
@@ -847,11 +846,12 @@ export function createFollowService(ctx, deps = {}) {
 
   /**
    * Open the microphone, which asks the user the first time. Null when that failed: `denied` says why.
-   * @param {BaseAudioContext} ac
+   * @param {AudioContext} ac woken first: without it nobody listens, and the search for the channels hears nothing
    */
   async function openMic(ac) {
     denied = null;
     try {
+      await wake(ac);
       const chain = await services.input.openChain(ac);
       services.calibration?.refresh?.(); // the input has its name now
       return chain;
@@ -861,7 +861,26 @@ export function createFollowService(ctx, deps = {}) {
     }
   }
 
-  async function doEnable() {
+  /**
+   * Open the microphone before Follow mode is on, then check the conditions: the input that was opened decides them. The
+   * answer of the user can take any time. Undefined when closeSetup() came meanwhile.
+   * @param {AudioContext} ac
+   */
+  async function askForMic(ac) {
+    asking = true;
+    const chain = await openMic(ac);
+    if (getDevice().handheld) await checkBluetooth();
+    refresh();
+    if (!asking) {
+      chain?.close();
+      return undefined;
+    }
+    asking = false;
+    return chain;
+  }
+
+  /** @param {{ guide?: boolean }} [o] guide: a phone or tablet without a measurement opens the guided setup */
+  async function doEnable({ guide = true } = {}) {
     if (enabled) return true;
     forcing = null;
     const { handheld } = getDevice();
@@ -880,11 +899,10 @@ export function createFollowService(ctx, deps = {}) {
     const engine = s.engine;
     /** @type {any} */
     let chain = null;
-    if (!avail.ok) {
-      chain = await openMic(engine.context);
-      if (handheld) await checkBluetooth();
-      refresh();
-      if (chain && needsSetup(avail.code)) {
+    if (handheld || !avail.ok) {
+      chain = await askForMic(engine.context);
+      if (chain === undefined) return false;
+      if (chain && guide && needsSetup(avail.code)) {
         notice = null;
         setup.open(chain);
         return false;
@@ -895,7 +913,6 @@ export function createFollowService(ctx, deps = {}) {
       }
     }
     const songId = s.songId;
-    const cal = calibration();
     const headphones = Boolean(settings.get('headphones'));
     // The run keeps the instrument it started with: its bias is saved for that instrument at the end.
     const instrument = instrumentOf(s);
@@ -912,14 +929,18 @@ export function createFollowService(ctx, deps = {}) {
       ticks: 0, lastStoreT: 0, pendingSeek: null, rateSet: false, held: false, mutedTimer: null,
       // On a computer the screen stays on while the band plays, as without Follow mode.
       sleepAgain: handheld ? holdAwake('follow') : () => {},
-      inputSel: '',
-      sinkId: String(settings.get('sinkId') ?? ''), calKey: services.calibration?.key ?? '', headphones, instrument,
-      rtS: (Number(cal.rttFrames) || 0) / (Number(cal.sampleRate) || SAMPLE_RATE),
+      inputSel: '', sinkId: String(settings.get('sinkId') ?? ''), calKey: '', headphones, instrument, rtS: 0,
     };
     try {
       r.chain = chain ?? await openMic(r.ac);
       if (!r.chain) throw new Error(/** @type {any} */ (denied));
-      r.inputSel = inputSelection(); // opening it may have named the input or found its channel
+      // Opening it may have named the input, found its channel, or taken another one because the saved one is gone.
+      refresh();
+      if (!avail.ok) throw new Error(/** @type {any} */ (avail.reason));
+      const cal = calibration();
+      r.inputSel = inputSelection();
+      r.calKey = services.calibration?.key ?? '';
+      r.rtS = (Number(cal.rttFrames) || 0) / (Number(cal.sampleRate) || SAMPLE_RATE);
       r.cap = await capture(r.ac, { instrument: r.chain.mono, backingTap: engine.backingTap });
       await r.client.call(OP.FOL_INIT, { ring: r.cap.ring, sampleRate: r.ac.sampleRate });
       r.inited = true;
@@ -1073,7 +1094,10 @@ export function createFollowService(ctx, deps = {}) {
 
   function onInput() {
     const r = rt;
-    if (store.get('input')?.granted) denied = null;
+    if (denied && store.get('input')?.granted) {
+      denied = null;
+      publish(true);
+    }
     if (r && enabled) {
       if (inputSelection() !== r.inputSel) forceOff('input-changed');
       else if (silent()) hold(r);
@@ -1157,8 +1181,11 @@ export function createFollowService(ctx, deps = {}) {
 
   const svc = {
     start,
-    /** Switch follow mode on (resolves true when it runs; false with the reason announced). */
-    enable: () => serial(() => doEnable()),
+    /**
+     * Switch follow mode on (resolves true when it runs; false with the reason announced, or with the guided setup open).
+     * @param {{ guide?: boolean }} [o] guide: false for a caller outside the Play view, where nobody would see the setup
+     */
+    enable: (o) => serial(() => doEnable(o)),
     /** Switch follow mode off (saves the learned bias). */
     disable: () => serial(() => doDisable({ reason: 'user' })),
     /** Toggle. The guided setup counts as on: the user has asked for Follow mode. */
@@ -1167,16 +1194,18 @@ export function createFollowService(ctx, deps = {}) {
     openSetup: () => serial(async () => {
       await doDisable({ reason: 'setup' });
       notice = null;
-      const chain = await openMic(await ctx.getAudioContext());
+      const chain = await askForMic(await ctx.getAudioContext());
       if (chain) setup.open(chain);
-      else ctx.announce(denied ?? '');
-      refresh();
+      else if (denied) ctx.announce(denied);
       publish(true);
     }),
     /** What the user chose in the guided setup. @param {import('./setup.js').SetupAction} action */
     setupAction: (action) => setup.act(action),
-    /** End the guided setup without Follow mode. */
-    closeSetup: () => setup.close(),
+    /** End the guided setup without Follow mode, also while the user has not allowed the microphone yet. */
+    closeSetup: () => {
+      asking = false;
+      setup.close();
+    },
     /** Re-check the preconditions now. */
     refresh,
     /** `{enabled, phase, available, code, reason, warning, warningCodes, state}` */

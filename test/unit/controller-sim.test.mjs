@@ -1127,7 +1127,7 @@ function rig(o = {}) {
   };
   const bus = new EventTarget();
   const said = [];
-  const ac = { currentTime: 10, sampleRate: SAMPLE_RATE, outputLatency: 0.02, state: 'running' };
+  const ac = Object.assign(new EventTarget(), { currentTime: 10, sampleRate: SAMPLE_RATE, outputLatency: 0.02, state: 'running' });
   const engine = {
     context: ac, song: {}, backingTap: {}, tempoPct: 100, state: 'playing', planner: { run: null },
     rate: null, setRateSource(fn) { this.rate = fn; }, addEventListener() {}, removeEventListener() {},

@@ -6,6 +6,7 @@
 // Pure at import time.
 
 import { LoopbackError } from '../audio/calibrate.js';
+import { inputErrorText } from '../audio/input-service.js';
 
 /** @typedef {'headphones'|'listen'|'measure'} SetupStep */
 /**
@@ -87,7 +88,10 @@ export function createFollowSetup(ctx, { changed, done }) {
           return;
         }
         busy('Starting…');
-        if (['muted', 'ended'].includes(store.get('input')?.silent)) await input.reopen(); // after a call
+        if (['muted', 'ended'].includes(store.get('input')?.silent)) { // after a call
+          await input.reopen().catch((/** @type {unknown} */ e) => { throw new Error(inputErrorText(e)); });
+          if (chain !== mic) return;
+        }
         if (action === 'listen') {
           busy('Listening to the room…');
           await calibration.measureRoom();

@@ -408,7 +408,7 @@ export function createTakesService(ctx, deps = {}) {
     if (mode === 'fixed' && follow?.enabled) throw new TakeError('follow-on');
     if (mode === 'follow') {
       if (!follow) throw new TakeError('no-follow');
-      if (!follow.enabled && !(await follow.enable())) throw new TakeError('follow-off', follow.status?.reason ? `${TAKE_TEXT['follow-off']} ${follow.status.reason}` : undefined);
+      if (!follow.enabled && !(await follow.enable({ guide: false }))) throw new TakeError('follow-off', follow.status?.reason ? `${TAKE_TEXT['follow-off']} ${follow.status.reason}` : undefined);
     }
     return { session, engine: session.engine, manifest: m, modelId, cal, follow, instrument, stem };
   }

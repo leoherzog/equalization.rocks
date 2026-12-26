@@ -110,7 +110,7 @@ export function mount(ctx) {
     const unavailable = !on && !f.available && f.code !== 'no-song' && !asked;
     // After a refused permission, "Allow audio input first" would only repeat the error.
     const covered = f.setup || (inputError && f.code === 'no-permission');
-    const why = unavailable ? f.reason : (asked && f.denied) || f.warning;
+    const why = unavailable ? f.reason : (handheld && f.denied) || f.warning;
     const text = [inputError, covered ? '' : why].filter(Boolean).join(' ');
     const codes = unavailable ? [f.code] : f.warningCodes ?? [];
     const has = (/** @type {Set<string>} */ solved) => codes.some((/** @type {string} */ c) => solved.has(c));
@@ -291,7 +291,7 @@ export function mount(ctx) {
   settings.subscribe('followKnob', () => syncKnob());
   onViewChange(() => {
     kick();
-    if (!viewVisible('play')) follow?.closeSetup(); // it keeps the microphone open
+    if (!viewVisible('play')) follow?.closeSetup(); // it keeps the microphone open, or waits for it
   });
   card.hidden = !store.get('song');
   const updateIos = $('follow-update-ios');
