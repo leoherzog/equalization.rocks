@@ -95,8 +95,10 @@ async function loadFeature(path) {
   }
 }
 
-/** How long the jobs of a page that lost the lock may take to end before their workers go: less than the second that
- *  js/lock.js gives this page before the lock is stolen. */
+/**
+ * How long the jobs may take to end, once the lock is lost, before their workers go: less than the second that
+ * js/lock.js gives this page before the lock is stolen.
+ */
 const STOP_MS = 700;
 
 /**
