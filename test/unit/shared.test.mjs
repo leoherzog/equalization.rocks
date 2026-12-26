@@ -64,12 +64,12 @@ const chrome = (/** @type {string} */ os) => `Mozilla/5.0 (${os}) AppleWebKit/53
 
 /**
  * @param {string} userAgent
- * @param {{ size?: [number, number], cores?: number, memory?: number, ios?: boolean, memory64?: boolean, webkit?: boolean, connection?: object, platform?: string }} [o]
+ * @param {{ size?: [number, number], cores?: number, memory?: number, touch?: number, ios?: boolean, memory64?: boolean, webkit?: boolean, connection?: object, platform?: string }} [o]
  */
-function env(userAgent, { size = [1440, 900], cores = 8, memory, ios = false, memory64 = true, webkit = ios, connection, platform } = {}) {
+function env(userAgent, { size = [1440, 900], cores = 8, memory, touch = 0, ios = false, memory64 = true, webkit = ios, connection, platform } = {}) {
   return {
     navigator: {
-      userAgent, hardwareConcurrency: cores,
+      userAgent, hardwareConcurrency: cores, maxTouchPoints: touch,
       ...(memory && { deviceMemory: memory }), ...(connection && { connection }), ...(platform && { userAgentData: { platform } }),
     },
     screen: { width: size[0], height: size[1] },
@@ -82,15 +82,19 @@ function env(userAgent, { size = [1440, 900], cores = 8, memory, ios = false, me
 const DEVICES = {
   mac: env(MAC_UA, { webkit: true }),
   macChrome: env(chrome('Macintosh; Intel Mac OS X 10_15_7'), { memory: 16, platform: 'macOS', connection: { effectiveType: '4g' } }),
-  windowsTouch: env(chrome('Windows NT 10.0; Win64; x64'), { size: [1368, 912], memory: 8, platform: 'Windows', connection: { effectiveType: '4g' } }),
+  windowsTouch: env(chrome('Windows NT 10.0; Win64; x64'), { size: [1368, 912], memory: 8, touch: 10, platform: 'Windows', connection: { effectiveType: '4g' } }),
   linux: env(chrome('X11; Linux x86_64'), { memory: 8, platform: 'Linux', connection: { effectiveType: '4g' } }),
-  chromeOs: env(chrome('X11; CrOS x86_64 14541.0.0'), { size: [1280, 800], cores: 2, memory: 4, connection: { type: 'wifi' } }),
+  // With the flag "Experimental Web Platform features" every Chrome has `connection.type`.
+  macFlag: env(chrome('Macintosh; Intel Mac OS X 10_15_7'), { memory: 16, platform: 'macOS', connection: { type: 'unknown' } }),
+  windowsFlag: env(chrome('Windows NT 10.0; Win64; x64'), { memory: 8, touch: 10, platform: 'Windows', connection: { type: 'wifi' } }),
+  linuxFlag: env(chrome('X11; Linux x86_64'), { memory: 8, platform: 'Linux', connection: { type: 'ethernet' } }),
+  chromeOs: env(chrome('X11; CrOS x86_64 14541.0.0'), { size: [1280, 800], cores: 2, memory: 4, touch: 10, connection: { type: 'wifi' } }),
   ipad8: env(MAC_UA, { ios: true, size: [1024, 1366], cores: 8 }),
   ipad6: env(MAC_UA, { ios: true, size: [810, 1080], cores: 6 }),
   iphone: env(IPHONE_UA, { ios: true, size: [393, 852], cores: 6 }),
   iphoneOld: env(IPHONE_UA, { ios: true, size: [375, 667], cores: 6, memory64: false }),
   androidTablet: env(chrome('X11; Linux x86_64'), { size: [800, 1280], memory: 8, platform: 'Android', connection: { type: 'wifi' } }),
-  androidTabletFirst: env(chrome('X11; Linux x86_64'), { size: [800, 1280], memory: 8, connection: { type: 'wifi' } }),
+  androidTabletFirst: env(chrome('X11; Linux x86_64'), { size: [800, 1280], memory: 8, touch: 5, connection: { type: 'wifi' } }),
   androidPhone: env(chrome('Linux; Android 10; K'), { size: [412, 915], memory: 4, platform: 'Android', connection: { type: 'cellular' } }),
   androidSmall: env(chrome('Linux; Android 10; K'), { size: [360, 640], memory: 2, platform: 'Android', connection: { type: 'cellular' } }),
   firefoxAndroid: env('Mozilla/5.0 (Android 16; Mobile; rv:163.0) Gecko/163.0 Firefox/163.0', { size: [412, 915] }),
@@ -184,7 +188,8 @@ describe('device.js', () => {
   test('the tier of each device', () => {
     const tiers = Object.fromEntries(Object.entries(DEVICES).map(([name, e]) => [name, readDevice(e).tier]));
     assert.deepEqual(tiers, {
-      mac: 'desktop', macChrome: 'desktop', windowsTouch: 'desktop', linux: 'desktop', chromeOs: 'desktop',
+      mac: 'desktop', macChrome: 'desktop', windowsTouch: 'desktop', linux: 'desktop',
+      macFlag: 'desktop', windowsFlag: 'desktop', linuxFlag: 'desktop', chromeOs: 'desktop',
       ipad8: 'mid', ipad6: 'low', iphone: 'low', iphoneOld: 'low',
       androidTablet: 'mid', androidTabletFirst: 'mid', androidPhone: 'low', androidSmall: 'mini', firefoxAndroid: 'low',
     });

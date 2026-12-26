@@ -90,9 +90,10 @@ export function readDevice(env = globalThis, chosen = undefined) {
   const ua = String(nav.userAgent ?? '');
   // This property is compiled for iPhone and iPad only; the user agent of an iPad says Macintosh.
   const ios = env.CSS?.supports?.('-webkit-touch-callout', 'none') === true;
-  // Chrome on large Android tablets says "X11; Linux x86_64". `connection.type` exists on Android and ChromeOS only.
+  // Chrome on large Android tablets says "X11; Linux x86_64", as on a Linux computer. `connection.type` exists on
+  // Android and ChromeOS, elsewhere only with the flag "Experimental Web Platform features".
   const android = !ios && (/Android/.test(ua) || nav.userAgentData?.platform === 'Android'
-    || ('type' in (nav.connection ?? {}) && !/CrOS/.test(ua)));
+    || (/Linux/.test(ua) && nav.maxTouchPoints > 0 && 'type' in (nav.connection ?? {})));
   const phone = Math.min(env.screen?.width, env.screen?.height) < 600;
   const cores = nav.hardwareConcurrency || 4;
   // Before Safari 27.3 a worker that ends while it is blocked keeps its memory. Nothing tests that directly; 64-bit
