@@ -21,7 +21,7 @@ async function touch(page, type, points) {
 /** Bring an element to the middle of the window, unless a finger on its own middle already meets it. */
 async function reveal(page, target) {
   if (typeof target !== 'string') return;
-  await page.locator(target).first().evaluate((el) => {
+  const moved = await page.locator(target).first().evaluate((el) => {
     const r = el.getBoundingClientRect();
     const at = [r.x + r.width / 2, r.y + r.height / 2];
     let hit = document.elementFromPoint(...at);
@@ -30,9 +30,12 @@ async function reveal(page, target) {
       if (!inner || inner === hit) break;
       hit = inner;
     }
-    for (let n = hit; n; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === el) return;
+    for (let n = hit; n; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === el) return false;
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    return true;
   });
+  // A finger right after a scroll only stops it (shared/touch-sliders.js).
+  if (moved) await settled(page);
 }
 
 /**
@@ -59,13 +62,16 @@ async function settled(page) {
   });
 }
 
-/** Put fingers down, move them evenly along their ways and lift them. */
-async function gesture(page, ways, { steps, ms, held, cancel = false }) {
-  const at = (n) => ways.map(({ from, to }) => ({ x: from.x + ((to.x - from.x) * n) / steps, y: from.y + ((to.y - from.y) * n) / steps }));
-  await touch(page, 'touchStart', at(0));
-  for (let n = 1; n <= steps; n++) {
-    await touch(page, 'touchMove', at(n));
-    await page.waitForTimeout(ms / steps);
+/** The places of fingers that move evenly along their ways, one array for each moment. */
+const straight = (ways, steps) => Array.from({ length: steps + 1 }, (_, n) =>
+  ways.map(({ from, to }) => ({ x: from.x + ((to.x - from.x) * n) / steps, y: from.y + ((to.y - from.y) * n) / steps })));
+
+/** Put fingers down, take them from place to place and lift them. @param {Point[][]} places */
+async function gesture(page, places, { ms, held, cancel = false }) {
+  await touch(page, 'touchStart', places[0]);
+  for (const points of places.slice(1)) {
+    await touch(page, 'touchMove', points);
+    await page.waitForTimeout(ms / (places.length - 1));
   }
   await held?.();
   await touch(page, cancel ? 'touchCancel' : 'touchEnd', []);
@@ -87,12 +93,21 @@ export async function tap(page, target, at) {
  */
 export async function drag(page, target, { dx = 0, dy = 0, steps = 10, ms = 200, held, cancel }) {
   const from = await pointOf(page, target);
-  await gesture(page, [{ from, to: { x: from.x + dx, y: from.y + dy } }], { steps, ms, held, cancel });
+  await gesture(page, straight([{ from, to: { x: from.x + dx, y: from.y + dy } }], steps), { ms, held, cancel });
 }
 
 /** Swipe from one point to another. @param {import('playwright').Page} page @param {Target} from @param {Point} to @param {{ steps?: number, ms?: number }} [o] */
 export async function swipe(page, from, to, { steps = 12, ms = 200 } = {}) {
-  await gesture(page, [{ from: await pointOf(page, from), to }], { steps, ms });
+  await gesture(page, straight([{ from: await pointOf(page, from), to }], steps), { ms });
+}
+
+/**
+ * Take a finger from a target through places given as [dx, dy] from its start, for ways that are not straight.
+ * @param {import('playwright').Page} page @param {Target} target @param {[number, number][]} places @param {{ ms?: number }} [o]
+ */
+export async function trace(page, target, places, { ms = 200 } = {}) {
+  const { x, y } = await pointOf(page, target);
+  await gesture(page, [[0, 0], ...places].map(([dx, dy]) => [{ x: x + dx, y: y + dy }]), { ms });
 }
 
 /**
@@ -109,7 +124,7 @@ export async function twoFingers(page, a, b, { steps = 10, ms = 200 } = {}) {
     const from = await pointOf(page, target);
     ways.push({ from, to: { x: from.x + dx, y: from.y + dy } });
   }
-  await gesture(page, ways, { steps, ms });
+  await gesture(page, straight(ways, steps), { ms });
 }
 
 /** Whether the page is where it was after `fn`. @param {import('playwright').Page} page @param {() => Promise<unknown>} fn */

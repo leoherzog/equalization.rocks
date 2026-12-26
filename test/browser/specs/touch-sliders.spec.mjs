@@ -2,17 +2,22 @@
 // events: node tools/run-browser-tests.mjs touch-sliders
 //
 //  - A swipe that starts on a slider and goes across it scrolls and changes nothing; so does a swipe up that starts
-//    beside an EQ band or a fader and passes over it. Up and down on its thumb is what moves a vertical slider.
-//  - Two fingers move two faders. A tap sets the two song positions and no other slider.
-//  - A scrub that the browser cancels leaves the position running; a disabled slider stays still.
+//    beside an EQ band or a fader and passes over it, and one that sets out along the slider and then turns. Up and
+//    down on its thumb is what moves a vertical slider.
+//  - Two fingers move two faders. A tap sets the two song positions and no other slider, also when it rolls a little,
+//    but not when it stops the page.
+//  - A scrub that the browser cancels leaves the position running, and a second finger does not end one; a disabled
+//    slider stays still.
+//  - A touch on a slider closes an open menu.
 //  - The value bubble shows during a drag, the seek bar waits for the finger, no teaching tooltip opens after a touch.
-//  - The mouse and the keyboard, on the runner's desktop page: the same events and values as without the guard.
+//  - The mouse and the keyboard, on the runner's desktop page: the same events and values as without the guard. A pen
+//    there selects no text.
 //
-// The guard depends on names inside the kit's slider. When a kit update changes one, the guard steps aside and the
-// first step fails. No models: one short song is seeded straight into storage.
+// The guard depends on names inside the kit's slider. When a kit update changes one, the guard steps aside (tried here
+// on one slider) and the first step fails. No models: one short song is seeded straight into storage.
 
 import { openSession, selectView, wantStep } from '../wa.mjs';
-import { drag, inViewport, noPageScroll, noSidewaysScroll, pointOf, swipe, tap, twoFingers } from '../touch.mjs';
+import { drag, inViewport, noPageScroll, noSidewaysScroll, pointOf, swipe, tap, trace, twoFingers } from '../touch.mjs';
 
 export const timeout = 240;
 
@@ -29,6 +34,8 @@ const toneWav = (seconds, hz) => {
 
 const thumb = (slider) => `${slider} [part~="thumb"]`;
 const label = (slider) => `${slider} [part~="label"]`;
+/** A thumb's swipe up that starts a little to the side, by [dx, dy]. */
+const ARC = [[3, -1], [7, -4], [9, -9], [10, -18], [10, -30], [10, -50], [9, -80], [8, -110], [7, -140], [6, -170], [6, -200]];
 
 export default async ({ page: desktop, baseURL, launch, log }) => {
   const failures = [];
@@ -52,6 +59,12 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
   const page = phone.pages()[0] ?? await phone.newPage();
   const value = (slider) => page.evaluate((s) => document.querySelector(s).value, slider);
   const scrollY = () => page.evaluate(() => Math.round(window.scrollY));
+
+  /** Sends the events of a mouse or a pen; `buttons` is 1 while it presses. */
+  const pointer = async (on, pointerType) => {
+    const cdp = await on.context().newCDPSession(on);
+    return (type, x, y, buttons = 1) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1, pointerType });
+  };
 
   /** Run a gesture and report the slider's change, its events, and how far the page went. */
   const during = async (slider, gesture) => {
@@ -180,16 +193,52 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     check(side.to === side.from && (await rowAt()) - row > 60, `a swipe sideways from a band: ${JSON.stringify(side)}, row ${row} to ${await rowAt()}`);
     const up = await during(BAND, () => drag(page, thumb(BAND), { dy: -50 }));
     check(up.to === 6 && up.scrolled === 0, `50 px up on a band of 200 px and 24 dB: ${JSON.stringify(up)}`);
+    await page.evaluate(() => { document.querySelector('#chain wa-scroller').shadowRoot.querySelector('[part~="content"]').scrollLeft = 0; });
+    const turned = await during(BAND, () => trace(page, thumb(BAND), ARC.map(([x, y]) => [y, x])));
+    check(turned.to === 6 && turned.events[0] === 'slider-drag-start' && !turned.events.includes('change') && (await rowAt()) > 60, `a swipe sideways that starts along a band: ${JSON.stringify(turned)}, row at ${await rowAt()}`);
 
     const along = await during(KNOB, () => drag(page, thumb(KNOB), { dx: -60 }));
     check(along.to < along.from && along.scrolled === 0, `a drag along a knob: ${JSON.stringify(along)}`);
     check(along.events[0] === 'slider-drag-start' && along.events.slice(-2).join() === 'change,slider-drag-end'
       && along.events.slice(1, -2).every((t) => t === 'input'), `the events of a drag: ${along.events}`);
+    metrics.chain.turned = turned;
     metrics.chain.up = up;
     metrics.chain.along = along;
     const still = await noPageScroll(page, () => tap(page, `${KNOB} [part~="track"]`, { fx: 0.2 }));
     check(still && (await value(KNOB)) === along.to, `a tap on a knob's track set it to ${await value(KNOB)}`);
     check(await noSidewaysScroll(page), 'the touch areas make the page wider than the window');
+  });
+
+  await step('signal chain: an open menu closes, a renamed node leaves the slider to the kit', async () => {
+    if (!(await page.evaluate((s) => document.querySelector(s), KNOB))) await openChain(page);
+    for (const by of ['tap', 'drag']) {
+      await tap(page, '#add-dropdown > wa-button');
+      await page.waitForFunction(() => document.getElementById('add-dropdown').open);
+      await page.waitForTimeout(300); // the menu's animation
+      const at = await page.evaluate(() => {
+        for (const s of document.querySelectorAll('#chain wa-slider')) {
+          const r = s.shadowRoot.querySelector('[part~="thumb"]').getBoundingClientRect();
+          const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+          if (document.elementFromPoint(x, y) === s) return { x, y };
+        }
+        return null;
+      });
+      await (by === 'tap' ? tap(page, at) : drag(page, at, { dx: 30 }));
+      await page.waitForTimeout(300);
+      check(!(await page.evaluate(() => document.getElementById('add-dropdown').open)), `a ${by} on a slider at ${JSON.stringify(at)} left the menu open`);
+    }
+
+    const warnings = [];
+    const hear = (m) => { if (m.type() === 'warning') warnings.push(m.text()); };
+    page.on('console', hear);
+    const rename = (from, to) => page.evaluate(([s, a, b]) => { document.querySelector(s).shadowRoot.getElementById(a).id = b; }, [KNOB, from, to]);
+    await rename('hint', 'help');
+    const alone = await during(KNOB, () => tap(page, `${KNOB} [part~="track"]`, { fx: 0.8 }));
+    await rename('help', 'hint');
+    page.off('console', hear);
+    metrics.chain = { ...metrics.chain, alone };
+    check(alone.to !== alone.from && !alone.events.includes('slider-drag-start') && warnings.filter((w) => w.includes('touch-sliders.js')).length === 1,
+      `a tap on a slider without its hint: ${JSON.stringify(alone)}, warnings ${JSON.stringify(warnings)}`);
   });
 
   // ---- Mixer ------------------------------------------------------------------------------------------------------
@@ -288,11 +337,17 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     await playFrom(4);
     metrics.play = { tempo: await scrolls('#tempo') };
     // The song goes on under this finger, so the slider must have followed it.
-    const p = await pointOf(page, thumb('#position'));
-    const y = await scrollY();
-    await swipe(page, p, { x: p.x + 8, y: p.y - 120 });
-    const swiped = await playing();
-    check((await scrollY()) - y > 50 && !swiped.seeks.length && Math.abs(swiped.slider - swiped.x) < 0.3, `a swipe up from Position: ${JSON.stringify(swiped)}, the page went ${(await scrollY()) - y} px`);
+    for (const arc of [[[8, -120]], ARC]) {
+      const p = await pointOf(page, thumb('#position'));
+      const y = await scrollY();
+      await (arc === ARC ? trace(page, p, ARC) : swipe(page, p, { x: p.x + 8, y: p.y - 120 }));
+      const swiped = await playing();
+      check((await scrollY()) - y > 50 && !swiped.seeks.length && Math.abs(swiped.slider - swiped.x) < 0.3, `a swipe up from Position: ${JSON.stringify(swiped)}, the page went ${(await scrollY()) - y} px`);
+    }
+    const turned = await during('#tempo', () => trace(page, thumb('#tempo'), ARC));
+    metrics.play.turned = turned;
+    check(turned.scrolled > 50 && turned.to === 100 && turned.events[0] === 'slider-drag-start' && !turned.events.includes('change')
+      && (await page.evaluate(() => window.__session.services.session.engine.tempoPct)) === 100, `a swipe up from Tempo that starts along it: ${JSON.stringify(turned)}`);
     const later = await playing().then(async (a) => { await page.waitForTimeout(500); return (await playing()).slider - a.slider; });
     check(later > 0.3, `half a second after it the slider has moved ${later} s`);
 
@@ -304,6 +359,25 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     check(tapped.seeks.length === 1 && Math.abs(tapped.seeks[0] - 0.8 * duration) < 0.1, `a tap at 80 % of ${duration} s: ${JSON.stringify(tapped)}`);
     await page.waitForFunction((x) => Math.abs(window.__session.services.session.position().x - x) < 1.5, tapped.seeks[0], { timeout: 5000 });
     check(await inViewport(page, '#position'), 'Position left the window');
+
+    await playFrom(6);
+    const width = await page.evaluate(() => document.querySelector('#position').shadowRoot.querySelector('[part~="track"]').getBoundingClientRect().width);
+    await trace(page, await pointOf(page, '#position [part~="track"]', { fx: 0.8 }), [[3, 1], [6, 1], [8, 2]]);
+    const rolled = await playing();
+    metrics.play.rolled = rolled.seeks;
+    check(rolled.seeks.length === 1 && Math.abs(rolled.seeks[0] - (0.8 + 8 / width) * duration) < 0.1, `a tap at 80 % that rolls 8 px: ${JSON.stringify(rolled)}`);
+
+    await playFrom(6);
+    const place = await pointOf(page, '#position [part~="track"]', { fx: 0.8 });
+    // The page moves on until the finger lifts.
+    await page.evaluate(async () => {
+      let d = 1;
+      const timer = setInterval(() => scrollBy(0, d = -d), 10);
+      addEventListener('pointerup', () => clearInterval(timer), { once: true, capture: true });
+      await new Promise((r) => { setTimeout(r, 100); });
+    });
+    await tap(page, place);
+    check(!(await playing()).seeks.length, `a finger that stops the page sought to ${(await playing()).seeks}`);
     const tempo = await during('#tempo', () => tap(page, '#tempo [part~="track"]', { fx: 0.9 }));
     check(tempo.to === 100 && !tempo.events.length, `a tap on Tempo: ${JSON.stringify(tempo)}`);
   });
@@ -315,6 +389,12 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
       dx: 120, cancel: true,
       held: async () => {
         const a = await playing();
+        // A second finger touches Position and lifts. CDP can lift only all fingers at once, so this one is made up.
+        await page.evaluate(() => {
+          for (const type of ['pointerdown', 'pointerup']) {
+            document.getElementById('position').shadowRoot.querySelector('[part~="track"]').dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, pointerId: 99, pointerType: 'touch' }));
+          }
+        });
         await page.waitForTimeout(600);
         held = [a, await playing()];
       },
@@ -349,6 +429,17 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     const p = await at(0.5);
     await swipe(page, p, { x: p.x + 4, y: p.y - 100 });
     check((await scrollY()) > y && (await playing()).seeks.length === 1, `a swipe up from the timeline: ${JSON.stringify(await playing())}, the page went ${(await scrollY()) - y} px`);
+
+    // A mouse whose release got lost (a context menu takes it) starts again, here to the start of the song.
+    await page.evaluate(() => { window.__seeks.length = 0; });
+    const m = await at(0.3);
+    const mouse = await pointer(page, 'mouse');
+    await mouse('mousePressed', m.x, m.y);
+    await mouse('mouseMoved', m.x + 60, m.y, 0);
+    await mouse('mousePressed', m.x + 60, m.y);
+    for (const x of [m.x, 40, 1]) await mouse('mouseMoved', x, m.y);
+    await mouse('mouseReleased', 1, m.y, 0);
+    check((await playing()).seeks.join() === '0', `a second press of the mouse, dragged past the left edge, sought to ${(await playing()).seeks}`);
     await page.evaluate(() => window.__session.services.session.stop());
   });
 
@@ -399,6 +490,20 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     check(guarded.log.some((l) => l.startsWith('9 ')) && guarded.log.some((l) => l.startsWith('0 ')), `both sliders moved: ${guarded.log}`);
     check(JSON.stringify(guarded) === JSON.stringify(plain), `with the guard ${JSON.stringify(guarded)}, without it ${JSON.stringify(plain)}`);
     check(guarded.touchAction === 'none', `touch-action with a mouse: ${guarded.touchAction}`);
+  });
+
+  await step('a pen on a computer selects no text', async () => {
+    await desktop.setViewportSize({ width: 1280, height: 800 });
+    await openChain(desktop);
+    const pen = await pointer(desktop, 'pen');
+    const { x, y } = await pointOf(desktop, `${KNOB} [part~="track"]`);
+    const from = await desktop.evaluate((s) => { getSelection().removeAllRanges(); return document.querySelector(s).value; }, KNOB);
+    await pen('mousePressed', x, y);
+    for (let i = 1; i <= 15; i++) await pen('mouseMoved', x + (200 * i) / 15, y + (190 * i) / 15);
+    await pen('mouseReleased', x + 200, y + 190, 0);
+    const after = await desktop.evaluate((s) => ({ to: document.querySelector(s).value, selected: String(getSelection()) }), KNOB);
+    metrics.pen = { from, ...after };
+    check(after.to !== from && !after.selected, `a pen from ${from}: ${JSON.stringify(after)}`);
   });
 
   return { ok: failures.length === 0, failures, metrics };
