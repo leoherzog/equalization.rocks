@@ -17,6 +17,7 @@ import { Planner, CANCEL_REASON } from './planner.js';
 import { StretchBank } from './stretch-bank.js';
 import { Mixer } from './mixer.js';
 import { Click } from './click.js';
+import { HeardClock } from './heard-clock.js';
 import { Scheduler } from './scheduler.js';
 
 /** @typedef {import('../contracts/types.js').StemName} StemName */
@@ -38,6 +39,7 @@ export class PlaybackEngine extends EventTarget {
   /** @type {StretchBank} */ #bank;
   /** @type {Mixer} */ #mixer;
   /** @type {Click} */ #click;
+  /** @type {HeardClock} */ #heard;
   #timeMap = new TimeMap();
   /** @type {Planner|null} */ #planner = null;
   /** @type {ClipAllocator|null} */ #alloc = null;
@@ -82,6 +84,7 @@ export class PlaybackEngine extends EventTarget {
     this.#clock = now;
     this.#mixer = new Mixer(ctx, { instrumentStem, destination: destination ?? ctx.destination });
     this.#click = new Click(ctx, this.#mixer.clickIn, { gain: settingOf(settings, 'clickVolume') });
+    this.#heard = new HeardClock(/** @type {AudioContext} */ (ctx));
     this.#bank = /** @type {any} */ (null);
   }
 
@@ -134,6 +137,7 @@ export class PlaybackEngine extends EventTarget {
   get bank() { return this.#bank; }
   get click() { return this.#click; }
   get context() { return this.#ctx; }
+  get heardClock() { return this.#heard; }
   /** The loaded song: `{grid, analysis, durationS, frames, stems}` or null. */
   get song() {
     const s = this.#song;
@@ -338,6 +342,7 @@ export class PlaybackEngine extends EventTarget {
     this.#mixer.resetDucks(now);
     const res = this.#planner.play({ now, x0, tStart, countInBars: enabled ? Math.max(1, Math.round(bars || 1)) : 0 });
     this.#apply(res, now);
+    this.#heard.look();
     const rs = /** @type {NonNullable<PlanResult['runStart']>} */ (res.runStart);
     return { runId: rs.runId, x0: rs.x0, tStart: rs.tStart };
   }
@@ -352,6 +357,24 @@ export class PlaybackEngine extends EventTarget {
     const now = this.#now();
     this.#click.cancelAfter(now);
     this.#apply(this.#planner.pause(now), now);
+  }
+
+  /**
+   * Pause at the place that is heard now, silent at once: for a context that the system has stopped (§7.8). pause() would
+   * let the band go on for the scheduling lead and fade it out after the context is woken. Also cancels a start in progress.
+   */
+  halt() {
+    this.#transportGen += 1;
+    const planner = this.#planner;
+    if (!planner || (planner.state !== 'playing' && planner.state !== 'count-in')) return;
+    const run = /** @type {NonNullable<typeof planner.run>} */ (planner.run);
+    const { t, x } = this.audibleState();
+    const now = this.#now();
+    this.#click.cancelAfter(now);
+    this.#mixer.fadeMaster(now, 0, 0);
+    const res = planner.pause(now);
+    planner.resumeX = t < run.tStart ? run.x0 : x;
+    this.#apply({ ...res, fades: [] }, now);
   }
 
   /** Stop: like pause, and the next play() starts at x = 0. */
@@ -510,18 +533,9 @@ export class PlaybackEngine extends EventTarget {
 
   // ------------------------------------------------------------------ position
 
-  /** The context time being heard now (getOutputTimestamp, extrapolated to performance.now()). */
+  /** The context time being heard now. */
   audibleTime() {
-    if (this.#clock) return this.#clock();
-    const ctx = /** @type {AudioContext} */ (this.#ctx);
-    if (typeof ctx.getOutputTimestamp === 'function') {
-      const ts = ctx.getOutputTimestamp();
-      if (ts && /** @type {number} */ (ts.contextTime) > 0 && /** @type {number} */ (ts.performanceTime) > 0) {
-        const t = /** @type {number} */ (ts.contextTime) + (performance.now() - /** @type {number} */ (ts.performanceTime)) / 1000;
-        return Math.min(t, ctx.currentTime);
-      }
-    }
-    return Math.max(0, ctx.currentTime - (ctx.baseLatency || 0) - (ctx.outputLatency || 0));
+    return this.#clock ? this.#clock() : this.#heard.now();
   }
 
   /**
@@ -529,12 +543,7 @@ export class PlaybackEngine extends EventTarget {
    * @param {number} perfMs
    */
   contextTimeAt(perfMs) {
-    const ctx = /** @type {AudioContext} */ (this.#ctx);
-    if (!this.#clock && typeof ctx.getOutputTimestamp === 'function') {
-      const ts = ctx.getOutputTimestamp();
-      if (ts && /** @type {number} */ (ts.performanceTime) > 0) return /** @type {number} */ (ts.contextTime) + (perfMs - /** @type {number} */ (ts.performanceTime)) / 1000;
-    }
-    return this.audibleTime() + (perfMs - performance.now()) / 1000;
+    return this.#clock ? this.#clock() + (perfMs - performance.now()) / 1000 : this.#heard.at(perfMs);
   }
 
   /**
@@ -598,6 +607,7 @@ export class PlaybackEngine extends EventTarget {
       this.requestSeek(res.seek).finally(() => { this.#seekInFlight = false; });
     }
     if (planner.state === 'playing' || planner.state === 'count-in') {
+      this.#heard.sample();
       const idx = this.audibleState().section;
       if (idx !== this.#section) {
         this.#section = idx;

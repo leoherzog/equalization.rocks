@@ -26,6 +26,8 @@ async function inPage({ playS }) {
   const { Grid } = await import('/js/contracts/grid.js');
   const { createPcm, pcmViews } = await import('/js/contracts/sab-layouts.js');
   const { STEMS_6, STEMS_4 } = await import('/js/contracts/stems.js');
+  const { quantizeS16 } = await import('/js/storage/pcm-file.js');
+  const { ensureRunning } = await import('/shared/audio-session.js');
 
   const SR = 44100;
   const CLICK_HZ = { drums: 1800, bass: 700, other: 1000, vocals: 1300, guitar: 1550 };
@@ -41,12 +43,12 @@ async function inPage({ playS }) {
     const n = Math.round(BURST_S * SR);
     const pcm = {};
     for (const stem of stems) {
-      const p = createPcm(frames, 2);
+      const p = createPcm(frames, 2, SR, { format: 's16' }); // as the app loads them
       const [L, R] = pcmViews(p);
       if (stem === 'piano') {
-        for (let i = 0; i < frames; i++) L[i] = 0.4 * Math.sin((2 * Math.PI * 220 * i) / SR);
+        for (let i = 0; i < frames; i++) L[i] = quantizeS16(0.4 * Math.sin((2 * Math.PI * 220 * i) / SR));
       } else {
-        const b = burst(CLICK_HZ[stem] ?? 1200, n, 0.5);
+        const b = Int16Array.from(burst(CLICK_HZ[stem] ?? 1200, n, 0.5), (v) => quantizeS16(v));
         for (let k = 0; clickX(k) * SR + n < frames; k++) L.set(b, Math.round(clickX(k) * SR));
       }
       R.set(L);
@@ -109,7 +111,7 @@ async function inPage({ playS }) {
   check(ctx.sampleRate === SR, `sampleRate ${ctx.sampleRate}`);
   const btEarly = ctxMod.outputLooksBluetooth(ctx);
   check(btEarly === null || ctx.currentTime >= 1, `outputLooksBluetooth before 1 s of audio: ${btEarly}`);
-  if (ctx.state !== 'running') await ctx.resume();
+  await ensureRunning(ctx);
   check(ctx.state === 'running', `context state ${ctx.state}`);
   metric('ctx.baseLatency', ctx.baseLatency, 's');
   metric('ctx.renderQuantumSize', ctx.renderQuantumSize ?? 128);

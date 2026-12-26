@@ -214,9 +214,9 @@ describe('module purity (§0.2)', () => {
   test('engine modules import in Node with every browser global trapped', () => {
     const trapped = ['window', 'document', 'navigator', 'location', 'localStorage', 'AudioContext', 'OfflineAudioContext',
       'AudioWorkletNode', 'AudioBuffer', 'BaseAudioContext', 'GainNode', 'AnalyserNode', 'Worker', 'performance', 'fetch'];
-    const mods = ['timemap', 'splicer', 'planner', 'engine', 'stretch-bank', 'mixer', 'click', 'scheduler']
+    const mods = ['timemap', 'splicer', 'planner', 'engine', 'stretch-bank', 'mixer', 'click', 'scheduler', 'heard-clock']
       .map((m) => new URL(`../../js/engine/${m}.js`, import.meta.url).href)
-      .concat(new URL('../../js/audio/context.js', import.meta.url).href);
+      .concat(new URL('../../js/audio/context.js', import.meta.url).href, new URL('../../js/play/restore.js', import.meta.url).href);
     const src = `
       for (const g of ${JSON.stringify(trapped)}) {
         Object.defineProperty(globalThis, g, { configurable: true, get() { throw new Error('touched ' + g + ' at import'); } });

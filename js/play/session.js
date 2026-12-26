@@ -21,15 +21,22 @@
 // - Transport: play (with the effective count-in) / pause / stop / to start / seek, tempo, the section loop,
 //   the mix (instrument stem muted at −12 dB by default; force-muted while Follow mode runs without headphones,
 //   §8.6), the transport cues `start-stop`, `count-in`, `tap-tempo` (§9.1) and the keyboard commands (§11.4).
+// - What the system does to the sound (§15.6): a call or another app that stops the audio context pauses the song at the
+//   place that was heard (`engine.halt()`), and only Play starts it again. When Play cannot wake the context the song stays
+//   paused and the status says why. `store.audioLife` and EV.AUDIO_LIFE tell the views.
 // - Persists `user.tempoPct`, `user.countIn`, `user.mix` and `user.lastX` into the manifest (debounced). A mix
 //   records its part as `user.mixPart`; opened with another part, the rows of both parts take their defaults, so your
-//   new part is muted and the old one plays (D32).
-// - Writes the store paths `song`, `transport` (10 Hz), `mix`, `loop` and `countIn` (the effective value), and
+//   new part is muted and the old one plays (D32). On a phone or tablet the place also goes to js/play/restore.js.
+// - Writes the store paths `song`, `transport` (10 Hz), `mix`, `loop`, `countIn` (the effective value) and `audioLife`, and
 //   emits `song-opened`/`song-closed`, `transport`, `section` and the engine's edge events on the bus.
-// Session events (on the SongSession itself): 'status' {text}, 'loaded' {songId}, 'analysis' {songId, engine},
-// 'peaks' {songId}, 'closed' {songId}.
+// Session events (on the SongSession itself): 'status' {text}, 'loading' {songId, title}, 'loaded' {songId},
+// 'analysis' {songId, engine}, 'peaks' {songId}, 'closed' {songId}.
 // The pure helpers at the top are exported for tests; nothing touches browser globals at import time.
 
+import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from '../../shared/audio-session.js';
+import { getDevice } from '../../shared/device.js';
+import { holdPlaying } from '../../shared/heavy-lock.js';
+import { closeSharedContext, sinkSwitching, sleepSharedContext, wakeSharedContext } from '../audio/context.js';
 import { PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 import { ENGINE_EV, EV, TRANSPORT_CUES, emit, on } from '../contracts/events.js';
 import { Grid } from '../contracts/grid.js';
@@ -43,7 +50,9 @@ import { STEMS_6, STEM_LABELS, instrumentStem as instrumentStemFor, stemsForMode
 import { median } from '../dsp/stats.js';
 import { PlaybackEngine } from '../engine/engine.js';
 import { wasReported } from '../import/pipeline.js';
+import { onLockAsked } from '../lock.js';
 import { getWorker } from '../util/worker-pool.js';
+import { savePlace, savedPlace } from './restore.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../contracts/types.js').StemName} StemName */
@@ -71,6 +80,11 @@ const TRANSPORT_MS = 100;
 const PERSIST_MS = 400;
 /** Stage B states that a repair on open can fix (§4.7). */
 const REPAIRABLE_STAGE_B = new Set(['pending', 'failed']);
+/** Status lines about the audio; the next Play clears them. */
+const BLOCKED = 'The device is still using the audio. End the call or the other sound, then press Play.';
+const RESTARTED = 'The audio was restarted. If the sound is still late, close this tab and open the page in a new one.';
+/** Android: more underruns than this within the time count as a sound that crackles. */
+const CRACKLE = Object.freeze({ underruns: 3, withinMs: 10000 });
 
 /** @param {number} v @param {number} lo @param {number} hi */
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -225,8 +239,23 @@ export async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = 
   return { min, max, peak, durationS: frames / SAMPLE_RATE };
 }
 
+/**
+ * Tell from the number of underruns so far, asked about once a second, whether the sound crackles.
+ * @returns {(underruns: number, nowMs: number) => boolean}
+ */
+export function crackleTest() {
+  /** @type {{ n: number, t: number }[]} */
+  const seen = [];
+  return (n, t) => {
+    seen.push({ n, t });
+    while (t - seen[0].t > CRACKLE.withinMs) seen.shift();
+    return n - seen[0].n > CRACKLE.underruns;
+  };
+}
+
+const sleep = (/** @type {number} */ ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 /** Let the page breathe between slices of work. */
-const yieldToPage = () => new Promise((resolve) => setTimeout(resolve, 0));
+const yieldToPage = () => sleep(0);
 
 const ACTIVE_JOB = new Set(['queued', 'running', 'cancelling']);
 /** Queued or running importer jobs. @param {any} importer @returns {any[]} */
@@ -282,6 +311,18 @@ export class SongSession extends EventTarget {
   /** @type {Promise<unknown>} */ #persisting = Promise.resolve();
   /** @type {any} */ #transportTimer = null;
   /** @type {string} */ #lastTransport = '';
+  /** Bytes of the stems in memory. */ #heldBytes = 0;
+  /** Tells the importer that they are gone. */ #letGo = () => {};
+  /** Ends the watch on the audio context of `#engine`. */
+  #unwatch = () => {};
+  /** The media controls of Android. @type {ReturnType<typeof claimMedia>} */
+  #media;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */ #sleepTimer;
+  /** @type {ReturnType<typeof setInterval>|undefined} */ #crackleTimer;
+  /** The crackling was told once in this page. */ #crackled = false;
+  /** The band has played since the context last started, so its output may be another one by now. */ #outputOld = false;
+  /** Ends the repair that an open waits for on a phone or tablet. @type {(() => void)|null} */
+  #cancelRepair = null;
   #forcedApplied = false;
   #reloading = false;
   /** @type {string} */ #busState = 'stopped';
@@ -290,6 +331,10 @@ export class SongSession extends EventTarget {
   constructor(ctx) {
     super();
     this.#ctx = ctx;
+    const cue = (/** @type {string} */ name) => () => emit(ctx.bus, EV.CUE, { cue: name, phase: 'tap', time: performance.now(), source: 'media' });
+    this.#media = claimMedia({
+      title: '', onPlay: () => { void this.play(); }, onPause: () => this.pause(), onNext: cue('next'), onPrevious: cue('previous'),
+    });
   }
 
   // ------------------------------------------------------------------ getters
@@ -331,6 +376,13 @@ export class SongSession extends EventTarget {
   get guideForced() {
     return Boolean(this.#ctx.store.get('follow')?.enabled) && !this.#ctx.settings.get('headphones');
   }
+  /** The open song and the place that is heard, or where the next Play starts; null when no song is open or it reloads. */
+  get place() {
+    const st = this.#reloading ? null : this.position();
+    return st && { songId: /** @type {string} */ (this.#songId), x: Math.max(0, Math.round(st.x * 1000) / 1000) };
+  }
+  /** Bytes of the stems in memory. */
+  heldBytes() { return this.#heldBytes; }
   /** Promise of the operations queued so far (open, close, reload). */
   get settled() { return this.#queue.then(() => {}, () => {}); }
 
@@ -341,7 +393,12 @@ export class SongSession extends EventTarget {
     const { bus, store, settings } = this.#ctx;
     on(bus, EV.COMMAND, (d) => this.#onCommand(/** @type {any} */ (d)?.command));
     on(bus, EV.CUE, (d) => this.#onCue(/** @type {any} */ (d)));
-    store.subscribe('follow', () => this.#applyGuideForce());
+    let followed = false;
+    store.subscribe('follow', (follow) => {
+      this.#applyGuideForce();
+      if (follow?.enabled && !followed) void wakeSharedContext(); // it may sleep since a pause
+      followed = Boolean(follow?.enabled);
+    });
     settings.subscribe('headphones', () => this.#applyGuideForce());
     settings.subscribe('countIn', () => this.#publishCountIn());
     settings.subscribe('countInBars', () => this.#publishCountIn());
@@ -355,6 +412,15 @@ export class SongSession extends EventTarget {
     if (typeof addEventListener === 'function') {
       addEventListener('pagehide', () => { this.#rememberPosition(); this.#flushPersist(); });
     }
+    globalThis.navigator?.mediaDevices?.addEventListener?.('devicechange', () => this.#outputChanged());
+    // Another page wants to run Session: save the place first, then let the song go. js/app.js ends the rest.
+    onLockAsked(async () => {
+      this.#rememberPosition();
+      this.#starting = null;
+      this.#engine?.halt();
+      await this.flush();
+      await this.close();
+    });
   }
 
   /**
@@ -386,6 +452,136 @@ export class SongSession extends EventTarget {
     if (announce) this.#ctx.announce(`Your part is now ${INSTRUMENT_LABELS[id]}.`);
   }
 
+  // ------------------------------------------------------------------ the audio context (§15.6)
+
+  /** Follow what the system does to the context of the engine. @param {AudioContext} ac */
+  #watch(ac) {
+    /** The last stop was for a switch of the output: neither it nor the start after it comes from the system. */
+    let switched = false;
+    const off = watchContext(ac, {
+      onExternalStop: (state) => {
+        if (state === 'closed') return; // js/app.js closes it when another page runs Session
+        switched = sinkSwitching();
+        if (switched) return;
+        this.#starting = null;
+        this.#engine?.halt();
+        this.#setAudioLife({ state: 'interrupted' });
+      },
+      onRemotePlay: () => {
+        if (switched) return;
+        this.#outputOld = false; // the context has just started
+        void this.play({ countIn: false });
+      },
+    });
+    const onState = () => {
+      if (ac.state !== 'running') return;
+      this.#outputOld = false;
+      if (this.#status === BLOCKED) this.#setStatus('');
+      this.#setAudioLife({ state: 'running' });
+      this.#sleepLater();
+    };
+    ac.addEventListener('statechange', onState);
+    this.#unwatch = () => {
+      off();
+      ac.removeEventListener('statechange', onState);
+    };
+  }
+
+  /**
+   * Tell the views, once per change; a restart and the crackling count as one.
+   * @param {import('../contracts/types.js').AudioLife} life
+   */
+  #setAudioLife(life) {
+    const { store, bus } = this.#ctx;
+    if (!life.restarted && !life.crackling && life.state === store.get('audioLife')?.state) return;
+    store.set('audioLife', life);
+    emit(bus, EV.AUDIO_LIFE, life);
+  }
+
+  /** Whether Follow mode, a take or a calibration needs the context, also while the song is paused. */
+  #contextInUse() {
+    const s = /** @type {any} */ (this.#ctx.services);
+    const take = s.takes?.status;
+    return Boolean(s.follow?.enabled || take?.busy || take?.recording || s.calibration?.busy);
+  }
+
+  /** On a phone or tablet, suspend the context some time after the band has stopped: other apps get their sound back. */
+  #sleepLater() {
+    clearTimeout(this.#sleepTimer);
+    const { handheld, limits } = getDevice();
+    if (!handheld || !limits.suspendAfterMs || this.playing || this.#isStarting) return;
+    this.#sleepTimer = setTimeout(() => {
+      if (this.#contextInUse()) this.#sleepLater();
+      else void sleepSharedContext();
+    }, limits.suspendAfterMs);
+  }
+
+  /**
+   * Whether the place on the screen may be wrong by the latency of an output that is not in use any more. WebKit reads the
+   * latency only when a context starts, and it matters only where the engine must subtract it (js/engine/heard-clock.js).
+   */
+  #latencyOld() {
+    const engine = this.#engine;
+    return Boolean(this.#outputOld && engine?.heardClock?.early && engine.context.state === 'running'
+      && getDevice().handheld && !this.#contextInUse());
+  }
+
+  /** Headphones came or went. */
+  async #outputChanged() {
+    this.#outputOld = true;
+    if (this.playing || this.#isStarting || !this.#latencyOld()) return;
+    const ac = /** @type {AudioContext} */ (this.#engine?.context);
+    await suspendOwn(ac);
+    await ensureRunning(ac);
+  }
+
+  /** Android: when the sound crackles with the small buffer, tell the views, once per page. @param {boolean} plays */
+  #listenForCrackles(plays) {
+    clearInterval(this.#crackleTimer);
+    const ac = /** @type {any} */ (this.#engine?.context);
+    if (!plays || this.#crackled || !getDevice().android || !ac?.playbackStats || this.#ctx.settings.get('audioBuffer') !== 'fast') return;
+    const crackles = crackleTest();
+    this.#crackleTimer = setInterval(() => {
+      if (!crackles(ac.playbackStats.underrunEvents, performance.now())) return;
+      clearInterval(this.#crackleTimer);
+      this.#crackled = true;
+      this.#setAudioLife({ state: 'running', crackling: true });
+    }, 1000);
+  }
+
+  /**
+   * For "Sound is late or gone?": throw the audio context away with everything on it, and load the song into a new one,
+   * paused at its place. A round trip measured before does not count any more.
+   * @returns {Promise<boolean>} whether the song, if one was open, is there again
+   */
+  async restartAudio() {
+    const s = /** @type {any} */ (this.#ctx.services);
+    const fade = this.playing ? (this.#engine?.planner?.lSched ?? 0) + 0.05 : 0;
+    this.pause();
+    await Promise.allSettled([s.takes?.cancel?.(), s.calibration?.cancel?.(), s.follow?.enabled && s.follow.disable()]);
+    await sleep(fade * 1000); // by the clock of the page: the one of the context may stand still
+    await this.#enqueue(async () => {
+      const engine = this.#engine;
+      this.#engine = null;
+      this.#enginePromise = null;
+      this.#unwatch();
+      this.#media.release();
+      // Not awaited: the nodes go with their context, and on one that stands still they never answer.
+      engine?.dispose().catch(() => {});
+      await closeSharedContext();
+    });
+    try {
+      if (this.#wanted) await this.open(this.#wanted);
+    } catch (e) {
+      if (!wasReported(e)) this.#error('Could not restart the audio', e);
+      return false;
+    }
+    this.#setStatus(RESTARTED);
+    this.#ctx.announce(RESTARTED);
+    this.#setAudioLife({ state: 'running', restarted: true });
+    return true;
+  }
+
   // ------------------------------------------------------------------ open / close
 
   /**
@@ -398,6 +594,7 @@ export class SongSession extends EventTarget {
     const gen = ++this.#gen;
     this.#wanted = songId;
     for (const w of this.#idleWaiters.splice(0)) w(); // a regrid waiting for the pause checks again (it gives up at #leave)
+    this.#cancelRepair?.();
     return this.#enqueue(async () => {
       let failed = false;
       try {
@@ -445,6 +642,7 @@ export class SongSession extends EventTarget {
     const gen = ++this.#gen;
     this.#wanted = null;
     for (const w of this.#idleWaiters.splice(0)) w();
+    this.#cancelRepair?.();
     return this.#enqueue(() => this.#close(gen));
   }
 
@@ -470,6 +668,7 @@ export class SongSession extends EventTarget {
           stems: [...STEMS_6], instrumentStem: instrument, settings: this.#ctx.settings, bus: this.#ctx.bus,
         });
         this.#wireEngine(engine);
+        this.#watch(ac);
         this.#engine = engine;
         return engine;
       })();
@@ -502,6 +701,11 @@ export class SongSession extends EventTarget {
   #onEngineTransport(state) {
     const engine = this.#engine;
     if (!engine || !this.#songId) return;
+    const plays = state === 'playing' || state === 'count-in';
+    this.#outputOld ||= plays;
+    this.#media.setState(plays ? 'playing' : 'paused');
+    this.#sleepLater();
+    this.#listenForCrackles(plays);
     if (this.#loaded) this.#publishTransport(true);
     if (state !== this.#busState) {
       this.#busState = state;
@@ -509,7 +713,7 @@ export class SongSession extends EventTarget {
       emit(this.#ctx.bus, EV.TRANSPORT, { state, x: st.x, t: st.t });
     }
     if ((state === 'paused' || state === 'stopped') && this.#loaded && !this.#reloading) this.#rememberPosition();
-    if (state !== 'playing' && state !== 'count-in') for (const w of this.#idleWaiters.splice(0)) w();
+    if (!plays) for (const w of this.#idleWaiters.splice(0)) w();
   }
 
   /** Resolves once the transport is neither playing nor counting in (at once when it is not). */
@@ -571,16 +775,33 @@ export class SongSession extends EventTarget {
     const instrument = instrumentStemFor(modelId, instrumentId);
 
     try {
-      // The analysis: a song without a usable one is repaired before it can play.
+      // The analysis: a song without a usable one is repaired before it can play. A phone or tablet has no memory for a
+      // repair beside the stems, so there every repair comes first. While the importer works it waits for the next open.
       let analysis = /** @type {Analysis|null} */ (await songs.loadAnalysis(songId));
       if (stale()) return;
-      if (!analysis) {
+      const { light } = getDevice().limits;
+      const before = analysis && light && importer?.repair && !activeJobs(importer).length;
+      const needs = before ? repairNeeds(manifest, analysis, instrument) : null;
+      if (!analysis || needs?.regrid || needs?.stageB || needs?.followerRef) {
         if (!importer?.repair) throw new Error('the analysis is missing and cannot be repaired here');
-        this.#setStatus(`Analysing “${manifest.title}”…`);
-        await importer.repair(songId, { stem: instrument });
+        if (light) {
+          await this.#release();
+          if (stale()) return;
+          this.#cancelRepair = () => importer.cancelSong(songId);
+        }
+        this.#setStatus(analysis ? 'Finishing analysis…' : `Analysing “${manifest.title}”…`);
+        try {
+          await (needs?.regrid ? importer.regrid(songId, { stem: instrument }) : importer.repair(songId, { stem: instrument }));
+        } catch (e) {
+          // Without the repair the song still plays with the analysis that it has.
+          if (!analysis) throw e;
+          if (!isAbort(e) && !wasReported(e)) this.#error('Could not finish the analysis', e);
+        } finally {
+          this.#cancelRepair = null;
+        }
         if (stale()) return;
         manifest = await songs.get(songId) ?? manifest;
-        analysis = await songs.loadAnalysis(songId);
+        analysis = await songs.loadAnalysis(songId) ?? analysis;
         if (!analysis) throw new Error('the analysis could not be repaired');
         this.#setStatus(`Loading “${manifest.title}”…`);
       }
@@ -594,11 +815,9 @@ export class SongSession extends EventTarget {
       // The overview is the backing without your part: another part needs a new one.
       if (pcm && instrument !== this.#instrument) this.#peaks = null;
       if (!pcm) {
-        if (engine.song) await engine.unload();
-        this.#pcm = null;
-        this.#pcmSong = null;
-        this.#peaks = null;
+        await this.#release();
         if (stale()) return;
+        this.#hold(stems.length * 2 * manifest.frames * Int16Array.BYTES_PER_ELEMENT);
         /** @type {Partial<Record<StemName, Pcm>>} */
         const targets = {};
         for (const s of stems) targets[s] = createPcm(manifest.frames, 2, undefined, { format: 's16' });
@@ -633,7 +852,7 @@ export class SongSession extends EventTarget {
       for (const s of stems) engine.setStem(s, this.#effectiveMix(s));
       engine.setClickVolume(this.#ctx.settings.get('clickVolume'));
       engine.setLoop(null);
-      const lastX = Number(user.lastX) || 0;
+      const lastX = savedPlace(songId) ?? (Number(user.lastX) || 0);
       if (lastX > 0 && lastX < manifest.durationS - 1) await engine.seek(lastX, { quantize: 'none' });
       if (stale()) return;
 
@@ -642,6 +861,7 @@ export class SongSession extends EventTarget {
         songId, title: manifest.title, modelId, instrument: instrumentId, instrumentStem: instrument, stems: [...stems],
         stageB: manifest.analysis?.stageB ?? analysis.stageB, durationS: manifest.durationS,
       });
+      this.#media.setTitle(manifest.title);
       store.set('mix', structuredClone(this.#mix));
       store.set('loop', { enabled: false, fromSection: null, toSection: null });
       this.#publishCountIn();
@@ -654,7 +874,7 @@ export class SongSession extends EventTarget {
 
       if (!this.#peaks) this.#computePeaks(gen);
       else this.dispatchEvent(new CustomEvent('peaks', { detail: { songId } }));
-      await this.#maybeRepair(gen);
+      if (!light) await this.#maybeRepair(gen);
     } catch (e) {
       if (!stale()) {
         this.#setStatus('');
@@ -685,6 +905,14 @@ export class SongSession extends EventTarget {
     this.#pcm = null;
     this.#pcmSong = null;
     this.#peaks = null;
+    this.#hold(0);
+  }
+
+  /** Say how much memory the stems take: an import makes room for them (§15.1). @param {number} bytes 0: none */
+  #hold(bytes) {
+    this.#letGo();
+    this.#heldBytes = bytes;
+    this.#letGo = bytes ? holdPlaying('session', bytes) : () => {};
   }
 
   /** `#release` after a failed open: an unload that fails is logged, so the alert names the open's own error. */
@@ -733,6 +961,7 @@ export class SongSession extends EventTarget {
     store.set('transport', { state: 'stopped', x: 0, a: 0, bar: 0, beat: 0, section: -1, rate: 1, tempoPct: 100 });
     this.#lastTransport = '';
     this.#setStatus('');
+    this.#media.release();
     if (!silent && wasLoaded) emit(this.#ctx.bus, EV.SONG_CLOSED, { songId });
     this.dispatchEvent(new CustomEvent('closed', { detail: { songId } }));
   }
@@ -962,14 +1191,12 @@ export class SongSession extends EventTarget {
     await this.#flushPersist();
   }
 
-  /** Save the resume position as `user.lastX`. */
+  /** Save the resume position as `user.lastX`, and for the next start of the page (js/play/restore.js). */
   #rememberPosition() {
-    const engine = this.#engine;
-    if (!engine || !this.#loaded || !this.#manifest) return;
-    const st = engine.state;
-    const x = st === 'playing' || st === 'count-in' ? engine.audibleState().x : engine.planner?.resumeX ?? 0;
-    const lastX = Math.max(0, Math.round(x * 1000) / 1000);
-    if (lastX !== this.#manifest.user?.lastX) this.#persistUser({ lastX });
+    const place = this.place;
+    if (!place || !this.#manifest) return;
+    savePlace(place.songId, place.x);
+    if (place.x !== this.#manifest.user?.lastX) this.#persistUser({ lastX: place.x });
   }
 
   // ------------------------------------------------------------------ transport
@@ -1011,7 +1238,7 @@ export class SongSession extends EventTarget {
 
   /**
    * Play from the current position with the effective count-in (§7.6). Resolves null when it did not start:
-   * already playing or starting, or paused, stopped or closed first.
+   * already playing or starting, paused, stopped or closed first, or the system keeps the audio (§15.6).
    * @param {{ countIn?: boolean | CountIn }} [o]
    */
   async play({ countIn } = {}) {
@@ -1019,10 +1246,22 @@ export class SongSession extends EventTarget {
     if (!engine || this.playing || this.#isStarting) return null;
     const start = {};
     this.#starting = start;
+    clearTimeout(this.#sleepTimer);
+    if (this.#status === BLOCKED || this.#status === RESTARTED) this.#setStatus('');
     try {
       const ac = /** @type {AudioContext} */ (engine.context);
-      if (ac.state === 'suspended' && typeof ac.resume === 'function') await ac.resume().catch(() => {});
+      // At once, while the user's tap still counts.
+      this.#media.setState('playing');
+      usePlayback();
+      if (this.#latencyOld()) await suspendOwn(ac);
+      const state = await ensureRunning(ac);
       if (this.#starting !== start || this.#ready() !== engine) return null;
+      if (state !== 'running') {
+        this.#setStatus(BLOCKED);
+        this.#ctx.announce(BLOCKED);
+        this.#setAudioLife({ state: 'blocked' });
+        return null;
+      }
       const ci = countIn === undefined ? this.#ctx.store.get('countIn') : countIn;
       return await engine.play({ countIn: typeof ci === 'boolean' ? { enabled: ci, bars: this.#ctx.store.get('countIn').bars } : ci });
     } catch (e) {
@@ -1030,6 +1269,10 @@ export class SongSession extends EventTarget {
       return null;
     } finally {
       if (this.#starting === start) this.#starting = null;
+      if (!this.playing && !this.#isStarting) {
+        this.#media.setState('paused');
+        this.#sleepLater();
+      }
     }
   }
 

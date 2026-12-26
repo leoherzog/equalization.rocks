@@ -263,6 +263,22 @@ describe('the singer misfire (D29): R2 reads the player\'s part rates', () => {
 // shared with the imports above: the io worker comes from setWorkerFactory, the store, Settings and Follow mode are
 // the app's own, and the song library and the importer are in-memory fakes whose repairs the test settles.
 
+/** The audio context of a rig: resume() waits for `rig.resumeGate`. */
+class StandInContext extends EventTarget {
+  sampleRate = SAMPLE_RATE;
+  /** @param {any} rig */
+  constructor(rig) {
+    super();
+    this.rig = rig;
+    this.state = rig.acState;
+  }
+  async resume() {
+    await this.rig.resumeGate;
+    this.state = 'running';
+    this.dispatchEvent(new Event('statechange'));
+  }
+}
+
 class StandInEngine extends EventTarget {
   /** @param {any} ac @param {{ instrumentStem?: string|null }} [o] */
   static async create(ac, { instrumentStem = null } = {}) { return new StandInEngine(ac, instrumentStem); }
@@ -477,7 +493,7 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
   };
   const ctx = {
     bus, store, settings, services: /** @type {any} */ ({ songs, importer }), announce: (/** @type {string} */ text) => said.push(text),
-    alert: () => {}, getAudioContext: async () => ({ sampleRate: SAMPLE_RATE, state: rig.acState, resume: () => rig.resumeGate, rig }),
+    alert: () => {}, getAudioContext: async () => new StandInContext(rig),
   };
   rig.session = new SongSession(ctx);
   ctx.services.session = rig.session;

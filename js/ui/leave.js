@@ -3,14 +3,15 @@
 // learning while the user works on Signal Chain or the Mixer. Leaving pauses (the position is kept, as the
 // host Mixer's own stop on tab hide does), switches Follow off (the microphone is released), cancels a footswitch
 // learn, a calibration and a take (one that is still starting too), closes Settings and Confirm, releases held
-// cue keys, and suspends the audio context two seconds later so the stretch nodes stop rendering. Returning only
-// resumes the context; nothing restarts by itself, and the steps of a leave not yet run are skipped.
+// cue keys, and suspends the audio context two seconds later so the stretch nodes stop rendering. No touch in another
+// tool wakes it. Returning only wakes the context; nothing restarts by itself, and the steps of a leave not yet run are
+// skipped.
 // Not touched: imports and analysis (they keep running and announce through the body-level announcer),
 // footswitch device connections, the one-tab lock, and the visibilitychange and pagehide handling.
 // No DOM access at import time.
 
 import { EV, emit } from '../contracts/events.js';
-import { peekSharedContext } from '../audio/context.js';
+import { sleepSharedContext, wakeSharedContext } from '../audio/context.js';
 import { onSessionTab, sessionActive } from './host-tab.js';
 import { closeModal } from './modal.js';
 
@@ -79,8 +80,7 @@ export function installLeave(ctx) {
     timer = setTimeout(() => {
       timer = null;
       if (sessionActive()) return;
-      // A failed suspend is harmless (the context keeps running), so it is not reported.
-      peekSharedContext()?.suspend().catch(() => {});
+      void sleepSharedContext();
     }, SUSPEND_AFTER_MS);
   };
 
@@ -88,8 +88,8 @@ export function installLeave(ctx) {
     generation += 1;
     if (timer) clearTimeout(timer);
     timer = null;
-    // Every audio start resumes explicitly too; this brings back a context that the timer suspended.
-    peekSharedContext()?.resume().catch(() => {});
+    // Play wakes the context too; this brings back one that the timer suspended.
+    void wakeSharedContext();
   };
 
   const off = onSessionTab((active) => {
