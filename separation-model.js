@@ -1,7 +1,8 @@
 // The HTDemucs-6s model for the separation worker: a pinned Hugging Face file, cached in the origin private file
 // system, downloaded with Range resume, and verified by SHA-256 every time it loads. Without OPFS, or without room in
 // it, the model downloads into memory instead. Worker-only: the cache writes through a sync access handle.
-// The download and resume logic matches js/storage/model-cache.js; change both together.
+// js/storage/model-cache.js makes the same requests and resumes in the same way, with more patience for a bad
+// connection; change what they share together.
 
 export const MODEL = Object.freeze({
   repo: 'yanivbl/stem-splitter-htdemucs-6s',

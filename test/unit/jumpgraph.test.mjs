@@ -854,7 +854,7 @@ describe('stage B', () => {
 
   // ---- the import pipeline's job stem (js/import/pipeline.js, D28) ----
   // A real SongStore on an in-memory OPFS and a fake analysis worker that runs the real stage-b.js on the
-  // fixture stems and writes analysis.json the way workers/analysis-worker.js does.
+  // fixture stems and writes analysis.json the way workers/analysis-ops.js does.
 
   /** A minimal in-memory OPFS with the functions SongStore and the pipeline use. */
   function memoryOpfs() {

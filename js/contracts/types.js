@@ -93,7 +93,7 @@
 
 /** @typedef {'ready'|'importing'|'failed'|'cancelled'|'incomplete'} SongStatus  library row status (the importer decides the exact set) */
 /** @typedef {{ songId: string, title: string, durationS: number, bpm: number|null, modelId: SeparationModelId|null, bytes: number, status: string }} SongSummary  `store.library` entry */
-/** @typedef {{ fileName: string, stage: string, value: number, max: number, label: string, error?: string }} ImportJobState  `store.imports[jobId]` */
+/** @typedef {{ status: 'queued'|'running'|'paused'|'cancelling'|'failed', fileName: string, stage: string, value: number, max: number, label: string, error?: string }} ImportJobState  `store.imports[jobId]` */
 /** @typedef {{ songId: string, title: string, modelId: SeparationModelId, instrument: Instrument, instrumentStem: StemName, stems: StemName[], stageB: string } | null} SongState  `store.song`; instrument = the normalized setting the song was opened with */
 /** @typedef {'stopped'|'count-in'|'playing'|'paused'} TransportStateName */
 /** @typedef {{ state: TransportStateName, x: number, a: number, bar: number, beat: number, section: number, rate: number, tempoPct: number }} TransportState  `store.transport` (≤ 10 Hz) */
@@ -107,8 +107,8 @@
  * @typedef {{ state: 'running'|'interrupted'|'blocked', restarted?: true, crackling?: true }} AudioLife
  */
 /** @typedef {{ enabled: boolean, bars: 1|2 }} CountIn  `store.countIn` and `manifest.user.countIn` */
-/** @typedef {{ granted: boolean, deviceId: string, label: string, channel: 0|1|'sum', channels: number }} InputState  `store.input` */
-/** @typedef {{ enabled: boolean, available: boolean, reason: string, state: FollowerState, lostCause: LostCause|null, conf: number, bpm: number|null, kappa: number, levelDb: number }} FollowStoreState  `store.follow` */
+/** @typedef {{ granted: boolean, deviceId: string, label: string, channel: 0|1|'sum', channels: number, silent: 'muted'|'ended'|'stopped'|null, test: boolean }} InputState  `store.input` */
+/** @typedef {{ enabled: boolean, available: boolean, startable: boolean, setup: import('../follow/setup.js').SetupState|null, denied: string|null, reason: string, state: FollowerState, lostCause: LostCause|null, conf: number, bpm: number|null, kappa: number, levelDb: number }} FollowStoreState  `store.follow` */
 /** @typedef {{ pending: { cue: Cue, edgeId: string, label: string, atBar: number }[], vamping: boolean }} CuesState  `store.cues` */
 /** @typedef {{ enabled: boolean, intensity: number, lastDecision: string }} ImprovState  `store.improv` */
 /** @typedef {{ devices: { key: string, name: string, source: string, status: string, last: string }[], learning: Cue|null }} FootswitchState  `store.footswitch` */
@@ -397,7 +397,7 @@
 /** @typedef {{ paths: Partial<Record<StemName, string[]>>, frames: number, targets: Partial<Record<StemName, Pcm>> }} IoLoadStemsArgs */
 /** @typedef {{ ms: number }} IoLoadStemsResult */
 /** @typedef {{ path: string[], buffer: ArrayBuffer } | { path: string[], file: Blob }} IoWriteArgs  through `<name>.tmp`, then moved; one write per path at a time */
-/** @typedef {{ bytes: number }} IoWriteResult  a short count or an `InvalidStateError` from a write fails as `disk-full` */
+/** @typedef {{ bytes: number }} IoWriteResult  a short count or an `InvalidStateError` from a write fails with a `QuotaExceededError` */
 
 // ---- analysis-worker, import-worker ----
 /**

@@ -23,8 +23,8 @@ const HOOKS = Object.assign({}, ...Object.values(MARKUP.HOOKS));
 // loaded (bench-view.js shows the Self-tests card).
 const HIDDEN_UNTIL_OWNER = {
   'wa-card#selftests[hidden]': './ui/bench-view.js',
-  // The improviser's mount() un-hides its three controls and their two wrappers (§2.13); their cards (#cues,
-  // #mixer-card) stay hidden without a song. It also gives #mixer-footer its slot, so that hook reads 0 as well.
+  // The improviser's mount() un-hides its three controls and their two wrappers (§2.13); their card,
+  // #mixer-card, stays hidden without a song. It also gives #mixer-footer its slot, so that hook reads 0 as well.
   'wa-switch#improvise[name="improvise"][hidden]': './nav/improviser.js',
   'wa-card#mixer-card > div#mixer-footer[hidden]:not([class]):not([slot])': './nav/improviser.js',
   '#mixer-footer wa-switch#intensity-follow[name="intensityFollow"][hidden]': './nav/improviser.js',

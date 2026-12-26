@@ -1877,7 +1877,7 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Play | `repair-needs`, `chord-names`, `chord-strip`, `instruments-play` | `play`, `instruments`, `touch-play` |
 | Input and capture | `input-service` | `capture` |
 | Follower | `features`, `follow-profiles`, `follower-selftest`, `instrument-follow` | `follower-worker` |
-| Follow mode | `controller-sim` | `follow` |
+| Follow mode | `controller-sim`, `follow-touch` | `follow` |
 | Footswitch | `ble-midi`, `footswitch-manager`, `raw-byte-decoder`, `touch-cues` | `footswitch`, `touch-pedal` |
 | Cues and navigation | `cue-router`, `improviser`, `intensity-follow` | `cues` |
 | Latency calibration | `latency-math` | `latency-offline` |
