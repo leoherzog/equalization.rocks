@@ -42,28 +42,33 @@ export class SeparationNaNError extends Error {
 }
 
 /**
- * Thrown on the light profile when the memory of the device or the heap of the worker is full. ORT keeps the memory of the
- * failed run even after `session.release()`, so the worker is spent: `afterLowMemory()` (policy.js) tells what comes next.
+ * Thrown on the light profile when the memory of the device or the heap of the worker is full: `afterLowMemory()` (policy.js)
+ * tells what comes next. ORT keeps the memory of a failed run even after `session.release()`, so the worker is spent then.
  */
 export class LowMemoryError extends Error {
-  /** @param {import('../contracts/types.js').SepRung} rung the way that needed too much */
-  constructor(rung) {
+  /**
+   * @param {import('../contracts/types.js').SepRung} rung the way that needed too much
+   * @param {boolean} [workerSpent] false when the runtime had no part in it (`sep/fetch`)
+   */
+  constructor(rung, workerSpent = true) {
     super('This device ran out of memory while splitting the song.');
     this.name = 'LowMemoryError';
     this.reason = 'low-memory';
     this.rung = rung;
-    this.workerSpent = true;
+    this.workerSpent = workerSpent;
   }
 }
 
 /**
  * Whether an error says that memory ran out. ORT wraps the C++ or JavaScript error into the text of a plain Error, and
- * WebKit and V8 have their own words for an array or a WebAssembly memory that they cannot make.
+ * WebKit and V8 have their own words for an array or a WebAssembly memory that they cannot make. A RuntimeError is a trap in
+ * the WebAssembly code. ORT writes an input to address 0 when the heap has no room for it, which ends in one, and after any
+ * trap the heap is of no use.
  * @param {unknown} e
  * @returns {boolean}
  */
-export const isOutOfMemory = (e) => /bad_alloc|allocation failed|(?:failed to|could not) allocate|out of memory/i
-  .test(String(/** @type {any} */ (e)?.message ?? e));
+export const isOutOfMemory = (e) => /** @type {any} */ (e)?.name === 'RuntimeError'
+  || /bad_alloc|allocation failed|(?:failed to|could not) allocate|out of memory/i.test(String(/** @type {any} */ (e)?.message ?? e));
 
 /**
  * @typedef {{ kind: 'core'|'full'|'scnet', modelId: SeparationModelId, stems: readonly StemName[],
@@ -393,8 +398,8 @@ const ETA_SEGMENTS = 5;
  * - `overlap` (WebGPU): `run(k + 1)` starts before the iSTFT of `k`; never two runs in flight. On the processor a run
  *   blocks this thread, so nothing would overlap, and segment `k` would be saved only after the run of `k + 1`.
  * - Every output is checked for NaN/Infinity.
- * - After each finalize `saveProgress(Progress)`. When `isPaused()` says so, no new run starts; the segment at hand is
- *   decoded and saved first, then `waitIfPaused()` holds the loop.
+ * - After each finalize `saveProgress(Progress)`. When `isPaused()` says so, no new run starts, not even the first one; the
+ *   segment at hand is decoded and saved first, then `waitIfPaused()` holds the loop.
  * - `resume`: a Progress of an earlier run of the same plan restarts at segment `segmentsDone − 1`
  *   (recomputed into a fresh accumulator, nothing below `finalizedUntil` rewritten). A Progress that
  *   does not match the plan is ignored (fresh run, `console.warn`).
@@ -471,6 +476,10 @@ export async function separate({
   let lastFrontier = 0;
   try {
     for (let k = kStart; k < nSeg; k++) {
+      if (!pending) {
+        await waitIfPaused();
+        signal?.throwIfAborted();
+      }
       const tSeg = performance.now();
       const out = await (pending ?? runner.run(k));
       pending = null;
@@ -497,10 +506,6 @@ export async function separate({
         rtf: elapsed / ((done * plan.hop) / SAMPLE_RATE),
         etaS: (recent.reduce((a, b) => a + b) / recent.length) * (nSeg - k - 1),
       });
-      if (!pending && k + 1 < nSeg) {
-        await waitIfPaused();
-        signal?.throwIfAborted();
-      }
     }
   } finally {
     if (pending) await pending.catch(() => {});

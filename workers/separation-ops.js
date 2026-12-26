@@ -17,6 +17,7 @@
 // The first sep/init decides the profile of the worker. 'light' (phones and tablets, §5.4) runs the rewritten model of a
 // rung on the plain runtime, without WebGPU, parity check, mirror or spot check. When memory runs out there, sep/init or
 // sep/separate throws a LowMemoryError, and so does each later call of the two, since ORT never gives that memory back.
+// sep/fetch, which needs an array of the size of the model, throws one too, and the worker stays good.
 
 import { EVT, OP, SEP_PHASE, SEP_POLICIES, SEP_SELFTEST } from '../js/contracts/messages.js';
 import { MODELS } from '../js/contracts/models.js';
@@ -354,7 +355,11 @@ async function init({
  */
 async function fetchModel({ rung, modelSource }, ctx) {
   const id = modelForRung(rung);
-  if (await modelStatus(id) !== 'ready') await modelBytes(id, ctx, modelSource);
+  try {
+    if (await modelStatus(id) !== 'ready') await modelBytes(id, ctx, modelSource);
+  } catch (e) {
+    throw isOutOfMemory(e) ? new LowMemoryError(rung, false) : e;
+  }
   return {};
 }
 

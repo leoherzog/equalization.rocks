@@ -863,15 +863,14 @@ describe('separator.js with deterministic fake models', () => {
   });
 
   /**
-   * separate() with a pause that is wanted from the moment that run `from` starts; `log` tells in which order the runs
-   * begin, the segments are saved and the loop waits.
+   * separate() with a pause that is wanted from the moment that run `from` starts, or from the start (`paused`); `log`
+   * tells in which order the runs begin, the segments are saved and the loop waits.
    */
-  function pausable({ overlap, from }) {
+  function pausable({ overlap, from, paused = false }) {
     const N = 1_400_000;
     const log = [];
     const session = fakeHtSession();
     const { run } = session;
-    let paused = false;
     let resume;
     session.run = (feeds) => {
       log.push(`run ${session.fl.calls}`);
@@ -907,6 +906,15 @@ describe('separator.js with deterministic fake models', () => {
     assert.deepEqual(second.log, ['run 0', 'run 1', 'save 1', 'save 2', 'wait']);
     second.resume();
     await second.job;
+    // It is there before the first segment, which has nothing to save yet.
+    for (const overlap of [true, false]) {
+      const held = pausable({ overlap, from: -1, paused: true });
+      await waiting(held.log);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.deepEqual(held.log, ['wait']);
+      held.resume();
+      assert.equal((await held.job).segmentsRun, 6);
+    }
   });
 
   test('without overlap every segment is saved before the next run, so a killed worker repeats one segment', async () => {

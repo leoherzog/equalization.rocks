@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 import { OP } from '../../js/contracts/messages.js';
-import { createPcm } from '../../js/contracts/sab-layouts.js';
+import { createPcm, pcmFromChannels } from '../../js/contracts/sab-layouts.js';
 import { STEMS_4, STEMS_6 } from '../../js/contracts/stems.js';
 import { HT, HT_IO } from '../../js/separation/htdemucs.js';
 import { SC, SC_IO } from '../../js/separation/scnet.js';
@@ -116,6 +116,7 @@ test('isOutOfMemory knows the words of ORT, V8 and WebKit, and takes no other er
     'no available backend found. ERR: [wasm] RangeError: Out of memory',
   ]) assert.ok(isOutOfMemory(new Error(message)), message);
   for (const message of ['Array buffer allocation failed', 'Out of memory']) assert.ok(isOutOfMemory(new RangeError(message)), message);
+  assert.ok(isOutOfMemory(new WebAssembly.RuntimeError('memory access out of bounds')), 'an input that found no room in the heap');
   for (const e of [
     new RangeError('sep/separate: bad frames 0'), new RangeError('Maximum call stack size exceeded'), new DOMException('Aborted', 'AbortError'),
     new DOMException('The quota has been exceeded.', 'QuotaExceededError'), new Error('unexpected graph: 3 Reshape nodes'), null,
@@ -125,8 +126,8 @@ test('isOutOfMemory knows the words of ORT, V8 and WebKit, and takes no other er
 // =============================================================================================
 // The ops. The runtime and the model cache are stand-ins; the segment loop, the files and the errors are the real ones.
 
-/** @type {{ files: Map<string, Uint8Array>, open: string[], calls: any[], run: ((k: number) => void)|null, status: string }} */
-const world = { files: new Map(), open: [], calls: [], run: null, status: 'ready' };
+/** @type {{ files: Map<string, Uint8Array>, open: string[], calls: any[], run: ((k: number) => void)|null, status: string, ensure: (() => void)|null, gpu: boolean }} */
+const world = { files: new Map(), open: [], calls: [], run: null, status: 'ready', ensure: null, gpu: false };
 globalThis.__SPLIT_WORLD__ = world;
 
 /** Every stem is a fixed part of the mix, so the sum of the stems is the mix. */
@@ -172,7 +173,7 @@ const STAND_INS = {
     export const loadOrt = async (o) => { w.calls.push(['loadOrt', o]); return { Tensor: class { constructor(type, data, dims) { Object.assign(this, { data, dims }); } }, env: { wasm: { numThreads: o.numThreads } } }; };
     export const createLightSession = async (ort, bytes, modelId) => { w.calls.push(['light', modelId, bytes.length]); return w.session(modelId); };
     export const createSession = async (ort, bytes, { ep, opt }) => { w.calls.push(['desktop', ep, opt]); return w.session('htdemucs6s'); };
-    export const probeWebGpu = async () => { w.calls.push(['probe']); return { ok: false, reason: 'no-webgpu', adapterInfo: null, limits: null }; };
+    export const probeWebGpu = async () => { w.calls.push(['probe']); return w.gpu ? { ok: true, reason: 'ok', adapterInfo: {}, limits: null } : { ok: false, reason: 'no-webgpu', adapterInfo: null, limits: null }; };
     export const deviceLimits = async () => null, deviceLimitsOk = () => true, runtimeInfo = async () => ({}), parityKey = () => 'key';`,
   '/js/storage/opfs.js': `
     const w = globalThis.__SPLIT_WORLD__, text = new TextDecoder(), bytes = new TextEncoder();
@@ -183,7 +184,7 @@ const STAND_INS = {
   '/js/storage/model-cache.js': `
     const w = globalThis.__SPLIT_WORLD__;
     export const modelStatus = async () => w.status;
-    export const ensureModel = async (id, { source, onProgress, signal }) => { signal?.throwIfAborted(); w.calls.push(['ensure', id, source]); onProgress?.(5, 10); return new Uint8Array(10); };`,
+    export const ensureModel = async (id, { source, onProgress, signal }) => { signal?.throwIfAborted(); w.calls.push(['ensure', id, source]); w.ensure?.(); onProgress?.(5, 10); return new Uint8Array(10); };`,
 };
 registerHooks({
   load(url, context, next) {
@@ -215,7 +216,7 @@ describe('the light profile of the ops', () => {
   const stems = (modelId) => planFor(modelId, N).stems.map((s) => Buffer.from(world.files.get(`${modelId}/${s}`)));
 
   beforeEach(() => {
-    Object.assign(world, { files: new Map([['mix.s16', new Uint8Array(encodeS16(mix))]]), open: [], calls: [], run: null, status: 'ready' });
+    Object.assign(world, { files: new Map([['mix.s16', new Uint8Array(encodeS16(mix))]]), open: [], calls: [], run: null, status: 'ready', ensure: null, gpu: false });
   });
 
   test('sep/init takes the plain runtime and the rung, without a look at WebGPU', async () => {
@@ -254,6 +255,39 @@ describe('the light profile of the ops', () => {
     assert.deepEqual(events, [{ phase: 'download', loaded: 5, total: 10, modelId: 'scnet4' }]);
     await assert.rejects(call(OP.SEP_FETCH, { rung: 'gpu' }), /unknown rung/);
     await assert.rejects(call(OP.SEP_FETCH, { rung: 'cpu6' }, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+  });
+
+  test('sep/fetch without memory for the file: a LowMemoryError, and the worker can do the next rung', async () => {
+    const call = await freshOps();
+    world.status = 'missing';
+    world.ensure = () => { throw new RangeError('Array buffer allocation failed'); };
+    await assert.rejects(call(OP.SEP_FETCH, { rung: 'cpu6' }), { name: 'LowMemoryError', reason: 'low-memory', rung: 'cpu6', workerSpent: false });
+    world.ensure = () => { throw new Error('HTTP 404'); };
+    await assert.rejects(call(OP.SEP_FETCH, { rung: 'cpu6' }), { name: 'Error', message: 'HTTP 404' });
+    world.ensure = null;
+    await call(OP.SEP_FETCH, { rung: 'cpu4' });
+    assert.equal((await call(OP.SEP_INIT, light('cpu4'))).modelId, 'scnet4');
+  });
+
+  test('the first use of a GPU: the worker of the reference ends before the first segment', async (t) => {
+    // workers/parity-worker.js, which answers with the numbers of the stand-in session.
+    const reference = world.session('htdemucs6s');
+    globalThis.Worker = class extends EventTarget {
+      async postMessage({ id, op, args }) {
+        world.calls.push([`reference ${op}`]);
+        const result = op === 'run' ? await reference.run(Object.fromEntries(args.map((f) => [f.name, f]))) : {};
+        this.dispatchEvent(new MessageEvent('message', { data: { kind: 'res', id, ok: true, result } }));
+      }
+      terminate() { world.calls.push(['reference ends']); }
+    };
+    t.after(() => { delete globalThis.Worker; });
+    world.gpu = true;
+    const call = await freshOps();
+    assert.equal((await call(OP.SEP_INIT, { modelSource: 'local' })).reason, 'parity-pending');
+    const r = await call(OP.SEP_SEPARATE, song('htdemucs6s', { mixPath: undefined, pcm: pcmFromChannels(mix) }), { onEvent: (e) => world.calls.push([e.phase]) });
+    assert.deepEqual([r.backend, r.parity.ok], ['webgpu', true]);
+    const log = world.calls.flat();
+    assert.deepEqual(log.slice(log.indexOf('reference open'), log.indexOf('separate')), ['reference open', 'reference run', 'reference ends', 'prepare']);
   });
 
   for (const [rung, modelId, names] of [['cpu6', 'htdemucs6s', STEMS_6], ['cpu4', 'scnet4', STEMS_4]]) {
