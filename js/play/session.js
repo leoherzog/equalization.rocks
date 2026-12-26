@@ -36,7 +36,7 @@
 import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from '../../shared/audio-session.js';
 import { getDevice } from '../../shared/device.js';
 import { holdPlaying } from '../../shared/heavy-lock.js';
-import { closeSharedContext, sinkSwitching, sleepSharedContext } from '../audio/context.js';
+import { closeSharedContext, sinkSwitching, sleepSharedContext, wakeSharedContext } from '../audio/context.js';
 import { PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 import { ENGINE_EV, EV, TRANSPORT_CUES, emit, on } from '../contracts/events.js';
 import { Grid } from '../contracts/grid.js';
@@ -393,7 +393,12 @@ export class SongSession extends EventTarget {
     const { bus, store, settings } = this.#ctx;
     on(bus, EV.COMMAND, (d) => this.#onCommand(/** @type {any} */ (d)?.command));
     on(bus, EV.CUE, (d) => this.#onCue(/** @type {any} */ (d)));
-    store.subscribe('follow', () => this.#applyGuideForce());
+    let followed = false;
+    store.subscribe('follow', (follow) => {
+      this.#applyGuideForce();
+      if (follow?.enabled && !followed) void wakeSharedContext(); // it may sleep since a pause
+      followed = Boolean(follow?.enabled);
+    });
     settings.subscribe('headphones', () => this.#applyGuideForce());
     settings.subscribe('countIn', () => this.#publishCountIn());
     settings.subscribe('countInBars', () => this.#publishCountIn());
@@ -1241,6 +1246,7 @@ export class SongSession extends EventTarget {
     if (!engine || this.playing || this.#isStarting) return null;
     const start = {};
     this.#starting = start;
+    clearTimeout(this.#sleepTimer);
     if (this.#status === BLOCKED || this.#status === RESTARTED) this.#setStatus('');
     try {
       const ac = /** @type {AudioContext} */ (engine.context);

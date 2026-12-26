@@ -601,6 +601,47 @@ describe('sleep after a pause', () => {
     assert.equal(rig.ac.state, 'running', 'never while the band plays');
   });
 
+  test('not while a Play waits for the end of a call', async (t) => {
+    const rig = await paused(t);
+    rig.ac.become('interrupted');
+    mock.timers.tick(43500);
+    /** @type {() => void} */ let over = () => {};
+    rig.ac.resume = () => new Promise((resolve) => { over = () => { rig.ac.become('running'); resolve(undefined); }; });
+    const pressed = rig.session.play();
+    mock.timers.tick(2500);
+    assert.equal(rig.ac.suspends, 0);
+    over();
+    await pressed;
+    assert.equal(rig.session.playing, true);
+  });
+
+  test('a Play that gave up lets it sleep later', async (t) => {
+    const rig = await paused(t);
+    rig.ac.become('interrupted');
+    rig.ac.stuck = true;
+    const pressed = rig.session.play();
+    mock.timers.tick(3000);
+    assert.equal(await pressed, null);
+    mock.timers.tick(45000);
+    assert.equal(rig.ac.suspends, 1);
+  });
+
+  test('Follow mode wakes it when it is switched on, once', async (t) => {
+    const rig = await paused(t);
+    mock.timers.tick(45000);
+    await settle();
+    assert.equal(rig.ac.state, 'suspended');
+    rig.store.set('follow', { enabled: true });
+    await settle();
+    assert.equal(rig.ac.state, 'running');
+    assert.deepEqual([rig.engine.count('play'), rig.life], [1, []]);
+    rig.ac.become('interrupted');
+    const { resumes } = rig.ac;
+    rig.store.set('follow', { enabled: true, levelDb: -60 });
+    await settle();
+    assert.equal(rig.ac.resumes, resumes, 'not at every level that it tells');
+  });
+
   test('a computer never does', async (t) => {
     setDevice(DEVICES.desktop);
     const rig = await paused(t);
