@@ -191,9 +191,12 @@ export function setSubLabel(label, sub = null) {
  * @param {any} group a wa-tab-group
  */
 export function keepActiveTabInView(group) {
-  new ResizeObserver(() => {
+  let last = 0;
+  new ResizeObserver(([{ contentRect: { width } }]) => {
     const { nav, activeTab } = group;
-    if (!nav || !activeTab) return;
+    // The panels below the row change the height of the group all the time.
+    if (width === last || !nav || !activeTab) return;
+    last = width;
     const row = nav.getBoundingClientRect();
     const tab = activeTab.getBoundingClientRect();
     if (tab.left < row.left) nav.scrollLeft -= row.left - tab.left;

@@ -87,6 +87,14 @@ export default async ({ page, baseURL, launch, log }) => {
       const nav = document.getElementById('tabs').nav.getBoundingClientRect();
       return document.elementFromPoint(nav.left + 4, nav.top + nav.height / 2)?.localName;
     }), 'wa-tab', 'what lies under the faded end');
+    // A row that the user has moved stays there when only the panel below it grows.
+    same(await page.evaluate(async () => {
+      const group = document.getElementById('tabs');
+      group.nav.scrollLeft = 0;
+      group.querySelector(':scope > wa-tab-panel[name="mixer"]').style.paddingBlockEnd = '40px';
+      await new Promise((resolve) => { setTimeout(resolve, 200); });
+      return group.nav.scrollLeft;
+    }), 0, 'the place of the moved row after the panel grew');
     await page.setViewportSize(size);
     await openSession(page, baseURL);
   });
