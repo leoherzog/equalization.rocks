@@ -51,14 +51,23 @@ class Slider extends EventTarget {
   }
 }
 
-/** A window that takes listeners, with the guard installed. */
+/** A window that takes listeners, with the guard installed. `page` counts what reaches the page beside the slider. */
 function rig() {
-  const win = Object.assign(new EventTarget(), { getComputedStyle: (el) => ({ direction: el.direction }) });
+  const page = { presses: [], cleared: 0 };
+  const win = Object.assign(new EventTarget(), {
+    getComputedStyle: (el) => ({ direction: el.direction }),
+    getSelection: () => ({ removeAllRanges: () => { page.cleared += 1; } }),
+    PointerEvent: class extends Event {
+      constructor(type, { pointerId, pointerType, ...init }) { super(type, init); Object.assign(this, { pointerId, pointerType }); }
+    },
+    document: { documentElement: { dispatchEvent: (e) => page.presses.push(`${e.type} ${e.pointerType} ${e.pointerId} ${e.bubbles}`) } },
+  });
   const off = installTouchSliders(win);
   /** Send an event that meets `slider`, on its drag part unless `on` names the nodes. Returns whether the kit gets it. */
-  const send = (type, slider, { id = 1, x = 0, y = 0, pointerType = 'touch', on = [slider?.box] } = {}) => {
+  const send = (type, slider, { id = 1, x = 0, y = 0, pointerType = 'touch', on = [slider?.box], time } = {}) => {
     const e = new Event(type, { bubbles: true });
     let kit = true;
+    if (time !== undefined) Object.defineProperty(e, 'timeStamp', { value: time });
     Object.defineProperties(e, {
       pointerId: { value: id }, pointerType: { value: pointerType }, clientX: { value: x }, clientY: { value: y },
       composedPath: { value: () => [...on, slider, win].filter(Boolean) },
@@ -67,7 +76,15 @@ function rig() {
     win.dispatchEvent(e);
     return kit;
   };
-  return { win, off, send };
+  /** A finger that goes through `points` ([x, y] from its start) and ends with `last`. */
+  const trace = (slider, points, { x = 0, y = 0, last = 'pointerup', ...o } = {}) => {
+    send('pointerdown', slider, { ...o, x, y });
+    for (const [dx, dy] of points) send('pointermove', slider, { ...o, x: x + dx, y: y + dy });
+    const [dx, dy] = points.at(-1) ?? [0, 0];
+    // Chromium gives a pointercancel no place.
+    send(last, slider, last === 'pointercancel' ? { ...o } : { ...o, x: x + dx, y: y + dy });
+  };
+  return { win, off, send, trace, page };
 }
 
 describe('a finger on a slider', () => {
@@ -100,6 +117,20 @@ describe('a finger on a slider', () => {
     }
   });
 
+  test('that sets out along the slider and then goes across leaves the value it found', () => {
+    const { trace } = rig();
+    const arc = [[3, -1], [7, -4], [9, -9], [10, -18], [10, -40], [6, -200]];
+    for (const tap of [null, 'set']) {
+      const s = new Slider({ tap });
+      trace(s, arc, { last: 'pointercancel' });
+      assert.deepEqual([s.value, s.log], [50, ['slider-drag-start', 'input 57', 'input 59', 'input 60', 'input 56', 'input 50', 'slider-drag-end']]);
+      assert.deepEqual([isSliderDragging(s), s.bubble.open], [false, false]);
+    }
+    const band = new Slider({ orientation: 'vertical' });
+    trace(band, arc.map(([x, y]) => [y, x]), { last: 'pointercancel' });
+    assert.deepEqual([band.value, band.log.at(-2), band.log.includes('change 50')], [50, 'input 50', false], 'a row that scrolls sideways');
+  });
+
   test('up is more on a vertical slider, and left is more in a right-to-left page', () => {
     const { send } = rig();
     for (const [o, to] of [[{ orientation: 'vertical' }, { y: -20 }], [{ direction: 'rtl' }, { x: -20 }]]) {
@@ -123,6 +154,17 @@ describe('a finger on a slider', () => {
     assert.deepEqual([a.value, b.value, isSliderDragging(a), isSliderDragging(b)], [60, 30, true, true]);
     send('pointerup', a, { id: 1, x: 10 });
     assert.deepEqual([isSliderDragging(a), isSliderDragging(b)], [false, true]);
+  });
+
+  test('stops moving a slider that is disabled meanwhile', () => {
+    const { send } = rig();
+    const s = new Slider();
+    send('pointerdown', s);
+    send('pointermove', s, { x: 10 });
+    s.disabled = true;
+    send('pointermove', s, { x: 30 });
+    send('pointerup', s, { x: 30 });
+    assert.deepEqual([s.value, s.log.at(-1), isSliderDragging(s)], [60, 'slider-drag-end', false]);
   });
 
   test('a cancelled drag keeps its value and says so', () => {
@@ -157,6 +199,50 @@ describe('a finger on a slider', () => {
     assert.deepEqual(tap(new Slider({ tap: 'set', orientation: 'vertical' }), 80, 10), [90, 'input 90', 'change 90']);
     assert.deepEqual(tap(new Slider({ tap: 'set' }), 50, 20), [50], 'the same value again');
     assert.deepEqual(tap(new Slider({ tap: 'set' }), 80, 20, { x: 80, y: -10 }), [50], 'a finger that went away is no tap');
+    const s = new Slider({ tap: 'set' });
+    send('pointerdown', s, { x: 80, y: 20 });
+    send('pointercancel', s, { x: 83, y: 25 });
+    assert.deepEqual([s.value, s.log], [50, []], 'nor is one that the browser takes for a scroll');
+  });
+
+  test('a tap that rolls along the slider sets the value under the finger, but the thumb moves by those px', () => {
+    const { trace } = rig();
+    const roll = [[3, 1], [6, 1], [8, 2]];
+    const s = new Slider({ tap: 'set' });
+    trace(s, roll, { x: 80 });
+    assert.deepEqual([s.value, s.log.slice(-3)], [88, ['input 88', 'change 88', 'slider-drag-end']]);
+    assert.equal(s.log.filter((l) => l.startsWith('change')).length, 1);
+    for (const [o, on, points] of [
+      [{ tap: 'set' }, 'thumb', roll], // from the left edge of the thumb
+      [{}, 'box', roll], // no tap here
+      [{ tap: 'set' }, 'box', [[16, 0], [8, 0]]], // went too far for a tap
+    ]) {
+      const other = new Slider(o);
+      trace(other, points, { x: 35, on: on === 'thumb' ? [other.nodes['[part~="thumb"]'], other.box] : [other.box] });
+      assert.equal(other.value, 58, JSON.stringify([o, on, points]));
+    }
+  });
+
+  test('a finger that stops the gliding page is no tap, but it may drag', () => {
+    const { win, send, trace } = rig();
+    win.dispatchEvent(new Event('scroll'));
+    const now = performance.now();
+    const s = new Slider({ tap: 'set' });
+    trace(s, [], { x: 80, time: now + 60 });
+    assert.deepEqual([s.value, s.log], [50, []]);
+    trace(s, [[20, 0]], { x: 60, time: now + 60 });
+    assert.equal(s.value, 70);
+    trace(s, [], { x: 80, time: now + 200 });
+    assert.equal(s.value, 80);
+  });
+
+  test('is a press beside the slider for the rest of the page, which closes an open menu', () => {
+    const { send, page } = rig();
+    const s = new Slider();
+    send('pointerdown', s, { id: 7 });
+    send('pointerdown', s, { id: 8, on: [s.hint, s.box] });
+    send('pointerdown', s, { id: 9, pointerType: 'mouse' });
+    assert.deepEqual(page.presses, ['pointerdown touch 7 true', 'pointerdown touch 8 true']);
   });
 
   test('on the hint, the labels under the track or the label moves nothing, and the kit does not jump either', () => {
@@ -181,12 +267,12 @@ describe('what stays with the kit', () => {
     assert.equal(s.writes, 0);
   });
 
-  test('a pen is a finger', () => {
-    const { send } = rig();
+  test('a pen is a finger, and selects no text as it drags', () => {
+    const { send, page } = rig();
     const s = new Slider();
     assert.equal(send('pointerdown', s, { pointerType: 'pen' }), false);
     send('pointermove', s, { x: 10, pointerType: 'pen' });
-    assert.equal(s.value, 60);
+    assert.deepEqual([s.value, page.cleared], [60, 1]);
   });
 
   test('a disabled slider, other elements, and everything after off()', () => {
