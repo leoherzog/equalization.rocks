@@ -307,10 +307,38 @@ class FakeContext extends EventTarget {
   }
 }
 
-async function audioRig(state = 'running') {
+/** Chrome changes the state in suspend() and sends the event in a later task. A resume() that waits is given up then. */
+class ChromeContext extends FakeContext {
+  waking = false;
+  resume() {
+    this.waking = true;
+    return settle(2).then(() => { if (this.waking) this.become('running'); });
+  }
+  suspend() {
+    this.waking = false;
+    if (this.state === 'running') {
+      this.state = 'suspended';
+      setTimeout(() => this.dispatchEvent(new Event('statechange')));
+    }
+    return Promise.resolve();
+  }
+}
+
+/** WebKit and Firefox change the state when the audio thread has answered, one request after the other. */
+class WebKitContext extends FakeContext {
+  queue = Promise.resolve();
+  later(/** @type {string} */ state) {
+    this.queue = this.queue.then(() => settle(2)).then(() => { if (this.state !== state) this.become(state); });
+    return this.queue;
+  }
+  suspend() { return this.later('suspended'); }
+  resume() { return this.later('running'); }
+}
+
+async function audioRig(state = 'running', Context = FakeContext) {
   const win = fakeWindow();
   const audio = await load('audio-session.js');
-  const ctx = new FakeContext();
+  const ctx = new Context();
   ctx.state = state;
   /** @type {string[]} */ const seen = [];
   const off = audio.watchContext(ctx, {
@@ -399,11 +427,43 @@ describe('audio-session.js: the state of a context', () => {
     await audio.suspendOwn(ctx);
     ctx.stuck = false;
     ctx.become('running');
+    await audio.ensureRunning(ctx);
     ctx.become('suspended');
     assert.deepEqual(seen, ['stop interrupted', 'recovered', 'stop suspended']);
     ctx.state = 'closed';
     await audio.suspendOwn(ctx);
   });
+
+  test('suspendOwn waits a second at most for a context that does not stop', async (t) => {
+    const { audio, ctx } = await audioRig();
+    ctx.stuck = true;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const done = audio.suspendOwn(ctx);
+    t.mock.timers.tick(1000);
+    await done;
+  });
+
+  for (const [engine, Context] of /** @type {const} */ ([['Chrome', ChromeContext], ['WebKit', WebKitContext]])) {
+    test(`requests that overtake each other in ${engine}: the last one counts and none is an external stop`, async () => {
+      for (const [name, ask, end] of /** @type {[string, (audio: any, ctx: any) => Promise<any>, string][]} */ ([
+        ['two owners suspend', (audio, ctx) => { audio.suspendOwn(ctx); return audio.suspendOwn(ctx); }, 'suspended'],
+        ['Play just after a suspend', (audio, ctx) => { audio.suspendOwn(ctx); return audio.ensureRunning(ctx); }, 'running'],
+        ['Play just after two suspends', (audio, ctx) => { audio.suspendOwn(ctx); audio.suspendOwn(ctx); return audio.ensureRunning(ctx); }, 'running'],
+        ['a suspend just after Play', async (audio, ctx) => { await audio.suspendOwn(ctx); await settle(10); audio.ensureRunning(ctx); return audio.suspendOwn(ctx); }, 'suspended'],
+      ])) {
+        const { audio, ctx, seen } = await audioRig('running', Context);
+        const answer = await ask(audio, ctx);
+        if (end === 'running') assert.equal(answer, end, name);
+        await settle(20);
+        await (/** @type {any} */ (ctx)).queue;
+        assert.deepEqual([ctx.state, seen], [end, []], name);
+        await audio.ensureRunning(ctx);
+        await settle(10);
+        ctx.become('suspended');
+        assert.deepEqual(seen, ['stop suspended'], `${name}, then the system`);
+      }
+    });
+  }
 
   test('remote Play: suspended to running without a request; an interruption that ends is a recovery', async () => {
     const { ctx, seen } = await audioRig();

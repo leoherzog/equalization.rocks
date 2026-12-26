@@ -40,9 +40,9 @@ const onGesture = () => { lastGesture = performance.now(); };
 
 /**
  * @typedef {{ onExternalStop?: (state: string) => void, onRemotePlay?: () => void, onRecovered?: () => void }} Watcher
- * @typedef {{ state: string, ran: boolean, own: boolean, asked: boolean, stopped: boolean, watchers: Set<Watcher> }} Track
+ * @typedef {{ state: string, ran: boolean, own: boolean, asked: boolean, off: boolean, stopped: boolean, watchers: Set<Watcher> }} Track
  *  the last seen state; ran = it was running before; own = the app asked for the coming stop, asked = for the coming
- *  start; stopped = the system stopped it
+ *  start; off = the app's last wish was a suspend; stopped = the system stopped it
  */
 /** @type {WeakMap<BaseAudioContext, Track>} */
 const tracks = new WeakMap();
@@ -52,7 +52,7 @@ function track(ctx) {
   let t = tracks.get(ctx);
   if (!t) {
     const running = ctx.state === 'running';
-    t = { state: ctx.state, ran: running, own: false, asked: false, stopped: false, watchers: new Set() };
+    t = { state: ctx.state, ran: running, own: false, asked: false, off: false, stopped: false, watchers: new Set() };
     tracks.set(ctx, t);
     ctx.addEventListener('statechange', () => onStateChange(ctx, /** @type {Track} */ (t)));
     for (const type of GESTURES) globalThis.addEventListener?.(type, onGesture, true);
@@ -64,7 +64,8 @@ function track(ctx) {
 function onStateChange(ctx, t) {
   const from = t.state;
   const to = /** @type {string} */ (ctx.state);
-  const { ran, own, asked, stopped } = t;
+  const { ran, asked, stopped } = t;
+  const own = t.own || t.off;
   t.state = to;
   if (to === 'running') Object.assign(t, { ran: true, own: false, asked: false, stopped: false });
   if (from === to) return;
@@ -101,7 +102,9 @@ function settled(promise, ms) {
  */
 export async function ensureRunning(ctx, { timeoutMs = 3000 } = {}) {
   const t = track(ctx);
-  if (ctx.state !== 'running' && ctx.state !== 'closed') {
+  t.off = false;
+  // WebKit and Firefox say 'running' until a suspend has taken effect: a Play in that time needs its resume() too.
+  if (ctx.state !== 'closed' && (ctx.state !== 'running' || t.own)) {
     t.asked = true;
     await settled(ctx.resume().catch(() => { t.asked = false; }), timeoutMs);
   }
@@ -116,7 +119,8 @@ export async function ensureRunning(ctx, { timeoutMs = 3000 } = {}) {
 export async function suspendOwn(ctx) {
   const t = track(ctx);
   const running = ctx.state === 'running';
-  t.own = running;
+  t.off = true;
+  t.own ||= running; // Chrome changes the state at once and sends the event later: a second call keeps the mark
   const done = ctx.suspend().catch(() => { t.own = false; });
   if (running) await settled(done, 1000);
 }
