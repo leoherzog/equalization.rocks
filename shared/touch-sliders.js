@@ -15,7 +15,7 @@ const TAP = 15;
 /** The kit's nodes that a drag, a tap and the touch rules of styles.css need. */
 const NODES = ['[part~="slider"]', '[id="track"][part~="track"]', '[part~="thumb"]', '[id="hint"]'];
 
-/** True while a finger or the kit (mouse, pen) drags the slider. @param {Element} slider */
+/** True while a finger, a pen or the kit (for the mouse) drags the slider. @param {Element} slider */
 export function isSliderDragging(slider) {
   if (slider.hasAttribute('data-dragging')) return true;
   try {
