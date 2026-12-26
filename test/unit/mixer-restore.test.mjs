@@ -278,6 +278,15 @@ describe('which files go', () => {
     assert.deepEqual(disk.names(), ['models', 'session', name, name.replace('.pcm', '.json'), mine, mine.replace('.pcm', '.json')].sort());
   });
 
+  it('a load that finds no readable file leaves the last mix', async () => {
+    const disk = new Disk();
+    put(disk, 'mixer-last.pcm', 'mixer-last.json');
+    const worker = await loaded(disk, [new File(['PK half of it'], 'mix.zip')]);
+    assert.equal((await worker.until('progress')).done, true);
+    assert.deepEqual(worker.of('tracks')[0].tracks.map((t) => t.kind), ['error']);
+    assert.deepEqual(disk.names(), ['mixer-last.json', 'mixer-last.pcm']);
+  });
+
   it('the start of a page spares the last mix, if it is complete', async () => {
     const disk = new Disk();
     const clean = async (keep) => {
@@ -341,7 +350,7 @@ describe('the desk in localStorage', () => {
     const nothing = new Proxy(function () {}, {
       get: (_, key) => (key === Symbol.iterator ? function* () {} : key === 'matches' ? false : nothing), apply: () => nothing, set: () => true,
     });
-    const names = { document: nothing, matchMedia: () => nothing, IntersectionObserver: class {}, customElements: nothing };
+    const names = { document: nothing, window: nothing, matchMedia: () => nothing, IntersectionObserver: class {}, customElements: nothing };
     const had = Object.keys(names).filter((key) => key in globalThis);
     assert.deepEqual(had, []);
     Object.assign(globalThis, names);

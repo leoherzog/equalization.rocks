@@ -1,8 +1,9 @@
 // Module Worker for the Mixer tab: reads a .zip or loose audio files, parses WAV and AIFF headers, unpacks every
 // track round-robin into 16-bit stereo-or-mono pieces at the AudioContext rate, stores them in the origin private
 // file system, and serves chunks to each track's AudioWorklet node over that track's own MessagePort. One worker per
-// loaded session. In a split session the tracks are stems, which separation-worker.js posts here over a MessagePort as
-// it finishes each range of the song. A complete session can be opened again from its files, after the tab was closed.
+// loaded session, and a short one that clears old files when the Mixer first shows. In a split session the tracks are
+// stems, which separation-worker.js posts here over a MessagePort as it finishes each range of the song. A complete
+// session can be opened again from its files, after the tab was closed.
 
 const AUDIO_EXT = /\.(wav|wave|aif|aiff|aifc|flac|mp3|m4a|aac|ogg|oga|opus|qta)$/i;
 const PIECE_SECONDS = 5;
@@ -648,7 +649,8 @@ async function extract(sampleRate) {
     progress();
     return;
   }
-  await openStore();
+  // This removes the last mix, which stays when there is nothing to replace it.
+  if (tracks.some((t) => t.kind !== 'error')) await openStore();
   rate = sampleRate;
   blockFrames = Math.round(rate);
   pieceFrames = PIECE_SECONDS * blockFrames;
