@@ -128,6 +128,14 @@ class MixerView {
   /** @type {Map<StemName, { row: HTMLTableRowElement, mute: any, solo: any, vol: any, out: HTMLOutputElement, meter: HTMLMeterElement, hint: HTMLElement|null, noteText: string, desc: string|null }>} */
   rows = new Map();
   /** @type {number|null} */ raf = null;
+  /** The meters in the window: none where the column is hidden or the card is scrolled away. @type {Set<Element>} */ shown = new Set();
+  observer = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) this.shown.add(e.target);
+      else this.shown.delete(e.target);
+    }
+    this.kick();
+  });
   /** @type {string} */ renderedKey = '';
 
   /**
@@ -177,8 +185,11 @@ class MixerView {
     if (key !== this.renderedKey) {
       this.renderedKey = key;
       this.rows.clear();
+      this.observer.disconnect();
+      this.shown.clear();
       const trs = order.map((stem) => this.buildRow(stem, stem === song.instrumentStem, note));
       this.body.replaceChildren(...trs);
+      for (const { meter } of this.rows.values()) this.observer.observe(meter);
     }
     this.card.hidden = false;
     this.sync();
@@ -300,15 +311,15 @@ class MixerView {
     }
   }
 
-  /** Start the meter loop while a song is open and the Play view shows. */
+  /** Start the meter loop while a song is open, the Play view shows and a meter is in the window. */
   kick() {
-    if (this.raf === null && this.rows.size && this.view && !this.view.hidden) this.raf = requestAnimationFrame(() => this.frame());
+    if (this.raf === null && this.rows.size && this.shown.size && this.view && !this.view.hidden) this.raf = requestAnimationFrame(() => this.frame());
   }
 
   frame() {
     this.raf = null;
     const engine = this.session.engine;
-    if (!this.rows.size || !engine || !this.view || this.view.hidden) return;
+    if (!this.rows.size || !this.shown.size || !engine || !this.view || this.view.hidden) return;
     const levels = engine.mixer.levels();
     let any = false;
     for (const [stem, r] of this.rows) {
