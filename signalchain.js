@@ -332,7 +332,9 @@ function jump() {
   stale = false;
   jumpTo = player.currentTime;
   sourceNode.gain.value = 0;
-  player.load();
+  const { playbackRate } = player;
+  player.load(); // this sets the speed back
+  player.playbackRate = playbackRate;
 }
 
 function onSeeking() {
@@ -439,7 +441,10 @@ function createSourceCard() {
   player.addEventListener('play', onPlay);
   // A new file stops the last one without a `pause`.
   for (const type of ['pause', 'ended', 'emptied', 'error']) player.addEventListener(type, onStop);
-  player.addEventListener('loadedmetadata', () => { if (jumpTo !== null) player.currentTime = jumpTo; });
+  player.addEventListener('loadedmetadata', () => {
+    // A place that was chosen during the load is newer.
+    if (jumpTo !== null) player.currentTime = player.currentTime || jumpTo;
+  });
   player.addEventListener('seeking', onSeeking);
   player.addEventListener('seeked', onSeeked);
 

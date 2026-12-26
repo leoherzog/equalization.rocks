@@ -4,8 +4,9 @@
 //    sideways. A reload brings it back; stored nonsense is clamped.
 //  - The player stays at the top. A refused or unreadable file says so.
 //  - The screen stays on from play to pause. The context sleeps after a pause, and a call pauses the player.
-//  - Where a seek leaves WebKit playing at the old place, the player pauses for it. Chromium has no such fault, so a
-//    wrapped analyser reports it.
+//  - Mute silences the source at once.
+//  - Where a seek leaves WebKit playing at the old place, the player loads its file again for it. Chromium has no such
+//    fault, so a wrapped analyser reports it.
 
 import { inViewport, noPageScroll, noSidewaysScroll, pointOf, drag, swipe, tap } from '../touch.mjs';
 import { wantStep } from '../wa.mjs';
@@ -63,7 +64,7 @@ export default async ({ page, baseURL, log }) => {
   const slider = (title, label) => `#effects-container wa-card:has(h2:text-is("${title}")) wa-slider[label="${label}"]`;
   const value = (target) => page.$eval(target, (s) => s.value);
   const pick = (name, buffer, mimeType = 'audio/wav') => page.setInputFiles('.source-file-input input[type=file]', { name, mimeType, buffer });
-  const player = (fn) => page.$eval('.source-player', fn);
+  const player = (fn, arg) => page.$eval('.source-player', fn, arg);
   const message = () => page.evaluate(() => document.querySelector('#chain wa-callout')?.textContent.trim() ?? null);
 
   await step('seven effects', async () => {
@@ -188,7 +189,14 @@ export default async ({ page, baseURL, log }) => {
         return lock;
       };
       const Real = AudioContext;
-      window.AudioContext = class extends Real { constructor(...a) { super(...a); window.__ctx = this; } };
+      window.AudioContext = class extends Real {
+        constructor(...a) { super(...a); window.__ctx = this; }
+        createGain() {
+          const node = super.createGain();
+          window.__source ??= node;
+          return node;
+        }
+      };
     });
     const awake = () => page.evaluate(() => window.__locks.filter((lock) => !lock.released).length);
     const state = () => page.evaluate(() => window.__ctx.state);
@@ -198,6 +206,10 @@ export default async ({ page, baseURL, log }) => {
     await player((p) => p.play());
     await page.waitForFunction(() => window.__locks.some((lock) => !lock.released), null, { timeout: 5000 }).catch(() => check(false, 'the screen may go dark while a file plays'));
     same(await state(), 'running', 'the context during play');
+    for (const [muted, gain] of [[true, 0], [false, 1]]) {
+      await player((p, m) => { p.muted = m; }, muted);
+      await page.waitForFunction((g) => window.__source.gain.value === g, gain, { timeout: 5000 }).catch(() => check(false, `muted = ${muted} does not set the gain after the source to ${gain}`));
+    }
     await player((p) => p.pause());
     await page.waitForFunction(() => window.__locks.every((lock) => lock.released), null, { timeout: 5000 }).catch(() => check(false, 'a pause keeps the screen on'));
     await page.waitForFunction(() => window.__ctx.state === 'suspended', null, { timeout: 6000 }).catch(() => check(false, 'the context runs on after a pause'));
@@ -247,6 +259,14 @@ export default async ({ page, baseURL, log }) => {
     same(await resumes(), [['pause', 'seeking', 'seeked', 'play'], false, true], 'a seek during a pause without the fault');
     same(await seeks(true), [['seeking', 'seeking', 'seeked', 'play'], false, true], 'a seek in a browser with the fault');
     same(await resumes(), [['pause', 'seeking', 'seeked', 'play', 'seeking', 'seeked', 'play'], false, true], 'a seek during a pause with the fault');
+    // The new load keeps the speed, and a second seek that comes during it counts.
+    await player((p) => {
+      p.playbackRate = 0.5;
+      p.addEventListener('emptied', () => { p.currentTime = 14; }, { once: true });
+      p.currentTime = 10;
+    });
+    await page.waitForTimeout(600);
+    same(await player((p) => [p.playbackRate, p.paused, Math.floor(p.currentTime)]), [0.5, false, 14], 'the speed and the place after two quick seeks');
   });
 
   return { ok: failures.length === 0, failures, metrics };
