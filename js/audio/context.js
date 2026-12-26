@@ -6,7 +6,7 @@
 // - A touch or key wakes it while it has never run (autoplay policy) and after every stop that the app did not make
 //   (§15.6). That starts no song. After `sleepSharedContext()` no touch wakes it, only the app.
 // - `setSink(id)` switches the output and emits `EV.SINK_CHANGED` on the bus (follow mode turns off and
-//   the calibration key changes, §8.6).
+//   the calibration key changes, §8.6). `sinkSwitching()` tells the stop that this makes from one by the system.
 // - `outputLooksBluetooth(ctx)`: null until at least 1 s of audio has been output since the context
 //   started or the sink last changed (outputLatency reads 0 before audio flows), then outputLatency > 60 ms.
 
@@ -36,6 +36,8 @@ let busRef = null;
 const settleFrom = new WeakMap();
 /** @type {WeakMap<BaseAudioContext, string>} */
 const lastSink = new WeakMap();
+/** Calls of setSink() that wait for the browser. */
+let switches = 0;
 
 /**
  * @param {string|number|undefined} rs
@@ -159,8 +161,18 @@ export async function setSink(id, { bus } = {}) {
   if (bus) setContextBus(bus);
   const ctx = shared ?? (await getSharedContext());
   if (typeof ctx.setSinkId !== 'function') throw new Error('This browser cannot choose the audio output (AudioContext.setSinkId)');
-  await ctx.setSinkId(id);
+  switches += 1;
+  try {
+    await ctx.setSinkId(id);
+  } finally {
+    switches -= 1;
+  }
   sinkChanged(ctx, id);
+}
+
+/** Whether the output is being switched: Chrome stops a running context for that and starts it again. */
+export function sinkSwitching() {
+  return switches > 0;
 }
 
 /**

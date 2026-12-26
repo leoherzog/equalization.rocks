@@ -36,7 +36,7 @@
 import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from '../../shared/audio-session.js';
 import { getDevice } from '../../shared/device.js';
 import { holdPlaying } from '../../shared/heavy-lock.js';
-import { closeSharedContext, sleepSharedContext } from '../audio/context.js';
+import { closeSharedContext, sinkSwitching, sleepSharedContext } from '../audio/context.js';
 import { PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 import { ENGINE_EV, EV, TRANSPORT_CUES, emit, on } from '../contracts/events.js';
 import { Grid } from '../contracts/grid.js';
@@ -451,14 +451,19 @@ export class SongSession extends EventTarget {
 
   /** Follow what the system does to the context of the engine. @param {AudioContext} ac */
   #watch(ac) {
+    /** The last stop was for a switch of the output: neither it nor the start after it comes from the system. */
+    let switched = false;
     const off = watchContext(ac, {
       onExternalStop: (state) => {
         if (state === 'closed') return; // js/app.js closes it when another page runs Session
+        switched = sinkSwitching();
+        if (switched) return;
         this.#starting = null;
         this.#engine?.halt();
         this.#setAudioLife({ state: 'interrupted' });
       },
       onRemotePlay: () => {
+        if (switched) return;
         this.#outputOld = false; // the context has just started
         void this.play({ countIn: false });
       },

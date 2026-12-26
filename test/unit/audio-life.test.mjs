@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { onPlaying } from '../../shared/heavy-lock.js';
 import { readDevice, setDevice } from '../../shared/device.js';
 import {
-  closeSharedContext, getSharedContext, peekSharedContext, sleepSharedContext, wakeSharedContext,
+  closeSharedContext, getSharedContext, peekSharedContext, setSink, sleepSharedContext, wakeSharedContext,
 } from '../../js/audio/context.js';
 import { ENGINE_EV, EV, on } from '../../js/contracts/events.js';
 import { LS, SAMPLE_RATE } from '../../js/contracts/constants.js';
@@ -530,6 +530,48 @@ describe('the session and the system', () => {
     await wakeSharedContext();
     assert.deepEqual(rig.life, []);
     assert.equal(rig.engine.count('halt'), 0);
+  });
+});
+
+describe('another output, chosen in Settings', () => {
+  /** Chrome stops a running context for the switch. It starts it again before or after the promise has settled. */
+  async function rigWithOutput(/** @type {any} */ t, /** @type {boolean} */ late) {
+    setDevice(DEVICES.desktop);
+    const rig = await sessionRig(t);
+    await rig.playing();
+    rig.ac.setSinkId = async () => {
+      rig.ac.become('suspended');
+      await settle();
+      if (late) setImmediate(() => rig.ac.become('running'));
+      else rig.ac.become('running');
+    };
+    return rig;
+  }
+
+  for (const late of [false, true]) {
+    test(`a band that plays goes on, and a paused one stays paused (${late ? 'late' : 'early'} start)`, async (t) => {
+      const rig = await rigWithOutput(t, late);
+      await setSink('speaker');
+      await settle();
+      assert.equal(rig.ac.state, 'running');
+      assert.deepEqual([rig.session.playing, rig.engine.count('halt'), rig.life], [true, 0, []]);
+      rig.session.pause();
+      const { now } = performance;
+      t.mock.method(performance, 'now', () => now.call(performance) + 5000); // a slow device: long after the last touch
+      await setSink('');
+      await settle();
+      assert.equal(rig.ac.state, 'running');
+      assert.deepEqual([rig.session.playing, rig.engine.count('play'), rig.life], [false, 1, []]);
+    });
+  }
+
+  test('a stop by the system counts again after it, also after a switch that failed', async (t) => {
+    const rig = await rigWithOutput(t, false);
+    await setSink('speaker');
+    rig.ac.setSinkId = async () => { throw new DOMException('gone', 'NotFoundError'); };
+    await assert.rejects(setSink('gone'), { name: 'NotFoundError' });
+    rig.ac.become('suspended');
+    assert.deepEqual([rig.session.playing, rig.life], [false, [{ state: 'interrupted' }]]);
   });
 });
 
