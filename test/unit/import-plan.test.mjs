@@ -203,7 +203,6 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
   const listeners = new EventTarget();
   globalThis.document = Object.assign(listeners, { visibilityState: 'visible' });
   globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: (k) => stored.delete(k) };
-  globalThis.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   globalThis.OfflineAudioContext = class { async decodeAudioData() { return { length: 44100, numberOfChannels: 1, getChannelData: () => new Float32Array(44100) }; } };
   // A death of the last page counts from the first look of the next one, which a module of its own takes here.
   (await import(`../../shared/attempts.js?page=${Math.random()}`)).lastKill('import');
@@ -244,7 +243,7 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
     const run = {
       async [OP.SEP_INIT](args) { models = 1; w.inits.push(args); return {}; },
       async [OP.AN_INIT](args) { w.inits.push(args); return {}; },
-      async [OP.SEP_FETCH](args, { onEvent }) { onEvent({ phase: 'download', loaded: 1, total: 2 }); await pause(2); return {}; },
+      async [OP.SEP_FETCH](args, { onEvent }) { w.hooks.fetch?.(args.rung); onEvent({ phase: 'download', loaded: 1, total: 2 }); await pause(2); return {}; },
       async [OP.SEP_SEPARATE]({ modelId, paths, frames, mixPath }, { signal, onEvent }) {
         assert.equal((await opfs.fileSize(mixPath)), frames * 4);
         assert.equal(models, 1, 'the model is loaded');
@@ -676,12 +675,22 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.ok(![...p.files.keys()].some((f) => f.includes('htdemucs6s')), 'the files of the first model are gone');
   });
 
-  test('memory runs out in Safari before 27.3: the page has to be loaded again', async () => {
+  test('the memory does not take the download: the lighter model in the same worker', async () => {
+    for (const beforeSafari273 of [false, true]) {
+      const p = await page({ over: { beforeSafari273 } });
+      p.w.hooks.fetch = (rung) => { if (rung === 'cpu6') throw Object.assign(new Error('low'), { name: 'LowMemoryError', workerSpent: false }); };
+      await finish(p);
+      assert.deepEqual([(await p.songs.get(p.row().songId)).separation.modelId, p.w.made, p.stored.get(LS.rung)], ['scnet4', 1, 'cpu4']);
+    }
+  });
+
+  test('memory runs out in Safari before 27.3: a reload would not help, a new tab does', async () => {
     const p = await page({ over: { beforeSafari273: true } });
     p.w.hooks.segment = () => { throw Object.assign(new Error('low'), { name: 'LowMemoryError' }); };
     p.importer.importFile(song());
     await until('the end', () => p.job()?.status === 'failed');
-    assert.deepEqual([p.job().error, p.job().reload], ['This device ran out of memory while splitting. Reload the page to go on with the lighter model.', true]);
+    assert.equal(p.job().error, 'This device ran out of memory while splitting. Close this tab and open the site again, then press Resume. '
+      + 'It goes on with the lighter model.');
     assert.deepEqual([p.w.made, p.stored.get(LS.rung)], [1, 'cpu4']);
     const next = await page({ over: { beforeSafari273: true }, files: p.files, stored: p.stored });
     next.importer.resume(p.row().songId);

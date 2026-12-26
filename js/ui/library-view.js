@@ -378,10 +378,7 @@ class LibraryView {
       this.importer?.cancel(jobId);
     });
     const goOn = /** @type {HTMLElement} */ (card.querySelector('wa-button[data-action="go-on"]'));
-    goOn.addEventListener('click', () => {
-      if (this.ctx.store.get(`imports.${jobId}`)?.reload) this.importer?.reloadFor(jobId);
-      else void this.importer?.continueJob(jobId);
-    });
+    goOn.addEventListener('click', () => void this.importer?.continueJob(jobId));
     return card;
   }
 
@@ -426,8 +423,7 @@ class LibraryView {
     line('keep-open', job.keepOpen ? 'Keep this page open.' : '');
     this.updateQuestion(card, job);
     const goOn = /** @type {HTMLElement} */ (card.querySelector('wa-button[data-action="go-on"]'));
-    goOn.hidden = !(job.songOpen || job.reload);
-    if (!goOn.hidden) setText(goOn, job.reload ? 'Reload the page' : 'Continue the import');
+    goOn.hidden = !job.songOpen;
     const btn = /** @type {any} */ (card.querySelector('wa-button[data-action="cancel-import"]'));
     setText(btn, job.status === 'failed' ? 'Dismiss' : job.status === 'cancelling' ? 'Cancelling…' : 'Cancel');
     btn.disabled = job.status === 'cancelling';

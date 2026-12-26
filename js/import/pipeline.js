@@ -108,8 +108,6 @@ const CANNOT_SPLIT = 'This device cannot split songs.';
 export const NO_ANALYSIS = 'This device could not find the bars and chords of this song.';
 const OUT_OF_MEMORY = 'This device ran out of memory while splitting.';
 const NEW_TAB = 'Close this tab and open the site again, then press Resume.';
-/** sessionStorage key: the song whose import goes on after the reload that a full heap needs. */
-const GO_ON_KEY = 'session.import.goOn';
 
 /** Minimum interval between two progress publications of one stage (download and segment events). */
 const PUBLISH_MS = 150;
@@ -234,7 +232,7 @@ export const wasReported = (e) => e instanceof Object && reported.has(e);
  *   lastPublish: Record<string, number>, timers: Record<string, any>, phase?: string,
  *   anStage: string, fn?: (opts: {signal: AbortSignal}) => any, result?: any, stem?: StemName|null,
  *   received?: Promise<InboxEntry|null>, inbox?: InboxEntry|null, bytes?: ArrayBuffer[],
- *   waiting?: string|null, idle?: boolean, note?: string, reload?: boolean, onSaved?: () => void,
+ *   waiting?: string|null, idle?: boolean, note?: string, onSaved?: () => void,
  *   question?: { text: string, options: NonNullable<ReturnType<typeof downloadQuestion>> }|null,
  *   answer?: (rung: SepRung|null) => void, pace?: { at: number, first: number, last: number[] }|null,
  *   promise: Promise<any>, resolve: (v: any) => void, reject: (e: any) => void,
@@ -388,12 +386,6 @@ export class ImportPipeline extends EventTarget {
   /** The answer to a job's question before the first download. @param {string} jobId @param {SepRung|null} rung */
   answer(jobId, rung) {
     this.#jobs.get(jobId)?.answer?.(rung);
-  }
-
-  /** Reload the page, which a full heap needs, and go on with the song's import after it. @param {string} jobId */
-  reloadFor(jobId) {
-    sessionStorage.setItem(GO_ON_KEY, this.#jobs.get(jobId)?.songId ?? '');
-    location.reload();
   }
 
   /**
@@ -726,9 +718,6 @@ export class ImportPipeline extends EventTarget {
         await this.#songs.patch(song.songId, { analysis: { status, stageB: 'failed', error: NO_ANALYSIS } });
       }
     }
-    const goOn = sessionStorage.getItem(GO_ON_KEY);
-    sessionStorage.removeItem(GO_ON_KEY);
-    if (goOn && await this.#songs.get(goOn)) this.resume(goOn);
   }
 
   /** Another tab takes over: save what the running import has. Its files stay, so that the other tab can go on. */
@@ -884,7 +873,6 @@ export class ImportPipeline extends EventTarget {
     } else {
       job.status = 'failed';
       job.waiting = null;
-      job.reload = /** @type {any} */ (error).reload === true;
       job.error = this.#errorText(job, error);
       console.warn(`import: job ${job.id} (${job.kind}) failed`, error);
       if (job.kind === 'task') this.#drop(job);
@@ -944,7 +932,7 @@ export class ImportPipeline extends EventTarget {
    * @returns {RpcClient}
    */
   #lightWorker(threads = null) {
-    if (this.#heapFull) throw Object.assign(new Error(`${OUT_OF_MEMORY} Reload the page to go on with the lighter model.`), { reload: true });
+    if (this.#heapFull) throw new Error(`${OUT_OF_MEMORY} ${NEW_TAB} It goes on with the lighter model.`);
     const { beforeSafari273 } = this.#device;
     const worker = this.#importWorker;
     if (worker?.closed && beforeSafari273) throw new Error(NEW_TAB);
@@ -1003,7 +991,7 @@ export class ImportPipeline extends EventTarget {
       stages: Object.fromEntries(STAGES.map((s) => [s, { ...job.stages[s] }])),
       ...(job.error ? { error: job.error } : {}),
       ...(this.#device.handheld ? {
-        question: job.question ?? null, note: job.note ?? '', songOpen: job.waiting === 'open', reload: job.reload ?? false,
+        question: job.question ?? null, note: job.note ?? '', songOpen: job.waiting === 'open',
         keepOpen: job.status === 'running' && !job.waiting && !job.question,
       } : {}),
     };
@@ -1632,7 +1620,7 @@ export class ImportPipeline extends EventTarget {
 
   /**
    * The separation on a phone or tablet, from `mix.s16` on the disk. When the memory runs out it goes on with the next way of
-   * the ladder: in a new worker, or, where that cannot be had, after a reload.
+   * the ladder: in a new worker, or, where that cannot be had, in a new page.
    * @param {Job} job @param {ImportState} s
    */
   async #separateLight(job, s) {
@@ -1645,11 +1633,11 @@ export class ImportPipeline extends EventTarget {
         const { rung } = s;
         if (!rung) throw new Error(CANNOT_SPLIT);
         const modelId = this.#policy.modelForRung(rung);
-        await (s.fetched ?? this.#fetch(job, rung));
-        await this.#startsSeparation(s, { modelId, backend: 'wasm' });
-        await this.#removeOtherStems(songId, modelId);
-        this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'Starting' });
         try {
+          await (s.fetched ?? this.#fetch(job, rung));
+          await this.#startsSeparation(s, { modelId, backend: 'wasm' });
+          await this.#removeOtherStems(songId, modelId);
+          this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'Starting' });
           const res = await /** @type {Lifecycle} */ (this.#life).heavy({
             kind: 'separation',
             rung,
@@ -1671,13 +1659,14 @@ export class ImportPipeline extends EventTarget {
         } catch (e) {
           if (/** @type {any} */ (e)?.name !== 'LowMemoryError') throw e;
           const next = this.#policy.afterLowMemory(rung, this.#device);
-          this.#heapFull = next.needs === 'page';
-          if (!this.#heapFull) this.#endImportWorker(true);
+          const spent = /** @type {any} */ (e).workerSpent !== false; // false: only the download was too large for it
+          this.#heapFull = spent && next.needs === 'page';
+          if (spent && !this.#heapFull) this.#endImportWorker(true);
           Object.assign(s, { rung: next.rung, fetched: null });
           job.pace = null;
           if (!next.rung) continue;
           this.#choose(next.rung);
-          if (this.#heapFull) continue; // the next worker says that the page must be loaded again
+          if (this.#heapFull) continue; // the next worker says that a new page is needed
           job.note = `${OUT_OF_MEMORY} It goes on with the lighter model.`;
           this.#ctx.announce(job.note);
         }
