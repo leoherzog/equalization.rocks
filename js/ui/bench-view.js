@@ -175,7 +175,7 @@ async function openSongMix(ctx) {
 export async function runSelftest(ctx, name, opts = {}) {
   if (!SELFTESTS.includes(name)) throw new RangeError(`runSelftest: unknown self-test ${name}`);
   const importer = ctx.services.importer;
-  const running = (importer?.jobs?.() ?? []).filter((/** @type {any} */ j) => ['queued', 'running', 'cancelling'].includes(j.status));
+  const running = (importer?.jobs?.() ?? []).filter((/** @type {any} */ j) => ['queued', 'running', 'paused', 'cancelling'].includes(j.status));
   const title = /** @type {any} */ (TITLES)[name] ?? name;
   if (running.length || selftestBusy) {
     const refused = running.length ? 'An import is running: wait until it has finished.' : 'Another self-test is running.';

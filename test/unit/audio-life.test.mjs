@@ -891,6 +891,18 @@ describe('memory', () => {
     assert.deepEqual(rig.errors, []);
   });
 
+  test('a paused import is still work: its song stays shut, and another song opens without its repair', async (t) => {
+    const rig = await sessionRig(t);
+    Object.assign(rig.services.importer, {
+      jobs: () => [{ songId: 'a', kind: 'import', status: 'paused' }],
+      busy: (/** @type {string} */ id) => id === 'a',
+    });
+    await assert.rejects(rig.session.open('a'), /“Song a” is still importing/);
+    rig.manifests.get('b').analysis.stageB = 'pending';
+    await rig.session.open('b');
+    assert.deepEqual(log, ['stems', 'load']);
+  });
+
   test('a computer repairs beside the song', async (t) => {
     setDevice(DEVICES.desktop);
     const rig = await sessionRig(t);

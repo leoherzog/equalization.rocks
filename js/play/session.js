@@ -257,8 +257,8 @@ const sleep = (/** @type {number} */ ms) => new Promise((resolve) => { setTimeou
 /** Let the page breathe between slices of work. */
 const yieldToPage = () => sleep(0);
 
-const ACTIVE_JOB = new Set(['queued', 'running', 'cancelling']);
-/** Queued or running importer jobs. @param {any} importer @returns {any[]} */
+const ACTIVE_JOB = new Set(['queued', 'running', 'paused', 'cancelling']);
+/** The importer's jobs that are not over. @param {any} importer @returns {any[]} */
 const activeJobs = (importer) => (importer?.jobs?.() ?? []).filter((/** @type {any} */ j) => ACTIVE_JOB.has(j.status));
 
 /** @param {unknown} e */
