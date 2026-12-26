@@ -10,7 +10,7 @@
   <h1>Storage test</h1>
   <p>Checks the OPFS helpers (JSON and binary round trip), <code>S16Writer</code> and
     <code>readS16Into</code> in a worker, the sync-access-handle lock rules, <code>io/load-stems</code>
-    in the real io worker, the <code>SongStore</code> (create, patch, list, busy-aware delete,
+    and <code>io/write</code> in the real io worker, the <code>SongStore</code> (create, patch, list, busy-aware delete,
     analysis validation) and <code>ensureModel(linkseg, local)</code>. Run it with
     <code>node tools/run-browser-tests.mjs storage</code>; the result is in
     <code>window.__testResult</code>.</p>
@@ -78,18 +78,18 @@
         const r1 = await opfs.openSync(path, { mode: 'read-only' });
         try {
           out.secondReadOnly = await errName(async () => {
-            const r2 = await opfs.openSync(path, { mode: 'read-only' });
+            const r2 = await opfs.openSync(path, { mode: 'read-only', waitMs: 0 });
             const a = new Uint8Array(4); const b = new Uint8Array(4);
             r1.read(a, { at: 0 }); r2.read(b, { at: 0 });
             r2.close();
             out.twoReadOnly = `${Array.from(a)} ${Array.from(b)}`;
           });
-          out.readOnlyThenDefault = await errName(async () => (await opfs.openSync(path)).close());
+          out.readOnlyThenDefault = await errName(async () => (await opfs.openSync(path, { waitMs: 0 })).close());
         } finally { r1.close(); }
         const d1 = await opfs.openSync(path);
         try {
-          out.twoDefault = await errName(async () => (await opfs.openSync(path)).close());
-          out.defaultThenReadOnly = await errName(async () => (await opfs.openSync(path, { mode: 'read-only' })).close());
+          out.twoDefault = await errName(async () => (await opfs.openSync(path, { waitMs: 0 })).close());
+          out.defaultThenReadOnly = await errName(async () => (await opfs.openSync(path, { mode: 'read-only', waitMs: 0 })).close());
           out.sizeWhileLocked = await opfs.fileSize(path);
           out.writeFileWhileLocked = await errName(() => opfs.writeFile(path, 'x'));
           out.removeWhileLocked = await errName(() => opfs.remove(path));
@@ -107,6 +107,45 @@
           return Array.from(readF32(h));
         });
         return out;
+      },
+
+      // writeSync must do without createWritable(), whose temporary file WebKit never frees.
+      async largeFile({ path, file }) {
+        const { createWritable } = FileSystemFileHandle.prototype;
+        FileSystemFileHandle.prototype.createWritable = () => { throw new Error('createWritable'); };
+        try {
+          return await opfs.writeSync(path, file);
+        } finally {
+          FileSystemFileHandle.prototype.createWritable = createWritable;
+        }
+      },
+
+      // Every handle exclusive, as in WebKit and Firefox: two readers of one file, both slow.
+      async readers({ path }) {
+        const { createSyncAccessHandle } = FileSystemFileHandle.prototype;
+        let refused = 0;
+        FileSystemFileHandle.prototype.createSyncAccessHandle = function () {
+          return createSyncAccessHandle.call(this).catch((e) => { refused += 1; throw e; });
+        };
+        const read = () => opfs.withSync(path, { mode: 'read-only' }, async (h) => {
+          const head = new Uint8Array(4);
+          h.read(head, { at: 0 });
+          await new Promise((r) => { setTimeout(r, 300); });
+          return head.join();
+        });
+        try {
+          return { heads: await Promise.all([read(), read()]), refused };
+        } finally {
+          FileSystemFileHandle.prototype.createSyncAccessHandle = createSyncAccessHandle;
+        }
+      },
+
+      // Keeps a file open, so that nobody else can open it.
+      async hold({ path, ms }, { emit }) {
+        await opfs.withSync(path, {}, async () => {
+          emit('held');
+          await new Promise((r) => { setTimeout(r, ms); });
+        });
       },
 
       // ensureModel against /_models (tools/serve.py ignores Range, so a resume gets a 200).
@@ -304,6 +343,38 @@
       // The io worker opens read-only, so another reader may hold the file meanwhile.
       const again = await io.call(OP.IO_LOAD_STEMS, { paths: { bass: paths.bass }, frames, targets: { bass: createPcm(frames) } });
       assert(again.ms >= 0, 'second load');
+    });
+
+    test('io/write: a buffer or a file, over an old file, in call order, and nothing is left beside it (real io worker)', async () => {
+      const io = getWorker('io');
+      const path = [...TMP, 'large', 'song.bin'];
+      const whole = randomBytes(9 * 2 ** 20 + 5); // three blocks
+      const written = await io.call(OP.IO_WRITE, { path, file: new File([whole], 'a.wav') });
+      assert(written.bytes === whole.length, `file: ${written.bytes} bytes`);
+      assert((await sha256Hex(await opfs.readFile(path))) === (await sha256Hex(whole)), 'the content of the file');
+      const parts = [randomBytes(2 ** 21), randomBytes(2 ** 20 + 1)];
+      const hash = await sha256Hex(parts[1]);
+      await Promise.all(parts.map(({ buffer }) => io.call(OP.IO_WRITE, { path, buffer }, { transfer: [buffer] })));
+      assert((await sha256Hex(await opfs.readFile(path))) === hash, 'the last write counts');
+      assert((await tw().call('largeFile', { path, file: new Blob([whole]) })) === whole.length, 'without createWritable()');
+      assert((await opfs.list([...TMP, 'large'])).map((e) => e.name).join() === 'song.bin', 'no .tmp file');
+    });
+
+    test('exclusive handles: two readers of one song take turns, also in two workers', async () => {
+      const frames = SAMPLE_RATE;
+      const path = [...TMP, 'shared.s16'];
+      await opfs.writeFile(path, encodeS16([new Float32Array(frames).fill(0.25), new Float32Array(frames)]));
+      const { heads, refused } = await tw().call('readers', { path });
+      assert(heads[0] === heads[1] && refused >= 1, `two readers in one worker: ${heads.join(' / ')}, refused ${refused}`);
+      let held;
+      const isHeld = new Promise((r) => { held = r; });
+      const holding = tw().call('hold', { path, ms: 700 }, { onEvent: held });
+      await isHeld;
+      const target = createPcm(frames);
+      const { ms } = await getWorker('io').call(OP.IO_LOAD_STEMS, { paths: { drums: path }, frames, targets: { drums: target } });
+      await holding;
+      metric('waitedForReaderMs', Math.round(ms), 'ms');
+      assert(ms >= 300 && Math.abs(pcmViews(target)[0][10] - 0.25) <= HALF, `the other worker waited ${ms} ms`);
     });
 
     test('ensureModel(linkseg, local) downloads and verifies; a resume answered with 200 restarts; the second call makes no request (worker)', async () => {
