@@ -32,6 +32,7 @@
 //
 // Browser only at run time; importing it touches no browser global.
 
+import { holdAwake } from '../../shared/wake-lock.js';
 import { EV, ENGINE_EV, on } from '../contracts/events.js';
 import { OP, EVT, FOL_DIAG } from '../contracts/messages.js';
 import { SAMPLE_RATE, FEATURE_VERSION, ANALYSIS_VERSION } from '../contracts/constants.js';
@@ -43,7 +44,7 @@ import { getWorker } from '../util/worker-pool.js';
 import { createCapture } from '../follow/capture.js';
 import { TimemapTrimmer } from '../follow/follow-service.js';
 import { decodeRef } from '../follow/reference.js';
-import { followConfigureArgs } from '../audio/calibrate.js';
+import { followConfigureArgs, wake } from '../audio/calibrate.js';
 import * as realOpfs from '../storage/opfs.js';
 import { songPaths } from '../storage/song-store.js';
 import { fixedRateGt, silverGt, liveFeatures, liveOnsets, mergeXSegments } from './ground-truth.js';
@@ -441,7 +442,7 @@ export function createTakesService(ctx, deps = {}) {
       const p = await step(prepare(songId, mode));
       const { session, engine, manifest, modelId, cal, instrument, stem } = p;
       const ac = engine.context;
-      if (ac.state === 'suspended') await step(ac.resume().catch(() => {}));
+      if (ac.state !== 'running') await step(wake(ac));
       const takeId = newTakeId();
       const dir = takeDir(takeId);
       const client = worker();
@@ -455,7 +456,7 @@ export function createTakesService(ctx, deps = {}) {
         dropped: 0, unsubs: /** @type {(() => void)[]} */ ([]), recordSent: false, recording: false, chain: null, cap: null, prevTempo: null,
         runId: /** @type {number|null} */ (null), tStartCtx: 0, stopping: false, endTimer: /** @type {any} */ (null),
         statsStart: null, createdAt: new Date().toISOString(), lastUpdate: /** @type {FollowerUpdate|null} */ (null),
-        trimmer: new TimemapTrimmer(), instrument, instrumentStem: stem,
+        trimmer: new TimemapTrimmer(), instrument, instrumentStem: stem, invalid: /** @type {string|null} */ (null), sleepAgain: holdAwake('take'),
       };
       const refPath = songPaths(songId).followerRef(SAMPLE_RATE, modelId, stem);
       if (mode === 'fixed') {
@@ -508,6 +509,7 @@ export function createTakesService(ctx, deps = {}) {
         await session.play(countIn === undefined ? {} : { countIn });
       }
       ctx.announce?.('Recording a take.');
+      endIfInterrupted(r); // it may have been silent from the start
       return { takeId };
     } catch (e) {
       busy = false;
@@ -570,6 +572,13 @@ export function createTakesService(ctx, deps = {}) {
     });
   }
 
+  /** A take in which the microphone or the audio stopped has a hole: it ends there and does not count. @param {any} r */
+  function endIfInterrupted(r) {
+    if (!r.recording || r.stopping || !store.get('input')?.silent) return;
+    r.invalid = 'interrupted';
+    svc.stop().catch((/** @type {unknown} */ e) => console.warn('takes: stop after an interruption failed', e));
+  }
+
   /** Collect updates, diagnostics, the engine log, controller ticks and cues (both modes). @param {any} r */
   function wireCommon(r) {
     const { engine, client } = r;
@@ -589,6 +598,7 @@ export function createTakesService(ctx, deps = {}) {
       engine.addEventListener(name, h);
       r.unsubs.push(() => engine.removeEventListener(name, h));
     };
+    r.unsubs.push(store.subscribe('input', () => endIfInterrupted(r)));
     listen(ENGINE_EV.RUN_START, (d) => r.runs.push({ ...d }));
     listen(ENGINE_EV.TIMEMAP, (d) => mergeXSegments(r.xsegs, d.segs));
     listen(ENGINE_EV.TRANSPORT, (d) => {
@@ -660,6 +670,7 @@ export function createTakesService(ctx, deps = {}) {
       settings: settingsOf(r),
       appVersion: APP_VERSION,
       complete: Boolean(res),
+      ...(r.invalid ? { invalid: r.invalid } : {}),
       title: r.title,
       refModelId: r.modelId,
       refStem: r.instrumentStem,
@@ -679,6 +690,7 @@ export function createTakesService(ctx, deps = {}) {
    */
   async function teardown(r, { aborted = false } = {}) {
     clearTimeout(r.endTimer);
+    r.sleepAgain();
     for (const u of r.unsubs.splice(0)) {
       try { u(); } catch { /* gone */ }
     }
@@ -772,7 +784,7 @@ export function createTakesService(ctx, deps = {}) {
       /** @type {Record<string, number|null>} */
       const files = {};
       for (const name of Object.values(TAKE_FILES)) files[name] = await opfs.fileSize([...r.dir, name]);
-      ctx.announce?.('Take saved.');
+      ctx.announce?.(r.invalid ? 'The take was interrupted and does not count.' : 'Take saved.');
       changed();
       return { takeId: r.takeId, meta, score, files };
     })();
@@ -817,7 +829,7 @@ export function createTakesService(ctx, deps = {}) {
 
   /**
    * Stored takes, newest first: `{takeId, songId, title, instrument, createdAt, mode, rate0, durationS, complete,
-   * score}`. `instrument` is the id of the instrument the take ran with (its meta's settings; null
+   * invalid, score}`. `invalid` is 'interrupted' when the microphone or the audio stopped during the take. `instrument` is the id of the instrument the take ran with (its meta's settings; null
    * when the meta is unreadable); the Results table shows its label (bench-view's songCell).
    * @returns {Promise<any[]>}
    */
@@ -839,7 +851,7 @@ export function createTakesService(ctx, deps = {}) {
         takeId: e.name, songId: meta?.songId ?? null, title: lib?.title ?? meta?.title ?? '',
         instrument: normalizeInstrument(meta?.settings?.instrument) ?? null, createdAt: meta?.createdAt ?? null,
         mode: meta?.mode ?? null, rate0: meta?.rate0 ?? null, durationS: meta ? (meta.frames || 0) / (meta.sampleRate || SAMPLE_RATE) : null,
-        complete: Boolean(meta?.complete), recording: rec?.takeId === e.name, score,
+        complete: Boolean(meta?.complete), invalid: meta?.invalid ?? null, recording: rec?.takeId === e.name, score,
       });
     }
     rows.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')) || (a.takeId < b.takeId ? 1 : -1));
