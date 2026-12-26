@@ -219,7 +219,7 @@ export const HOOKS = {
     '#settings-form wa-number-input#default-xfade[name="defaultXfadeMs"]': 1,
     '#settings-form wa-switch[name]': 5,
     '#settings-form wa-switch#steady-audio[name="audioBuffer"][hidden]': 1,
-    '#settings-form wa-select#this-device:not([name]) > wa-option': 4,
+    '#settings-form wa-select#this-device > wa-option': 4,
     '#settings-form output[for="restart-audio"] + wa-button#restart-audio': 1,
     '#settings-form output[for="copy-report"] + wa-button#copy-report': 1,
     '#settings-form meter#settings-storage[aria-labelledby="settings-storage-label"]': 1,
