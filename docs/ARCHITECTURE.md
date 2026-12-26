@@ -385,20 +385,20 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 
 | File | Exports |
 |---|---|
-| `js/analysis/beatthis.js` | `logMelSpect(mix22k) → {S: Float32Array, T}` [ANA §2.2]; `chunkStarts(T)`, `runBeatThis(session, S, T, ort) → {beatL, downL}` (one window per run, keep-first) [ANA §2.3]; `minimalPeaks(beatL, downL) → {beats, downbeats}` [ANA §2.4a]. |
+| `js/analysis/beatthis.js` | `logMelSpect(mix22k) → {S: Float32Array, T}` [ANA §2.2]; `chunkStarts(T, chunk)`, `runBeatThis(session, S, T, ort, {chunk = BT_CHUNK}) → {beatL, downL}` (one window of `chunk` frames per run, keep-first) [ANA §2.3]; `minimalPeaks(beatL, downL) → {beats, downbeats}` [ANA §2.4a]. |
 | `js/analysis/dbn.js` | `dbnDownbeats(beatL, downL, {meters=[3,4], minBpm=55, maxBpm=215, fps=50, lambda=100}) → {beats: Float64Array, beatInBar: Uint8Array, meter, logProb}` with compact backpointers [ANA §2.4b]. Ported from musetric `downbeatTracker.ts` / openmirlab `bar_tracking` (MIT). |
 | `js/analysis/grid-build.js` | `buildGrid({beats, beatInBar, meter, beatL, duration}, user: {meter, tempoScale, downbeatShift}) → {beats, beatInBar, meter, beatConf, bars, pickupBeats, tempo: {songBpm, localBpm}}` [ANA §2.5]; `refineBeats(beats, beatL, {fps = 50, radius = REFINE_RADIUS = 2}) → Float64Array` (sub-frame beat times, §A2.5); `songBpmOf(beats, beatConf?)` = 60 / `songBeatLength`; `buildGrid` sets `tempo = tempoOf(beats, beatConf)` on its rounded output, exactly what song-store derives on load; `gridFlags(dbn, minimal) → {uncertain, fMeasure, nearBound}` [ANA §2.4 sanity checks]; `applyTempoScale(beats, beatInBar, meter, scale)` (×2 inserts midpoints, giving 2n − 1 beats, and keeps every downbeat; ÷2 keeps every second beat from the first downbeat; then re-numbers). |
-| `js/analysis/linkseg.js` | Port of LinkSeg-web @ `694d273` (MIT) [ANA §3.2–3.3]: `linksegInputs(mix22k, beats) → {data, N, bt}`; `runLinkSeg(session, inputs, ort) → {bound, label, apred, N}`; `decodeSegments(out, bt, duration, {peakWindowS=8, tau=0}) → {boundaries, labels, peaks, beatLabel, sameSegment}`; `psame(apred, N) → Float32Array(N×N)`; `sameSegmentProb(apred, N) → Float32Array(N·N)` = softmax(apred)[2], LinkSeg's "same segment" link class (`sameSegment` is that matrix when `out` carries `apred`, else `null`). |
+| `js/analysis/linkseg.js` | Port of LinkSeg-web @ `694d273` (MIT) [ANA §3.2–3.3]: `linksegInputs(mix22k, beats) → {data, N, bt}`; `runLinkSeg(session, inputs, ort) → {bound, label, apred, N}`; `runLinkSegSong(session, inputs, ort, limits = LS_LIMITS, hooks) → {out, windows}`, one run or `runLinkSegWindows` (§A3.2), with `linksegWindows(N, window, hop)` for the plan; `decodeSegments(out, bt, duration, {peakWindowS=8, tau=0}) → {boundaries, labels, peaks, beatLabel, sameSegment}`; `psame(apred, N) → Float32Array(N×N)`; `sameSegmentProb(apred, N) → Float32Array(N·N)` = softmax(apred)[2], LinkSeg's "same segment" link class (`sameSegment` is that matrix when `out` carries `apred`, else `null`). |
 | `js/analysis/structure.js` | `toSections({boundaries, labels, psame, bt, sameSegment?}, grid, {info}?) → Section[]` (snap to downbeats, min 2 bars, phrase prior, A/B/C groups, names "Verse 1", "Chorus 2") [ANA §3.4]. `info.merged` receives the boundaries step 3b removed (`{bar, act, sameSegment}`), `info.boundaries` every boundary that stays (`{bar, t, act, sameSegment, sameLabel}`). Also `refineBoundaryEdges(p) → {edges, acts}` (`refineBoundaries` returns its `edges`), `isWeakBoundary(act, sameSegment, o?)`, `mergeWeakBoundaries({edges, acts, labelOf, sameSegment?, weakAct?, sameSegP?, actSegP?}) → {edges, acts, merged}`, and the constants `MIN_SECTION_S` (3.5), `WEAK_BOUNDARY_ACT` (0.1), `SAME_SEGMENT_P` (0.5), `WEAK_ACT_SAME_SEGMENT_P` (0.4), `SAME_SEGMENT_BARS` (8). |
 | `js/analysis/foote.js` | Fallback without LinkSeg: `footeSections(features, grid) → Section[]` [ANA §3.5]. Timbre from the Beat This! mel; chroma from a 4096-FFT chroma. Foote sections get `label: 'unknown'` and names "Section A", "Section B 2" from their groups. |
-| `js/analysis/stage-a.js` | `runStageA({ort, getSession, songId, pcm, frames, user, onProgress, signal}) → {analysis, logits, info}` (mix22k → Beat This! → DBN + minimal → grid → LinkSeg (or Foote) → sections). Sessions are created lazily through `getSession(id) → Promise<InferenceSession>`. `regridA({ort, getSession, songId, mix22k, logits, duration, user, …})` rebuilds the grid from the cached logits and re-runs LinkSeg on the new beats; it takes the decimated mono mix. Both share `analyseFromLogits`, whose grid step is `beatGridFromLogits({beatL, downL, duration, user, signal}) → {dbn, minimal, flags, grid}` (DBN with the user's meter, minimal peaks, `gridFlags`, `refineBeats`, `buildGrid`). No OPFS code: the worker writes the files. |
+| `js/analysis/stage-a.js` | `runStageA({ort, getSession, songId, pcm | mix22k, frames, user, onProgress, signal, …RunOptions}) → {analysis, logits, info}` (mix22k → Beat This! → DBN + minimal → grid → LinkSeg (or Foote) → sections). Sessions are created lazily through `getSession(id) → Promise<InferenceSession>`. `regridA({ort, getSession, songId, mix22k, logits, duration, user, …})` rebuilds the grid from the cached logits and re-runs LinkSeg on the new beats; it takes the decimated mono mix. Both share `analyseFromLogits`, whose grid step is `beatGridFromLogits({beatL, downL, duration, user, signal}) → {dbn, minimal, flags, grid}` (DBN with the user's meter, minimal peaks, `gridFlags`, `refineBeats`, `buildGrid`). `RunOptions` = `{beatFrames, linkseg, light, endSession(id), waitIfPaused()}`: the limits of the tier and what happens around the model runs. No OPFS code: the worker writes the files. |
 | `js/analysis/cqt.js` | `loadCqtPlan(bytes) → Plan` (binary format) and `cqt(plan, harm22k) → {F: Float32Array, frames}` (log magnitude, 144 bins, hop 2048) [ANA §4.2]. Port of musetric `packages/cqt` (MIT). |
-| `js/analysis/chords.js` | `runChordMini(session, F, frames, ort) → logits` (static batch of 16 windows of 108 frames, zero pad; it returns whole windows, the padded frames of the last one too, because the smoothing counts them) and `decodeChords(logits, frames) → {frameIdx, segments}` (in-window smoothing, §A4.3); `beatChords(smoothed, grid) → {beatChord, beatChordConf, beatTriad}`; `CHORD_LABELS` (170 strings); `triadOf(idx) → {root, q}|null` [ANA §4.1, §4.3]. |
+| `js/analysis/chords.js` | `runChordMini(session, F, frames, ort, {signal, onProgress, waitIfPaused}) → logits` (static batch of 16 windows of 108 frames, zero pad; it returns whole windows, the padded frames of the last one too, because the smoothing counts them) and `decodeChords(logits, frames) → {frameIdx, segments}` (in-window smoothing, §A4.3); `beatChords(smoothed, grid) → {beatChord, beatChordConf, beatTriad}`; `CHORD_LABELS` (170 strings); `triadOf(idx) → {root, q}|null` [ANA §4.1, §4.3]. |
 | `js/analysis/key.js` | `estimateKey(beatChords, grid) → {tonic, mode, conf, alt}` per [ANA §4.6] (Krumhansl–Kessler profiles inlined there, chord-tone histogram, Pearson correlation over 24 rotations); `null` when no beat has a chord. |
 | `js/analysis/jumpgraph.js` | `beatFeatures(backing22k, harmChroma, grid, beatConf) → BeatFeatures`; `vocalPhrases(vocalsRms) → [start, end][]`; `jumpDetails({features, grid, sections, beatTriad, beatChordConf, vocalsRms, vocalFps?, boundaryExempt?})` (Dbeat, Dbar, Dseam, hard and soft rules, adaptive τ, cue tables) [ANA §5]: `.jump` is the `Jump` stored in the analysis, the rest exposes `dseam`, the block reasons, `q(c, l)` and τ. The chord rule compares triads, so C against Cmaj7 is no violation. `outroSectionIndex(sections)` is the `out` target rule of §A5.4, which `js/nav/bar-graph.js` applies too. All constants are in `JUMP`. |
 | `js/analysis/intensity.js` | `barLevelsDb` (per-bar RMS dB of a mono22k stem); `drumOnsets` and `onsetsPerBeat` (drum onsets per beat from spectral-flux peaks of the drums stem over `ln(1 + 100·|X|)`, 1024-point FFT, hop 256, peaks ≥ 50 ms apart above `median + 3·MAD` of the flux; treat `drumOnsetsPerBeat` as indicative). The instrument's onset rate and activity per bar come from the follower reference (`js/follow/reference.js`), so live and reference rates use one detector (§9.5). |
-| `js/analysis/stage-b.js` | `runStageB(env) → {chords, key, jump, intensity, followerRef, info}` with `env = {songId, modelId, stem, stemPaths, frames, dir, analysisA, ort, getSession(id), getModelBytes(id), readStem(name) → Promise<[L, R]>, onProgress(stage, value, max), signal}`. `readStem` is async (the worker opens a read-only sync handle) and never has two reads outstanding. Reads **one stem at a time** (≈ 85 MB stereo for 4 min) and immediately reduces it to mono: running sums for `harm22k`/`backing22k`, a mono22k per stem for intensity and `vocalsRms`, and `instrument44k` for the follower reference, so peak memory stays ≈ 0.3 GB instead of 0.5 GB of stereo stems. Then it computes the follower reference (§8.2), writes the `.bin`, and merges the reference's per-bar rates into the intensity table. |
-| `workers/analysis-ops.js` | `AN_OPS`, the handlers of the `an/*` ops (§3.3). Loads ORT on `an/init` with the caller's `numThreads` (honoured only on a worker's first init, §2.2), creates WASM sessions lazily [ANA §0 recommendation]. Imports the stage-B handlers statically. Writes `analysis.json` and `beat-logits.f32` (interleaved `[beat, down] × T` float32 at 50 fps), and reads `mix.s16` in chunks for a regrid. A counting `Worker` subclass, set in the first `an/init`, reports ORT's pthread count (diagnostic only). |
+| `js/analysis/stage-b.js` | `runStageB(env) → {chords, key, jump, intensity, followerRef, info}` with `env = {songId, modelId, stem, stemPaths, frames, dir, analysisA, ort, getSession(id), getModelBytes(id), readStem(name) → Promise<[L, R] | [mono]>, onProgress(stage, value, max), signal, endSession(id), waitIfPaused()}`. `readStem` is async (the worker opens a read-only sync handle) and never has two reads outstanding. Reads **one stem at a time** as mono (the worker gives it as the only channel, ≈ 42 MB for 4 min; tests give both) and immediately reduces it: running sums for `harm22k`/`backing22k`, a mono22k per stem for intensity and `vocalsRms`, and `instrument44k` for the follower reference, so stage B never holds the 0.5 GB of all stereo stems. Then it computes the follower reference (§8.2), writes the `.bin`, and merges the reference's per-bar rates into the intensity table. |
+| `workers/analysis-ops.js` | `AN_OPS`, the handlers of the `an/*` ops (§3.3). Loads ORT on `an/init` with the caller's `numThreads` (honoured only on a worker's first init, §2.2), with `profile: 'light'` the plain build (§5.4), and creates WASM sessions lazily [ANA §0 recommendation]; the light profile ends each one with its stage (§15.4). Imports the stage-B handlers statically. Writes `analysis.json` and `beat-logits.f32` (interleaved `[beat, down] × T` float32 at 50 fps), and reads `mix.s16` and the stems in blocks of 65,536 frames that become mono at once, with the samples `monoMean` gives. A counting `Worker` subclass and a wrapped `WebAssembly.Memory`, set when the module loads, report ORT's pthread count and the size of its heap (diagnostic only). |
 | `workers/analysis-worker.js` | `serveRpc(self, AN_OPS)`. Created per job and terminated by the job owner. |
 
 **Grid and section details.**
@@ -644,7 +644,7 @@ Why this split:
 
 - `decodeAudioData`/`OfflineAudioContext` do not exist in workers, so decoding stays on the main thread (Chrome decodes off-thread internally) [SEP §3 step 0].
 - Separation and stage A analysis run **in parallel in two workers**, as ANA §7 recommends. Each worker has its own ORT instance; separation keeps the GPU, analysis uses the WASM EP [ANA §0].
-- Separation is GPU-bound with bursts of 200–330 ms that make UI animation stutter [SEP §6.5]. Importing while playing is allowed, but by default (`settings.pauseSeparationWhilePlaying`) the separator **pauses between segments while the transport is in `count-in` or `playing`** (`sep/throttle`, §3.3): on the WASM EP its 4 threads plus the JS iSTFT would compete with six Signalsmith nodes, the capture worklet and the follower, and RT measured Signalsmith's CPU only offline [RT §2.3]. Stage A is short and is not throttled.
+- Separation is GPU-bound with bursts of 200–330 ms that make UI animation stutter [SEP §6.5]. Importing while playing is allowed, but by default (`settings.pauseSeparationWhilePlaying`) the separator **pauses between segments while the transport is in `count-in` or `playing`** (`sep/throttle`, §3.3): on the WASM EP its 4 threads plus the JS iSTFT would compete with six Signalsmith nodes, the capture worklet and the follower, and RT measured Signalsmith's CPU only offline [RT §2.3]. Stage A is short, and a desktop does not throttle it; `an/throttle` is for phones and tablets (§15.4).
 - The capture worklet only copies samples; all FFT work happens in the follower worker [GF §1].
 - The playback "worklet" is the set of Signalsmith processors plus native nodes. Splicing happens in source time by scheduling each stretcher's `input` position (§7). There is no custom playback processor.
 - The engine's scheduling logic stays on the main thread because the Signalsmith node API lives there [RT §2.3]. Its timer runs in `tick-worker.js` so that hidden-tab timer throttling cannot stall it; everything audible is committed at least `L_sched` ahead (§7.4), so main-thread jank shorter than about 100 ms is inaudible.
@@ -690,11 +690,12 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 
 | Op | Args | Result | Events |
 |---|---|---|---|
-| `an/init` | `{modelSource, numThreads, warmup?}` (`numThreads` honoured only on a worker's first init; `warmup` creates the Beat This! session now) | `{numThreads, requested, honoured, pthreads, wasmReady, ortVersion, modelSource, crossOriginIsolated}` | — |
-| `an/stage-a` | `{songId, pcm: Pcm, frames, dir: string[], user}` | `AnalysisA` (written to `analysis.json` with `stageB: 'pending'`) | `an/progress {stage: 'download'|'beats'|'dbn'|'sections', value, max}` |
-| `an/stage-b` | `{songId, modelId, stem, stemPaths, frames, dir}` | `AnalysisB & {followerRef: FollowerRef}` (merged into `analysis.json`, `stageB: 'done'`) | `an/progress {stage: 'chords'|'download'|'jump'|'intensity'|'follower-ref', value, max}` |
+| `an/init` | `{modelSource, numThreads, profile?, maxPages?, beatFrames?, linkseg?, warmup?}` (`numThreads`, `profile` and `maxPages` honoured only on a worker's first init, the two limits on each; `warmup` creates the Beat This! session now) | `{numThreads, requested, honoured, pthreads, wasmReady, ortVersion, modelSource, crossOriginIsolated}` | — |
+| `an/stage-a` | `{songId, pcm: Pcm, frames, dir: string[], user}`, or `mixPath` instead of `pcm` | `AnalysisA & {heapBytes}` (written to `analysis.json` with `stageB: 'pending'`) | `an/progress {stage: 'download'|'beats'|'dbn'|'sections', value, max}` |
+| `an/stage-b` | `{songId, modelId, stem, stemPaths, frames, dir}` | `AnalysisB & {followerRef: FollowerRef, heapBytes}` (merged into `analysis.json`, `stageB: 'done'`) | `an/progress {stage: 'chords'|'download'|'jump'|'intensity'|'follower-ref', value, max}` |
+| `an/throttle` | `{paused: boolean}` (handled concurrently with the others) | `{}` | — |
 | `an/regrid` | `{songId, dir, modelId, stem, stemPaths, frames, mixPath, user: {meter, tempoScale, downbeatShift}}` | full `Analysis` + `followerRef`: the grid is rebuilt from the cached `beat-logits.f32`, LinkSeg re-runs on the new beats (it reads `mix.s16`), and stage B and the follower reference re-run in full (≈ 15 s for 4 min) | `an/progress` |
-| `an/follower-ref` | `{songId, modelId, stem, stemPaths, frames, sr, dir}` | `{followerRef: FollowerRef, stem, instrumentOnsetRate, instrumentActiveFrac}` (also merged into `analysis.json`'s `intensity`) | `an/progress` |
+| `an/follower-ref` | `{songId, modelId, stem, stemPaths, frames, sr, dir}` | `{followerRef: FollowerRef, stem, instrumentOnsetRate, instrumentActiveFrac}` (also merged into `analysis.json`'s `intensity`). Runs no model and needs no `an/init` | `an/progress` |
 
 **import-worker**: the `sep/*` and the `an/*` ops above. Each family has its own queue.
 
@@ -706,10 +707,10 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 | `sep/fetch` | `{rung, modelSource}` | only downloads and checks the model file, with `sep/progress {phase: 'download'}` |
 | `sep/separate` | `mixPath` instead of `pcm` | reads `mix.s16` by segment |
 | `sep/throttle` | `reason: 'playing'|'hidden'` | why it waits |
-| `an/init` | `profile`, `maxPages`, `beatFrames`, `linkseg: {whole, window, hop}` | the limits of the tier |
-| `an/stage-a` | `mixPath` instead of `pcm` | reads the song in blocks |
+| `an/init` | `profile`, `maxPages`, `beatFrames`, `linkseg: {whole, window, hop}` | the limits of the tier (§15.4) |
+| `an/stage-a` | `mixPath` instead of `pcm` | reads `mix.s16` in blocks |
 | `an/stage-b` | `modelId: 'mix'`, `stemPaths: {mix}` | chords and jump points from the full mix |
-| `an/throttle` | `{paused}` → `{}` | the worker waits between windows and runs |
+| `an/throttle` | `{paused}` → `{}` | the running op waits before its next model run, until it is let go or cancelled |
 | `io/write` | `{path, buffer}` or `{path, file}` → `{bytes}` | writes a large file through `<name>.tmp`; one write per path at a time; a short count or an `InvalidStateError` from a write fails as `disk-full` |
 
 The analysis worker is the only writer of `analysis.json`; the main thread's SongStore is the only writer of `manifest.json` and patches `followerRefs` and `analysis.stageB` from these results.
@@ -717,7 +718,7 @@ The analysis worker is the only writer of `analysis.json`; the main thread's Son
 **Further result fields and failure rules.**
 - `sep/init` also returns `threads`, `ortThreads`, `adapterLimits`, `deviceLimits`, `msSessionCreate` and `parityKey`, and its `reason` is one of `'parity-ok'`, `'parity-failed'`, `'webgpu-session-failed'`, `'wasm-6stem-failed'` (then `modelId: 'scnet4'`), `'device-limits'`, `'fallback-adapter'`. `sep/separate` also returns `segmentsRun`, `firstSegment`, `resumed`; its `parity` (when the check ran in that call) adds `repeatDb`, `perRun`, `perRunRaw`, `stemDb`, `repeat`, `nan`, `error`. Benchmark rows add `segments`, `msFirst`, `msSegments`, `msRun`, `msDsp`, `msInput`, `hopS`; `sep/progress` `download` events carry `modelId`. Non-finite numbers in self-test `detail` and `gpu-parity.json` are the strings `"Infinity"`/`"NaN"`.
 - **When parity fails inside `sep/separate`, the song continues with the same model on WASM** (the caller's stem paths are for that model) and `backend: 'wasm'` comes back; the cached `ok: false` sends later inits to `AUTO.wasm`. A gpu-mismatch rejects with `name: 'GpuMismatchError'`, `reason: 'gpu-mismatch'`, `snrDb`.
-- `an/stage-a` and `an/regrid` end with one more `an/progress {stage: 'sections', value: 1, max: 1, info}` (per-step ms, DBN log-probabilities, `sectionsSource`, `linksegError`, threads). `an/regrid` without `stemPaths` drops the old stage-B fields and sets `stageB` 'pending'.
+- `an/stage-a` and `an/regrid` end with one more `an/progress {stage: 'sections', value: 1, max: 1, info}` (per-step ms, DBN log-probabilities, `sectionsSource`, `linksegError`, threads). `heapBytes` is the size of ORT's heap, which never shrinks, so it is the peak of all runs in that worker; it is not in `analysis.json`. `an/regrid` without `stemPaths` drops the old stage-B fields and sets `stageB` 'pending'.
 - **`stem`** is the job stem (§2.9). The worker validates it against the model's stems (`checkStem`), and `an/follower-ref` checks that `stemPaths` has that stem's file. The `followerRef` of all three ops is `followerRefEntry`'s; `an/follower-ref`'s rates are merged with `mergeFollowerRefResult`, keeping the other stems' `intensity.parts` (§2.8). The manifest's `followerRefs` are merged on the main thread with `mergeFollowerRefs`, keyed by stem.
 
 ### 3.4 Follower worker ops
@@ -877,6 +878,7 @@ About 4.6 MB for a 4-minute song [GF §1].
   tempo: { songBpm, localBpm: number[] },
   gridFlags: { uncertain: boolean, fMeasure: number, nearBound: boolean, user: {meter, tempoScale, downbeatShift} },
   sections: Section[], sectionsSource: 'linkseg'|'foote'|'truth',          // 'truth' only in synthetic fixtures
+  info?: { sections: 'linkseg-windows'|'foote', reason?: string },         // absent after one LinkSeg run over the song
   // stage B (null until done)
   stageB: 'pending'|'done'|'failed'|'skipped',                             // 'skipped' only in synthetic fixtures
   chords: { beatChord: number[], beatChordConf: number[], beatTriad: ({root, q: 'maj'|'min'|'dim'|'aug'|'sus'}|null)[],
@@ -1011,7 +1013,7 @@ Built in the analysis worker [ANA §1]:
 
 | Buffer | Recipe |
 |---|---|
-| `mix22k` | `decimate2(monoMean(mix Pcm))` |
+| `mix22k` | `decimate2(monoMean(mix Pcm))`, or the same from `mix.s16` |
 | `harm22k` | `decimate2(monoMean(Σ harmonicStems))` (6-stem: bass + guitar + piano + other; 4-stem: bass + other) |
 | `backing22k` | `decimate2(monoMean(Σ backingStems))` (every stem but the model's **guitar** stem, `backingStems(modelId, 'guitar')`, whatever the player's instrument, D28) |
 | `vocalsRms` | 50 fps RMS envelope of the vocals stem (dB) |
@@ -1021,10 +1023,10 @@ Resampling uses the exact 2:1 decimator (`js/dsp/resample.js`) instead of an `Of
 
 ### 6.2 Stage A (parallel with separation)
 
-1. Beat This! `small0` front end, chunking and inference on the WASM EP [ANA §2.2–2.3].
+1. Beat This! `small0` front end, chunking and inference on the WASM EP [ANA §2.2–2.3], in windows of 1,500 frames (750 on phones and tablets, §15.4).
 2. `dbnDownbeats` for meters 3 and 4 (the default bar grid) and `minimalPeaks` as a cross-check; `gridFlags.uncertain` when their beat F-measure (±70 ms) < 0.8 or the DBN tempo is within 3 BPM of 55 or 215 [ANA §2.4].
 3. `buildGrid` → beats, beatInBar, bars, pickup, `localBpm`, `songBpm`, `beatConf` [ANA §2.5]. User overrides (`meter`, `tempoScale`, `downbeatShift`) are applied here and by `an/regrid`.
-4. LinkSeg on `mix22k` with the DBN beats [ANA §3.1–3.3]; `toSections` snaps to downbeats, enforces ≥ 2 bars, applies the 4-bar phrase prior and builds A/B/C groups from `Psame` [ANA §3.4]. Fallback when LinkSeg fails or N < 4: Foote novelty [ANA §3.5].
+4. LinkSeg on `mix22k` with the DBN beats [ANA §3.1–3.3]; `toSections` snaps to downbeats, enforces ≥ 2 bars, applies the 4-bar phrase prior and builds A/B/C groups from `Psame` [ANA §3.4]. When the one run over the song fails, LinkSeg runs in windows of 384 beats (§A3.2). Fallback when that fails too or N < 4: Foote novelty [ANA §3.5]. `analysis.info.sections` says when the sections are not from the one run (§4.5).
 5. Section names: label display name + occurrence number ("Verse 2"); `inst` displays as "Solo / Instrumental" [ANA §3.4 item 5].
 
 ### 6.3 Stage B (after separation)
@@ -1035,7 +1037,7 @@ Resampling uses the exact 2:1 decimator (`js/dsp/resample.js`) instead of an `Of
 4. Intensity: per-bar RMS dB per stem, drum onsets per beat.
 5. Follower reference features of the job stem from `instrument44k` with `computeReference` and that stem's follow profile (§8.2, §8.3), written to the `.bin` file; its per-bar rates are merged into `analysis.intensity` (§2.8; used by §9.4–9.5).
 
-Stems are read one at a time and reduced to mono immediately (§2.8), so stage B never holds six stereo stems.
+Stems are read one at a time and in blocks, as mono (§2.8), so stage B never holds a stereo stem.
 
 Steps 1, 2 and 4 do not depend on the instrument either. A song opened later with another instrument gets that stem's reference and rates from `an/follower-ref` alone.
 
@@ -1047,7 +1049,7 @@ Matchmaker's LSE feature was considered [ANA §6]. On strummed guitar GF §2 fou
 
 | Missing | Effect |
 |---|---|
-| LinkSeg (download or run fails) | Foote sections with `label: 'unknown'`, names "Section A/B/C …" from groups; the `out` cue falls back to "the last section"; the improviser's R1 never fires on `unknown` |
+| LinkSeg (download or runs fail; on phones and tablets a failed download ends the job instead, §15.4) | Foote sections with `label: 'unknown'`, names "Section A/B/C …" from groups; the `out` cue falls back to "the last section"; the improviser's R1 never fires on `unknown` |
 | Stage B fails | `jump = null`: every bar-line edge gets q = 1 with the default 30 ms crossfade; no chord rule; no follower reference → follow mode unavailable ("Analysis incomplete") |
 | 4-stem separation | instrument stem `other`; follower reference from `other` with a lower-confidence warning [GF §1]. Guitar and keys share that reference, and a switch between them does not reopen the song; bass, vocals and drums have their own stems and references (§14.4 item 6) |
 | A part almost absent from its stem | `partPresence` false (D31): the stem is within 30 dB of the loudest stem in fewer than 10% of the non-silent bars → Follow mode unavailable (`part-missing`), the empty-part mixer note, the bench refuses takes, nav gets null rates |
@@ -1736,7 +1738,8 @@ The "Touch" parts at the end of the file, one for all tabs and one per area, hol
 - WebKit is an off-screen `WKWebView` in a small program, `tools/engine-host.swift`, compiled with the installed `swiftc` into `$S/engine-host`. It keeps its storage in a data store of its own, which is deleted after the run, is never treated as covered (a covered web view is slowed down) and stops when its standard input closes, so it ends with the runner however the runner ends. Firefox is the installed one, headless, with its volume at 0 and a fresh profile in `$S/pw-profiles/engine-firefox`.
 - An injected script posts the state of the page to `/_report` once a second. A part fails on a failed test, a killed page, a browser that ended, its timeout, or a minute of silence, which is how a hung page shows.
 - A missing `swiftc`, a private WebKit call that is gone or a missing Firefox skips every part, with the reason, and is no failure. A web view program that does not compile is one. Results: `$S/results/<part>.<engine>.json`.
-- In Firefox 163 name the parts, because two of them fail there: `analysis-a` hangs until its timeout (cause unknown), and `separation` asks for a WebGPU adapter, which headless Firefox does not have.
+- In Firefox 163 name the parts: `separation` asks for a WebGPU adapter, which headless Firefox does not have, and `analysis-a` sometimes hangs in `an/regrid` until it counts as lost.
+- That hang is Firefox's, and it can also stop the grid tools of a desktop there. LinkSeg is then the first model of its worker, and its run never returns while ORT's default build grows its heap on two or more threads (13 of 16 tries). It never happened with one thread (2 tries), with ORT's plain build (11), with a heap that could not pass 1 GiB (4), or with one that was large enough before the run (7: grown by hand, or with the session of Beat This! made first). So the light profile does not have it.
 
 ## 13. Verification strategy
 
@@ -1832,8 +1835,8 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Storage | `model-cache` | `storage` |
 | DSP | `dsp` | — |
 | Separation | `separation-dsp`, `onnx-rewrite` | `separation` |
-| Stage A | `beatthis`, `dbn`, `grid-tempo`, `structure` | `analysis-a` |
-| Stage B | `cqt`, `key`, `jumpgraph` | `analysis-b` |
+| Stage A | `beatthis`, `dbn`, `grid-tempo`, `structure`, `analysis-light` | `analysis-a` |
+| Stage B | `cqt`, `key`, `jumpgraph`, `analysis-light` | `analysis-b` |
 | Engine | `timemap`, `splicer`, `stems16`, `planner`, `engine-transport` | `engine-offline`, `engine-realtime` |
 | Import | — | `import` |
 | Play | `repair-needs`, `chord-names`, `instruments-play` | `play`, `instruments` |
@@ -2031,7 +2034,21 @@ On `mid`, `low` and `mini` the models run on the processor, one after the other 
 
 ### 15.4 Analysis in a small heap
 
-`limits.beatFrames` and `limits.linkseg` give the windows in which the beat and the section model run, and `an/stage-a` can read the song from OPFS by `mixPath` (§3.3).
+`an/init {profile: 'light', numThreads, maxPages, beatFrames, linkseg}` loads ORT's plain build (§5.4) with a heap that cannot grow past `maxPages`, in the import worker the same one that the separation uses. Then:
+
+- **Beats.** Beat This! runs in windows of `limits.beatFrames` = 750 frames: a heap of 194 MiB instead of 728, and the same F-measure on every test song. With 500 one song came out at twice its tempo.
+- **Sections.** LinkSeg takes a song of up to `limits.linkseg.whole` beats in one run and a longer one in windows (§A3.2). A song whose runs fail gets Foote sections, but a LinkSeg file that could not be downloaded ends the job with that error, so that it can be resumed. `{whole: 0, window: 0, hop: 0}` switches LinkSeg off: Foote sections, and no download.
+- **One model at a time.** Each session ends when its model is done, so the next one finds the memory free.
+- **Files, not arrays.** `an/stage-a` reads the song by `mixPath`, stage B its stems, both in blocks.
+- **Pause.** `an/throttle` holds the analysis before its next model run.
+
+Heap of stage A and stage B together, measured in Node with the real models (`heapBytes`):
+
+| Song | `low`, `mini` | `mid` |
+|---|---|---|
+| 5 minutes, 570 to 600 beats | 297 MiB, in windows of 256 | 738 to 867 MiB, in one run |
+| 5.6 minutes, 670 beats | 297 MiB | 430 MiB, in windows of 384 |
+| 10 minutes, 1,190 beats | 297 MiB | 427 MiB |
 
 ### 15.5 Import and storage
 
@@ -2113,7 +2130,7 @@ FB = melFilterbank({nFreqs: 513, fMin: 30, fMax: 11000, nMels: 128, sampleRate: 
 
 #### A2.3 Chunking and inference
 
-Beat This! `split_piece` with `chunk = 1500`, `border = 6`, aggregation `keep_first`:
+Beat This! `split_piece` with `chunk = 1500`, `border = 6`, aggregation `keep_first` (with another `chunk` C, read C for 1500, C − 12 for 1488 and C − 6 for 1494):
 
 ```
 starts = [-6, -6 + 1488, -6 + 2·1488, …] while start < T − 6
@@ -2182,6 +2199,11 @@ per window: reflect-pad 512, periodic Hann 1024, hop 256, 64 frames, power |X|²
 ```
 
 Fewer than 4 beats → no LinkSeg (Foote).
+
+**Windows of beats.** The heap of a run grows with the square of its beats: on ORT's plain build 281 MiB for 256 beats, 413 for 384, up to 869 for 600, 1.8 GiB for 900, and a run of 1,490 beats fails even with 4 GiB. `runLinkSegSong` gives a song of more than `whole` beats, or one whose single run failed, to `runLinkSegWindows`: windows of `window` beats every `hop` beats, the last one ending with the song.
+- Where windows overlap, the logits of each beat, boundary and pair of beats are averaged, with weights that fall towards the edges of a window.
+- A pair of beats that no window holds is asked for in an extra run over two half windows that do not touch, so that a chorus is found again at the other end of the song. That makes 15 runs of 256 beats for a song of 670 beats, and 45 for 1,200.
+- Against one run over the song, on four medleys of the test songs (450 to 820 beats): between four section starts fewer and three more are found; two beats share a letter, or not, as in the one run for 77–100 % of all pairs; and the extra runs save repeats: with windows of 256 beats 0–48 % of them are lost, without the extra runs 17–66 %. The letters only colour the timeline.
 
 #### A3.3 Outputs and decoding (LinkSeg-web `decode.ts`, a byte-faithful port of LinkSeg `post_processing.py`)
 
