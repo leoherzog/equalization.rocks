@@ -583,7 +583,11 @@ function onProgress(m, { frontier, done, memory }) {
   updateTransport();
   // The place of a reopened session. Its audio is all there with the first progress.
   if (m.desk && done) seekTo(m, m.desk.place);
-  if (done && !livePlayers(m).length) announce('No track could be read.');
+  if (done && !livePlayers(m).length) {
+    announce('No track could be read.');
+    // The compact desk says why only in the panel.
+    if (compact.matches && m.open === null) togglePanel(m, 0);
+  }
 }
 
 function onError(m, msg) {

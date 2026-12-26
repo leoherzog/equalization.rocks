@@ -1,6 +1,6 @@
 // The Mixer under two thumbs: node tools/run-browser-tests.mjs touch-mixer
 //
-//  - A file that is no audio gets a sentence.
+//  - A file that is no audio, or that cannot be read, gets a sentence.
 //  - The compact desk on a phone and on a tablet held sideways: a whole strip and the transport are in view at once, held
 //    either way; two faders move at once; a second finger presses the buttons while one holds a fader; a track's name
 //    opens its nine controls. An upright tablet has the whole desk.
@@ -106,6 +106,10 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     await page.setInputFiles('#mx-load input[type=file]', NOTES);
     await page.waitForSelector('#mx-empty wa-callout', { timeout: 5000 });
     same(await notices(), ['notes.txt is not an audio file.'], 'a text file alone');
+    await page.setInputFiles('#mx-load input[type=file]', { name: 'half.zip', mimeType: 'application/zip', buffer: Buffer.from('half of it') });
+    const broken = page.locator('#mx-session wa-callout:visible');
+    await broken.first().waitFor({ timeout: 5000 });
+    same((await broken.allTextContents()).map((text) => text.trim()), ['This zip file could not be read. Its directory is missing.'], 'a broken file');
     await load([NOTES, ...SONG]);
     check((await notices()).includes('notes.txt is not an audio file.'), `a text file among tracks: ${JSON.stringify(await notices())}`);
     same(await page.locator('#mx-strips .strip').count(), SONG.length, 'strips');
