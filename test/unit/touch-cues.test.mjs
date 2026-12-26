@@ -69,7 +69,7 @@ describe('screen: a finger gives its cue on release', () => {
     const pointer = (type, target, timeStamp, fields) => send(root, type, {
       target, timeStamp, button: 0, isPrimary: true, pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 40, ...fields,
     });
-    const click = (target, timeStamp) => send(root, 'click', { target, timeStamp, detail: 1 });
+    const click = (target, timeStamp, detail = 1) => send(root, 'click', { target, timeStamp, detail });
     return { cues: record(mgr), next: button('next'), again: button('again'), pointer, click };
   }
 
@@ -108,6 +108,28 @@ describe('screen: a finger gives its cue on release', () => {
     pointer('pointerup', next, 2150, { pointerId: 4, isPrimary: false });
     pointer('pointerup', again, 2900, { pointerId: 3 });
     assert.deepEqual(cues.slice(1), [['next', 'tap', 2100], ['again', 'tap', 2000]]);
+  });
+
+  test('two fingers that drum on one button: each gives its cue, with the time of its press', () => {
+    /** The cues of two fingers on Again, down and up at these times. */
+    const drum = ([downA, upA], [downB, upB]) => {
+      const { cues, again, pointer } = screen();
+      const touch = (type, time, pointerId) => ({ time, send: () => pointer(type, again, time, { pointerId, isPrimary: pointerId === 1 }) });
+      [touch('pointerdown', downA, 1), touch('pointerup', upA, 1), touch('pointerdown', downB, 2), touch('pointerup', upB, 2)]
+        .sort((a, b) => a.time - b.time).forEach((e) => e.send());
+      return cues.map(([cue, , time]) => [cue, time]);
+    };
+    assert.deepEqual(drum([1000, 1150], [1100, 1200]), [['again', 1000], ['again', 1100]], 'overlapping');
+    assert.deepEqual(drum([1000, 1150], [1160, 1230]), [['again', 1000], ['again', 1160]], 'one lands as the other lifts');
+    assert.deepEqual(drum([1000, 1200], [1100, 1190]), [['again', 1100], ['again', 1000]], 'the second lifts first');
+  });
+
+  test('a click without detail that a screen reader sends right after its tap is no second cue', () => {
+    const { cues, next, pointer, click } = screen();
+    pointer('pointerdown', next, 1000);
+    pointer('pointerup', next, 1001);
+    click(next, 1002, 0);
+    assert.deepEqual(cues, [['next', 'tap', 1000]]);
   });
 
   test('the mouse gives its cue on the way down, wherever it lets go', () => {

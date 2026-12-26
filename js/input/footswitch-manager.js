@@ -37,7 +37,10 @@ import { DEFAULT_BINDINGS, SCREEN_BINDINGS, bindingId } from './default-bindings
 
 /** @typedef {import('../contracts/types.js').Cue} Cue */
 /** @typedef {import('../contracts/types.js').RawControl} RawControl */
-/** @typedef {import('../contracts/types.js').RawSwitchEvent & { raw?: RawControl, synthetic?: boolean }} SwitchEvent */
+/**
+ * `settled`: nothing here can chatter (a finger on the screen), so the event is not debounced.
+ * @typedef {import('../contracts/types.js').RawSwitchEvent & { raw?: RawControl, synthetic?: boolean, settled?: boolean }} SwitchEvent
+ */
 /** @typedef {import('../contracts/types.js').Binding & { deviceName?: string }} Binding */
 /** @typedef {'tap'|'hold-start'|'hold-end'} Phase */
 /** @typedef {{ cue: Cue, phase: Phase, time: number, source: string, deviceKey: string, binding: Binding }} ManagerCue */
@@ -520,7 +523,8 @@ export class FootswitchManager extends EventTarget {
   /**
    * Debounce: apply the latest raw state once `debounceMs` has passed since the last accepted change.
    * A change inside the window is re-checked when the window ends, so chatter collapses to one edge but
-   * a very fast tap is not lost.
+   * a very fast tap is not lost. A `settled` event is applied at once: of two fingers that overlap on one button the
+   * second gives its press after the release of the first, with an earlier time.
    * @param {ControlState} s @param {number} now
    */
   #settle(s, now) {
@@ -528,7 +532,7 @@ export class FootswitchManager extends EventTarget {
     s.debounceTimer = null;
     if (s.raw === s.pressed) return;                     // key repeat, duplicate CC, chatter that settled back
     const wait = s.lastChange + this.debounceMs - now;
-    if (wait > 0) {
+    if (wait > 0 && !s.ev.settled) {
       s.debounceTimer = this.#setTimeout(() => { s.debounceTimer = null; this.#settle(s, s.lastChange + this.debounceMs); }, wait);
       return;
     }

@@ -6,7 +6,8 @@
 //    release (the pointer is captured, so a release outside the button counts).
 //  - Finger and pen: a swipe that scrolls the page may begin on a button, so press and release go out together on
 //    `pointerup`, and only while the finger is still inside the button; the press keeps the time of the `pointerdown`.
-//    `pointercancel` (the page scrolls) drops it. Every finger counts, also while another one rests on the glass.
+//    `pointercancel` (the page scrolls) drops it. Every finger counts, also while another one rests on the glass
+//    or on the same button, so these events are `settled` (not debounced).
 //  - Keyboard and assistive-technology activation: `click` ONLY when `event.detail === 0`. A mouse click
 //    has detail ≥ 1 and was already handled by the pointer events, so one mouse click is one cue, and
 //    Enter or Space on a focused button is one cue.
@@ -70,9 +71,9 @@ export function attachScreenButtons(manager, root = globalThis.document) {
       const { left, right, top, bottom } = p.btn.getBoundingClientRect();
       const inside = e.clientX >= left && e.clientX <= right && e.clientY >= top && e.clientY <= bottom;
       if (e.type === 'pointercancel' || !inside) return;
-      manager.ingest({ ...b, value: 1, pressed: true, time: p.time });
+      manager.ingest({ ...b, value: 1, pressed: true, settled: true, time: p.time });
     }
-    manager.ingest({ ...b, value: 0, pressed: false, time: e.timeStamp });
+    manager.ingest({ ...b, value: 0, pressed: false, settled: Boolean(p.btn), time: e.timeStamp });
   };
   /** True from a repeat keydown on a cue button until the next keyup. */
   let repeating = false;
