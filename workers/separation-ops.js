@@ -421,17 +421,37 @@ async function separateOp({ modelId, frames, pcm, mixPath, paths, resume = false
   const saved = resume ? await readJson(paths.progress) : null;
   /** @type {FileSystemSyncAccessHandle[]} */
   const handles = [];
-  try {
-    /** @type {Record<string, S16Writer>} */
-    const writers = {};
+  /** @type {Record<string, S16Writer>} */
+  const writers = {};
+  const openStems = async () => {
     for (const [stem, path] of Object.entries(paths.stems)) {
-      const h = await openSync(path, { create: true });
+      const h = await openStem(path);
       handles.push(h);
-      writers[stem] = new S16Writer(h, frames, 2);
+      if (writers[stem]) writers[stem].handle = h;
+      else writers[stem] = new S16Writer(h, frames, 2);
     }
+  };
+  const closeStems = () => {
+    for (const h of handles.splice(0)) {
+      try {
+        h.close();
+      } catch (err) {
+        console.warn('separation: closing a stem file failed', err);
+      }
+    }
+  };
+  /** The files are closed meanwhile: a phone may stop the page in a pause, and another tab goes on with the song. */
+  const pause = async () => {
+    if (!state.paused) return;
+    closeStems();
+    await waitIfPaused(progress, signal);
+    await openStems();
+  };
+  try {
+    await openStems();
     const r = await separate({
       ort: state.ort, session, modelId: /** @type {any} */ (id), pcm: x, frames, writers, resume: saved,
-      onProgress: progress, signal, isPaused: () => state.paused, waitIfPaused: () => waitIfPaused(progress, signal),
+      onProgress: progress, signal, isPaused: () => state.paused, waitIfPaused: pause,
       saveProgress: (p) => writeJson(paths.progress, p), overlap: backend === 'webgpu', spotCheck: backend === 'webgpu',
     });
     progress({ phase: SEP_PHASE.FINALIZE, segment: r.segments, segments: r.segments });
@@ -447,13 +467,17 @@ async function separateOp({ modelId, frames, pcm, mixPath, paths, resume = false
     }
     throw e;
   } finally {
-    for (const h of handles) {
-      try {
-        h.close();
-      } catch (err) {
-        console.warn('separation: closing a stem file failed', err);
-      }
-    }
+    closeStems();
+  }
+}
+
+/** Open a stem file for writing. @param {string[]} path */
+async function openStem(path) {
+  try {
+    return await openSync(path, { create: true });
+  } catch (e) {
+    if (!['NoModificationAllowedError', 'InvalidStateError'].includes(/** @type {any} */ (e)?.name)) throw e;
+    throw new Error('Another tab still has this song open. Close it, then press Resume.', { cause: e });
   }
 }
 

@@ -335,6 +335,35 @@ describe('the light profile of the ops', () => {
     });
   }
 
+  test('while it waits every file is closed, and it goes on with them; one that another tab has open is named', async () => {
+    const call = await freshOps();
+    await call(OP.SEP_INIT, light('cpu4'));
+    const whole = await call(OP.SEP_SEPARATE, song('scnet4'));
+    const want = stems('scnet4');
+    for (const key of [...world.files.keys()]) if (key !== 'mix.s16') world.files.delete(key);
+    /** Pause after the second segment; `during` runs in the pause. */
+    const paused = (/** @type {() => void} */ during) => {
+      let runs = 0;
+      world.run = () => { if (++runs === 2) call(OP.SEP_THROTTLE, { paused: true, reason: 'hidden' }); };
+      return call(OP.SEP_SEPARATE, song('scnet4', { resume: false }), {
+        onEvent: (e) => {
+          if (e.phase !== 'paused') return;
+          assert.deepEqual(world.open, []);
+          during();
+          setImmediate(call, OP.SEP_THROTTLE, { paused: false, reason: 'hidden' });
+        },
+      });
+    };
+    const r = await paused(() => {});
+    assert.equal(r.segmentsRun, whole.segments, 'no segment twice');
+    assert.ok(stems('scnet4').every((b, i) => b.equals(want[i])));
+    const busy = { message: 'Another tab still has this song open. Close it, then press Resume.' };
+    await assert.rejects(paused(() => { world.handle(['scnet4', STEMS_4[1]]); }), busy);
+    assert.deepEqual(world.open, [`scnet4/${STEMS_4[1]}`], 'its own files are closed again');
+    world.run = null;
+    await assert.rejects(call(OP.SEP_SEPARATE, song('scnet4')), busy);
+  });
+
   test('memory that ran out: a LowMemoryError with the rung, at once for every later call; a new worker does the next rung', async (t) => {
     t.mock.method(console, 'warn', () => {});
     const call = await freshOps();
