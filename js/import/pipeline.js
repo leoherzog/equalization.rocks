@@ -310,6 +310,7 @@ export class ImportPipeline extends EventTarget {
     this.#paused = this.#wantPaused();
     ctx.store.subscribe('transport', () => this.#onTransport());
     ctx.settings.subscribe?.('pauseSeparationWhilePlaying', () => this.#onTransport());
+    ctx.settings.subscribe?.('modelPolicy', () => this.#choose(null)); // the newer choice counts
     this.#songs.addEventListener?.('change', (/** @type {CustomEvent} */ e) => {
       if (e.detail?.kind === 'patch') this.#scheduleRefresh();
       else this.refreshLibrary();
@@ -1502,10 +1503,11 @@ export class ImportPipeline extends EventTarget {
     }
   }
 
-  /** @param {SepRung} rung */
+  /** @param {SepRung|null} rung null forgets the choice */
   #choose(rung) {
     try {
-      localStorage.setItem(LS.rung, rung);
+      if (rung) localStorage.setItem(LS.rung, rung);
+      else localStorage.removeItem(LS.rung);
     } catch { /* site data is blocked: the choice counts for this song */ }
   }
 

@@ -298,8 +298,9 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
   const bus = new EventTarget();
   bus.addEventListener('error', (e) => w.alerts.push(e.detail.message));
   const settings = { instrument: 'guitar', modelPolicy: 'auto' };
+  const heard = new Map();
   const ctx = {
-    store, bus, announce: (text) => { (w.said ??= []).push(text); }, settings: { get: (k) => settings[k], subscribe: () => () => {} },
+    store, bus, announce: (text) => { (w.said ??= []).push(text); }, settings: { get: (k) => settings[k], subscribe: (k, fn) => heard.set(k, fn) },
     services: { songs, session: { close: async () => { w.closed += 1; w.letGo?.(); store.set('song', null); store.set('transport', { state: 'stopped' }); } } },
   };
   await before({ songs, opfs, put });
@@ -315,7 +316,8 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
   await importer.recover();
   await importer.refreshLibrary();
   return {
-    w, importer, store, songs, files, stored, settings,
+    w, importer, store, songs, files, stored,
+    set: (key, value) => { settings[key] = value; heard.get(key)?.(value); },
     kill: () => { end(); },
     job: () => Object.values(store.get('imports') ?? {})[0],
     label: () => { const j = Object.values(store.get('imports') ?? {})[0]; return j ? j.stages[j.stage].label : ''; },
@@ -381,6 +383,14 @@ describe('an import on a phone', { concurrency: false }, () => {
     const ops = p.w.ops.length;
     await finish(p, song('b.wav', 2));
     assert.ok(p.w.ops.length > ops, 'no question for the second song');
+    // Another model in Settings counts more than the old answer.
+    p.set('modelPolicy', 'htdemucs6s');
+    assert.equal(p.stored.get(LS.rung), undefined);
+    p.importer.importFile(song('c.wav', 3));
+    await until('the question', () => p.job()?.question);
+    p.importer.answer(p.job().jobId, 'cpu6');
+    await p.importer.whenIdle();
+    assert.equal(p.w.inits.findLast((a) => a.rung).rung, 'cpu6');
   });
 
   test('Cancel at the question keeps the decoded song', async () => {
