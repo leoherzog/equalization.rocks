@@ -12,7 +12,7 @@
 // - WebKit and Firefox do not know `mode`: there every handle is exclusive, and WebKit calls a busy file
 //   InvalidStateError. `openSync` therefore tries again for a while.
 // - WebKit never frees the temporary file of a `createWritable()`, so files above 1 MB are written with
-//   `writeSync` (`io/write` of the io worker).
+//   `writeSync`: a worker's `writeFile` does it by itself, a page uses `io/write` of the io worker.
 // Sync access handles exist only in dedicated workers: `openSync`, `withSync` and `writeSync` are worker-only.
 //
 // Pure module: `navigator` is read only inside functions.
@@ -43,6 +43,8 @@ const OPEN_WAIT_MS = 2000;
 const OPEN_RETRY_MS = 100;
 /** What `writeSync` reads of a Blob at a time. */
 const BLOCK = 4 << 20;
+/** Above this size `writeFile` uses `writeSync` where it can. */
+const SMALL_FILE = 1 << 20;
 
 /** @type {Promise<FileSystemDirectoryHandle>|null} */
 let rootPromise = null;
@@ -173,8 +175,12 @@ export async function readFile(path) {
  * @param {BufferSource|Blob|string} data
  * @returns {Promise<void>}
  */
-export function writeFile(path, data) {
-  return inTurn(path, (segs) => writeFileNow(segs, data));
+export async function writeFile(path, data) {
+  if (data instanceof ArrayBuffer && data.byteLength > SMALL_FILE && globalThis.FileSystemFileHandle?.prototype.createSyncAccessHandle) {
+    await writeSync(path, data);
+    return;
+  }
+  await inTurn(path, (segs) => writeFileNow(segs, data));
 }
 
 /**

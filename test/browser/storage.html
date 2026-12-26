@@ -109,11 +109,12 @@
         return out;
       },
 
-      // writeSync must do without createWritable(), whose temporary file WebKit never frees.
+      // Large files must do without createWritable(), whose temporary file WebKit never frees.
       async largeFile({ path, file }) {
         const { createWritable } = FileSystemFileHandle.prototype;
         FileSystemFileHandle.prototype.createWritable = () => { throw new Error('createWritable'); };
         try {
+          await opfs.writeFile(path, await file.arrayBuffer());
           return await opfs.writeSync(path, file);
         } finally {
           FileSystemFileHandle.prototype.createWritable = createWritable;

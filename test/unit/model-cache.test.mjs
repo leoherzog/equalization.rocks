@@ -995,6 +995,15 @@ describe('opfs.js', () => {
     assert.deepEqual([...(await at('songs', 'a')).map.keys()], ['buffer', 'blob']);
   });
 
+  test('writeFile of a worker takes the same way above 1 MB', async (t) => {
+    globalThis.FileSystemFileHandle = MemFile; // MemFile has no createWritable()
+    t.after(() => { delete globalThis.FileSystemFileHandle; });
+    const data = randomBytes((1 << 20) + 1, 4);
+    await writeFile(['songs', 'a', 'large'], data.slice().buffer);
+    assert.deepEqual((await at('songs', 'a', 'large')).bytes, data);
+    await assert.rejects(writeFile(['songs', 'a', 'small'], new ArrayBuffer(1 << 20)), /createWritable/);
+  });
+
   test('two writes of one path run one after the other', async () => {
     const ends = await Promise.all([1, 2, 3].map((n) => writeSync(['songs', 'b', 'mix.s16'], new Uint8Array(n * 1000).fill(n).buffer)));
     assert.deepEqual(ends, [1000, 2000, 3000]);
