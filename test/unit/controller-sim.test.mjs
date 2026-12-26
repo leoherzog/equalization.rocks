@@ -32,7 +32,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TempoController, KappaMeter, CONTROL, knobParams, lsSlope } from '../../js/follow/controller.js';
-import { createFollowService, FOLLOW_TEXT, followText, outputMismatch, OUTPUT_LATENCY_TOL_S } from '../../js/follow/follow-service.js';
+import { OUTPUT_LATENCY_TOL_S } from '../../js/audio/calibrate.js';
+import { createFollowService, FOLLOW_TEXT, followText, outputMismatch } from '../../js/follow/follow-service.js';
 import { EV, emit } from '../../js/contracts/events.js';
 import { OP } from '../../js/contracts/messages.js';
 import { FEATURE_VERSION, SAMPLE_RATE } from '../../js/contracts/constants.js';
@@ -1269,7 +1270,7 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
       'no-input-service': 'Audio input is not available in this version of Session Musician.',
       'no-permission': 'Allow audio input first: Follow mode listens to your instrument.',
       'no-calibration': 'Measure the latency first: Follow mode needs the round trip of this input and output. Open the Test bench and press Measure latency.',
-      bluetooth: 'Follow mode is off: this output looks like Bluetooth, whose delay is too long and too unsteady to play along. Use wired headphones or speakers.',
+      bluetooth: 'Follow mode is off: this output looks like Bluetooth, whose delay is too long and too unsteady to play along. Use wired headphones.',
       'sink-changed': 'Follow mode switched off because the audio output changed. Measure the latency for this output, then switch it on again.',
       'output-changed': 'The audio output is not the one the latency was measured with: its delay or its name has changed (for example Bluetooth headphones instead of wired ones). Measure the latency again for this output on the Test bench, then switch Follow mode on.',
       'input-changed': 'Follow mode switched off because the audio input changed. Measure the latency for this input, then switch it on again.',
@@ -1282,9 +1283,9 @@ describe('follow-service per instrument (§8.6, D27, D31, D33)', () => {
       assert.equal(FOLLOW_TEXT[k], v, k);
       assert.equal(followText(k, 'guitar'), v, `followText ${k}`);
     }
-    assert.deepEqual(Object.keys(FOLLOW_TEXT).slice(0, Object.keys(before).length), Object.keys(before));
+    assert.deepEqual(Object.keys(before).filter((k) => !Object.hasOwn(FOLLOW_TEXT, k)), []);
     assert.ok(Object.isFrozen(FOLLOW_TEXT));
-    for (const k of ['part-missing', 'bleed-unmeasured', 'instrument-changed']) assert.equal(typeof FOLLOW_TEXT[k], 'string', k);
+    for (const k of ['part-missing', 'bleed-unmeasured', 'instrument-changed', 'delay', 'speaker', 'interrupted', 'mic-lost', 'restarted']) assert.equal(typeof FOLLOW_TEXT[k], 'string', k);
     assert.equal(followText('not-a-code', 'bass'), null);
   });
 

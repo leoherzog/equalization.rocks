@@ -396,6 +396,21 @@ td wa-button-group::part(button-group) {
 
 /* === Touch: Follow mode and Test bench === */
 
+/* Nine columns do not fit a phone: each take is a block in which every value names itself. */
+@media (pointer: coarse) and (width < 30rem) {
+  #results-card thead {
+    display: none;
+  }
+
+  #results-rows :is(tr, th, td) {
+    display: block;
+  }
+
+  #results-rows td[data-label]::before {
+    content: attr(data-label) ': ';
+  }
+}
+
 /* === Touch: Footswitch === */
 
 /* === Touch: Signal Chain === */
