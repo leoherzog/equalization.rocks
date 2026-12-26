@@ -407,6 +407,13 @@ export default async ({ page, baseURL, log, device: on }) => {
     const after = await song();
     check(!after.seeks.length && after.state === 'playing' && (await text('#position-readout')).startsWith(`Bar ${Math.floor(after.x / 2) + 1}.`), `after the cancel: ${JSON.stringify(after)}, "${await text('#position-readout')}"`);
     await pause();
+    // A mouse whose release went to a context menu: the scrub ends when it comes back.
+    await stand(2);
+    await page.evaluate(({ x, y }) => document.getElementById('timeline').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: y, bubbles: true })), from);
+    const pressed = await text('#position-readout');
+    await page.mouse.move(from.x + 20, from.y);
+    await page.waitForTimeout(100);
+    check(!pressed.startsWith('Bar 2.1') && (await text('#position-readout')).startsWith('Bar 2.1') && !(await song()).seeks.length, `a mouse without its release: "${pressed}", then "${await text('#position-readout')}"`);
   });
 
   await step('chord strip', async () => {

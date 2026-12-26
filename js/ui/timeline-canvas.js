@@ -231,6 +231,10 @@ export class TimelineCanvas {
         return;
       }
       if (e.pointerId !== scrubber) return;
+      if (!e.buttons) { // the release was lost
+        cancel(e);
+        return;
+      }
       drag(xAt(e));
       this.#redrawLast();
     };
