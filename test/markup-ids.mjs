@@ -12,7 +12,7 @@ export const IDS = {
   songs: [
     'library', 'library-title', 'import-form', 'import-instrument', 'song-file', 'song-file-help', 'import-jobs', 'tpl-import-job',
     'library-card', 'library-list-title', 'library-filter', 'library-table', 'library-rows', 'tpl-library-row', 'library-empty',
-    'storage-use', 'storage-use-label', 'storage-use-text',
+    'library-continue', 'tpl-library-continue', 'storage-use', 'storage-use-label', 'storage-use-text', 'storage-advice',
   ],
   play: [
     'play', 'play-title', 'play-song-title', 'play-empty', 'play-status', 'play-main', 'play-left', 'play-right',
@@ -94,7 +94,7 @@ export const HOOKS = {
     // A native file input on purpose; one file per pick.
     '#library-card form#import-form > input#song-file[type="file"]:not([multiple])': 1,
     'wa-card#library-card > h3[slot="header"]#library-list-title': 1,
-    'wa-card#library-card wa-scroller > table#library-table': 1,
+    'wa-card#library-card wa-scroller > table#library-table[role="table"]': 1,
     '#library-card [slot="footer"] meter#storage-use.level-row[aria-labelledby="storage-use-label"]': 1,
   },
   play: {

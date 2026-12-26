@@ -513,7 +513,7 @@ export default async ({ page, baseURL, log }) => {
     metric('resume.s', Math.round(done.t - t0) / 1000, 's');
     const ev2 = await events({ jobId: job, type: 'import-progress' });
     check(ev2.some((e) => e.stage === 'hash' && e.state === 'skipped'), 'resume read the file');
-    check(ev2.some((e) => e.stage === 'decode' && e.state === 'done' && /From this computer/.test(e.label)), 'resume did not use the saved mix');
+    check(ev2.some((e) => e.stage === 'decode' && e.state === 'done' && /From this device/.test(e.label)), 'resume did not use the saved mix');
     const s2 = await song(ids.basic);
     const want = s2.manifest.frames * 4;
     check(s2.manifestProblems.length === 0 && s2.manifest.separation.status === 'done', `basic manifest after resume: ${s2.manifestProblems.join('; ')} ${s2.manifest.separation.status}`);
@@ -595,7 +595,7 @@ export default async ({ page, baseURL, log }) => {
     const done = await ended(job2, 600000);
     check(done.type === 'import-done', `resume with the file: ${JSON.stringify(done)}`);
     const ev = await events({ jobId: job2, type: 'import-progress' });
-    check(ev.some((e) => e.stage === 'hash' && e.state === 'done') && ev.some((e) => e.stage === 'decode' && e.state === 'done' && !/From this computer/.test(e.label)), 'the file was not hashed and decoded');
+    check(ev.some((e) => e.stage === 'hash' && e.state === 'done') && ev.some((e) => e.stage === 'decode' && e.state === 'done' && !/From this device/.test(e.label)), 'the file was not hashed and decoded');
     const s2 = await song(ids.waltz);
     const want = s2.manifest.frames * 4;
     check(s2.mixBytes === want && Object.values(s2.stems).length === 6 && Object.values(s2.stems).every((n) => n === want), `waltz files: mix ${s2.mixBytes}, stems ${JSON.stringify(s2.stems)}`);
