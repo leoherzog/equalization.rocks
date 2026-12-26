@@ -463,7 +463,8 @@ class LibraryView {
       }
       return li;
     }));
-    box.scrollIntoView({ block: 'nearest' }); // the card lies below the songs, and nothing goes on without the answer
+    // The card lies below the songs, and nothing goes on without the answer. The buttons get their size when they are drawn.
+    void Promise.all([...box.querySelectorAll('wa-button')].map((/** @type {any} */ b) => b.updateComplete)).then(() => box.scrollIntoView({ block: 'center' }));
   }
 
   // ---- storage --------------------------------------------------------------------------------------
