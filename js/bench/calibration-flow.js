@@ -8,6 +8,7 @@
 //   estimateBleed({seconds})    plays the open song's backing (your part's stem muted) and asks the follower
 //                               worker for the bleed gain (`fol/estimate-bleed`) [GF §3.1], stored for your
 //                               instrument with the Follow input channel (`parts[instrument]`, D33);
+//   measureRoom({seconds})      the noise of the room and the input, with the band paused;
 //   useEstimate()               the uncalibrated estimate (baseLatency + outputLatency + input latency);
 //   saveBias(ms, instrument)    the follow controller's learned bias for the current key and the instrument (§8.5);
 //   cancel()                    aborts the running job (leaving the Session Musician tab calls it); true when one ran;
@@ -18,7 +19,10 @@
 // exists; the Settings value only before that, or when the saved device was not available and the context fell back
 // to the default output), and every new measurement records the output's name as `outputLabel`, so
 // follow mode can tell when "System default" has become another device (`currentOutputLabel()`,
-// follow-service's `outputMismatch`).
+// follow-service's `outputMismatch`). Where the browser cannot name the output (everywhere on phones), the key also has
+// the `route`, and the record is found by it (`findCalibration`).
+// A job that the system interrupts (`store.input.silent`) rejects with an InterruptedError and stores nothing. After
+// `EV.AUDIO_LIFE` with `restarted` every stored measurement is marked and counts only as an estimate.
 //
 // mount(ctx) binds `#latency-card` (Web Awesome controls): Allow input, the device and loopback-channel wa-selects
 // (through `ctx.services.input`), method, Measure latency, the readouts, the Follow mode card's `#headphones` ↔ settings.headphones
@@ -27,22 +31,25 @@
 //
 // Browser only; nothing runs at import time.
 
+import { getDevice } from '../../shared/device.js';
+import { holdAwake } from '../../shared/wake-lock.js';
 import { EV, emit, on } from '../contracts/events.js';
 import { OP } from '../contracts/messages.js';
 import {
-  calibrationKey, keyOf, loadCalibration, saveCalibration, updateCalibration, makeCalibration,
-  measureRoundTrip, estimateRoundTripS, LoopbackError, partCalibration, partPatch,
+  calibrationKey, keyOf, findCalibration, loadCalibration, saveCalibration, updateCalibration, makeCalibration, markRestarted,
+  measureRoundTrip, estimateRoundTripS, LoopbackError, partCalibration, partPatch, wake,
 } from '../audio/calibrate.js';
 import { INSTRUMENT_LABELS, PART_NOUNS, normalizeInstrument } from '../contracts/instruments.js';
 import { SEPARATION_MODEL_IDS } from '../contracts/models.js';
 import { STEM_LABELS, instrumentStem } from '../contracts/stems.js';
-import { peekSharedContext } from '../audio/context.js';
+import { outputLooksBluetooth, peekSharedContext } from '../audio/context.js';
 import { createCapture } from '../follow/capture.js';
 import { getWorker } from '../util/worker-pool.js';
 import { inputErrorText, inputOptions } from '../audio/input-service.js';
 import { readControl, setInnerAria, setOptions, setText } from '../ui/wa.js';
 
-/** @typedef {import('../contracts/types.js').Calibration} Calibration */
+/** @typedef {import('../audio/calibrate.js').Calibration} Calibration */
+/** @typedef {import('../audio/calibrate.js').Route} Route */
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../contracts/types.js').Instrument} Instrument */
 /** @typedef {import('../contracts/types.js').StemName} StemName */
@@ -50,6 +57,18 @@ import { readControl, setInnerAria, setOptions, setText } from '../ui/wa.js';
 
 /** Seconds of backing the bleed test listens to [GF §3.1]. */
 export const BLEED_SECONDS = 5;
+
+/** Seconds of silence that give the noise floor of the room. */
+export const ROOM_SECONDS = 2;
+
+/** What the room measurement asks of the player. */
+export const ROOM_PROMPT = `Stay quiet for ${ROOM_SECONDS} seconds…`;
+
+/** The input channel that the loopback comes in on: a cable goes to input 2, a microphone is input 1. @param {string} method */
+const loopChannel = (method) => (method === 'acoustic' ? 0 : 1);
+
+/** Why a job was aborted that the system interrupted. */
+const interruption = () => new DOMException('The measurement was interrupted and does not count. Measure again.', 'InterruptedError');
 
 /**
  * What the bleed test asks of the player while the backing plays: the guitar text is the one the bench page pins
@@ -105,13 +124,15 @@ function partStems(ctx, instrument) {
  * @property {(o?: { seconds?: number, signal?: AbortSignal, instrument?: Instrument }) => Promise<Calibration>} estimateBleed
  *   stores the bleed for `instrument` (default: the open song's instrument, else the setting); refuses an
  *   instrument whose stem is not the one the open song mutes
+ * @property {(o?: { seconds?: number }) => Promise<void>} measureRoom stores the noise floor of the Follow input for the
+ *   player's instrument, or keeps it for the next calibration when there is none yet
  * @property {() => Promise<Calibration>} useEstimate
  * @property {(ms: number, instrument: Instrument) => Calibration|null} saveBias the learned bias for `instrument`
  * @property {(partial: Partial<Calibration>) => Calibration|null} updateCurrent merge fields into the current
  *   key's calibration (null when there is none)
  * @property {Calibration|null} current the calibration for the current input/output/render size
  * @property {string} key the current calibration key
- * @property {string|null} busy the running job ('measure' | 'bleed' | 'estimate') or null
+ * @property {string|null} busy the running job ('measure' | 'bleed' | 'room' | 'estimate') or null
  * @property {{ buffer: RoundTrip|null, stretch: RoundTrip|null, stretchError: string|null } | null} last
  *   details of the last loopback measurement
  * @property {() => Promise<AudioNode>} getOutput the node every calibration stimulus passes through on
@@ -172,14 +193,16 @@ async function sleepUntil(ac, t, signal) {
  * Create the calibration service (install() uses this).
  * @param {AppContext} ctx
  * @param {{ storage?: { getItem(k: string): string|null, setItem(k: string, v: string): void } | null,
- *           getWorker?: (name: string) => any, createCapture?: typeof createCapture }} [o] the follower worker and
- *   the capture are replaceable for tests (the bleed test runs in Node on fakes), as in follow-service
+ *           getWorker?: (name: string) => any, createCapture?: typeof createCapture,
+ *           outputLooksBluetooth?: typeof outputLooksBluetooth }} [o] the follower worker, the capture and the output
+ *   check are replaceable for tests (the bleed test runs in Node on fakes), as in follow-service
  * @returns {CalibrationService}
  */
 export function createCalibrationService(ctx, { storage = globalThis.localStorage ?? null, ...deps } = {}) {
   const opts = { storage };
   const capture = deps.createCapture ?? createCapture;
   const followerWorker = () => (deps.getWorker ?? getWorker)('follower');
+  const looksBluetooth = deps.outputLooksBluetooth ?? outputLooksBluetooth;
   /** @type {AudioContext|null} */
   let ac = null;
   /** @type {WeakMap<BaseAudioContext, GainNode>} */
@@ -196,15 +219,26 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   let last = null;
   /** Aborts the running job; one per job, so a cancel never reaches the next one. @type {AbortController|null} */
   let jobAbort = null;
+  /** Ends the wake lock of the running job. */
+  let sleepAgain = () => {};
+  /** The name of the output in use, as far as it is known ('' when not). Read only where the key has a route. */
+  let outputLabel = '';
+  /**
+   * A noise floor that waits for a calibration to belong to.
+   * @type {{ instrument: Instrument, channel: 0|1|'sum'|null, noiseFloorDb: number }|null}
+   */
+  let room = null;
 
   function inputLabel() {
     return String(ctx.store?.get('input')?.label ?? '');
   }
 
-  /** The render quantum of the context in use (the app's shared one once it exists), else the setting. */
+  /** The context in use (the app's shared one once it exists). @returns {any} */
+  const context = () => ac ?? peekSharedContext();
+
+  /** The render quantum of the context in use, else the setting. */
   function renderSize() {
-    const a = /** @type {any} */ (ac ?? peekSharedContext());
-    return a?.renderQuantumSize ?? settingOf(ctx, 'renderSize') ?? 'default';
+    return context()?.renderQuantumSize ?? settingOf(ctx, 'renderSize') ?? 'default';
   }
 
   function headphones() {
@@ -213,12 +247,28 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
 
   /** The output the context plays to ('' = the default output): the context's own sinkId once it exists. */
   function outputSinkId() {
-    const a = /** @type {any} */ (ac ?? peekSharedContext());
+    const a = context();
     return typeof a?.sinkId === 'string' ? a.sinkId : sinkId;
   }
 
-  function currentKey() {
-    return calibrationKey({ inputLabel: inputLabel(), sinkId: outputSinkId(), renderSize: renderSize() });
+  /** Does the key need a route? Android has one output that is only called "Default". */
+  function routed() {
+    const proto = globalThis.AudioContext?.prototype;
+    return getDevice().android || Boolean(proto && !('setSinkId' in proto));
+  }
+
+  /** What is known about the output. @param {string} label @param {number} latencyS @returns {Route|undefined} */
+  function routeOf(label, latencyS) {
+    if (!routed()) return undefined;
+    const ms = Math.round(latencyS * 100) * 10;
+    return getDevice().android ? [label, ms, settingOf(ctx, 'audioBuffer')] : [label, ms];
+  }
+
+  /** Learn the output's name for the search. */
+  async function readOutput() {
+    if (!routed()) return;
+    outputLabel = await currentOutputLabel();
+    refresh();
   }
 
   /**
@@ -240,15 +290,48 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     }
   }
 
-  /** A new record with the output's name. @param {Calibration} cal */
-  async function withOutputLabel(cal) {
-    return /** @type {Calibration} */ ({ ...cal, outputLabel: await currentOutputLabel() });
+  /**
+   * Store a new record for the input and output in use, in place of `current`, whose parts it takes over.
+   * @param {Omit<Parameters<typeof makeCalibration>[0], 'inputLabel'|'sinkId'|'outputLabel'|'route'|'headphones'>} m
+   * @param {AbortSignal} sig
+   */
+  async function save(m, sig) {
+    const at = { inputLabel: inputLabel(), sinkId: outputSinkId(), headphones: headphones() };
+    const label = await currentOutputLabel();
+    sig.throwIfAborted(); // a cancel while the output's name was read: store nothing
+    const prev = refresh();
+    const cal = makeCalibration({ ...m, ...at, outputLabel: label, route: routeOf(label, m.outputLatency ?? 0) }, prev);
+    outputLabel = label;
+    saveCalibration(cal, { ...opts, replaces: prev ? key : undefined });
+    storeRoom(refresh());
+    return /** @type {Calibration} */ (current);
+  }
+
+  /** Give the noise floor that was measured first to the calibration. @param {Calibration|null} cal */
+  function storeRoom(cal) {
+    if (!room || !cal) return;
+    const { instrument, channel, noiseFloorDb } = room;
+    room = null;
+    // Another channel is another microphone: its speaker bleed is not known.
+    const bleed = cal.parts[instrument]?.channel === channel ? {} : { bleedG: null };
+    updateCurrent(partPatch(cal, instrument, { noiseFloorDb, channel, ...bleed }));
+  }
+
+  /** The stored calibration for the input and output in use; sets `key`. */
+  function find() {
+    const at = { inputLabel: inputLabel(), sinkId: outputSinkId(), renderSize: renderSize() };
+    key = calibrationKey(at);
+    if (!routed()) return loadCalibration(key, opts);
+    const a = context();
+    const latencyS = a && looksBluetooth(a) !== null ? a.outputLatency : null;
+    const cal = findCalibration({ ...at, outputLabel, latencyS, audioBuffer: settingOf(ctx, 'audioBuffer') }, opts);
+    if (cal) key = keyOf(cal);
+    return cal;
   }
 
   /** Re-key, re-read and publish when the calibration for the current key changed. */
   function refresh() {
-    key = currentKey();
-    const cal = loadCalibration(key, opts);
+    const cal = find();
     const json = JSON.stringify(cal);
     if (json !== currentJson) {
       current = cal;
@@ -269,12 +352,14 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
     if (busy) throw new Error(`A calibration step is already running (${busy})`);
     busy = job;
     jobAbort = new AbortController();
+    sleepAgain = holdAwake('calibration');
     return signal ? AbortSignal.any([signal, jobAbort.signal]) : jobAbort.signal;
   }
 
   function release() {
     busy = null;
     jobAbort = null;
+    sleepAgain();
   }
 
   /** Abort the running job (leaving the tab, E.3 step 4). Its own `finally` releases the input, the capture and the mix. */
@@ -292,7 +377,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
 
   async function audio() {
     const a = /** @type {AudioContext} */ (await ctx.getAudioContext());
-    if (a.state === 'suspended') await a.resume();
+    await wake(a);
     if (ac !== a) {
       ac = a;
       refresh(); // the render size is now the context's
@@ -315,7 +400,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
    * The loopback round trip, then (by default) the engine offset.
    * @type {CalibrationService['measure']}
    */
-  async function measure({ method = 'cable', channel = 1, runs, engineOffset = true, signal, onProgress } = {}) {
+  async function measure({ method = 'cable', channel = loopChannel(method), runs, engineOffset = true, signal, onProgress } = {}) {
     if (method !== 'cable' && method !== 'acoustic') throw new TypeError(`calibration.measure: method must be 'cable' or 'acoustic', got ${String(method)}`);
     if (channel !== 0 && channel !== 1) throw new TypeError(`calibration.measure: channel must be 0 or 1, got ${String(channel)}`);
     const sig = claim('measure', signal);
@@ -348,22 +433,12 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       }
       sig.throwIfAborted();
       last = { buffer: rt, stretch: rs, stretchError };
-      const label = inputLabel();
-      const sinkOut = outputSinkId();
-      const prev = loadCalibration(calibrationKey({ inputLabel: label, sinkId: sinkOut, renderSize: rt.renderQuantumSize }), opts);
-      const cal = await withOutputLabel(makeCalibration({
+      return await save({
         ...rt,
         method,
         loopChannel: channel,
         engineOffsetMs: rs ? ((rs.rttFrames - rt.rttFrames) / rt.sampleRate) * 1000 : undefined,
-        headphones: headphones(),
-        inputLabel: label,
-        sinkId: sinkOut,
-      }, prev));
-      sig.throwIfAborted(); // a cancel while the output's name was read: store nothing
-      saveCalibration(cal, opts);
-      refresh();
-      return cal;
+      }, sig);
     } finally {
       release();
     }
@@ -447,6 +522,39 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   }
 
   /**
+   * The noise floor of the Follow input while nobody plays, without which the follower takes the noise of the room for
+   * the player, also with headphones (§10.1).
+   * @type {CalibrationService['measureRoom']}
+   */
+  async function measureRoom({ seconds = ROOM_SECONDS } = {}) {
+    if (ctx.store?.get('follow')?.enabled) throw new Error('Switch Follow mode off first: the room is measured with the follower’s capture.');
+    const engine = /** @type {any} */ (ctx.services?.session)?.engine;
+    if (engine?.state === 'playing' || engine?.state === 'count-in') throw new Error('Pause the band first: the room is measured in silence.');
+    const sig = claim('room');
+    /** @type {import('../follow/capture.js').Capture|null} */
+    let cap = null;
+    let chain = null;
+    try {
+      const instrument = instrumentOf(ctx);
+      const a = await audio();
+      chain = await needInput().openChain(a);
+      sig.throwIfAborted();
+      cap = await capture(a, { instrument: chain.mono, backingTap: null });
+      const worker = followerWorker();
+      await worker.call(OP.FOL_INIT, { ring: cap.ring, sampleRate: a.sampleRate });
+      cap.start();
+      const { noiseFloorDb } = await worker.call(OP.FOL_ESTIMATE_BLEED, { seconds, rtFrames: 0 }, { signal: sig });
+      sig.throwIfAborted();
+      room = { instrument, channel: ctx.store?.get('input')?.channel ?? null, noiseFloorDb };
+      storeRoom(refresh());
+    } finally {
+      cap?.dispose();
+      chain?.close();
+      release();
+    }
+  }
+
+  /**
    * The uncalibrated estimate [IN §9 option 4]: baseLatency + outputLatency + the input track's latency.
    * @type {CalibrationService['useEstimate']}
    */
@@ -472,29 +580,18 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
         }
       }
       const rttS = estimateRoundTripS({ baseLatency: a.baseLatency, outputLatency: a.outputLatency, inputLatencyMs });
-      const label = inputLabel();
-      const sinkOut = outputSinkId();
-      const rq = /** @type {any} */ (a).renderQuantumSize ?? 128;
-      const prev = loadCalibration(calibrationKey({ inputLabel: label, sinkId: sinkOut, renderSize: rq }), opts);
-      const cal = await withOutputLabel(makeCalibration({
+      return await save({
         method: 'estimate',
         rttFrames: rttS * a.sampleRate,
         sampleRate: a.sampleRate,
         jitterMs: 0,
         psr: 0,
         runs: 0,
-        renderQuantumSize: rq,
+        renderQuantumSize: /** @type {any} */ (a).renderQuantumSize ?? 128,
         baseLatency: a.baseLatency,
         outputLatency: a.outputLatency,
         loopChannel: null,
-        headphones: headphones(),
-        inputLabel: label,
-        sinkId: sinkOut,
-      }, prev));
-      sig.throwIfAborted();
-      saveCalibration(cal, opts);
-      refresh();
-      return cal;
+      }, sig);
     } finally {
       release();
     }
@@ -508,7 +605,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
    */
   function saveBias(ms, instrument) {
     if (typeof ms !== 'number' || !Number.isFinite(ms)) throw new TypeError(`calibration.saveBias: expected a finite number of ms, got ${String(ms)}`);
-    return updateCurrent(partPatch(loadCalibration(currentKey(), opts), instrument, { biasMs: ms }));
+    return updateCurrent(partPatch(find(), instrument, { biasMs: ms }));
   }
 
   /**
@@ -516,28 +613,41 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
    * @param {Partial<Calibration>} partial
    */
   function updateCurrent(partial) {
-    const next = updateCalibration(currentKey(), partial, opts);
+    find();
+    const next = updateCalibration(key, partial, opts);
     refresh();
     return next;
   }
 
   // Re-key when the input, the output or the render size changes.
-  ctx.store?.subscribe('input', () => refresh());
+  ctx.store?.subscribe('input', (/** @type {any} */ st) => {
+    if (st?.silent) jobAbort?.abort(interruption());
+    refresh();
+  });
   if (ctx.bus) {
     on(ctx.bus, EV.SINK_CHANGED, (/** @type {any} */ detail) => {
       sinkId = String(detail?.sinkId ?? '');
       refresh();
     });
+    on(ctx.bus, EV.AUDIO_LIFE, (/** @type {any} */ life) => {
+      if (!life.restarted) return;
+      ac = null; // it was closed
+      markRestarted(opts);
+      refresh();
+    });
   }
+  globalThis.navigator?.mediaDevices?.addEventListener?.('devicechange', () => { void readOutput(); });
   ctx.settings?.subscribe?.('sinkId', (/** @type {string} */ v) => {
     sinkId = String(v ?? '');
     refresh();
   });
   refresh();
+  void readOutput();
 
   return {
     measure,
     estimateBleed,
+    measureRoom,
     useEstimate,
     saveBias,
     updateCurrent,
@@ -597,9 +707,11 @@ function onInput(channel) {
  */
 export function statusText(cal, hp, instrument, channel = null) {
   if (!cal) return 'Not calibrated for this input and output yet. Follow mode needs a round-trip measurement.';
+  const { restarted = false } = cal;
   const when = new Date(cal.date);
   const date = Number.isNaN(when.getTime()) ? cal.date : when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const parts = [`Calibrated with ${methodText(cal)} (${date}): round trip ${fmtMs(cal.rttMs)}.`];
+  if (restarted) parts.push('The audio was restarted. Measure the latency again.');
   if (cal.polarity === -1) parts.push('The loopback is inverted (polarity −1).');
   const p = partCalibration(cal, instrument, channel);
   const yours = `your ${INSTRUMENT_LABELS[instrument].toLowerCase()}`;
@@ -709,7 +821,8 @@ function bindLatencyCard(ctx, svc, doc) {
         note = 'Calibration cancelled.';
       } else {
         const msg = err instanceof Error ? err.message : String(err);
-        note = err instanceof LoopbackError ? msg : `Calibration failed: ${msg}`;
+        const plain = err instanceof LoopbackError || /** @type {any} */ (err)?.name === 'InterruptedError';
+        note = plain ? msg : `Calibration failed: ${msg}`;
         console.warn('calibration:', err);
         if (ctx.bus) emit(ctx.bus, EV.ERROR, { message: note, detail: err instanceof Error ? err : String(err), fatal: false });
       }
@@ -737,7 +850,10 @@ function bindLatencyCard(ctx, svc, doc) {
   measureBtn?.addEventListener('click', () => {
     const method = methodSel?.value === 'acoustic' ? 'acoustic' : 'cable';
     const channel = channelSel?.value === '0' ? 0 : 1;
-    run('Measuring the round trip…', async () => {
+    const hp = settingOf(ctx, 'headphones') === true;
+    run(hp ? ROOM_PROMPT : 'Measuring the round trip…', async () => {
+      // Without headphones the bleed test measures the noise floor.
+      if (hp) await svc.measureRoom();
       const cal = await svc.measure({
         method,
         channel,
@@ -795,11 +911,16 @@ function bindLatencyCard(ctx, svc, doc) {
     feelInput.value = String(settingOf(ctx, 'feelOffsetMs') ?? 0);
   });
 
-  // Initial values: the loopback channel and method of the current calibration (input 2 and the
-  // cable method otherwise).
+  // Initial values: the method and the loopback channel of the current calibration, otherwise a microphone on phones and
+  // tablets, which have no second input for a cable.
   const cal0 = svc.current;
-  if (channelSel) channelSel.value = cal0?.loopChannel === 0 ? '0' : '1';
-  if (methodSel) methodSel.value = cal0?.method === 'acoustic' ? 'acoustic' : 'cable';
+  const measured = cal0 && cal0.method !== 'estimate' ? cal0 : null;
+  const method0 = measured?.method ?? (getDevice().handheld ? 'acoustic' : 'cable');
+  if (methodSel) methodSel.value = method0;
+  if (channelSel) channelSel.value = String(measured?.loopChannel ?? loopChannel(method0));
+  methodSel?.addEventListener('change', () => {
+    if (channelSel) channelSel.value = String(loopChannel(methodSel.value));
+  });
 
   ctx.store?.subscribe('calibration', () => render());
   ctx.store?.subscribe('input', () => { fillDevices().finally(render); });
