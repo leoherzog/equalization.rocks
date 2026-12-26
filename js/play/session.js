@@ -81,8 +81,14 @@ const TRANSPORT_MS = 100;
 const PERSIST_MS = 400;
 /** Stage B states that a repair on open can fix (§4.7). */
 const REPAIRABLE_STAGE_B = new Set(['pending', 'failed']);
+/** What the views say for each `store.audioLife`. */
+export const AUDIO_TEXT = Object.freeze({
+  running: '',
+  interrupted: 'Another app or a call stopped the sound. Press Play to go on.',
+  blocked: 'The device is still using the audio. End the call or the other sound, then press Play.',
+});
 /** Status lines about the audio; the next Play clears them. */
-const BLOCKED = 'The device is still using the audio. End the call or the other sound, then press Play.';
+const BLOCKED = AUDIO_TEXT.blocked;
 const RESTARTED = 'The audio was restarted. If the sound is still late, close this tab and open the page in a new one.';
 /** Android: more underruns than this within the time count as a sound that crackles. */
 const CRACKLE = Object.freeze({ underruns: 3, withinMs: 10000 });

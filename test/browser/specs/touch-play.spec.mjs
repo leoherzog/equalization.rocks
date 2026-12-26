@@ -559,6 +559,19 @@ export default async ({ page, baseURL, log, device: on }) => {
     }, value);
     const said = [await life({ state: 'interrupted' }), await life({ state: 'blocked' }), await life({ state: 'running' })];
     metrics.audioLife = said;
+    // The dock says it too, before the cue: the page may stand where the other line is out of the window.
+    await life({ state: 'blocked' });
+    check((await text('#cue-status')) === said[1], `the dock during a call: "${await text('#cue-status')}"`);
+    // Another view has neither line.
+    await page.evaluate(() => { window.__toggle = window.__session.services.session.togglePlay; window.__session.services.session.togglePlay = async () => null; });
+    await selectView(page, 'footswitch');
+    await tap(page, '#mini-play');
+    check((await text('#alerts [data-field="message"]')) === said[1], `Play beside Settings during a call: "${await text('#alerts')}"`);
+    await tap(page, '#alerts wa-button[data-action="dismiss-alert"]');
+    await page.evaluate(() => { window.__session.services.session.togglePlay = window.__toggle; });
+    await selectView(page, 'play');
+    await life({ state: 'running' });
+    check((await text('#cue-status')) !== said[1], 'the dock after the call');
     check(said[0].includes('Press Play') && said[1].includes('End the call') && said[2] === '', `the status went ${JSON.stringify(said)}`);
     // A song that is opened during the call says that it loads, and only then what Play is for.
     await life({ state: 'interrupted' });

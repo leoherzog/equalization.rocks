@@ -14,8 +14,9 @@
 // - For fingers, where the keys are missing: Play again in the Cues card and, while another view shows, beside Settings
 //   (`#mini-play`); steps by a bar and of the tempo; `#quick-keys` (loop this section, hear my part, Previous, Tap tempo).
 //   styles.css shows them on coarse pointers only.
-// - What the system does to the sound (`store.audioLife`) goes to `#play-status` too; `#play-empty` offers the song of the
-//   last visit (`services.restore`); a sound that crackles brings the offer of a larger buffer in `#alerts`.
+// - What the system does to the sound (`store.audioLife`) goes to `#play-status` too, and to `#alerts` when a Play beside
+//   Settings finds it taken; `#play-empty` offers the song of the last visit (`services.restore`); a sound that crackles
+//   brings the offer of a larger buffer in `#alerts`.
 // - `#debug-overlay` shows engine timing while Settings → `debugOverlay` is on.
 // - Chords and key (§2.10): `renderSong` builds the
 //   chord lane from `analysis.chords` and `analysis.key` (`chordLane`, chord-names.js) and hands it to the
@@ -29,9 +30,9 @@
 
 import { isCoarse, onCoarseChange } from '../../shared/device.js';
 import { lastInput } from '../../shared/input-mode.js';
-import { EV, on } from '../contracts/events.js';
+import { EV, emit, on } from '../contracts/events.js';
 import { snapToGrid } from '../engine/planner.js';
-import { TEMPO_WARN_PCT } from '../play/session.js';
+import { AUDIO_TEXT, TEMPO_WARN_PCT } from '../play/session.js';
 import { chordAt, chordLane, keyName, spokenNotes } from './chord-names.js';
 import { barBeat, fmtBpm, fmtIsoDuration, fmtTime } from './format.js';
 import { sessionActive } from './host-tab.js';
@@ -46,13 +47,6 @@ import { applyInnerAria, setInnerAria, setOptions, setPressed, setText } from '.
 
 /** Edge kinds drawn as markers on the timeline (the loop has its own range; seeks and ends are not cues). */
 const MARKED_EDGES = new Set(['again', 'next', 'previous', 'vamp', 'out', 'improv']);
-
-/** What `store.audioLife` says in `#play-status`. */
-const AUDIO_TEXT = Object.freeze({
-  running: '',
-  interrupted: 'Another app or a call stopped the sound. Press Play to go on.',
-  blocked: 'The device is still using the audio. End the call or the other sound, then press Play.',
-});
 
 /** The slider keys that go to the bar before or after. */
 const BAR_KEYS = Object.freeze({ ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 });
@@ -239,7 +233,7 @@ class PlayView {
   }
 
   bind() {
-    for (const btn of this.playBtns) btn.addEventListener('click', () => this.session.togglePlay());
+    for (const btn of this.playBtns) btn.addEventListener('click', () => this.togglePlay());
     this.stopBtn?.addEventListener('click', () => this.session.stop());
     this.startBtn?.addEventListener('click', () => this.session.toStart());
 
@@ -349,6 +343,14 @@ class PlayView {
       this.tempoSaid = performance.now();
       this.ctx.announce(`Tempo ${pct()}%`);
     }, wait);
+  }
+
+  /** Play or pause. In another view a message says that the sound is taken: the two status lines are here. */
+  async togglePlay() {
+    await this.session.togglePlay();
+    if (this.ctx.store.get('audioLife').state === 'blocked' && currentView() !== 'play') {
+      emit(this.ctx.bus, EV.ERROR, { message: AUDIO_TEXT.blocked, fatal: false });
+    }
   }
 
   /** @param {string} text */

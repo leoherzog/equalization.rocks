@@ -4,7 +4,8 @@
 // - `#cue-status` shows `store.cues.status` ("Next: Chorus 2, lands at bar 13"), written by the cue router
 //   as soon as a cue is queued. While nothing cue-related is shown and the improviser is on, it shows its
 //   `store.improv.lastDecision` ("Band: repeating the solo section", §9.4), and else on a touch screen the place in the
-//   song ("Verse 2, bar 5 of 8"): there the card stays in the window when the readout has scrolled away.
+//   song ("Verse 2, bar 5 of 8"): there the card stays in the window when the readout has scrolled away. For the same
+//   reason a touch screen shows here first that the system stopped the sound (`store.audioLife`).
 //   The router announces through `#announcer`, so this `<output>` is set to
 //   `aria-live="off"` to avoid a second announcement of the same change.
 // - The Vamp button is the one toggle: its pressed state follows `store.cues.vamping` through `setPressed`, which
@@ -14,6 +15,7 @@
 // No DOM access at import time.
 
 import { isCoarse, onCoarseChange } from '../../shared/device.js';
+import { AUDIO_TEXT } from '../play/session.js';
 import { applyInnerAria, setPressed } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -56,7 +58,8 @@ export function mount(ctx) {
       pressed = vamping;
       void setPressed(vamp, vamping);
     }
-    let text = typeof cues.status === 'string' ? cues.status : '';
+    let text = isCoarse() ? AUDIO_TEXT[store.get('audioLife').state] : '';
+    if (!text && typeof cues.status === 'string') text = cues.status;
     if (!text && improv?.enabled && typeof improv.lastDecision === 'string') text = improv.lastDecision;
     if (!text && isCoarse()) text = placeText(/** @type {any} */ (ctx.services).session?.grid, store.get('transport'));
     if (status && status.textContent !== text) status.textContent = text;
@@ -66,6 +69,7 @@ export function mount(ctx) {
   store.subscribe('cues', render);
   store.subscribe('improv', render);
   store.subscribe('transport', render);
+  store.subscribe('audioLife', render);
   onCoarseChange(render);
   store.subscribe('song', show);
   render();
