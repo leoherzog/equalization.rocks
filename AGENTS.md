@@ -286,11 +286,11 @@ Session Musician is the former standalone Session app, moved into this repositor
 
 A cross-origin resource loads only when it is fetched with CORS (`crossorigin="anonymous"`, `fetch`, a module, a font) or its server sends `Cross-Origin-Resource-Policy: cross-origin`. Check a new one in the browser. The kit needs help with that, so three inline scripts stand around its tag in the head, the same in `index.html` and `test/browser/latency-offline.html`:
 
-- Before the kit: a hook on `document.createElement` that gives every new `<link>` a `crossorigin`, because the kit adds its stylesheets without one. It is removed right after the kit has run.
+- Before the kit: a hook on `document.createElement` that gives every new `<link>` a `crossorigin`, because the kit adds its stylesheets without one, and no address on fonts.bunny.net. It is removed right after the kit has run.
 - After the kit: links for the sheets that the kit's stylesheets `@import`. The browser fetches an import without CORS and blocks it, so each needs a link of its own. The imports are still tried, which leaves about 30 `ERR_BLOCKED_BY_RESPONSE` lines in the console; they are harmless, and `classifyConsole()` ignores exactly these.
 - On `load`: a sweep that links any import the list lacks, so that a kit update cannot lose styles. Today it adds only `color/variants.css`, which holds nothing but imports that the list has.
 
-Inter comes from the seven `@font-face` rules at the top of `styles.css`, from jsDelivr: the kit's font host, fonts.bunny.net, sends no `Cross-Origin-Resource-Policy`.
+Inter comes from the seven `@font-face` rules at the top of `styles.css`, from jsDelivr: the kit's font host, fonts.bunny.net, sends no `Cross-Origin-Resource-Policy`. One request to that host is left, an `@import` in the kit's theme that the browser tries and blocks.
 
 ## Web Awesome Utilities Used
 

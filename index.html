@@ -65,7 +65,13 @@
   <script>
     document.createElement = function (name, options) {
       const el = Document.prototype.createElement.call(this, name, options);
-      if (el.localName === 'link') el.crossOrigin = 'anonymous';
+      if (el.localName === 'link') {
+        el.crossOrigin = 'anonymous';
+        // The site has its own Inter: the kit's links to this font host get no address, so they load nothing.
+        el.setAttribute = (key, value) => {
+          if (!String(value).startsWith('https://fonts.bunny.net')) Element.prototype.setAttribute.call(el, key, value);
+        };
+      }
       return el;
     };
   </script>
@@ -84,7 +90,7 @@
       ]) {
         first?.before(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL(`${name}.css`, first.href) }));
       }
-      for (const link of document.querySelectorAll('link[href^="https://fonts.bunny.net"]')) link.remove();
+      for (const link of document.querySelectorAll('link:not([href])')) link.remove();
       delete document.createElement;
     }
     // A kit update may add an import that the list above lacks.
