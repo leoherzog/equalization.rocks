@@ -39,5 +39,9 @@ export function installWakeLock({ store }, { hold = holdAwake, afterStopMs = get
   }
 
   follow('transport', ({ state }) => state === 'playing' || state === 'count-in', afterStopMs);
-  follow('imports', (jobs) => Object.values(jobs).some((job) => job.status === 'queued' || job.status === 'running'), 0);
+  follow('imports', (jobs) => {
+    const states = Object.values(jobs).map((job) => job.status);
+    // What is queued behind a paused import waits with it.
+    return states.includes('running') || (states.includes('queued') && !states.includes('paused'));
+  }, 0);
 }

@@ -336,7 +336,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 | `js/ui/key-target.js` | Pure: `innerTarget(e)`, `dialogOpen(doc)`, `inPopup(e)`, `pathElements(e)`, shared by `shortcuts.js` and the keyboard cue source; `isEditable(el)` and `ownsKeys(e, {lastInput})` for the keyboard cue source only (§2.12). |
 | `js/ui/host-tab.js` | Pure: `sessionActive()`, `onSessionTab(fn)` (changes only, not called on joining), from the host's `tabs.js`. |
 | `js/ui/leave.js` | `installLeave(ctx)`: what leaving the tab does (§11.1). |
-| `js/ui/wake-lock.js` | `installWakeLock(ctx)`: holds the screen wake lock of `shared/wake-lock.js` while `store.transport` is `count-in` or `playing`, on phones and tablets also for `limits.awakeAfterStopMs` after that, and while an import is queued or running (§15.6). |
+| `js/ui/wake-lock.js` | `installWakeLock(ctx)`: holds the screen wake lock of `shared/wake-lock.js` while `store.transport` is `count-in` or `playing`, on phones and tablets also for `limits.awakeAfterStopMs` after that, and while an import is queued or running, unless one is paused and none runs (§15.6). |
 | `js/ui/wa.js` | The Web Awesome adapter (§11.2): `readControl`, `writeControl`, `setOptions`, `setInnerAria`, `applyInnerAria`, `setPressed`, `setProgress`, `readoutRow`, `setText`, `innerControl`. |
 
 ### 2.5 Storage

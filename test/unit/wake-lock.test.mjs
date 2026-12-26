@@ -81,6 +81,16 @@ describe('installWakeLock', () => {
     }
   });
 
+  test('not held by an import that waits behind a paused one', async () => {
+    const { r } = await rig();
+    r.store.set('imports.job-2', { status: 'queued' });
+    for (const [status, held] of /** @type {const} */ ([['running', 1], ['paused', 0], ['running', 1]])) {
+      r.store.set('imports.job-1', { status });
+      await settle();
+      assert.equal(r.held, held, status);
+    }
+  });
+
   test('given up while the page is hidden and asked for again on return', async () => {
     const { r } = await rig();
     await r.play('playing');
