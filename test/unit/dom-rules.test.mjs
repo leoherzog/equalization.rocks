@@ -1,5 +1,5 @@
 // The static rules for converted script files: node --test test/unit/dom-rules.test.mjs
-// Runs tools/check-converted.mjs over js/, workers/ and worklets/, and tests its comment scanner and rules.
+// Runs tools/check-converted.mjs over js/, shared/, workers/ and worklets/, and tests its comment scanner and rules.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,9 +15,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 /** Files exempt from the rules while they still drove the transplanted native markup. Every view is converted, so it stays empty. */
 const PENDING = [];
 
-/** Every script under the three published folders, '/'-separated and relative to the repository. */
+/** Every script under the four published folders, '/'-separated and relative to the repository. */
 function scripts() {
-  return ['js', 'workers', 'worklets']
+  return ['js', 'shared', 'workers', 'worklets']
     .flatMap((dir) => readdirSync(path.join(ROOT, dir), { recursive: true }).map((f) => `${dir}/${String(f).split(path.sep).join('/')}`))
     .filter((f) => /\.m?js$/.test(f))
     .sort();

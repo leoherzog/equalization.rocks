@@ -53,7 +53,7 @@ describe('tools/build-site.mjs', () => {
       'index.html', '404.html', 'styles.css', 'app.js', 'tabs.js', 'signalchain.js', 'mixer.js', 'effects.js',
       'mixer-worker.js', 'mixer-worklet.js', 'separation-model.js',
       'separation-runtime.js', 'separation-worker.js',
-      'js', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
+      'js', 'shared', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
     ]);
     assert.deepEqual([...PAGES_CONFIG], ['_headers']);
     assert.ok(NOT_SITE.includes('.npmrc'), '.npmrc (the tracked registry config) is never published');

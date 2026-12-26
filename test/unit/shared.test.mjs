@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { DEVICE_KEY, LIMITS, getDevice, isCoarse, onCoarseChange, readDevice, setDevice, setDeviceOverride } from '../../shared/device.js';
 import { audioAccept, splitAccepted } from '../../shared/accept.js';
 import { note, readLog } from '../../shared/flight-log.js';
+import { blankComments } from '../../tools/check-converted.mjs';
 
 const SHARED = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../shared');
 const FILES = readdirSync(SHARED).filter((f) => f.endsWith('.js'));
@@ -168,8 +169,7 @@ describe('files of shared/', () => {
     /** @type {Record<string, RegExp[]>} */
     const ALLOWED = {};
     for (const file of FILES) {
-      const source = readFileSync(path.join(SHARED, file), 'utf8');
-      const code = source.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+      const code = blankComments(readFileSync(path.join(SHARED, file), 'utf8'));
       for (const spec of code.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) assert.match(spec[1], /^\.\/[\w-]+\.js$/, `${file} imports ${spec[1]}`);
       for (const re of NEWER) {
         if (!(ALLOWED[file] ?? []).includes(re)) assert.doesNotMatch(code, re, file);

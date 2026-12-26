@@ -19,12 +19,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url))); // resolve() drops the trailing '/'
 
-/** Top-level files and folders the site serves: the host page and its tabs, Session Musician's tree, vendor/. */
+/** Top-level files and folders the site serves: the host page and its tabs, Session Musician's tree, the modules of all tools (shared/), vendor/. */
 export const SITE = Object.freeze([
   'index.html', '404.html', 'styles.css', 'app.js', 'tabs.js', 'signalchain.js', 'mixer.js', 'effects.js',
   'mixer-worker.js', 'mixer-worklet.js', 'separation-model.js',
   'separation-runtime.js', 'separation-worker.js',
-  'js', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
+  'js', 'shared', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
 ]);
 /** Files Pages reads from the output folder and does not serve. */
 export const PAGES_CONFIG = Object.freeze(['_headers']);

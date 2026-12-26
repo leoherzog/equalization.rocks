@@ -5,7 +5,7 @@
 //
 // It catches the mistakes that are easy to make and hard to see in a browser run: building markup from
 // strings, selectors and helpers that only match the old native controls, and lookups of ids that the page no
-// longer has. test/unit/dom-rules.test.mjs runs it over js/, workers/ and worklets/.
+// longer has. test/unit/dom-rules.test.mjs runs it over js/, shared/, workers/ and worklets/.
 //
 // Comments are not checked. Every rule reads a "code view" of the file in which comments are replaced by
 // spaces (newlines stay, so line numbers hold): a comment may name an old id or an old framework to explain
