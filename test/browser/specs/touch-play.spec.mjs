@@ -323,6 +323,8 @@ export default async ({ page, baseURL, log, device: on }) => {
       await tap(page, button);
       await near(x).catch(async () => check(false, `${button} should go to ${x}, the song is at ${(await song()).x}`));
     }
+    // After a finger the arrows are a pedal's; Tab gives them to the slider.
+    await page.keyboard.press('Tab');
     await page.focus('#position [role="slider"]');
     for (const [key, x] of [['ArrowRight', 6], ['ArrowUp', 8], ['ArrowLeft', 6], ['ArrowDown', 4]]) {
       await page.keyboard.press(key);

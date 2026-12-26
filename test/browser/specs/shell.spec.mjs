@@ -1100,7 +1100,7 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
         starting: Boolean(document.getElementById('session-loading')),
       };
     });
-    check(Object.keys(r.status).length === 18, `feature statuses: ${Object.keys(r.status).length}`);
+    check(Object.keys(r.status).length === r.FEATURES.length, `feature statuses: ${Object.keys(r.status).length}`);
     for (const f of r.FEATURES) {
       check(r.status[f] === 'loaded', `${f} is ${r.status[f]}`);
     }

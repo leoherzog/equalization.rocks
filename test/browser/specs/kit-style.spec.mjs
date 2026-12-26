@@ -14,6 +14,10 @@ export default async ({ page, baseURL, log }) => {
   page.on('request', (req) => { if (new URL(req.url()).hostname === 'fonts.bunny.net') fontHost.push(req.url()); });
   await page.goto(new URL('#signal-chain', baseURL).href, { waitUntil: 'load' });
   await page.waitForFunction(() => customElements.get('wa-button') && !document.documentElement.classList.contains('wa-cloak'), null, { timeout: 30000 });
+  // index.html links the sheets that its list lacks only after `load`.
+  await page.waitForFunction(() => [...document.querySelectorAll('link[rel="stylesheet"]')].every((l) => {
+    try { return l.sheet?.cssRules.length > 0; } catch { return false; }
+  }), null, { timeout: 10000 }).catch(() => {});
   await page.evaluate(() => document.fonts.ready);
   const r = await page.evaluate(() => {
     const links = [...document.querySelectorAll('link[rel="stylesheet"]')];
