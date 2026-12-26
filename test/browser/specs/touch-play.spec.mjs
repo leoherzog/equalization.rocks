@@ -568,13 +568,17 @@ export default async ({ page, baseURL, log, device: on }) => {
   });
 
   await step('without a song: every button is off, and the last song is offered', async () => {
+    // As after a start whose own open failed: there is an offer only once the session has let the song go.
     await page.evaluate(async () => {
       const ctx = window.__session;
-      await ctx.services.session.close();
+      let song = null;
       window.__opened = 0;
-      ctx.services.restore = { pending: () => ({ songId: 'x', title: 'On the Stand', x: 4 }), open: async () => { window.__opened++; return true; } };
-      location.hash = '#session/library';
+      ctx.services.restore = { pending: () => song, open: async () => { window.__opened++; return true; } };
+      await ctx.services.session.close();
+      song = { songId: 'x', title: 'On the Stand', x: 4 };
     });
+    await page.waitForFunction(() => document.querySelector('#play-empty wa-button').checkVisibility(), null, { timeout: 2000 }).catch(() => check(false, 'no offer before the next change of view'));
+    await page.evaluate(() => { location.hash = '#session/library'; });
     await page.waitForFunction(() => document.getElementById('play').hidden);
     const off = await page.evaluate(() => [...document.querySelectorAll('#cue-play, #bar-steps > *, #quick-keys > *, #tempo-steps > *')].map((b) => b.disabled));
     check(off.length === 11 && off.every(Boolean), `without a song: ${off}`);

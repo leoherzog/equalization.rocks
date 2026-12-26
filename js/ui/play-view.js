@@ -482,7 +482,8 @@ class PlayView {
     if (this.titleEl) this.titleEl.textContent = '';
     this.songId = null;
     this.renderStatus();
-    this.renderEmpty();
+    // The song that the page opened by itself may have failed: js/play/restore.js offers it once the session has let it go.
+    void this.session.settled.then(() => setTimeout(() => this.renderEmpty()));
     this.renderKeys();
     this.renderMini();
     this.sectionList?.replaceChildren();
