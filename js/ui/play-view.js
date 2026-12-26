@@ -5,11 +5,17 @@
 //   "Finishing analysis…") in `#play-status`.
 // - Position: the timeline canvas, the `#position` scrubber and `#position-readout`, polled from
 //   `engine.audibleState()` in requestAnimationFrame (§7.7). The scrubber is a wa-slider: its spoken value comes
-//   from its `valueFormatter`, which changes its text at most once per bar while playing.
+//   from its `valueFormatter`, which changes its text at most once per bar while playing. During a drag on either the
+//   readout names the beat where the seek will land. The arrow keys on it go bar by bar.
 // - Play/Pause (one button whose text changes, no aria-pressed), Stop, To start; the sections strip of wa-buttons
 //   (accent look and `aria-current` on the section being heard; `data-queued` plus a clock icon from `store.cues`;
 //   the bar range as a tooltip and a description); tempo (50–150 %, a warning under 75 % in the slider's
 //   hint); the song's count-in override; the section loop.
+// - For fingers, where the keys are missing: Play again in the Cues card and, while another view shows, beside Settings
+//   (`#mini-play`); steps by a bar and of the tempo; `#quick-keys` (loop this section, hear my part, Previous, Tap tempo).
+//   styles.css shows them on coarse pointers only.
+// - What the system does to the sound (`store.audioLife`) goes to `#play-status` too; `#play-empty` offers the song of the
+//   last visit (`services.restore`); a sound that crackles brings the offer of a larger buffer in `#alerts`.
 // - `#debug-overlay` shows engine timing while Settings → `debugOverlay` is on.
 // - Chords and key (§2.10): `renderSong` builds the
 //   chord lane from `analysis.chords` and `analysis.key` (`chordLane`, chord-names.js) and hands it to the
@@ -21,15 +27,18 @@
 //   ("· C major"), whatever its confidence.
 // Every action goes through `ctx.services.session`. No DOM access at import time.
 
+import { isCoarse, onCoarseChange } from '../../shared/device.js';
+import { lastInput } from '../../shared/input-mode.js';
 import { EV, on } from '../contracts/events.js';
+import { snapToGrid } from '../engine/planner.js';
 import { TEMPO_WARN_PCT } from '../play/session.js';
 import { chordAt, chordLane, keyName, spokenNotes } from './chord-names.js';
 import { barBeat, fmtBpm, fmtIsoDuration, fmtTime } from './format.js';
 import { sessionActive } from './host-tab.js';
-import { onViewChange } from './router.js';
+import { currentView, onViewChange } from './router.js';
 import { ChordStrip } from './chord-strip.js';
 import { TimelineCanvas } from './timeline-canvas.js';
-import { applyInnerAria, setInnerAria, setOptions } from './wa.js';
+import { applyInnerAria, setInnerAria, setOptions, setPressed, setText } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../play/session.js').SongSession} SongSession */
@@ -37,6 +46,19 @@ import { applyInnerAria, setInnerAria, setOptions } from './wa.js';
 
 /** Edge kinds drawn as markers on the timeline (the loop has its own range; seeks and ends are not cues). */
 const MARKED_EDGES = new Set(['again', 'next', 'previous', 'vamp', 'out', 'improv']);
+
+/** What `store.audioLife` says in `#play-status`. */
+const AUDIO_TEXT = Object.freeze({
+  running: '',
+  interrupted: 'Another app or a call stopped the sound. Press Play to go on.',
+  blocked: 'The device is still using the audio. End the call or the other sound, then press Play.',
+});
+
+/** The slider keys that go to the bar before or after. */
+const BAR_KEYS = Object.freeze({ ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 });
+
+/** The tempo buttons announce the tempo at most this often. */
+const TEMPO_SAY_MS = 1000;
 
 /** The bar range of a section for its button's tooltip and description: "Bars 18–33" or "Bar 5". @param {{ startBar: number, endBar: number }} sec */
 function barsText(sec) {
@@ -50,6 +72,20 @@ export function spokenTime(s) {
   const sec = t % 60;
   const part = (/** @type {number} */ n, /** @type {string} */ unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
   return m ? `${part(m, 'minute')} ${part(sec, 'second')}` : part(sec, 'second');
+}
+
+/**
+ * The start of the bar before or after the one at x, or null when there is none. The pickup before the first bar
+ * counts as one.
+ * @param {import('../contracts/grid.js').Grid} grid
+ * @param {number} x
+ * @param {number} dir −1 or 1
+ * @returns {number|null}
+ */
+export function barStep(grid, x, dir) {
+  const bar = grid.barAt(x).bar + dir;
+  if (bar >= grid.nBars || bar < (grid.barStart(0) > 0 ? -1 : 0)) return null;
+  return grid.barStart(bar);
 }
 
 /**
@@ -74,7 +110,17 @@ class PlayView {
   /** @type {AppContext} */ ctx;
   /** @type {SongSession} */ session;
   /** @type {TimelineCanvas|null} */ timeline = null;
+  /** A drag on the scrubber; `dragging`: on the timeline. */
   scrubbing = false;
+  dragging = false;
+  /** Where the last bar step lands, and when that is heard (Infinity: not known yet). @type {{ x: number, t: number }|null} */ step = null;
+  /** The song that last began to load. @type {string|null} */ songId = null;
+  /** Whether the timeline and the chord strip are in the window. */ inWindow = true;
+  /** What `setPressed` last wrote. @type {Map<object, boolean>} */ pressed = new Map();
+  /** Whether the larger buffer has been offered. */ offered = false;
+  /** The session's status text. */ status = '';
+  tempoSaid = -Infinity;
+  /** @type {any} */ tempoTimer = null;
   /** @type {number|null} */ raf = null;
   lastReadout = '';
   lastValueText = '';
@@ -107,6 +153,13 @@ class PlayView {
     /** wa-slider @type {any} */ this.position = $('position');
     this.readout = $('position-readout');
     /** wa-button @type {any} */ this.playBtn = $('play-pause');
+    /** wa-button @type {any} */ this.miniPlay = $('mini-play');
+    /** wa-buttons @type {any[]} */ this.playBtns = [this.playBtn, $('cue-play'), this.miniPlay].filter(Boolean);
+    this.tempoSteps = $('tempo-steps');
+    /** wa-button @type {any} */ this.loopHere = $('loop-here');
+    /** wa-button @type {any} */ this.partMute = $('part-mute');
+    /** The buttons for fingers: wa-buttons. @type {any[]} */
+    this.touchBtns = [...document.querySelectorAll('#cue-play, #bar-steps > *, #quick-keys > *, #tempo-steps > *')];
     /** wa-button @type {any} */ this.stopBtn = $('stop');
     /** wa-button @type {any} */ this.startBtn = $('to-start');
     this.sectionList = $('section-list');
@@ -130,8 +183,22 @@ class PlayView {
 
   mount() {
     if (this.canvas) {
-      this.timeline = new TimelineCanvas(this.canvas, { onSeek: (x) => this.session.seek(x, { quantize: 'beat' }) });
+      this.timeline = new TimelineCanvas(this.canvas, {
+        onSeek: (x) => this.session.seek(x, { quantize: 'beat' }),
+        onScrub: (x) => {
+          this.dragging = x !== null;
+          if (x !== null) this.renderReadout(this.landing(x));
+        },
+      });
+      // Drawing them costs a phone much of its processor, and there they are often scrolled away.
+      new IntersectionObserver((entries) => { this.inWindow = entries[entries.length - 1].isIntersecting; })
+        .observe(/** @type {Element} */ (this.canvas.parentElement));
     }
+    // The song of the last visit, offered under the empty view.
+    /** wa-button @type {any} */ this.resumeBtn = document.createElement('wa-button');
+    this.resumeBtn.hidden = true;
+    this.resumeBtn.setAttribute('variant', 'brand');
+    this.empty?.append(' ', this.resumeBtn);
     this.bind();
     // The key hints are declared on the hosts (data-aria-keyshortcuts); they belong on the controls inside.
     for (const card of this.cards) applyInnerAria(card);
@@ -148,13 +215,23 @@ class PlayView {
     const { store, settings, bus } = this.ctx;
     store.subscribe('transport', (t) => this.onTransport(t));
     store.subscribe('countIn', (c) => this.renderCountIn(c));
-    store.subscribe('loop', (l) => this.renderLoop(l));
+    store.subscribe('loop', (l) => { this.renderLoop(l); this.renderKeys(); });
     store.subscribe('cues', () => this.renderQueued());
+    store.subscribe('mix', () => this.renderKeys());
+    store.subscribe('follow', () => this.renderKeys());
+    settings.subscribe('headphones', () => this.renderKeys());
+    store.subscribe('audioLife', () => this.renderStatus());
+    on(bus, EV.AUDIO_LIFE, (d) => { if (/** @type {any} */ (d).crackling) this.offerBuffer(); });
     settings.subscribe('debugOverlay', (v) => this.setDebug(Boolean(v)));
     on(bus, EV.EDGE_COMMITTED, (d) => this.onEdge(/** @type {any} */ (d).edge, true));
     on(bus, EV.EDGE_PASSED, (d) => this.onEdge(/** @type {any} */ (d).edge, false));
     on(bus, EV.EDGE_CANCELLED, (d) => this.onEdge(/** @type {any} */ (d).edge, false));
-    onViewChange(() => this.kick());
+    onViewChange(() => {
+      this.renderMini();
+      this.renderEmpty();
+      this.kick();
+    });
+    onCoarseChange(() => this.renderMini());
     this.setDebug(Boolean(settings.get('debugOverlay')));
     this.setStatus(s.status);
     if (s.loaded) this.onLoaded();
@@ -162,16 +239,42 @@ class PlayView {
   }
 
   bind() {
-    this.playBtn?.addEventListener('click', () => this.session.togglePlay());
+    for (const btn of this.playBtns) btn.addEventListener('click', () => this.session.togglePlay());
     this.stopBtn?.addEventListener('click', () => this.session.stop());
     this.startBtn?.addEventListener('click', () => this.session.toStart());
+
+    document.getElementById('bar-back')?.addEventListener('click', () => this.stepBar(-1));
+    document.getElementById('bar-forward')?.addEventListener('click', () => this.stepBar(1));
+    this.loopHere?.addEventListener('click', () => this.session.toggleLoopSection());
+    this.partMute?.addEventListener('click', () => this.session.toggleGuide());
+    this.tempoSteps?.addEventListener('click', (e) => {
+      const btn = /** @type {any} */ (/** @type {HTMLElement} */ (e.target)?.closest?.('wa-button[data-tempo]'));
+      if (btn && !btn.disabled) this.stepTempo(Number(btn.dataset.tempo));
+    });
+    this.resumeBtn.addEventListener('click', () => /** @type {any} */ (this.ctx.services).restore.open());
+
+    // `scroll-padding` in styles.css keeps the focus above the dock, but WebKit does not scroll for a wa-select. Not after a
+    // touch: when the page moves under the finger, the tap misses.
+    this.view?.addEventListener('focusin', (/** @type {FocusEvent} */ e) => {
+      const el = /** @type {HTMLElement} */ (e.target);
+      if (el.localName === 'wa-select' && isCoarse() && lastInput() !== 'touch') el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
 
     const pos = this.position;
     if (pos) {
       pos.addEventListener('pointerdown', () => { this.scrubbing = true; });
       pos.addEventListener('input', () => {
-        if (this.scrubbing) this.renderReadout(Number(pos.value), { preview: true });
+        if (this.scrubbing) this.renderReadout(this.landing(Number(pos.value)));
       });
+      // Before the kit's own handler: its step of 0.01 s ends on the beat that is already playing.
+      pos.addEventListener('keydown', (e) => {
+        const dir = Object.hasOwn(BAR_KEYS, e.key) ? BAR_KEYS[/** @type {keyof typeof BAR_KEYS} */ (e.key)] : 0;
+        if (!dir || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || pos.disabled) return;
+        e.preventDefault();
+        e.stopPropagation();
+        // A held key runs through a song that stands still; a song that plays takes one step for each press.
+        if (!e.repeat || !this.session.playing) this.stepBar(dir);
+      }, { capture: true });
       pos.addEventListener('change', () => {
         this.scrubbing = false;
         this.session.seek(Number(pos.value), { quantize: 'beat' });
@@ -212,9 +315,119 @@ class PlayView {
     return Number.isInteger(n) ? n : undefined;
   }
 
+  /** Go to the start of the bar before or after this one. @param {number} dir −1 or 1 */
+  stepBar(dir) {
+    const grid = this.session.grid;
+    const st = this.session.position();
+    if (!grid || !st) return;
+    // Quick presses count from where the last one goes, until that jump is heard.
+    const x = barStep(grid, this.step && st.t < this.step.t ? this.step.x : st.x, dir);
+    if (x === null) return;
+    // On the beat: a jump that waits for the bar line would find the next bar already there.
+    void this.session.seek(x, { quantize: 'beat' }).then((r) => { if (!r?.edge) this.step = null; });
+    if (this.session.playing) this.step = { x: this.landing(x), t: Infinity };
+  }
+
+  /** Where a seek to x lands: on the nearest beat while the song plays, on x itself while it stands. @param {number} x */
+  landing(x) {
+    const grid = this.session.grid;
+    return grid && this.session.playing ? Math.min(snapToGrid(grid, x, 'beat'), grid.duration - 0.01) : x;
+  }
+
+  /** Every tap counts at once, but only the last tempo of a quick run is spoken. @param {number} delta percent */
+  stepTempo(delta) {
+    clearTimeout(this.tempoTimer);
+    const wait = this.tempoSaid + TEMPO_SAY_MS - performance.now();
+    if (wait <= 0) {
+      this.tempoSaid = performance.now();
+      this.session.nudgeTempo(delta); // announces it
+      return;
+    }
+    const pct = () => this.ctx.store.get('transport').tempoPct;
+    this.session.setTempo(pct() + delta);
+    this.tempoTimer = setTimeout(() => {
+      this.tempoSaid = performance.now();
+      this.ctx.announce(`Tempo ${pct()}%`);
+    }, wait);
+  }
+
   /** @param {string} text */
   setStatus(text) {
-    if (this.statusEl) this.statusEl.textContent = text ?? '';
+    this.status = text ?? '';
+    this.renderStatus();
+  }
+
+  /** What stopped the sound comes first, but Play cannot help a song that is still loading. */
+  renderStatus() {
+    const { state } = this.ctx.store.get('audioLife');
+    const stopped = this.session.loaded ? AUDIO_TEXT[/** @type {keyof typeof AUDIO_TEXT} */ (state)] : '';
+    if (this.statusEl) setText(this.statusEl, stopped || this.status);
+  }
+
+  /** The offer to go on with the song of the last visit. */
+  renderEmpty() {
+    const last = /** @type {any} */ (this.ctx.services).restore?.pending() ?? null;
+    this.resumeBtn.hidden = !last;
+    if (last) setText(this.resumeBtn, `Continue with ${last.title}`);
+  }
+
+  /** Play beside Settings: on a touch screen, while a song is open and another view shows. */
+  renderMini() {
+    if (this.miniPlay) this.miniPlay.hidden = !(this.session.loaded && isCoarse() && currentView() !== 'play');
+  }
+
+  /** The buttons for fingers: off without a song, and each where it can do nothing. */
+  renderKeys() {
+    const { session } = this;
+    const { store } = this.ctx;
+    const part = session.instrumentStem;
+    const noPart = !part || session.guideForced;
+    for (const btn of this.touchBtns) {
+      btn.disabled = !session.loaded || (btn === this.partMute && noPart)
+        || (btn.dataset.cue === 'tap-tempo' && Boolean(store.get('follow').enabled));
+    }
+    this.press(this.loopHere, store.get('loop').enabled);
+    // Pressed while you hear your part.
+    this.press(this.partMute, !noPart && store.get('mix')[part]?.mute === false);
+  }
+
+  /** Show a toggle's state; nothing on no change, since the button would render again. @param {any} btn @param {boolean} on */
+  press(btn, on) {
+    if (!btn || this.pressed.get(btn) === on) return;
+    this.pressed.set(btn, on);
+    void setPressed(btn, on);
+  }
+
+  /** Once per page: the sound has gaps, and the setting that ends them costs some delay. */
+  offerBuffer() {
+    const alerts = document.getElementById('alerts');
+    if (!alerts || this.offered) return;
+    this.offered = true;
+    const callout = document.createElement('wa-callout');
+    callout.setAttribute('variant', 'warning');
+    callout.setAttribute('size', 's');
+    callout.setAttribute('role', 'alert');
+    const row = document.createElement('div');
+    row.className = 'wa-split wa-gap-s';
+    const text = document.createElement('p');
+    text.textContent = 'The sound crackles. Use a larger buffer?';
+    const buttons = document.createElement('div');
+    buttons.className = 'wa-cluster wa-gap-xs';
+    for (const [label, appearance] of [['Use a larger buffer', 'accent'], ['Dismiss', 'plain']]) {
+      const btn = document.createElement('wa-button');
+      btn.setAttribute('size', 's');
+      btn.setAttribute('appearance', appearance);
+      btn.dataset.action = 'dismiss-alert'; // js/ui/errors.js takes the callout away
+      btn.textContent = label;
+      buttons.append(btn);
+    }
+    buttons.firstElementChild?.addEventListener('click', () => {
+      this.ctx.settings.set('audioBuffer', 'steady');
+      void /** @type {any} */ (this.session).restartAudio();
+    });
+    row.append(text, buttons);
+    callout.append(row);
+    alerts.prepend(callout);
   }
 
   /** @param {boolean} on */
@@ -229,6 +442,11 @@ class PlayView {
     for (const card of this.cards) card.hidden = false;
     if (this.titleEl) this.titleEl.textContent = d.title ?? '';
     this.setDisabled(true);
+    this.renderKeys();
+    this.renderMini();
+    // On a stand the chords and the sections of a new song should show without a swipe, and above them what it waits for.
+    if (d.songId !== this.songId && isCoarse()) this.statusEl.scrollIntoView({ block: 'start', behavior: 'instant' });
+    this.songId = d.songId;
   }
 
   onLoaded() {
@@ -243,6 +461,8 @@ class PlayView {
     this.setDisabled(false);
     this.renderCountIn(this.ctx.store.get('countIn'));
     this.renderLoop(this.ctx.store.get('loop'));
+    this.renderKeys();
+    this.renderMini();
     this.onTransport(this.ctx.store.get('transport'));
     this.kick();
   }
@@ -261,6 +481,12 @@ class PlayView {
     if (this.empty) this.empty.hidden = false;
     for (const card of this.cards) card.hidden = true;
     if (this.titleEl) this.titleEl.textContent = '';
+    this.songId = null;
+    this.renderStatus();
+    // The song that the page opened by itself may have failed: js/play/restore.js offers it once the session has let it go.
+    void this.session.settled.then(() => setTimeout(() => this.renderEmpty()));
+    this.renderKeys();
+    this.renderMini();
     this.sectionList?.replaceChildren();
     for (const sel of [this.loopFrom, this.loopTo]) if (sel) void setOptions(sel, []);
     this.committed.clear();
@@ -345,7 +571,8 @@ class PlayView {
   onTransport(t) {
     if (!t || !this.session.loaded) return;
     const playing = t.state === 'playing' || t.state === 'count-in';
-    if (this.playBtn) this.playBtn.textContent = playing ? 'Pause' : 'Play';
+    if (!playing) this.step = null;
+    for (const btn of this.playBtns) setText(btn, playing ? 'Pause' : 'Play');
     if (this.tempo && Number(this.tempo.value) !== t.tempoPct) this.tempo.value = Number(t.tempoPct);
     this.renderTempo(t.tempoPct);
     this.kick();
@@ -437,6 +664,8 @@ class PlayView {
   /** @param {any} edge @param {boolean} add */
   onEdge(edge, add) {
     if (!edge?.id) return;
+    // The jump of the last bar step, not of an earlier one, which can be heard while the last is on its way.
+    if (edge.kind === 'seek' && edge.landX === this.step?.x) this.step = edge.status === 'cancelled' ? null : { x: edge.landX, t: edge.tOut };
     if (add && MARKED_EDGES.has(edge.kind)) this.committed.set(edge.id, { x: edge.cutX, kind: edge.kind });
     else if (!this.committed.delete(edge.id)) return;
     this.renderQueued();
@@ -473,7 +702,7 @@ class PlayView {
     const playing = st.state === 'playing' || st.state === 'count-in';
     this.playingNow = playing;
     if (visible) {
-      this.timeline?.draw({ x: st.x, playing });
+      if (this.inWindow) this.timeline?.draw({ x: st.x, playing });
       if (!this.scrubbing && this.position) {
         // On the slider's 0.01 s step grid (an off-step value is invalid), and only when that value changes:
         // each write re-renders the slider.
@@ -481,7 +710,7 @@ class PlayView {
         const v = Math.min(Math.round(Math.max(0, st.x) * 100) / 100, Number.isFinite(max) ? Math.floor(max * 100) / 100 : Infinity);
         if (Number(this.position.value) !== v) this.position.value = v;
       }
-      if (!this.scrubbing) this.renderReadout(st.x, { state: st.state, bar: st.bar, beat: st.beat, playing });
+      if (!this.scrubbing && !this.dragging) this.renderReadout(st.x, { state: st.state, bar: st.bar, beat: st.beat, playing });
       if (st.section !== this.currentSection) {
         this.currentSection = st.section;
         for (const btn of this.sectionList?.querySelectorAll('wa-button[data-section]') ?? []) {
@@ -490,6 +719,7 @@ class PlayView {
           el.setAttribute('appearance', current ? 'accent' : 'outlined');
           el.setAttribute('variant', current ? 'brand' : 'neutral');
           void setInnerAria(el, { 'aria-current': current ? 'true' : null });
+          if (current) this.showSection(el);
         }
       }
     }
@@ -500,16 +730,25 @@ class PlayView {
     this.raf = requestAnimationFrame((t) => this.frame(t));
   }
 
+  /** Bring the current section into the row, where it is one row that scrolls (styles.css); the page stays. @param {HTMLElement} btn */
+  showSection(btn) {
+    const list = /** @type {HTMLElement} */ (this.sectionList);
+    if (list.scrollWidth <= list.clientWidth) return;
+    const row = list.getBoundingClientRect();
+    const box = btn.getBoundingClientRect();
+    list.scrollLeft += box.left + box.width / 2 - row.left - row.width / 2;
+  }
+
   /**
    * Position readout "Bar 12.3 · 1:02.5 of 3:42 · Am7" (with the chord at the position when the song has chords:
    * the chord strip in text). The scrubber speaks `positionText` through its formatter.
    * @param {number} x
-   * @param {{ preview?: boolean, state?: string, bar?: number, beat?: number, playing?: boolean }} [o]
+   * @param {{ state?: string, bar?: number, beat?: number, playing?: boolean }} [o]
    */
   renderReadout(x, o = {}) {
     const grid = this.session.grid;
     if (!grid || !this.readout) return;
-    this.chordStrip.draw(x);
+    if (this.inWindow) this.chordStrip.draw(x);
     const mp = o.bar === undefined ? grid.musicalPos(x) : { bar: o.bar, beat: o.beat ?? 0 };
     const D = grid.duration;
     const prefix = o.state === 'count-in' ? 'Counting in · ' : '';
@@ -533,12 +772,14 @@ class PlayView {
 
   /**
    * The scrubber's spoken value, "Bar 12 of 40, 1 minute 2 seconds, chord A minor seven". While the song plays
-   * it changes at most once per bar, so a screen reader is not flooded; while paused or scrubbing it follows x.
+   * it changes at most once per bar, so a screen reader is not flooded; while paused or scrubbing it follows x, and
+   * a drag names the beat where the seek will land.
    * @param {number} x
    */
   positionText(x) {
     const grid = this.session.grid;
     if (!grid) return spokenTime(x);
+    if (this.scrubbing) x = this.landing(x);
     const bar = grid.musicalPos(x).bar;
     if (this.playingNow && !this.scrubbing && bar === this.lastBar && this.lastValueText) return this.lastValueText;
     this.lastBar = bar;

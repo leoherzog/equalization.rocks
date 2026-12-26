@@ -239,6 +239,7 @@
         <!-- Non-blocking errors: wa-callout cards added by js/ui/errors.js. -->
         <div id="alerts" class="wa-stack wa-gap-s"></div>
         <div class="wa-cluster wa-justify-content-end">
+          <wa-button id="mini-play" size="s" variant="brand" hidden>Play</wa-button>
           <wa-button id="open-settings" size="s" appearance="outlined" data-dialog="open settings">
             <wa-icon slot="start" name="gear"></wa-icon>
             Settings
@@ -404,11 +405,23 @@
                       <figcaption><output id="position-readout" for="position" aria-live="off"></output></figcaption>
                     </figure>
 
+                    <wa-button-group id="bar-steps" label="Move by bars">
+                      <wa-button id="bar-back" size="s" appearance="outlined">Back a bar</wa-button>
+                      <wa-button id="bar-forward" size="s" appearance="outlined">Forward a bar</wa-button>
+                    </wa-button-group>
+
                     <wa-button-group label="Transport">
                       <wa-button id="play-pause" variant="brand" data-aria-keyshortcuts="Space">Play</wa-button>
                       <wa-button id="stop" appearance="outlined">Stop</wa-button>
                       <wa-button id="to-start" appearance="outlined" data-aria-keyshortcuts="Home">To start</wa-button>
                     </wa-button-group>
+
+                    <div id="quick-keys" class="wa-cluster wa-gap-xs">
+                      <wa-button id="loop-here" size="s" appearance="outlined">Loop here</wa-button>
+                      <wa-button id="part-mute" size="s" appearance="outlined">My part</wa-button>
+                      <wa-button size="s" appearance="outlined" data-cue="previous">Previous</wa-button>
+                      <wa-button size="s" appearance="outlined" data-cue="tap-tempo">Tap tempo</wa-button>
+                    </div>
 
                     <nav id="song-sections" aria-label="Song sections">
                       <ol id="section-list" class="wa-cluster wa-gap-xs wa-list-plain"></ol>
@@ -422,20 +435,21 @@
                 <wa-card id="cues" hidden>
                   <h3 slot="header" id="cues-title" class="wa-heading-m">Cues</h3>
                   <div class="wa-stack wa-gap-m">
-                    <!-- Two nested grids: four across when wide, two by two when narrow, never three and one. -->
-                    <div id="cue-buttons" class="wa-grid wa-gap-s">
-                      <div class="wa-grid wa-gap-s">
-                        <wa-button size="xl" appearance="outlined" data-cue="again" data-aria-keyshortcuts="PageUp">Again</wa-button>
-                        <wa-button size="xl" variant="brand" data-cue="next" data-aria-keyshortcuts="PageDown">Next</wa-button>
-                      </div>
-                      <div class="wa-grid wa-gap-s">
-                        <wa-button size="xl" variant="brand" appearance="outlined" data-cue="vamp" data-aria-keyshortcuts="V">Vamp</wa-button>
-                        <wa-button size="xl" variant="neutral" appearance="accent" data-cue="out" data-aria-keyshortcuts="End">Out</wa-button>
+                    <div class="wa-flank wa-gap-s">
+                      <wa-button id="cue-play" size="xl" variant="brand" appearance="outlined">Play</wa-button>
+                      <!-- Two nested grids: four across when wide, two by two when narrow, never three and one. -->
+                      <div id="cue-buttons" class="wa-grid wa-gap-s">
+                        <div class="wa-grid wa-gap-s">
+                          <wa-button size="xl" appearance="outlined" data-cue="again" data-aria-keyshortcuts="PageUp">Again</wa-button>
+                          <wa-button size="xl" variant="brand" data-cue="next" data-aria-keyshortcuts="PageDown">Next</wa-button>
+                        </div>
+                        <div class="wa-grid wa-gap-s">
+                          <wa-button size="xl" variant="brand" appearance="outlined" data-cue="vamp" data-aria-keyshortcuts="V">Vamp</wa-button>
+                          <wa-button size="xl" variant="neutral" appearance="accent" data-cue="out" data-aria-keyshortcuts="End">Out</wa-button>
+                        </div>
                       </div>
                     </div>
-                    <p class="wa-caption-s">Again repeats the section when it ends. Next goes to the following section and Out to the ending, at the next bar line or the end of the phrase, as set in Settings. Vamp loops the current bars until you press it again.</p>
                     <p><output id="cue-status"></output></p>
-                    <wa-switch id="improvise" name="improvise" hidden>Improvise (light arrangement changes)</wa-switch>
                   </div>
                 </wa-card>
 
@@ -449,6 +463,12 @@
                         </wa-slider>
                         <output id="tempo-readout" for="tempo" aria-live="off">100%</output>
                       </div>
+                      <wa-button-group id="tempo-steps" label="Tempo steps">
+                        <wa-button size="s" appearance="outlined" data-tempo="-5">&minus;5</wa-button>
+                        <wa-button size="s" appearance="outlined" data-tempo="-1">&minus;1</wa-button>
+                        <wa-button size="s" appearance="outlined" data-tempo="1">+1</wa-button>
+                        <wa-button size="s" appearance="outlined" data-tempo="5">+5</wa-button>
+                      </wa-button-group>
                       <div class="wa-grid wa-gap-m">
                         <div class="wa-stack wa-gap-s">
                           <wa-switch id="count-in" name="countIn" data-aria-keyshortcuts="C">Count in before playing</wa-switch>
@@ -506,6 +526,10 @@
                         <p class="wa-caption-s">The Footswitch view can change the keys for Again, Next, Vamp, Out and Tap tempo. Settings can switch the keys L, C, M, F, [&nbsp;and&nbsp;] off.</p>
                       </div>
                     </wa-details>
+
+                    <wa-details summary="What the cues do" appearance="plain">
+                      <p class="wa-caption-s">Again repeats the section when it ends. Next goes to the following section and Out to the ending, at the next bar line or the end of the phrase, as set in Settings. Vamp loops the current bars until you press it again.</p>
+                    </wa-details>
                   </div>
                 </wa-card>
               </div>
@@ -539,6 +563,7 @@
                   <!-- No slot attribute here: improviser.js adds slot="footer" when it un-hides this (an empty footer bar would show otherwise). -->
                   <div id="mixer-footer" hidden>
                     <div class="wa-stack wa-gap-s">
+                      <wa-switch id="improvise" name="improvise" hidden>Improvise (light arrangement changes)</wa-switch>
                       <wa-switch id="intensity-follow" name="intensityFollow" hidden>Follow my intensity</wa-switch>
                       <div id="band-intensity-row" hidden>
                         <span class="wa-form-control-label" id="band-intensity-label">Band intensity</span>

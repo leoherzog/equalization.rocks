@@ -21,8 +21,8 @@
 //     vamp is turned off (nothing cancels it).
 // The cue buttons are four across at 1280 px and two by two at 400 px, each filling its grid cell.
 //
-// The improviser's controls (the Improvise switch in this card, the Stems footer with Follow my intensity and
-// the band intensity meter) are shown once a song is open, and the switch drives `settings.improvise`.
+// The improviser's controls (the Stems footer with the Improvise switch, Follow my intensity and the band intensity
+// meter) are shown once a song is open, and the switch drives `settings.improvise`.
 // The cue buttons are wa-button hosts: their pressed state is read from the button inside (innerAttr), and
 // clicks and keys land on the host, where the delegated listeners look for `wa-button[data-cue]`.
 // No alerts and no EV.ERROR; the runner fails the test on any console error.
@@ -302,7 +302,7 @@ export default async ({ page, baseURL, log }) => {
       await card.updateComplete;
       const footer = document.getElementById('mixer-footer');
       return {
-        improvise: document.getElementById('improvise').hidden,
+        improvise: !footer.contains(document.getElementById('improvise')) || document.getElementById('improvise').hidden,
         follow: document.getElementById('intensity-follow').hidden,
         row: document.getElementById('band-intensity-row').hidden,
         footerHidden: footer.hidden,

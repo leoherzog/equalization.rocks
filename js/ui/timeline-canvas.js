@@ -134,20 +134,23 @@ export class TimelineCanvas {
   #dpr = 1;
   /** @type {Record<string, string>} */ #colors = {};
   /** @type {((x: number) => void) | null} */ #onSeek;
+  /** @type {((x: number|null) => void) | null} */ #onScrub;
   /** @type {number|null} */ #dragX = null;
   /** @type {{ x: number, playing: boolean } | null} */ #last = null;
   /** @type {(() => void)[]} */ #cleanup = [];
 
   /**
    * @param {HTMLCanvasElement} canvas
-   * @param {{ grid?: Grid|null, peaks?: Peaks|null, chords?: LaneChord[]|null, onSeek?: (x: number) => void }} [o]
+   * @param {{ grid?: Grid|null, peaks?: Peaks|null, chords?: LaneChord[]|null, onSeek?: (x: number) => void,
+   *   onScrub?: (x: number|null) => void }} [o] onScrub: the place under the pointer during a drag, null when it ends
    */
-  constructor(canvas, { grid = null, peaks = null, chords = null, onSeek } = {}) {
+  constructor(canvas, { grid = null, peaks = null, chords = null, onSeek, onScrub } = {}) {
     this.#canvas = canvas;
     this.#grid = grid;
     this.#peaks = peaks;
     this.#chords = chords ?? [];
     this.#onSeek = onSeek ?? null;
+    this.#onScrub = onScrub ?? null;
     this.#layer = document.createElement('canvas');
     this.#readColors();
 
@@ -207,12 +210,16 @@ export class TimelineCanvas {
     };
     /** The pointer that scrubs: a second finger on the canvas does nothing. @type {number|null} */
     let scrubber = null;
+    const drag = (/** @type {number|null} */ x) => {
+      this.#dragX = x;
+      this.#onScrub?.(x);
+    };
     const down = (/** @type {PointerEvent} */ e) => {
       // The same pointer may start again: a mouse can lose its release, to a context menu for one.
       if (!this.#grid || e.button !== 0 || (scrubber !== null && scrubber !== e.pointerId)) return;
       scrubber = e.pointerId;
       canvas.setPointerCapture?.(e.pointerId);
-      this.#dragX = xAt(e);
+      drag(xAt(e));
       this.#redrawLast();
       e.preventDefault();
     };
@@ -224,20 +231,24 @@ export class TimelineCanvas {
         return;
       }
       if (e.pointerId !== scrubber) return;
-      this.#dragX = xAt(e);
+      if (!e.buttons) { // the release was lost
+        cancel(e);
+        return;
+      }
+      drag(xAt(e));
       this.#redrawLast();
     };
     const up = (/** @type {PointerEvent} */ e) => {
       if (e.pointerId !== scrubber) return;
       const x = xAt(e);
       scrubber = null;
-      this.#dragX = null;
+      drag(null);
       this.#onSeek?.(x);
     };
     const cancel = (/** @type {PointerEvent} */ e) => {
       if (e.pointerId !== scrubber) return;
       scrubber = null;
-      this.#dragX = null;
+      drag(null);
       this.#redrawLast();
     };
     canvas.addEventListener('pointerdown', down);
