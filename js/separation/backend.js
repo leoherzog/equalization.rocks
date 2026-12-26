@@ -7,7 +7,8 @@
 // without cross-origin isolation, on one thread; change both together.
 
 import { importOrt } from '../util/ort.js';
-import { MIN_GPU_BUFFER, ORT_THREADS } from './policy.js';
+import { rewriteLight } from '../../shared/onnx-rewrite.js';
+import { MIN_GPU_BUFFER, ORT_THREADS, WASM_OPT } from './policy.js';
 
 /** @typedef {import('../contracts/types.js').AdapterInfo} AdapterInfo */
 /** @typedef {{ maxStorageBufferBindingSize: number, maxBufferSize: number }} GpuLimits */
@@ -18,17 +19,17 @@ let ortPromise = null;
 let ortThreads = null;
 
 /**
- * Import the vendored ORT build (native WebGPU EP plus multi-threaded WASM) with its binary from `source`
+ * Import a vendored ORT build (default: native WebGPU EP plus multi-threaded WASM) with its binary from `source`
  * (js/util/ort.js: the CDN for 'hf', the local mirror for 'local') and set its environment:
  * `env.wasm.numThreads`, `proxy = false`, `logLevel = 'error'` (ORT prints warnings through
  * console.error) [RT §1.3]. ORT reads `numThreads` once per worker and
  * throws on a second WASM initialisation, so a second call with a different count throws
  * `Error('ORT already initialised with N threads')`; a caller that needs another count uses a fresh
  * worker (§2.2). A second call with the same count returns the same module.
- * @param {{ numThreads?: number, source?: 'hf'|'local' }} [opts]
+ * @param {{ numThreads?: number, source?: 'hf'|'local', build?: import('../util/ort.js').OrtBuild, maxPages?: number|null }} [opts]
  * @returns {Promise<any>} the ORT module namespace
  */
-export async function loadOrt({ numThreads = ORT_THREADS, source = 'hf' } = {}) {
+export async function loadOrt({ numThreads = ORT_THREADS, source = 'hf', build = 'webgpu', maxPages = null } = {}) {
   if (!Number.isInteger(numThreads) || numThreads < 1) throw new RangeError(`loadOrt: numThreads must be a positive integer, got ${numThreads}`);
   if (ortThreads !== null) {
     if (ortThreads !== numThreads) throw new Error(`ORT already initialised with ${ortThreads} threads`);
@@ -38,7 +39,7 @@ export async function loadOrt({ numThreads = ORT_THREADS, source = 'hf' } = {}) 
     throw new Error('loadOrt: not cross-origin isolated, so ORT would run on one WASM thread (serve with COOP/COEP)');
   }
   ortThreads = numThreads;
-  ortPromise = importOrt({ source }).then((ort) => {
+  ortPromise = importOrt({ source, build, maxPages }).then((ort) => {
     ort.env.wasm.numThreads = numThreads;
     ort.env.wasm.proxy = false;
     ort.env.logLevel = 'error';
@@ -128,6 +129,23 @@ export function createSession(ort, bytes, { ep, opt }) {
     graphOptimizationLevel: opt,
     enableGraphCapture: false,
     logSeverityLevel: 3,
+  });
+}
+
+/**
+ * Create the session of the light profile (§5.4): the rewritten model on the plain runtime. `executionMode: 'parallel'`
+ * stops the planner from reusing buffers across the graph, which would keep them alive. ORT copies the weights out of
+ * `bytes`, so nothing of the file is needed once the session exists.
+ * @param {any} ort
+ * @param {Uint8Array} bytes
+ * @param {import('../contracts/types.js').SeparationModelId} modelId
+ * @returns {Promise<any>} an `ort.InferenceSession`
+ */
+export function createLightSession(ort, bytes, modelId) {
+  const { proto, externalData } = rewriteLight(bytes, { attention: modelId === 'htdemucs6s' });
+  return ort.InferenceSession.create(proto, {
+    executionProviders: ['wasm'], executionMode: 'parallel', interOpNumThreads: 1, graphOptimizationLevel: WASM_OPT,
+    externalData, logSeverityLevel: 3,
   });
 }
 

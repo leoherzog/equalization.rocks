@@ -15,8 +15,11 @@
     <code>window.__testResult</code>. It also pauses the first-use parity check with the throttle and
     injects faults (in a test-only worker wrapper) to drive the worker's error paths: a parity failure inside
     <code>sep/separate</code>, a spot-check mismatch, the init fallbacks and, with <code>--with-full</code>, the
-    mirror. For development, <code>?only=ids</code> runs a subset (ids: env, ort, parity, full, resume,
-    throttle, pthrottle, fparity, fmismatch, finit, bench, fullgraph, fmirror).</p>
+    mirror. The light profile of phones and tablets runs both rungs in the import worker against the desktop path on
+    the processor, ends a worker in the middle, and fills a heap that is too small (§5.4). For development,
+    <code>?profile=light</code> or <code>?profile=desktop</code> runs one of the two, and <code>?only=ids</code> a subset
+    (ids: env, ort, parity, full, resume, throttle, pthrottle, fparity, fmismatch, finit, bench, fullgraph, fmirror; light:
+    cpu6, cpu4, lowmem).</p>
   <output id="status">running…</output>
 
   <!-- Module source of a test worker, started from a blob URL (@BASE@ = the site root URL). -->
@@ -89,6 +92,32 @@
     }
   </script>
 
+  <!-- The import worker (tests only) that reports the heap of its runtime, which ORT's glue makes with
+       `new WebAssembly.Memory`, and the files it asked for, started from a blob URL. -->
+  <script type="text/plain" id="light-worker-src">
+    import '@BASE@workers/import-worker.js';
+    let heap = null;
+    WebAssembly.Memory = new Proxy(WebAssembly.Memory, {
+      construct(Memory, [d]) {
+        const memory = new Memory(d);
+        if (d.maximum > 1) heap = { memory, pages: d.maximum };
+        return memory;
+      },
+    });
+    const files = [];
+    const { fetch } = self;
+    self.fetch = (url, o) => { files.push(String(url)); return fetch(url, o); };
+    self.addEventListener('message', ({ data }) => {
+      if (data !== 'report') return;
+      self.postMessage({
+        report: {
+          heapMiB: heap && heap.memory.buffer.byteLength / 2 ** 20, pages: heap?.pages,
+          files: [...files, ...performance.getEntriesByType('resource').map((e) => e.name)],
+        },
+      });
+    });
+  </script>
+
   <script type="module">
     import { test, assert, metric, log, finish, loadWav, params, withFull } from './harness.js';
     import { freshWorker, terminateWorker } from '../../js/util/worker-pool.js';
@@ -98,7 +127,7 @@
     import { createPcm, pcmViews } from '../../js/contracts/sab-layouts.js';
     import { PCM_SCALE, SAMPLE_RATE } from '../../js/contracts/constants.js';
     import { stemsForModel } from '../../js/contracts/stems.js';
-    import { quantizeS16, decodeS16, s16Bytes } from '../../js/storage/pcm-file.js';
+    import { quantizeS16, decodeS16, encodeS16, s16Bytes } from '../../js/storage/pcm-file.js';
     import * as opfs from '../../js/storage/opfs.js';
     import { songPaths } from '../../js/storage/song-store.js';
     import { planFor } from '../../js/separation/separator.js';
@@ -108,7 +137,9 @@
     } from '../../js/separation/policy.js';
 
     const only = params.get('only') ? params.get('only').split(',') : null;
-    const T = (id, name, fn) => (!only || only.includes(id) ? test(name, fn) : null);
+    const profile = params.get('profile');
+    const T = (id, name, fn, of = 'desktop') => (
+      (!only || only.includes(id)) && (id === 'env' || !profile || profile === of) ? test(name, fn) : null);
 
     const SONG = '/_testsongs/short/';
     const PARITY_PATH = ['selftest', 'gpu-parity.json'];
@@ -116,7 +147,7 @@
     const ID = {
       full: 'f3' + '0'.repeat(61) + '1', resume: 'f3' + '0'.repeat(61) + '2', throttle: 'f3' + '0'.repeat(61) + '3',
       pthrottle: 'f3' + '0'.repeat(61) + '4', fparity: 'f3' + '0'.repeat(61) + '5', fmismatch: 'f3' + '0'.repeat(61) + '6',
-      fmirror: 'f3' + '0'.repeat(61) + '7',
+      fmirror: 'f3' + '0'.repeat(61) + '7', cpu: 'f3' + '0'.repeat(61) + '8', light: 'f3' + '0'.repeat(61) + '9',
     };
 
     /** @type {{frames: number, pcm: any, mix: Float32Array[], guitar: Float32Array[]}|null} */
@@ -182,16 +213,19 @@
       return min;
     }
 
-    /** A separation worker with injected faults (see #fault-worker-src); returns its RPC client. */
-    function faultWorker(fault) {
+    /** A worker whose module is the text of the script element `id`; returns it and its RPC client. */
+    function blobWorker(id, fill = (src) => src) {
       const base = new URL('../../', location.href).href;
-      const src = document.getElementById('fault-worker-src').textContent.replaceAll('@BASE@', base).replace('@FAULT@', JSON.stringify(fault));
+      const src = fill(document.getElementById(id).textContent.replaceAll('@BASE@', base));
       const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
-      const client = createRpcClient(new Worker(url, { type: 'module', name: 'separation-fault' }));
+      const worker = new Worker(url, { type: 'module', name: id });
+      const client = createRpcClient(worker);
       const terminate = client.terminate.bind(client);
       client.terminate = () => { terminate(); URL.revokeObjectURL(url); };
-      return client;
+      return { worker, client };
     }
+    /** A separation worker with injected faults (see #fault-worker-src); returns its RPC client. */
+    const faultWorker = (fault) => blobWorker('fault-worker-src', (src) => src.replace('@FAULT@', JSON.stringify(fault))).client;
 
     /** The parity cache file as it is now (null when absent), to restore after a test that changes it. */
     async function saveParityCache() {
@@ -699,6 +733,130 @@
         for (const p of moved) await (await opfs.fileHandle([...p.slice(0, -1), aside(p)])).move(p.at(-1));
       }
     });
+
+    // ---- the light profile (§5.4) ----
+
+    /** An import worker with its runtime report; `sep/init` with the light profile has run. */
+    async function lightWorker(rung, maxPages = 16384) {
+      const { worker, client } = blobWorker('light-worker-src');
+      const init = await client.call(OP.SEP_INIT, { profile: 'light', rung, modelSource: 'local', numThreads: 4, maxPages });
+      const report = () => new Promise((resolve) => {
+        worker.addEventListener('message', function on({ data }) {
+          if (!data?.report) return;
+          worker.removeEventListener('message', on);
+          resolve(data.report);
+        });
+        worker.postMessage('report');
+      });
+      return { client, init, report };
+    }
+
+    /** `sep/separate` on the saved mix. A worker that was ended a moment ago may still hold the files. */
+    async function separateLight(client, modelId, opts) {
+      const { pcm, ...args } = sepArgs(ID.light, modelId, true);
+      for (let tries = 50; ; tries--) {
+        try {
+          return await client.call(OP.SEP_SEPARATE, { ...args, mixPath: songPaths(ID.light).mix }, opts);
+        } catch (e) {
+          if (!tries || !['NoModificationAllowedError', 'InvalidStateError'].includes(e.name)) throw e;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+    }
+
+    const PLAIN_RUNTIME = ['ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'];
+    for (const [rung, modelId, maxHeapMiB] of [['cpu6', 'htdemucs6s', 850], ['cpu4', 'scnet4', 550]]) {
+      T(rung, `light, ${rung}: the stems of the desktop path on the processor, after an ended worker, a pause and a release`, async () => {
+        const { w, init } = await initWorker(4, { policy: modelId, backend: 'wasm' });
+        const desktop = await w.call(OP.SEP_SEPARATE, sepArgs(ID.cpu, modelId));
+        terminateWorker('separation');
+        assert(init.backend === 'wasm' && desktop.modelId === modelId, `desktop path on the processor (${init.backend}, ${desktop.modelId})`);
+        await opfs.writeFile(songPaths(ID.light).mix, encodeS16(song.mix, song.frames));
+
+        // First life: ended while a segment runs.
+        let a = await lightWorker(rung);
+        assert(a.init.rung === rung && a.init.modelId === modelId && a.init.backend === 'wasm', `sep/init: ${JSON.stringify(a.init)}`);
+        await new Promise((resolve, reject) => {
+          separateLight(a.client, modelId, { onEvent: (p) => { if (p.phase === 'separate' && p.segment === 2) resolve(); } }).catch(reject);
+        });
+        await new Promise((r) => setTimeout(r, 500));
+        a.client.terminate();
+        const { segmentsDone } = await opfs.readJson(songPaths(ID.light).progress(modelId));
+
+        // Second life: a pause after its second segment, the job ended there, the model released and made again.
+        a = await lightWorker(rung);
+        const ctrl = new AbortController();
+        const phases = [];
+        const cut = await separateLight(a.client, modelId, {
+          signal: ctrl.signal,
+          onEvent: (p) => {
+            phases.push(`${p.phase} ${p.segment ?? ''}`.trim());
+            if (p.phase === 'prepare') a.client.call(OP.SEP_THROTTLE, { paused: true, reason: 'playing' });
+            if (p.phase === 'paused') ctrl.abort();
+          },
+        }).catch((e) => e);
+        assert(cut.name === 'AbortError', `ended while it waits (${cut.name}: ${cut.message})`);
+        log(`${rung}: segments done in the first life ${segmentsDone}; second life`, phases);
+        assert(segmentsDone >= 2 && phases.join() === `prepare ${segmentsDone - 1},separate ${segmentsDone},paused`, `one segment runs twice after the ended worker (${segmentsDone}: ${phases})`);
+        const before = await a.report();
+        await a.client.call(OP.SEP_RELEASE, {});
+        await a.client.call(OP.SEP_THROTTLE, { paused: false, reason: 'playing' });
+        const t0 = performance.now();
+        const res = await separateLight(a.client, modelId);
+        metric(`${rung}.secondsPerSegment`, Math.round((performance.now() - t0) / res.segmentsRun) / 1000, 's');
+        metric(`${rung}.desktopSecondsPerSegment`, Math.round((1000 * desktop.seconds) / desktop.segments) / 1000, 's');
+        const { heapMiB, pages, files } = await a.report();
+        a.client.terminate();
+        assert(res.resumed && res.firstSegment === segmentsDone - 1, `went on at segment ${res.firstSegment}`);
+
+        metric(`${rung}.heapMiB`, heapMiB, 'MiB');
+        metric(`${rung}.heapMiBBeforeRelease`, before.heapMiB, 'MiB');
+        assert(pages === 16384, `heap limit ${pages} pages`);
+        assert(heapMiB <= maxHeapMiB, `heap ${heapMiB} MiB > ${maxHeapMiB}`);
+        const runtime = [...new Set(files.filter((f) => /onnxruntime-web/.test(f)).map((f) => f.split('/').at(-1)))];
+        metric(`${rung}.runtimeFiles`, runtime.join(', '));
+        assert(runtime.includes(PLAIN_RUNTIME[2]) && runtime.every((f) => PLAIN_RUNTIME.includes(f)), `runtime files: ${runtime}`);
+
+        const want = await readStems(ID.cpu, modelId);
+        const got = await readStems(ID.light, modelId);
+        let min = Infinity;
+        for (const [stem, { ch }] of Object.entries(got)) {
+          const snr = stemSnrDb(want[stem].ch, ch);
+          let step = 0;
+          for (let c = 0; c < 2; c++) for (let i = 0; i < song.frames; i++) step = Math.max(step, Math.abs(ch[c][i] - want[stem].ch[c][i]) / PCM_SCALE);
+          metric(`${rung}.snrDb.${stem}`, dbStr(snr), 'dB');
+          metric(`${rung}.largestStep.${stem}`, step);
+          min = Math.min(min, snr);
+        }
+        metric(`${rung}.minSnrDb`, dbStr(min), 'dB');
+        assert(min >= 60, `stems against the desktop path: ${min} dB`);
+      }, 'light');
+    }
+
+    T('lowmem', 'light: a heap that is too small gives a LowMemoryError at once and for good; a new worker does the next rung', async () => {
+      await opfs.writeFile(songPaths(ID.light).mix, encodeS16(song.mix, song.frames));
+      for (const id of ['htdemucs6s', 'scnet4']) await opfs.remove(songPaths(ID.light).progress(id));
+      const fails = async (call) => {
+        const t0 = performance.now();
+        const e = await call().then(() => null, (err) => err);
+        const { heapMiB } = await a.report();
+        log('lowmem', { name: e?.name, rung: e?.rung, workerSpent: e?.workerSpent, message: e?.message, ms: Math.round(performance.now() - t0), heapMiB });
+        assert(e?.name === 'LowMemoryError' && e.rung === 'cpu6' && e.workerSpent === true, `LowMemoryError at cpu6 (${e?.name}: ${e?.message})`);
+        return performance.now() - t0;
+      };
+      let a = await lightWorker('cpu6', 9600);
+      metric('lowmem.firstMs', Math.round(await fails(() => separateLight(a.client, 'htdemucs6s'))), 'ms');
+      const again = await fails(() => a.client.call(OP.SEP_INIT, { profile: 'light', rung: 'cpu4', modelSource: 'local', numThreads: 4, maxPages: 9600 }));
+      assert(again < 500, `the spent worker answers at once (${again} ms)`);
+      a.client.terminate();
+      a = await lightWorker('cpu4', 9600);
+      const ctrl = new AbortController();
+      const e = await separateLight(a.client, 'scnet4', { signal: ctrl.signal, onEvent: (p) => { if (p.phase === 'separate') ctrl.abort(); } }).catch((err) => err);
+      metric('lowmem.nextRungHeapMiB', (await a.report()).heapMiB, 'MiB');
+      a.client.terminate();
+      assert(e?.name === 'AbortError', `cpu4 separates in the same heap limit (${e?.name}: ${e?.message})`);
+      assert((await opfs.readJson(songPaths(ID.light).progress('scnet4'))).segmentsDone >= 1, 'a segment is saved');
+    }, 'light');
 
     test('cleanup', async () => {
       terminateWorker('separation');

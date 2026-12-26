@@ -16,17 +16,18 @@ import {
 import { HT, HT_IO, HtIstft, specForSelfTest, trackStats, segmentInput, stemsFromFull, stemSnrDb } from '../../js/separation/htdemucs.js';
 import { SC, SC_IO, stftSegment, istftSources, segmentInputScnet } from '../../js/separation/scnet.js';
 import {
-  separate, runParity, planFor, progressMatches, stemFloor, assertFinite, runOneSegment,
+  separate, runParity, planFor, progressMatches, stemFloor, assertFinite, runOneSegment, segmentRange,
   SegmentRunner, GpuMismatchError, SeparationNaNError,
 } from '../../js/separation/separator.js';
+import { MixFile } from '../../js/separation/mix-file.js';
 import * as policy from '../../js/separation/policy.js';
-import { quantizeS16 } from '../../js/storage/pcm-file.js';
+import { encodeS16, quantizeS16 } from '../../js/storage/pcm-file.js';
 import { PCM_SCALE } from '../../js/contracts/constants.js';
 import { STEMS_6, STEMS_4 } from '../../js/contracts/stems.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MODULES = ['js/separation/policy.js', 'js/separation/ola.js', 'js/separation/htdemucs.js',
-  'js/separation/scnet.js', 'js/separation/separator.js'];
+  'js/separation/scnet.js', 'js/separation/separator.js', 'js/separation/mix-file.js'];
 
 /** Deterministic PRNG (mulberry32) → [0, 1). */
 function rng(seed) {
@@ -861,33 +862,155 @@ describe('separator.js with deterministic fake models', () => {
     assert.throws(() => assertFinite(Float32Array.from([0, Infinity]), 'x'), SeparationNaNError);
   });
 
-  test('waitIfPaused gates the next run: no segment starts while paused', async () => {
-    const N = 700_000;
-    const track = quantisedTrack(N, 33);
-    const sess = fakeHtSession();
-    const plan = planFor('htdemucs6s', N);
-    let release;
-    let waits = 0;
-    let callsAtPause = -1;
-    const events = [];
-    const p = separate({
-      ort: fakeOrt, session: sess, modelId: 'htdemucs6s', pcm: track, frames: N, writers: memWriters(plan.stems, N),
-      onProgress: (e) => events.push(e.phase),
-      waitIfPaused: () => {
-        waits++;
-        if (waits !== 1) return Promise.resolve();
-        callsAtPause = sess.fl.calls;
-        return new Promise((r) => { release = r; });
+  /**
+   * separate() with a pause that is wanted from the moment that run `from` starts, or from the start (`paused`); `log`
+   * tells in which order the runs begin, the segments are saved and the loop waits.
+   */
+  function pausable({ overlap, from, paused = false }) {
+    const N = 1_400_000;
+    const log = [];
+    const session = fakeHtSession();
+    const { run } = session;
+    let resume;
+    session.run = (feeds) => {
+      log.push(`run ${session.fl.calls}`);
+      if (session.fl.calls === from) paused = true;
+      return run(feeds);
+    };
+    const job = separate({
+      ort: fakeOrt, session, modelId: 'htdemucs6s', pcm: htTrack, frames: N, writers: memWriters(STEMS_6, N), overlap,
+      saveProgress: (p) => { log.push(`save ${p.segmentsDone}`); },
+      isPaused: () => paused,
+      waitIfPaused: async () => {
+        if (!paused) return;
+        log.push('wait');
+        await new Promise((r) => { resume = r; });
       },
     });
-    await new Promise((r) => setTimeout(r, 300));
-    assert.equal(callsAtPause, 1);
-    assert.equal(sess.fl.calls, 1, 'segment 1 does not start while paused');
-    assert.ok(!events.includes('separate'), 'no segment progress while paused');
-    release();
-    const res = await p;
-    assert.equal(res.segments, plan.starts.length);
-    assert.equal(waits, plan.starts.length - 1);
+    return { log, job, resume: () => { paused = false; resume(); } };
+  }
+
+  test('a wanted pause: the segment at hand is saved, then the loop waits; no run starts meanwhile', async () => {
+    const waiting = async (log) => { while (log.at(-1) !== 'wait') await new Promise((r) => setTimeout(r, 5)); };
+    // The pause comes while segment 0 runs, so segment 1 is not started.
+    const first = pausable({ overlap: true, from: 0 });
+    await waiting(first.log);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(first.log, ['run 0', 'save 1', 'wait']);
+    first.resume();
+    assert.equal((await first.job).segmentsRun, 6);
+    assert.deepEqual(first.log.slice(3, 6), ['run 1', 'run 2', 'save 2'], 'the runs overlap again');
+    // It comes while segment 1 runs beside the decoding of segment 0: both are saved.
+    const second = pausable({ overlap: true, from: 1 });
+    await waiting(second.log);
+    assert.deepEqual(second.log, ['run 0', 'run 1', 'save 1', 'save 2', 'wait']);
+    second.resume();
+    await second.job;
+    // It is there before the first segment, which has nothing to save yet.
+    for (const overlap of [true, false]) {
+      const held = pausable({ overlap, from: -1, paused: true });
+      await waiting(held.log);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.deepEqual(held.log, ['wait']);
+      held.resume();
+      assert.equal((await held.job).segmentsRun, 6);
+    }
+  });
+
+  test('without overlap every segment is saved before the next run, so a killed worker repeats one segment', async () => {
+    const { log, job } = pausable({ overlap: false, from: -1 });
+    await job;
+    assert.deepEqual(log, [0, 1, 2, 3, 4, 5].flatMap((k) => [`run ${k}`, `save ${k + 1}`]));
+  });
+
+  test('the time left comes from the last five segments', async (t) => {
+    const N = 2_100_000;
+    const seconds = [60, 2, 4, 6, 8, 10, 12, 14];
+    const track = [new Float32Array(N).fill(0.1), new Float32Array(N)];
+    assert.equal(planFor('htdemucs6s', N).starts.length, seconds.length);
+    let clock = 0;
+    t.mock.method(performance, 'now', () => clock);
+    const session = {
+      async run() {
+        clock += 1000 * seconds.shift();
+        return { [HT_IO.spec]: { data: new Float32Array(24 * HT.NB * HT.NT) }, [HT_IO.time]: { data: new Float32Array(12 * HT.L) } };
+      },
+    };
+    const eta = [];
+    await separate({
+      ort: fakeOrt, session, modelId: 'htdemucs6s', pcm: track, frames: N, writers: {}, overlap: false,
+      onProgress: (p) => { if (p.phase === 'separate') eta.push(p.etaS); },
+    });
+    assert.deepEqual(eta, [60 * 7, 31 * 6, 22 * 5, 18 * 4, 16 * 3, 6 * 2, 8, 0]);
+  });
+
+  /** A MixFile on the bytes of `track`, with a handle that counts what it reads. */
+  function mixFile(track, N) {
+    const bytes = new Uint8Array(encodeS16(track, N));
+    const seen = { open: 0, largest: 0, modes: new Set() };
+    const mix = new MixFile(['mix.s16'], N, async (path, { mode }, fn) => {
+      seen.open++;
+      seen.modes.add(mode);
+      try {
+        return await fn({
+          getSize: () => bytes.length,
+          read(target, { at }) {
+            const part = bytes.subarray(at, at + target.length);
+            target.set(part);
+            seen.largest = Math.max(seen.largest, part.length);
+            return part.length;
+          },
+        });
+      } finally {
+        seen.open--;
+      }
+    });
+    return { mix, seen };
+  }
+
+  test('a MixFile gives the numbers of the track in memory, bit for bit', async () => {
+    for (const [track, N] of [[htTrack, HT_N], [scTrack, SC_N], [quantisedTrack(1000, 41), 1000]]) {
+      const { mix, seen } = mixFile(track, N);
+      assert.deepEqual(await mix.stats(), trackStats(track[0], track[1], N));
+      const [from, to] = [Math.floor(N / 3), Math.floor(N / 2)];
+      const part = await mix.read(from, to);
+      assert.ok(part.every((ch, c) => ch.length === to - from && ch.every((v, i) => v === track[c][from + i])));
+      assert.deepEqual([...seen.modes], ['read-only']);
+      assert.equal(seen.open, 0, 'closed after every read');
+      assert.ok(seen.largest <= 2 ** 20, `${seen.largest} bytes in one read`);
+    }
+    const { mix } = mixFile(htTrack, HT_N);
+    mix.frames += 1;
+    await assert.rejects(mix.stats(), /short read/);
+  });
+
+  for (const [modelId, track, N] of [
+    ['htdemucs6s', htTrack, HT_N], ['scnet4', scTrack, SC_N],
+    ['htdemucs6s', quantisedTrack(1000, 42), 1000], ['scnet4', quantisedTrack(SC.L - 7, 43), SC.L - 7], ['scnet4', quantisedTrack(1000, 44), 1000],
+  ]) {
+    test(`${modelId}, ${N} frames: the mix read by segment gives the stems of the pcm way, bit for bit`, async () => {
+      const ref = await runSep({ modelId, track, N });
+      const res = await runSep({ modelId, track: mixFile(track, N).mix, N });
+      assert.equal(res.error, null, String(res.error));
+      assert.equal(maxDiffWriters(ref.writers, res.writers, planFor(modelId, N).stems), 0);
+      assert.deepEqual(res.progress, ref.progress);
+    });
+  }
+
+  test('segmentRange names every frame that a segment reads and no other', () => {
+    for (const N of [1000, 3000, SC.L - 1, SC.L, SC.L + 1, 1_000_000, 1_234_567]) {
+      for (const modelId of ['htdemucs6s', 'scnet4']) {
+        const plan = planFor(modelId, N);
+        for (let k = 0; k < plan.starts.length; k++) {
+          let lo = Infinity;
+          let hi = -1;
+          const spy = new Proxy([], { get: (_, i) => { lo = Math.min(lo, Number(i)); hi = Math.max(hi, Number(i)); return 0; } });
+          if (modelId === 'scnet4') segmentInputScnet([spy, spy], plan.starts[k], plan.sched, undefined, undefined, N);
+          else segmentInput([spy, spy], plan.starts[k], plan.L, undefined, undefined, N);
+          assert.deepEqual(segmentRange(plan, k), { from: lo, to: hi + 1 }, `${modelId}, ${N} frames, segment ${k}`);
+        }
+      }
+    }
   });
 
   test('runParity: deterministic GPU passes; a GPU that is wrong one run in two fails; NaN fails', async () => {

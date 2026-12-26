@@ -2,8 +2,10 @@
 // workers/separation-worker.js and workers/import-worker.js; ORT fixes its WASM thread count once per worker.
 //
 //   sep/init       {policy, modelSource, numThreads, backend?} → {backend, modelId, adapter, parity, reason, …}
-//   sep/separate   {songId, modelId, frames, pcm, paths: {stems, progress}, resume} → {modelId, backend, segments, …}
-//   sep/throttle   {paused} → {}            (handled concurrently with sep/separate; holds both the
+//                  {profile: 'light', rung, modelSource, numThreads, maxPages} → the same and {rung}
+//   sep/fetch      {rung, modelSource} → {}  (downloads and checks the model; needs no sep/init)
+//   sep/separate   {songId, modelId, frames, pcm | mixPath, paths: {stems, progress}, resume} → {modelId, backend, segments, …}
+//   sep/throttle   {paused, reason?} → {}   (handled concurrently with sep/separate; holds both the
 //                                           parity runs and the segment loop, between runs)
 //   sep/release    {} → {}                  (drops the sessions, keeps the worker, its runtime and its heap)
 //   sep/selftest   {tests, pcm} → {results}
@@ -11,21 +13,28 @@
 //
 // init, separate, release, selftest and benchmark run one at a time (they share the ORT sessions: never two
 // `run()` calls in flight on one session). At most one session per (model, EP) is kept.
+//
+// The first sep/init decides the profile of the worker. 'light' (phones and tablets, §5.4) runs the rewritten model of a
+// rung on the plain runtime, without WebGPU, parity check, mirror or spot check. When memory runs out there, sep/init or
+// sep/separate throws a LowMemoryError, and so does each later call of the two, since ORT never gives that memory back.
+// sep/fetch, which needs an array of the size of the model, throws one too, and the worker stays good.
 
 import { EVT, OP, SEP_PHASE, SEP_POLICIES, SEP_SELFTEST } from '../js/contracts/messages.js';
 import { MODELS } from '../js/contracts/models.js';
 import { SAMPLE_RATE } from '../js/contracts/constants.js';
 import { pcmViews } from '../js/contracts/sab-layouts.js';
 import { median } from '../js/dsp/stats.js';
-import { ensureModel } from '../js/storage/model-cache.js';
+import { ensureModel, modelStatus } from '../js/storage/model-cache.js';
 import { openSync, readJson, writeJson } from '../js/storage/opfs.js';
 import { S16Writer } from '../js/storage/pcm-file.js';
+import { createRpcClient } from '../js/util/rpc.js';
 import {
-  loadOrt, probeWebGpu, deviceLimits, deviceLimitsOk, createSession, runtimeInfo, parityKey,
+  loadOrt, probeWebGpu, deviceLimits, deviceLimitsOk, createSession, createLightSession, runtimeInfo, parityKey,
 } from '../js/separation/backend.js';
-import { modelForPolicy, optFor, ORT_THREADS } from '../js/separation/policy.js';
+import { MixFile } from '../js/separation/mix-file.js';
+import { modelForPolicy, modelForRung, optFor, ORT_THREADS } from '../js/separation/policy.js';
 import {
-  separate, runParity, planFor, SegmentRunner, GpuMismatchError,
+  separate, runParity, planFor, SegmentRunner, GpuMismatchError, LowMemoryError, isOutOfMemory, releaseBuffers,
 } from '../js/separation/separator.js';
 import { HT, HtIstft, specForSelfTest, segmentInput, stemSnrDb, trackStats } from '../js/separation/htdemucs.js';
 
@@ -38,6 +47,8 @@ const PARITY_PATH = ['selftest', 'gpu-parity.json'];
 const state = {
   /** @type {any} */ ort: null,
   /** @type {number|null} */ threads: null,
+  /** @type {import('../js/contracts/types.js').SepRung|null} the way of the light profile; null on 'desktop' */ rung: null,
+  /** @type {LowMemoryError|null} the answer to every call after memory ran out */ spent: null,
   /** @type {'hf'|'local'} */ modelSource: 'hf',
   /** @type {Awaited<ReturnType<typeof probeWebGpu>>|null} */ probe: null,
   /** @type {Awaited<ReturnType<typeof runtimeInfo>>|null} */ runtime: null,
@@ -66,16 +77,35 @@ const exclusive = (fn) => (args, ctx) => {
   return run;
 };
 
+/**
+ * Turn an error of a full heap into a LowMemoryError on the light profile (§5.4).
+ * @template A, R
+ * @param {(args: A, ctx: Ctx) => Promise<R>} fn
+ * @returns {(args: A, ctx: Ctx) => Promise<R>}
+ */
+const watchMemory = (fn) => async (args, ctx) => {
+  if (state.spent) throw state.spent;
+  try {
+    return await fn(args, ctx);
+  } catch (e) {
+    if (!state.rung || !isOutOfMemory(e)) throw e;
+    console.warn(`separation: out of memory at ${state.rung}`, e);
+    state.spent = new LowMemoryError(state.rung);
+    throw state.spent;
+  }
+};
+
 // ---- models and sessions ------------------------------------------------------------------------
 
 /**
  * @param {string} modelId
  * @param {Partial<Ctx>} ctx
+ * @param {'hf'|'local'} [source]
  * @returns {Promise<Uint8Array>}
  */
-function modelBytes(modelId, { emit, signal } = {}) {
+function modelBytes(modelId, { emit, signal } = {}, source = state.modelSource) {
   return ensureModel(modelId, {
-    source: state.modelSource,
+    source,
     signal,
     onProgress: (loaded, total) => emit?.(EVT.SEP_PROGRESS, { phase: SEP_PHASE.DOWNLOAD, loaded, total, modelId }),
   });
@@ -83,7 +113,8 @@ function modelBytes(modelId, { emit, signal } = {}) {
 
 /**
  * The cached session of (model, EP), or a new one. If the model cannot be fetched or verified and the
- * registry names a mirror, the mirror is used instead [SEP §1] (the effective id is returned).
+ * registry names a mirror, the mirror is used instead [SEP §1] (the effective id is returned), except on the
+ * light profile, whose rewrite knows only the two pinned graphs.
  * @param {string} modelId
  * @param {Ep} ep
  * @param {Partial<Ctx>} ctx
@@ -97,7 +128,7 @@ async function openSession(modelId, ep, ctx = {}) {
   try {
     bytes = await modelBytes(id, ctx);
   } catch (e) {
-    const mirror = /** @type {any} */ (MODELS)[id]?.mirror;
+    const mirror = state.rung ? undefined : /** @type {any} */ (MODELS)[id]?.mirror;
     const name = /** @type {any} */ (e)?.name;
     if (!mirror || name === 'AbortError' || !(name === 'ModelFetchError' || name === 'ModelIntegrityError')) throw e;
     console.warn(`separation: ${id} unavailable (${/** @type {any} */ (e)?.message}); using the mirror ${mirror}`);
@@ -107,7 +138,9 @@ async function openSession(modelId, ep, ctx = {}) {
     bytes = await modelBytes(id, ctx);
   }
   const t0 = performance.now();
-  const session = await createSession(state.ort, bytes, { ep, opt: /** @type {any} */ (optFor(/** @type {any} */ (id), ep)) });
+  const session = await (state.rung
+    ? createLightSession(state.ort, bytes, /** @type {any} */ (id))
+    : createSession(state.ort, bytes, { ep, opt: /** @type {any} */ (optFor(/** @type {any} */ (id), ep)) }));
   const msCreate = performance.now() - t0;
   state.sessions.set(`${id}|${ep}`, session);
   return { modelId: id, session, msCreate };
@@ -123,14 +156,24 @@ async function releaseSession(modelId, ep) {
 }
 
 /**
- * A temporary WASM session of `modelId`, not cached (the parity check releases it).
+ * The processor's side of the parity check: a session of `modelId` in a worker of its own (parity-worker.js), whose
+ * `release()` ends that worker and with it its heap.
  * @param {string} modelId
  * @param {Partial<Ctx>} ctx
  */
-async function tempWasmSession(modelId, ctx) {
-  await releaseSession(modelId, 'wasm');
+async function referenceSession(modelId, ctx) {
   const bytes = await modelBytes(modelId, ctx);
-  return createSession(state.ort, bytes, { ep: 'wasm', opt: /** @type {any} */ (optFor(/** @type {any} */ (modelId), 'wasm')) });
+  const worker = createRpcClient(new Worker(new URL('./parity-worker.js', import.meta.url), { type: 'module', name: 'parity' }));
+  try {
+    await worker.call('open', { bytes, modelId, numThreads: state.threads, source: state.modelSource }, { transfer: [bytes.buffer] });
+  } catch (e) {
+    worker.terminate();
+    throw e;
+  }
+  return {
+    run: (/** @type {Record<string, any>} */ feeds) => worker.call('run', Object.entries(feeds).map(([name, { data, dims }]) => ({ name, data, dims }))),
+    release: async () => worker.terminate(),
+  };
 }
 
 // ---- JSON with non-finite numbers ---------------------------------------------------------------
@@ -193,22 +236,57 @@ function waitIfPaused(progress, signal) {
 // ---- ops -----------------------------------------------------------------------------------------
 
 /**
- * sep/init: load ORT (thread count honoured only on the first init of this worker), probe WebGPU,
- * choose backend and model (§5.2), download the model and create its session.
- * `backend: 'wasm'` (optional, additive) forces the WASM path, e.g. after a gpu-mismatch.
- * @param {{ policy?: 'auto'|'htdemucs6s'|'scnet4', modelSource?: 'hf'|'local', numThreads?: number, backend?: Ep }} args
- * @param {Ctx} ctx
+ * Load the runtime once per worker: the first call decides about its build, its threads and its heap.
+ * @param {number} numThreads
+ * @param {{ build?: 'wasm', maxPages?: number|null }} [opts]
  */
-async function init({ policy = 'auto', modelSource = 'hf', numThreads = ORT_THREADS, backend: force } = {}, ctx) {
-  if (!SEP_POLICIES.includes(policy)) throw new TypeError(`sep/init: unknown policy ${String(policy)}`);
-  if (modelSource !== 'hf' && modelSource !== 'local') throw new TypeError(`sep/init: unknown modelSource ${String(modelSource)}`);
-  state.modelSource = modelSource;
+async function startOrt(numThreads, opts) {
   if (!state.ort) {
-    state.ort = await loadOrt({ numThreads, source: modelSource });
+    state.ort = await loadOrt({ numThreads, source: state.modelSource, ...opts });
     state.threads = numThreads;
   } else if (numThreads !== state.threads) {
     console.debug(`sep/init: ORT already runs ${state.threads} threads in this worker; numThreads ${numThreads} ignored`);
   }
+}
+
+/**
+ * sep/init with `profile: 'light'`: the plain runtime and the light model of the rung (§5.4).
+ * @param {{ rung: import('../js/contracts/types.js').SepRung, numThreads: number, maxPages?: number|null }} args
+ * @param {Ctx} ctx
+ */
+async function initLight({ rung, numThreads, maxPages }, ctx) {
+  const modelId = modelForRung(rung);
+  if (rung !== state.rung) await release();
+  state.rung = rung;
+  await startOrt(numThreads, { build: 'wasm', maxPages });
+  const { msCreate } = await openSession(modelId, 'wasm', ctx);
+  state.backend = 'wasm';
+  state.modelId = modelId;
+  state.reason = 'light';
+  return {
+    backend: state.backend, modelId, rung, reason: state.reason, adapter: null, parity: null,
+    threads: state.threads, ortThreads: state.ort.env.wasm.numThreads, msSessionCreate: msCreate,
+  };
+}
+
+/**
+ * sep/init: load ORT (thread count honoured only on the first init of this worker), probe WebGPU,
+ * choose backend and model (§5.2), download the model and create its session.
+ * `backend: 'wasm'` (optional, additive) forces the WASM path, e.g. after a gpu-mismatch.
+ * @param {{ policy?: 'auto'|'htdemucs6s'|'scnet4', modelSource?: 'hf'|'local', numThreads?: number, backend?: Ep,
+ *           profile?: 'desktop'|'light', rung?: any, maxPages?: number|null }} args
+ * @param {Ctx} ctx
+ */
+async function init({
+  policy = 'auto', modelSource = 'hf', numThreads = ORT_THREADS, backend: force, profile = 'desktop', rung, maxPages = null,
+} = {}, ctx) {
+  if (!SEP_POLICIES.includes(policy)) throw new TypeError(`sep/init: unknown policy ${String(policy)}`);
+  if (modelSource !== 'hf' && modelSource !== 'local') throw new TypeError(`sep/init: unknown modelSource ${String(modelSource)}`);
+  if (state.ort && (state.rung !== null) !== (profile === 'light')) throw new Error(`sep/init: this worker does not run the profile ${profile}`);
+  state.modelSource = modelSource;
+  if (profile === 'light') return initLight({ rung, numThreads, maxPages }, ctx);
+  state.rung = null;
+  await startOrt(numThreads);
   state.probe ??= await probeWebGpu();
   state.runtime ??= await runtimeInfo(state.ort);
   const probe = state.probe;
@@ -270,21 +348,38 @@ async function init({ policy = 'auto', modelSource = 'hf', numThreads = ORT_THRE
 }
 
 /**
- * sep/separate: GPU parity on the first use of this device, then the segment loop streaming into the
- * stem files, progress.json after each finalize, the per-song spot check on WebGPU.
- * @param {{ songId?: string, modelId?: string, frames: number, pcm: import('../js/contracts/types.js').Pcm,
- *           paths: { stems: Record<string, string[]>, progress: string[] }, resume?: boolean }} args
+ * sep/fetch: get the model of a rung into the OPFS and check it. It does not wait for the other ops, so a download can run
+ * beside stage A.
+ * @param {{ rung: import('../js/contracts/types.js').SepRung, modelSource?: 'hf'|'local' }} args
  * @param {Ctx} ctx
  */
-async function separateOp({ modelId, frames, pcm, paths, resume = false }, ctx) {
+async function fetchModel({ rung, modelSource }, ctx) {
+  const id = modelForRung(rung);
+  try {
+    if (await modelStatus(id) !== 'ready') await modelBytes(id, ctx, modelSource);
+  } catch (e) {
+    throw isOutOfMemory(e) ? new LowMemoryError(rung, false) : e;
+  }
+  return {};
+}
+
+/**
+ * sep/separate: GPU parity on the first use of this device, then the segment loop streaming into the
+ * stem files, progress.json after each finalize, the per-song spot check on WebGPU.
+ * @param {{ songId?: string, modelId?: string, frames: number, pcm?: import('../js/contracts/types.js').Pcm,
+ *           mixPath?: string[], paths: { stems: Record<string, string[]>, progress: string[] }, resume?: boolean }} args
+ * @param {Ctx} ctx
+ */
+async function separateOp({ modelId, frames, pcm, mixPath, paths, resume = false }, ctx) {
   const { emit, signal } = ctx;
   signal?.throwIfAborted(); // cancelled while waiting for an earlier op of this worker
   if (!state.ort || !state.modelId || !state.backend) throw new Error('sep/separate: call sep/init first');
   if (modelId && modelId !== state.modelId) throw new Error(`sep/separate: this worker was initialised for ${state.modelId}, not ${modelId}`);
-  if (!Number.isInteger(frames) || frames < 1 || !pcm || pcm.frames < frames) throw new RangeError(`sep/separate: bad frames ${frames}`);
+  if (mixPath && !state.rung) throw new TypeError('sep/separate: mixPath needs the light profile');
+  if (!Number.isInteger(frames) || frames < 1 || !(mixPath || pcm?.frames >= frames)) throw new RangeError(`sep/separate: bad frames ${frames}`);
   if (!paths?.stems || !paths?.progress) throw new TypeError('sep/separate: paths.stems and paths.progress are required');
   const id = state.modelId;
-  const x = pcmViews(pcm);
+  const x = mixPath ? new MixFile(mixPath, frames) : pcmViews(/** @type {any} */ (pcm));
   /** @param {object} p */
   const progress = (p) => emit(EVT.SEP_PROGRESS, p);
   let backend = state.backend;
@@ -299,8 +394,8 @@ async function separateOp({ modelId, frames, pcm, paths, resume = false }, ctx) 
       const gpu = await openSession(id, 'webgpu', ctx);
       signal?.throwIfAborted();
       const r = await runParity({
-        ort: state.ort, gpuSession: gpu.session, createWasmSession: () => tempWasmSession(id, ctx),
-        modelId: /** @type {any} */ (id), x, frames, onProgress: progress, signal,
+        ort: state.ort, gpuSession: gpu.session, createWasmSession: () => referenceSession(id, ctx),
+        modelId: /** @type {any} */ (id), x: /** @type {any} */ (x), frames, onProgress: progress, signal,
         waitIfPaused: () => waitIfPaused(progress, signal), // sep/throttle holds the parity runs too (§5.1)
       });
       const rt = /** @type {NonNullable<typeof state.runtime>} */ (state.runtime);
@@ -336,8 +431,8 @@ async function separateOp({ modelId, frames, pcm, paths, resume = false }, ctx) 
     }
     const r = await separate({
       ort: state.ort, session, modelId: /** @type {any} */ (id), pcm: x, frames, writers, resume: saved,
-      onProgress: progress, signal, waitIfPaused: () => waitIfPaused(progress, signal),
-      saveProgress: (p) => writeJson(paths.progress, p), spotCheck: backend === 'webgpu',
+      onProgress: progress, signal, isPaused: () => state.paused, waitIfPaused: () => waitIfPaused(progress, signal),
+      saveProgress: (p) => writeJson(paths.progress, p), overlap: backend === 'webgpu', spotCheck: backend === 'webgpu',
     });
     progress({ phase: SEP_PHASE.FINALIZE, segment: r.segments, segments: r.segments });
     return {
@@ -363,7 +458,8 @@ async function separateOp({ modelId, frames, pcm, paths, resume = false }, ctx) 
 }
 
 /**
- * sep/throttle: pause or resume between segments (not serialized with the other ops).
+ * sep/throttle: pause or resume between segments (not serialized with the other ops). The segment at hand is saved before
+ * the `paused` event, so its job may be ended from then on.
  * @param {{ paused: boolean }} args
  */
 async function throttle({ paused }) {
@@ -373,14 +469,15 @@ async function throttle({ paused }) {
 }
 
 /**
- * sep/release: drop every model session. The next op opens what it needs again. It waits for a running op, so a caller
- * that needs the memory now cancels `sep/separate` first.
+ * sep/release: drop every model session and the work arrays. The next op makes what it needs again. It waits for a running
+ * op, so a caller that needs the memory now cancels `sep/separate` first.
  */
 async function release() {
   for (const key of [...state.sessions.keys()]) {
     const [modelId, ep] = key.split('|');
     await releaseSession(modelId, /** @type {Ep} */ (ep));
   }
+  releaseBuffers();
   return {};
 }
 
@@ -441,7 +538,7 @@ async function selftest({ tests, pcm }, ctx) {
       const gpu = await openSession('htdemucs6s', 'webgpu', ctx);
       const dl = await deviceLimits(state.ort);
       const r = await runParity({
-        ort: state.ort, gpuSession: gpu.session, createWasmSession: () => tempWasmSession(gpu.modelId, ctx),
+        ort: state.ort, gpuSession: gpu.session, createWasmSession: () => referenceSession(gpu.modelId, ctx),
         modelId: /** @type {any} */ (gpu.modelId), x, frames, signal,
         onProgress: (p) => emit(EVT.SEP_PROGRESS, p),
       });
@@ -535,8 +632,9 @@ async function benchmark({ models, backends, segments = 3, pcm }, ctx) {
 
 /** The handlers of the `sep/*` ops, for `serveRpc`. */
 export const SEP_OPS = Object.freeze({
-  [OP.SEP_INIT]: exclusive(init),
-  [OP.SEP_SEPARATE]: exclusive(separateOp),
+  [OP.SEP_INIT]: exclusive(watchMemory(init)),
+  [OP.SEP_FETCH]: fetchModel,
+  [OP.SEP_SEPARATE]: exclusive(watchMemory(separateOp)),
   [OP.SEP_THROTTLE]: throttle,
   [OP.SEP_RELEASE]: exclusive(release),
   [OP.SEP_SELFTEST]: exclusive(selftest),

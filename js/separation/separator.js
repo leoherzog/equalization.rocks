@@ -10,7 +10,7 @@ import {
   htdemucsSchedule, htdemucsWeight, scnetSchedule, scnetWeight, finalFrontier, SlidingAccumulator,
 } from './ola.js';
 import { HT, HT_IO, HtIstft, trackStats, segmentInput, stemsFromFull, stemSnrDb } from './htdemucs.js';
-import { SC, SC_IO, segmentInputScnet, stftSegment, istftSources, istftSourcesAsync } from './scnet.js';
+import { SC, SC_IO, segmentInputScnet, stftSegment, istftSources, istftSourcesAsync, releaseScratch } from './scnet.js';
 import {
   PARITY_GPU_RUNS, PARITY_MIN_SNR_DB, PARITY_REPEAT_MIN_SNR_DB, SPOT_CHECK_MIN_SNR_DB, STEM_SNR_FLOOR_DB,
 } from './policy.js';
@@ -18,6 +18,7 @@ import {
 /** @typedef {import('../contracts/types.js').StemName} StemName */
 /** @typedef {import('../contracts/types.js').SeparationModelId} SeparationModelId */
 /** @typedef {import('../contracts/types.js').Progress} Progress */
+/** @typedef {import('./mix-file.js').MixFile} MixFile */
 
 /** Thrown when the per-song spot check finds the GPU disagreeing with itself (§5.2). */
 export class GpuMismatchError extends Error {
@@ -39,6 +40,35 @@ export class SeparationNaNError extends Error {
     this.reason = 'nan';
   }
 }
+
+/**
+ * Thrown on the light profile when the memory of the device or the heap of the worker is full: `afterLowMemory()` (policy.js)
+ * tells what comes next. ORT keeps the memory of a failed run even after `session.release()`, so the worker is spent then.
+ */
+export class LowMemoryError extends Error {
+  /**
+   * @param {import('../contracts/types.js').SepRung} rung the way that needed too much
+   * @param {boolean} [workerSpent] false when the runtime had no part in it (`sep/fetch`)
+   */
+  constructor(rung, workerSpent = true) {
+    super('This device ran out of memory while splitting the song.');
+    this.name = 'LowMemoryError';
+    this.reason = 'low-memory';
+    this.rung = rung;
+    this.workerSpent = workerSpent;
+  }
+}
+
+/**
+ * Whether an error says that memory ran out. ORT wraps the C++ or JavaScript error into the text of a plain Error, and
+ * WebKit and V8 have their own words for an array or a WebAssembly memory that they cannot make. A RuntimeError is a trap in
+ * the WebAssembly code. ORT writes an input to address 0 when the heap has no room for it, which ends in one, and after any
+ * trap the heap is of no use.
+ * @param {unknown} e
+ * @returns {boolean}
+ */
+export const isOutOfMemory = (e) => /** @type {any} */ (e)?.name === 'RuntimeError'
+  || /bad_alloc|allocation failed|(?:failed to|could not) allocate|out of memory/i.test(String(/** @type {any} */ (e)?.message ?? e));
 
 /**
  * @typedef {{ kind: 'core'|'full'|'scnet', modelId: SeparationModelId, stems: readonly StemName[],
@@ -101,6 +131,24 @@ export function stemFloor(mixEnergy) {
 /** @type {HtIstft|null} */
 let sharedIstft = null;
 
+/** Let go of the work arrays of both models, which stay from one segment to the next. */
+export function releaseBuffers() {
+  sharedIstft = null;
+  releaseScratch();
+}
+
+/**
+ * The frames of the track that segment k reads, with the reflection at both ends of an SCNet track.
+ * @param {Plan} plan
+ * @param {number} k
+ * @returns {{ from: number, to: number }}
+ */
+export function segmentRange({ starts, L, total, border, frames }, k) {
+  const a = starts[k] - border;
+  const b = Math.min(starts[k] + L, total) - border - 1;
+  return { from: Math.max(0, Math.min(a, 2 * (frames - 1) - b)), to: Math.min(frames, Math.max(b, -a) + 1) };
+}
+
 /**
  * Give the event loop a turn (a macrotask), so that an ORT WebGPU run in flight on this thread, whose
  * continuations are promise callbacks, can submit work and read back results while the JS iSTFT of the
@@ -116,7 +164,8 @@ export function yieldToEventLoop() {
  */
 export class SegmentRunner {
   /**
-   * @param {{ ort: any, session: any, plan: Plan, x: ArrayLike<number>[], stats: {mu: number, sigma: number} }} o
+   * @param {{ ort: any, session: any, plan: Plan, x: ArrayLike<number>[]|MixFile, stats: {mu: number, sigma: number} }} o
+   *  `x`: with a MixFile only `run()` and the decoding work
    */
   constructor({ ort, session, plan, x, stats }) {
     this.ort = ort;
@@ -174,15 +223,17 @@ export class SegmentRunner {
   /**
    * The ORT feeds of segment k.
    * @param {number} k
+   * @param {ArrayLike<number>[]} [x] the track, or its part that `segmentRange()` names
+   * @param {number} [from] the first frame of that part
    */
-  feeds(k) {
-    const { ort, plan, x, stats } = this;
+  feeds(k, x = /** @type {ArrayLike<number>[]} */ (this.x), from = 0) {
+    const { ort, plan, stats } = this;
     const start = plan.starts[k];
     if (plan.kind === 'scnet') {
-      const seg = segmentInputScnet(x, start, plan.sched, stats, undefined, plan.frames);
+      const seg = segmentInputScnet(x, start, plan.sched, stats, undefined, plan.frames, from);
       return { [SC_IO.input]: new ort.Tensor('float32', stftSegment(seg), [1, 4, SC.NB, SC.NT]) };
     }
-    const mix = segmentInput(x, start, plan.L, stats, undefined, plan.frames);
+    const mix = segmentInput(x, start - from, plan.L, stats, undefined, plan.frames - from);
     return { [HT_IO.input]: new ort.Tensor('float32', mix, [1, 2, plan.L]) };
   }
 
@@ -192,7 +243,10 @@ export class SegmentRunner {
    * @returns {Promise<Record<string, {data: Float32Array, dims?: readonly number[], dispose?: () => void}>>}
    */
   run(k) {
-    return this.session.run(this.feeds(k));
+    const { x } = this;
+    if (Array.isArray(x)) return this.session.run(this.feeds(k));
+    const { from, to } = segmentRange(this.plan, k);
+    return x.read(from, to).then((part) => this.session.run(this.feeds(k, part, from)));
   }
 
   /**
@@ -330,16 +384,22 @@ export function progressMatches(p, plan) {
  *  an S16Writer, or any object with the same writeRange
  */
 
+/** The time left is worked out from this many of the last segments: a phone gets slower as it gets warm. */
+const ETA_SEGMENTS = 5;
+
 /**
  * Separate a whole track, streaming finalized ranges into the writers (§2.7, §5.3).
  *
- * - `pcm` holds the int16-quantised mix (§5.1), so fresh and resumed runs see identical input.
+ * - `pcm` holds the int16-quantised mix (§5.1), so fresh and resumed runs see identical input. A MixFile gives the same
+ *   numbers segment by segment (not with `spotCheck`).
  * - Whole-track normalisation with `trackStats` (HTDemucs `demucs.api`, SCNet MSST); the output is
  *   `acc/wsum·sigma` (the mean, ≈ 0 for music, is added to no stem, so the stems sum to the mix minus
  *   its DC).
- * - `run(k + 1)` starts before the iSTFT of `k`; never two runs in flight. Every output is checked
- *   for NaN/Infinity.
- * - After each finalize `saveProgress(Progress)`; `waitIfPaused()` between segments.
+ * - `overlap` (WebGPU): `run(k + 1)` starts before the iSTFT of `k`; never two runs in flight. On the processor a run
+ *   blocks this thread, so nothing would overlap, and segment `k` would be saved only after the run of `k + 1`.
+ * - Every output is checked for NaN/Infinity.
+ * - After each finalize `saveProgress(Progress)`. When `isPaused()` says so, no new run starts, not even the first one; the
+ *   segment at hand is decoded and saved first, then `waitIfPaused()` holds the loop.
  * - `resume`: a Progress of an earlier run of the same plan restarts at segment `segmentsDone − 1`
  *   (recomputed into a fresh accumulator, nothing below `finalizedUntil` rewritten). A Progress that
  *   does not match the plan is ignored (fresh run, `console.warn`).
@@ -350,21 +410,22 @@ export function progressMatches(p, plan) {
  *   Progress is reset to `segmentsDone = 0` before the error is thrown, so no later resume keeps the
  *   suspect stems.
  *
- * @param {{ ort: any, session: any, modelId: SeparationModelId, pcm: ArrayLike<number>[], frames: number,
+ * @param {{ ort: any, session: any, modelId: SeparationModelId, pcm: ArrayLike<number>[]|MixFile, frames: number,
  *           writers: Partial<Record<StemName, StemWriter>>, resume?: Progress|null,
- *           onProgress?: (p: object) => void, signal?: AbortSignal, waitIfPaused?: () => Promise<void>,
- *           saveProgress?: (p: Progress) => (void|Promise<void>), spotCheck?: boolean }} o
+ *           onProgress?: (p: object) => void, signal?: AbortSignal, isPaused?: () => boolean,
+ *           waitIfPaused?: () => Promise<void>, saveProgress?: (p: Progress) => (void|Promise<void>),
+ *           overlap?: boolean, spotCheck?: boolean }} o
  * @returns {Promise<{ segments: number, segmentsRun: number, firstSegment: number, seconds: number,
  *                     rtf: number, spotCheckDb: number|null, mu: number, sigma: number, resumed: boolean }>}
  */
 export async function separate({
   ort, session, modelId, pcm, frames, writers, resume = null, onProgress = () => {}, signal,
-  waitIfPaused = async () => {}, saveProgress = async () => {}, spotCheck = false,
+  isPaused = () => false, waitIfPaused = async () => {}, saveProgress = async () => {}, overlap = true, spotCheck = false,
 }) {
   const t0 = performance.now();
   const plan = planFor(modelId, frames);
   const x = pcm;
-  if (!x || x.length < 2 || x[0].length < frames || x[1].length < frames) throw new RangeError(`separate: pcm needs 2 channels of ${frames} frames`);
+  if (!x || (Array.isArray(x) && (x.length < 2 || x[0].length < frames || x[1].length < frames))) throw new RangeError(`separate: pcm needs 2 channels of ${frames} frames`);
   const nSeg = plan.starts.length;
   let stats;
   let kStart = 0;
@@ -379,7 +440,7 @@ export async function separate({
     kStart = Math.max(0, resume.segmentsDone - 1);
     skipUntil = resume.segmentsDone > 0 ? resume.finalizedUntil : 0;
   } else {
-    stats = trackStats(x[0], x[1], frames);
+    stats = Array.isArray(x) ? trackStats(x[0], x[1], frames) : await x.stats();
   }
   onProgress({ phase: 'prepare', segment: kStart, segments: nSeg });
 
@@ -409,20 +470,21 @@ export async function separate({
   /** @type {Float32Array[][]|null} */
   let firstPass = null;
   /** @type {Promise<any>|null} */
-  let pending = runner.run(kStart);
-  let segSeconds = 0;
+  let pending = null;
+  /** @type {number[]} */
+  const recent = [];
   let lastFrontier = 0;
   try {
     for (let k = kStart; k < nSeg; k++) {
-      const tSeg = performance.now();
-      const out = await pending;
-      pending = null;
-      signal?.throwIfAborted();
-      if (k + 1 < nSeg) {
+      if (!pending) {
         await waitIfPaused();
         signal?.throwIfAborted();
-        pending = runner.run(k + 1);
       }
+      const tSeg = performance.now();
+      const out = await (pending ?? runner.run(k));
+      pending = null;
+      signal?.throwIfAborted();
+      if (overlap && k + 1 < nSeg && !isPaused()) pending = runner.run(k + 1);
       const stems = await runner.decodeAsync(out, k, true);
       const len = runner.len(k);
       if (k === kStart && spotCheck) firstPass = stems.map((ch) => ch.map((a) => a.slice(0, cmpLen)));
@@ -435,13 +497,14 @@ export async function separate({
       lastFrontier = frontier;
       // With the spot check on, the last segment is saved only after the check has passed (below).
       if (!(spotCheck && k === nSeg - 1)) await saveProgress(progressFor(plan, stats, k + 1, frontier));
-      segSeconds += (performance.now() - tSeg) / 1000;
+      recent.push((performance.now() - tSeg) / 1000);
+      if (recent.length > ETA_SEGMENTS) recent.shift();
       const done = k + 1 - kStart;
       const elapsed = (performance.now() - t0) / 1000;
       onProgress({
         phase: 'separate', segment: k + 1, segments: nSeg,
         rtf: elapsed / ((done * plan.hop) / SAMPLE_RATE),
-        etaS: (segSeconds / done) * (nSeg - k - 1),
+        etaS: (recent.reduce((a, b) => a + b) / recent.length) * (nSeg - k - 1),
       });
     }
   } finally {
