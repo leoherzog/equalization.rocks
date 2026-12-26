@@ -1,6 +1,7 @@
 // Unit tests for what comes before Session Musician starts: js/gate.js (browser check, its texts, the wait for the
 // components) and js/lock.js (the one-tab lock and its take-over). node --test test/unit/gate.test.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 
 import { checkBrowser, componentsReady, refusal } from '../../js/gate.js';
@@ -404,4 +405,11 @@ describe('the one-tab lock', () => {
     await taken;
     assert.equal(got, true);
   });
+});
+
+test('the buttons of the gate are hidden in the markup: an older js/boot.js from the cache does not know them', () => {
+  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const [gate] = /** @type {RegExpMatchArray} */ (html.match(/<template id="tpl-session-gate">[^]*?<\/template>/));
+  assert.deepEqual([...gate.matchAll(/<div hidden><wa-button data-action="([\w-]+)"/g)].map((m) => m[1]), ['take-over', 'reload']);
+  assert.equal(gate.match(/data-action=/g)?.length, 2);
 });
