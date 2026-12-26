@@ -188,7 +188,7 @@ export default async ({ page, baseURL, launch, log }) => {
     same(await cues(), ['next'], 'a tap on Next');
     // A finger that rests on the card, then a tap of another one.
     const at = await pointOf(page, NEXT);
-    const rest = await pointOf(page, '#cues-title');
+    const rest = await pointOf(page, '#cue-status');
     const cdp = await page.context().newCDPSession(page);
     const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
     await touch('touchStart', [{ ...rest, id: 0 }]);
