@@ -1,9 +1,11 @@
 // User-facing errors (ARCHITECTURE.md §2.4, §3.6): every EV.ERROR {message, detail?, fatal} ends here.
 // fatal → #error-dialog (Close / Reload the page), which sits at body level and so shows on any tab; otherwise a
 // dismissible <wa-callout role="alert"> in #alerts at the top of #app, also announced when another tab is
-// selected. No DOM access at import time.
+// selected. A message that says "reload" comes with a button for it: a page on the Home Screen has none of its own.
+// Each error is also kept for the report under Settings. No DOM access at import time.
 
 import { EV, on } from '../contracts/events.js';
+import { noteError } from './device-report.js';
 import { enhanceModal, openModal } from './modal.js';
 import { currentView } from './router.js';
 import { sessionActive } from './host-tab.js';
@@ -38,6 +40,7 @@ export function normalizeError(d) {
 
 const ALERT = 'wa-callout[role="alert"]';
 const DISMISS = 'wa-button[data-action="dismiss-alert"]';
+const RELOAD = 'wa-button[data-action="reload"]';
 
 /** @param {string} text */
 function detailsBlock(text) {
@@ -105,6 +108,15 @@ export function installErrors(ctx) {
     count.hidden = true;
     p.append(text, ' ', count);
     main.append(p);
+    if (/\breload\b/i.test(message)) {
+      const reload = document.createElement('wa-button');
+      reload.setAttribute('size', 's');
+      reload.dataset.action = 'reload';
+      reload.textContent = 'Reload the page';
+      const actions = document.createElement('div');
+      actions.append(reload);
+      main.append(actions);
+    }
     if (detail) main.append(detailsBlock(detail));
     const dismiss = document.createElement('wa-button');
     dismiss.setAttribute('size', 's');
@@ -118,8 +130,10 @@ export function installErrors(ctx) {
     for (let i = MAX_ALERTS; i < all.length; i++) all[i].remove();
   }
 
-  const onDismiss = (/** @type {Event} */ e) => {
-    const btn = /** @type {Element} */ (e.target).closest?.(DISMISS);
+  const onClick = (/** @type {Event} */ e) => {
+    const target = /** @type {Element} */ (e.target);
+    if (target.closest?.(RELOAD)) location.reload();
+    const btn = target.closest?.(DISMISS);
     if (!btn) return;
     const callout = btn.closest(ALERT);
     const hadFocus = callout?.contains(document.activeElement);
@@ -130,7 +144,7 @@ export function installErrors(ctx) {
       /** @type {HTMLElement|null} */ (next ?? heading)?.focus();
     }
   };
-  alerts?.addEventListener('click', onDismiss);
+  alerts?.addEventListener('click', onClick);
 
   function showFatal({ message, detail, title }) {
     if (!dialog) return addAlert({ message, detail });
@@ -148,12 +162,13 @@ export function installErrors(ctx) {
 
   const off = on(ctx.bus, EV.ERROR, (d) => {
     const err = normalizeError(d);
+    noteError(err);
     if (err.fatal) showFatal(err);
     else addAlert(err);
   });
 
   return () => {
     off();
-    alerts?.removeEventListener('click', onDismiss);
+    alerts?.removeEventListener('click', onClick);
   };
 }

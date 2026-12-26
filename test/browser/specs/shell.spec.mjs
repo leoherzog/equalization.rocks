@@ -300,6 +300,13 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
       check(s.hash === `#session/${view}`, `${view}: hash ${s.hash}`);
       check(s.title === `${VIEW_LABELS[view]}${SITE_TITLE}`, `${view}: title ${s.title}`);
     }
+    // With a mouse the views and tabs are no entries of the history: Back leaves the site.
+    const entries = () => page.evaluate(() => history.length);
+    const before = await entries();
+    await go('play');
+    await selectTab(page, 'mixer');
+    await selectTab(page, 'session');
+    check(await entries() === before, `the history grew from ${before} to ${await entries()} entries`);
     // Play layout: a wa-flank whose right column is fixed and drops below when Transport would
     // get less than 55 % of the row.
     await go('play');
@@ -460,16 +467,12 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
     await page.keyboard.press('Escape');
     check(await dialogHidden(page, 'settings') === '', 'Esc: a choice was reported');
 
-    // A press on the backdrop dismisses (light-dismiss).
-    await open();
-    await page.mouse.click(8, 8);
-    check(await dialogHidden(page, 'settings') === '', 'backdrop press: a choice was reported');
-
-    // A click inside the dialog does not close it; the header's close button dismisses.
+    // A click inside the dialog or beside it does not close it; the header's close button dismisses.
     await open();
     await page.click('#settings-form h3');
+    await page.mouse.click(8, 8);
     await sleep(500);
-    check(await page.evaluate(() => document.getElementById('settings').open), 'a click inside Settings closed it');
+    check(await page.evaluate(() => document.getElementById('settings').open), 'a click inside or beside Settings closed it');
     await page.click('#settings wa-button[part~="close-button"]');
     check(await dialogHidden(page, 'settings') === '', 'close button: a choice was reported');
 
@@ -664,7 +667,7 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
       document.querySelector('#confirm-dialog wa-button[data-choice="cancel"]').textContent.trim(),
       document.querySelector('#confirm-dialog wa-button[data-choice="ok"]').variant]);
     check(JSON.stringify(offer) === JSON.stringify(['Reload the page now?',
-      'The new audio block size applies after a reload. Playback stops, and the Signal Chain and Mixer tabs start empty again.',
+      'The change applies after a reload. Playback stops, and the Signal Chain and Mixer tabs close their files.',
       'Reload now', 'Later', 'brand']), `reload offer ${JSON.stringify(offer)}`);
     check((await page.evaluate(() => window.__session.settings.get('renderSize'))) === 64, 'renderSize not saved as 64');
     await choose(page, 'confirm-dialog', 'cancel'); // "Later"
@@ -1023,6 +1026,20 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
     await sleep(100);
     const none = await page.evaluate(() => ({ left: document.querySelectorAll('#alerts > wa-callout').length, focus: document.activeElement?.id }));
     check(none.left === 0 && none.focus === 'library-title', `after the last dismissal: ${JSON.stringify(none)}`);
+
+    // An uncaught error whose stack names only a module of the three tools counts as one of Session Musician's, and
+    // the button for a reload comes with a message that asks for one.
+    const button = '#alerts > wa-callout:first-child wa-button[data-action="reload"]';
+    await page.evaluate(() => dispatchEvent(new ErrorEvent('error', { message: 'Spec shared', filename: new URL('/shared/fake.js', location.href).href })));
+    const shared = await alertList();
+    check(shared.length === 1 && shared[0].message.includes('Spec shared'), `an error in shared/: ${JSON.stringify(shared)}`);
+    check(await page.locator(button).count() === 0, 'an alert that does not ask for a reload has the button');
+    await fire({ message: 'Spec lost. Reload the page.', fatal: false });
+    await page.evaluate(() => { window.__sameDocument = true; });
+    await page.click(button);
+    await page.waitForFunction(() => !window.__sameDocument && window.__session?.ready, null, { timeout: 30000 })
+      .catch(() => check(false, 'Reload the page in an alert did not reload'));
+    await page.evaluate(() => window.__session.ready);
 
     // A fatal error opens the dialog; it sits outside the tabs, so it shows on any tab.
     await selectTab(page, 'mixer');

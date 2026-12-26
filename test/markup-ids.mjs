@@ -52,7 +52,7 @@ export const IDS = {
   ],
   dialogs: [
     'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume', 'default-count-in-bars',
-    'default-xfade', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
+    'default-xfade', 'steady-audio', 'this-device', 'restart-audio', 'copy-report', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
     'confirm-dialog', 'confirm-body', 'error-dialog', 'error-body',
   ],
 };
@@ -206,7 +206,7 @@ export const HOOKS = {
   },
   dialogs: {
     '#session-overlays > #session-dialogs > wa-dialog': 3,
-    'wa-dialog#settings[label="Settings"][light-dismiss] > form#settings-form': 1,
+    'wa-dialog#settings[label="Settings"]:not([light-dismiss]) > form#settings-form': 1,
     '#settings > wa-button[slot="footer"][data-choice="cancel"]': 1,
     '#settings > wa-button[slot="footer"][data-choice="save"][data-validate]': 1,
     '#settings-form wa-details[summary="Storage"] wa-button[data-action="clear-cache"]': 1,
@@ -217,7 +217,11 @@ export const HOOKS = {
     'wa-select#output-device[name="sinkId"][value=""] > wa-option[value=""]': 1,
     '#settings-form wa-slider#click-volume[name="clickVolume"][with-tooltip]': 1,
     '#settings-form wa-number-input#default-xfade[name="defaultXfadeMs"]': 1,
-    '#settings-form wa-switch[name]': 4,
+    '#settings-form wa-switch[name]': 5,
+    '#settings-form wa-switch#steady-audio[name="audioBuffer"][hidden]': 1,
+    '#settings-form wa-select#this-device[value="auto"]:not([name]) > wa-option': 4,
+    '#settings-form output[for="restart-audio"] + wa-button#restart-audio': 1,
+    '#settings-form output[for="copy-report"] + wa-button#copy-report': 1,
     '#settings-form meter#settings-storage[aria-labelledby="settings-storage-label"]': 1,
     'wa-dialog#confirm-dialog[light-dismiss] wa-button[data-choice="cancel"]': 1,
     'wa-dialog#confirm-dialog wa-button[data-choice="ok"]': 1,

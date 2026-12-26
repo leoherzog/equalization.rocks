@@ -265,7 +265,7 @@ describe('index.html: Session Musician templates', () => {
   test('credits: the LinkSeg attribution and the vendor list are in the app', () => {
     const about = html.slice(html.indexOf('id="about"'), html.indexOf('id="debug-overlay"'));
     assert.match(about, /About and credits/);
-    assert.match(about, /Session Musician separates a song into stems on this computer/);
+    assert.match(about, /Session Musician separates a song into stems on this device/);
     assert.match(about, /LinkSeg 7-class music structure model by M\. Buisson, B\. McFee and S\. Essid/);
     assert.match(about, /b15f9d9f5f68409cbd2cc0e78beb208df497c6f5/);
     assert.match(about, /creativecommons\.org\/licenses\/by\/4\.0\//);
