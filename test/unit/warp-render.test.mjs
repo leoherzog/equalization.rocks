@@ -21,6 +21,7 @@ import { SAMPLE_RATE, FEATURE_VERSION } from '../../js/contracts/constants.js';
 import { STEMS_4, STEMS_6, instrumentStem } from '../../js/contracts/stems.js';
 import { songPaths } from '../../js/storage/song-store.js';
 import { takeText } from '../../js/bench/takes.js';
+import { getDevice, LIMITS, setDevice } from '../../shared/device.js';
 import { makeRng, ks, midiHz } from '../fixtures/ks-guitar.mjs';
 
 const SR = 44100;
@@ -287,6 +288,19 @@ describe('the in-app Tier B (js/ui/bench-view.js): the part, its refusals and it
   };
   /** Run the Tier B self-test (not mounted, so no rows are drawn; no import queue). @param {any} s */
   const run = (s) => runSelftest({ services: { session: s }, announce() {} }, 'tier-b');
+
+  test('no self-test runs on a phone or tablet: they load the models of a computer or the stems once more', async (t) => {
+    t.after(() => setDevice(null));
+    setWorkerFactory(() => assert.fail('no worker'));
+    t.after(() => setWorkerFactory(null));
+    for (const tier of ['mid', 'low', 'mini']) {
+      setDevice({ ...getDevice(), tier, limits: LIMITS[tier] });
+      for (const name of ['benchmark', 'istft', 'gpu-vs-cpu', 'full-parity', 'tier-b']) {
+        const r = await runSelftest({ services: { session: session() }, announce() {} }, name);
+        assert.deepEqual(r, { ok: false, refused: 'This device has too little memory for the self-tests.', rows: [] }, `${tier}, ${name}`);
+      }
+    }
+  });
 
   test('refused without an open song, for a part a take could not follow, and without that part’s reference', async () => {
     const noSong = 'Open a song first: Tier B uses its reference and stems.';

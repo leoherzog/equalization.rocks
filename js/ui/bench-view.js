@@ -2,14 +2,14 @@
 // (table, error plot, replay and export) and the Self-tests card. The latency card is calibration-flow.js's.
 //
 // Self-tests run one at a time through the import queue (`importer.exclusive`), so they never overlap an import;
-// while an import runs they are refused with a reason. Separation self-tests and the benchmark use a fresh
-// separation worker per job and per benchmark thread count (`sep/init
-// {numThreads}` then `sep/benchmark` in that worker, terminated afterwards). `runSelftest(ctx, name, opts)` is
-// exported for scripted runs (a one-row benchmark: `{plan: {threads: [4], models: ['htdemucs6s'],
-// backends: ['webgpu'], segments: 1}}`).
+// while an import runs, and on a phone or tablet, they are refused with a reason. Separation self-tests and the
+// benchmark use a fresh separation worker per job and per benchmark thread count (`sep/init {numThreads}` then
+// `sep/benchmark` in that worker, terminated afterwards). `runSelftest(ctx, name, opts)` is exported for scripted
+// runs (a one-row benchmark: `{plan: {threads: [4], models: ['htdemucs6s'], backends: ['webgpu'], segments: 1}}`).
 //
 // No DOM access at import time.
 
+import { getDevice } from '../../shared/device.js';
 import { note, readLog } from '../../shared/flight-log.js';
 import { EV, emit, on } from '../contracts/events.js';
 import { OP, SEP_SELFTEST } from '../contracts/messages.js';
@@ -165,7 +165,8 @@ async function openSongMix(ctx) {
 }
 
 /**
- * Run one self-test and show its rows. Refused (one row with the reason) while an import runs.
+ * Run one self-test and show its rows. Refused (one row with the reason) while an import runs, and where the memory
+ * holds neither the models of a computer nor a second copy of the stems.
  * @param {any} ctx AppContext
  * @param {string} name one of SELFTESTS
  * @param {{ plan?: {threads: number[], models?: string[], backends?: string[], rows?: {models: string[], backends: string[]}[], segments: number},
@@ -177,8 +178,10 @@ export async function runSelftest(ctx, name, opts = {}) {
   const importer = ctx.services.importer;
   const running = (importer?.jobs?.() ?? []).filter((/** @type {any} */ j) => ['queued', 'running', 'paused', 'cancelling'].includes(j.status));
   const title = /** @type {any} */ (TITLES)[name] ?? name;
-  if (running.length || selftestBusy) {
-    const refused = running.length ? 'An import is running: wait until it has finished.' : 'Another self-test is running.';
+  const refused = getDevice().limits.light ? 'This device has too little memory for the self-tests.'
+    : running.length ? 'An import is running: wait until it has finished.'
+      : selftestBusy ? 'Another self-test is running.' : null;
+  if (refused) {
     addRow(title)({ status: 'Refused', result: '—', detail: refused });
     ctx.announce?.(`${title}: ${refused}`);
     return { ok: false, refused, rows: [] };
