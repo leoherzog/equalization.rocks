@@ -11,7 +11,7 @@
 - Pick a song file (WAV, MP3, FLAC, AAC/M4A or anything else your browser decodes, up to 10 minutes) and it is split into drums, bass, guitar, keys, vocals and everything else, with HTDemucs, on your graphics processor when the browser offers WebGPU and on the CPU otherwise. Settings also offers SCNet, a smaller model with four stems
 - The beats, bars, sections, chords and key are found and stored with the stems, so a song opens at once the next time
 - Your instrument (guitar, bass, keys, vocals or drums) is muted and marked "your part"; mix the other stems, loop a section, start with a count-in, and change the tempo from 50% to 150% without changing the pitch
-- Follow mode: the band listens to you through an audio input and follows your tempo and position, after a one-time latency measurement on the Test bench
+- Follow mode: the band listens to you through an audio input and follows your tempo and position, after one latency measurement, which a phone or tablet leads you through (use headphones there)
 - Cues from the keyboard, the screen or a footswitch (keyboard-style, USB MIDI, Bluetooth MIDI, HID or USB pedals): Again, Next, Vamp and Out move the band at the next bar line
 - Let the band improvise: it can stretch a solo you play strongly, or wait for you when you drop out, and it can play softer or dig in with your intensity
 - A Test bench that measures the round-trip latency, records takes against the song and scores how well the band followed

@@ -21,7 +21,7 @@ import { monoMean } from '../../js/dsp/resample.js';
 import { PCM_SCALE, ANALYSIS_VERSION } from '../../js/contracts/constants.js';
 import { runFollowerRef } from '../../js/analysis/stage-b.js';
 import { Follower, LiveFrontEnd, frames, encodeSnapshot, decodeSnapshot } from '../../js/follow/follower.js';
-import { estimateBleedGain } from '../../js/follow/gate.js';
+import { estimateBleedGain, residualFloorDb } from '../../js/follow/gate.js';
 import { RunningPercentile } from '../../js/dsp/stats.js';
 import { validateFollowerUpdate } from '../../js/contracts/schema.js';
 import { songImports, importSkipReason, truthBeatPeriod } from '../realsongs/songs.mjs';
@@ -69,13 +69,13 @@ function newFollower() {
 /**
  * Stream a fixture through a follower.
  * @param {ReturnType<typeof makeFixture>} fx
- * @param {{bleedG?: number[]|null, rtFrames?: number, startAt?: number, x0?: number, a0?: number, chunk?: number,
+ * @param {{bleedG?: number[]|null, noiseFloorDb?: number|null, rtFrames?: number, startAt?: number, x0?: number, a0?: number, chunk?: number,
  *          at?: {t: number, fn: (f: Follower) => void}[], follower?: Follower}} [o]
  */
 function stream(fx, o = {}) {
   const f = o.follower ?? newFollower();
   const NB = f.frontEnd.NB;
-  f.configure({ rtFrames: o.rtFrames ?? 0, bleedG: o.bleedG === undefined ? new Array(NB).fill(1.5) : o.bleedG, noiseFloorDb: null, coarse: 'lost-only', tempoAdapt: false, adaptBleed: false });
+  f.configure({ rtFrames: o.rtFrames ?? 0, bleedG: o.bleedG === undefined ? new Array(NB).fill(1.5) : o.bleedG, noiseFloorDb: o.noiseFloorDb ?? null, coarse: 'lost-only', tempoAdapt: false, adaptBleed: false });
   const startAt = o.startAt ?? 0;
   const actions = [...(o.at ?? [])].sort((a, b) => a.t - b.t);
   let started = false;
@@ -233,6 +233,28 @@ describe('Tier A fixtures (GF §10.1 thresholds)', () => {
     summary.fixtures.headphones = { ...round(m), relocations: f.relocations };
     checkThresholds('headphones', m, T.steady);
     assert.equal(f.relocations, 0);
+  });
+
+  test('the noise floor of 2 s of silence, with headphones (§10.1): no score falls, and at 20 dB it saves the run', () => {
+    const noise = (/** @type {number} */ n, /** @type {number} */ rms, /** @type {number} */ seed) => {
+      const { normal } = makeRng(seed);
+      return Float32Array.from({ length: n }, () => rms * normal());
+    };
+    for (const [name, snrDb] of /** @type {['steady'|'drift'|'step', number][]} */ ([['steady', Infinity], ['drift', 30], ['steady', 20], ['drift', 20], ['step', 20]])) {
+      const fx = makeFixture(name, { headphones: true });
+      const rms = Math.sqrt(fx.live.reduce((s, v) => s + v * v, 0) / fx.live.length) * 10 ** (-snrDb / 20);
+      noise(fx.live.length, rms, 5).forEach((v, i) => { fx.live[i] += v; });
+      // As fol/estimate-bleed measures it.
+      const room = noise(2 * SR, rms, 9);
+      /** @type {Float32Array[]} */ const El = [];
+      /** @type {Float32Array[]} */ const Eb = [];
+      new LiveFrontEnd({ sr: SR }).push(0, room, new Float32Array(room.length), { frame: (r) => { El.push(r.E); Eb.push(r.Eback); } });
+      const noiseFloorDb = residualFloorDb(El, Eb, estimateBleedGain(El, Eb, 0), 0);
+      const [without, withIt] = [null, noiseFloorDb].map((floor) => metrics(fx, stream(fx, { bleedG: null, noiseFloorDb: floor }).ups));
+      summary.fixtures[`noiseFloor.${name}.${snrDb}`] = { noiseFloorDb: Math.round(noiseFloorDb), without: round(without), withIt: round(withIt) };
+      assert.ok(withIt.le100 >= without.le100 && withIt.leBeat >= without.leBeat, `${name} at ${snrDb} dB: ${JSON.stringify([round(without), round(withIt)])}`);
+      if (snrDb === 20) assert.ok(without.leBeat < 0.9 && withIt.leBeat > 0.9, `${name} at 20 dB: ${without.leBeat} -> ${withIt.leBeat}`);
+    }
   });
 
   test('estimated bleed (G from a 5 s "guitar muted" segment): report', () => {

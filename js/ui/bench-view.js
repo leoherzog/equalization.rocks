@@ -10,7 +10,8 @@
 //
 // No DOM access at import time.
 
-import { EV, emit } from '../contracts/events.js';
+import { note, readLog } from '../../shared/flight-log.js';
+import { EV, emit, on } from '../contracts/events.js';
 import { OP, SEP_SELFTEST } from '../contracts/messages.js';
 import { SAMPLE_RATE } from '../contracts/constants.js';
 import { modelSource } from '../contracts/models.js';
@@ -31,6 +32,25 @@ import { setOptions, setProgress, readoutRow, setText } from './wa.js';
 import { replayTake } from '../bench/replay.js';
 import { TakeError, takeText, partOfSession } from '../bench/takes.js';
 import { formEquivalence } from '../bench/ground-truth.js';
+
+/** The event in the device's log (`equalization.log`) with the pace of a separation that ended. */
+const PACE_EVENT = 'separated';
+
+/**
+ * The pace of the last separation with each model and backend, from the device's log.
+ * @param {string} log
+ * @returns {{ modelId: string, backend: string, segments: number, s: number, at: string }[]} s: seconds per segment
+ */
+export function rungTimes(log) {
+  const last = new Map();
+  for (const line of log.split('\n')) {
+    const [at, event, ...rest] = line.split(' ');
+    if (event !== PACE_EVENT) continue;
+    const data = JSON.parse(rest.join(' '));
+    last.set(`${data.modelId} ${data.backend}`, { ...data, at });
+  }
+  return [...last.values()];
+}
 
 /** The benchmark matrix: each thread count in a fresh worker. */
 const BENCHMARK_PLAN = Object.freeze({
@@ -391,6 +411,33 @@ export function mount(ctx) {
   /** A non-fatal error alert. @param {string} message @param {unknown} [detail] */
   const fail = (message, detail) => emit(bus, EV.ERROR, { message, detail: detail instanceof Error ? detail : detail === undefined ? undefined : String(detail), fatal: false });
 
+  // ---- the pace of the separations on this device
+  const paceRows = $('rung-times');
+  function renderPace() {
+    if (!paceRows) return;
+    const times = rungTimes(readLog());
+    paceRows.closest('table').hidden = !times.length;
+    paceRows.replaceChildren(...times.map(({ modelId, backend, s, at }) => {
+      const tr = document.createElement('tr');
+      const name = document.createElement('th');
+      name.scope = 'row';
+      name.textContent = `${stemsForModel(/** @type {any} */ (modelId)).length} stems, ${backend === 'webgpu' ? 'graphics processor' : 'processor'}`;
+      tr.append(name, ...[s.toFixed(1), new Date(at).toLocaleDateString()].map((text) => {
+        const td = document.createElement('td');
+        td.textContent = text;
+        return td;
+      }));
+      return tr;
+    }));
+  }
+  on(bus, EV.IMPORT_DONE, (/** @type {any} */ d) => {
+    const { modelId, backend, segmentsRun, seconds } = d?.separation ?? {};
+    if (!segmentsRun) return;
+    note(PACE_EVENT, { modelId, backend, segments: segmentsRun, s: Number((seconds / segmentsRun).toFixed(2)) });
+    renderPace();
+  });
+  renderPace();
+
   // ---- self-tests
   if (selftests) {
     selftests.hidden = false;
@@ -560,7 +607,7 @@ export function mount(ctx) {
       tr.dataset.take = t.takeId;
       const f = (/** @type {string} */ k) => /** @type {HTMLElement} */ (tr.querySelector(`[data-field="${k}"]`));
       const a = t.score?.alignment;
-      f('take').textContent = `${t.takeId}${t.complete ? '' : ' (incomplete)'}`;
+      f('take').textContent = `${t.takeId}${t.complete ? (t.invalid ? ` (${t.invalid})` : '') : ' (incomplete)'}`;
       f('song').textContent = songCell(t);
       f('recorded').textContent = t.createdAt ? new Date(t.createdAt).toLocaleString() : '—';
       f('median').textContent = a ? msText(a.median) : '—';

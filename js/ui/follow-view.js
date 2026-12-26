@@ -1,13 +1,15 @@
 // The "Follow mode" card (ARCHITECTURE.md §2.11, §8.6, §11.2).
 //
-// - `#follow-toggle` (a wa-switch) turns follow mode on and off through `ctx.services.follow`. While follow mode is
-//   unavailable it is disabled and `#follow-warning` (a wa-callout) says why; the
+// - `#follow-toggle` (a wa-switch) turns follow mode on and off through `ctx.services.follow`. While the switch can
+//   do nothing (`store.follow.startable`) it is disabled and `#follow-warning` (a wa-callout) says why; the
 //   warning text is then copied into the `aria-description` of the switch's inner control (an id reference on the
 //   host cannot reach the control inside its shadow root). Warnings raised while running (the spiral guard, an
 //   output that turned out to be Bluetooth, an output or input change) stay there as well, and so do
 //   the latency guard (`FOLLOW_TEXT.latency`: the round trip no longer matches its measurement) and the output
 //   check (`FOLLOW_TEXT['output-changed']`: "System default" became another device), which stay after follow mode
 //   is off (the output warning until the calibrated output is back or follow mode is switched on again).
+// - `#follow-setup` (a wa-callout) shows the guided setup of phones and tablets (js/follow/setup.js) while
+//   `store.follow.setup` is set. There the warning offers a button to it instead of the link to the Test bench.
 // - `#allow-input` asks for input permission (hidden once granted); `#input-device` and `#input-channel` (wa-selects)
 //   choose the instrument input through `ctx.services.input` (refilled on `devicechange`). Before permission the
 //   device select has no options and is disabled, so its placeholder ("Allow audio input first") shows. A failed
@@ -21,9 +23,11 @@
 // The card shows while a song is open (like the mixer). No DOM access at import time.
 
 import { fmtBpm, barBeat, fmtDb } from './format.js';
-import { onViewChange } from './router.js';
+import { onViewChange, viewVisible } from './router.js';
 import { setOptions, setInnerAria, applyInnerAria, readControl, setText } from './wa.js';
+import { getDevice } from '../../shared/device.js';
 import { STATE_TEXT } from '../follow/follow-service.js';
+import { SETUP_BUTTON } from '../follow/setup.js';
 import { inputErrorText, inputOptions } from '../audio/input-service.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -32,8 +36,12 @@ import { inputErrorText, inputOptions } from '../audio/input-service.js';
 const LEVEL_MIN_DB = -60;
 
 /** The FOLLOW_TEXT codes that a measurement on the Test bench solves: only these show the link to it. */
-const BENCH_CODES = new Set(['no-calibration', 'sink-changed', 'output-changed', 'input-changed', 'estimate', 'spiral',
-  'latency', 'bleed-unmeasured']);
+const BENCH_CODES = new Set(['no-calibration', 'sink-changed', 'output-changed', 'input-changed', 'estimate', 'restarted',
+  'spiral', 'latency', 'bleed-unmeasured']);
+/** What a measurement solves on a phone or tablet, where a long delay need not be Bluetooth: these show the button to the setup. */
+const SETUP_CODES = new Set([...BENCH_CODES, 'bluetooth', 'delay']);
+/** What the switch itself asks for on a phone or tablet, so nothing is said before. */
+const ASKED_CODES = new Set(['no-permission', 'no-calibration']);
 
 /**
  * The words for a value of the "The band" slider (its `valueFormatter`, which the slider also uses as its
@@ -61,6 +69,9 @@ export function mount(ctx) {
   const warning = $('follow-warning');
   const warningText = $('follow-warning-text');
   const benchLink = $('follow-bench-link');
+  const setupLink = card.querySelector('[data-setup="open"]');
+  const setupBox = $('follow-setup');
+  const { handheld, beforeSafari273 } = getDevice();
   const allow = $('allow-input');
   const device = $('input-device');
   const channel = $('input-channel');
@@ -91,20 +102,25 @@ export function mount(ctx) {
     const f = store.get('follow') ?? {};
     const song = store.get('song');
     card.hidden = !song;
-    const on = Boolean(f.enabled);
+    const on = Boolean(f.enabled || f.setup);
     if (toggle.checked !== on) toggle.checked = on;
-    // While on, the switch stays usable to switch off; while off it needs the preconditions.
-    toggle.disabled = busy || (!on && !f.available);
-    const unavailable = !on && !f.available && f.code !== 'no-song';
+    // While on, the switch stays usable to switch off; while off it needs the preconditions that it cannot ask for.
+    toggle.disabled = busy || (!on && !f.startable);
+    const asked = handheld && ASKED_CODES.has(f.code);
+    const unavailable = !on && !f.available && f.code !== 'no-song' && !asked;
     // After a refused permission, "Allow audio input first" would only repeat the error.
-    const covered = inputError && unavailable && f.code === 'no-permission';
-    const text = [inputError, covered ? '' : unavailable ? f.reason : f.warning].filter(Boolean).join(' ');
+    const covered = f.setup || (inputError && f.code === 'no-permission');
+    const why = unavailable ? f.reason : (handheld && f.denied) || f.warning;
+    const text = [inputError, covered ? '' : why].filter(Boolean).join(' ');
     const codes = unavailable ? [f.code] : f.warningCodes ?? [];
+    const has = (/** @type {Set<string>} */ solved) => codes.some((/** @type {string} */ c) => solved.has(c));
     if (warning) {
-      if (benchLink) benchLink.hidden = !codes.some((/** @type {string} */ c) => BENCH_CODES.has(c));
+      if (benchLink) benchLink.hidden = handheld || !has(BENCH_CODES);
+      if (setupLink) setupLink.hidden = !handheld || !has(SETUP_CODES);
       if (warningText) setText(warningText, text);
       warning.hidden = !text;
     }
+    syncSetup(f.setup ?? null);
     const description = text || null;
     if (description !== described) {
       described = description;
@@ -122,6 +138,29 @@ export function mount(ctx) {
     }
     kick();
   }
+
+  // ---- the guided setup of phones and tablets
+  /** @param {import('../follow/setup.js').SetupState|null} setup */
+  function syncSetup(setup) {
+    if (!setupBox) return;
+    setupBox.hidden = !setup;
+    if (!setup) return;
+    const { step, text, error, busy: working } = setup;
+    setText(setupBox.querySelector('[data-field="text"]'), text);
+    setText(setupBox.querySelector('[data-field="error"]'), error ?? '');
+    const button = setupBox.querySelector('[data-setup="step"]');
+    setText(button, SETUP_BUTTON[step]);
+    button.loading = working;
+    setupBox.querySelector('[data-setup="speaker"]').hidden = step !== 'headphones';
+    setupBox.querySelector('[data-setup="estimate"]').disabled = working;
+  }
+
+  setupLink?.addEventListener('click', () => { void follow?.openSetup(); });
+  setupBox?.addEventListener('click', (/** @type {Event} */ e) => {
+    const action = /** @type {any} */ (e.target).closest?.('[data-setup]')?.dataset.setup;
+    if (action === 'close') follow?.closeSetup();
+    else if (action) void follow?.setupAction(action === 'step' ? store.get('follow')?.setup?.step : action);
+  });
 
   toggle.addEventListener('change', async () => {
     if (!follow) return;
@@ -171,7 +210,7 @@ export function mount(ctx) {
     if (channel) {
       const v = String(st.channel ?? 0);
       if (readControl(channel) !== v) channel.value = v;
-      channel.disabled = !st.granted;
+      channel.disabled = !st.granted || (handheld && st.channels === 1);
     }
     fillDevices();
   }
@@ -250,8 +289,13 @@ export function mount(ctx) {
   store.subscribe('song', () => syncFollow());
   store.subscribe('input', () => syncInput());
   settings.subscribe('followKnob', () => syncKnob());
-  onViewChange(() => kick());
+  onViewChange(() => {
+    kick();
+    if (!viewVisible('play')) follow?.closeSetup(); // it keeps the microphone open, or waits for it
+  });
   card.hidden = !store.get('song');
+  const updateIos = $('follow-update-ios');
+  if (updateIos) updateIos.hidden = !beforeSafari273;
   syncKnob();
   syncInput();
   syncFollow();

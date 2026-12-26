@@ -8,7 +8,8 @@
 // offset [GF §8], which the follow controller adds to the round trip.
 //
 // Calibrations live in `localStorage[LS.latency]` as `Record<calibrationKey, Calibration>`; the key is
-// input label + output sink + render size [IN §9 step 7].
+// input label + output sink + render size [IN §9 step 7]. Where the browser cannot name the output, the key also has the
+// `route`: what is known about the output instead (§10.1, `findCalibration`).
 //
 // The speaker bleed, its noise floor and the learned bias belong to the player's instrument (D33): each instrument
 // has a `parts[instrument]` slot whose bleed applies only on the input channel it was measured on. The key has no
@@ -19,6 +20,7 @@
 // Pure at import time (Node tests import the key and storage helpers); Web Audio is used only
 // inside the measuring functions.
 
+import { ensureRunning } from '../../shared/audio-session.js';
 import { LS } from '../contracts/constants.js';
 import { PROCESSOR } from '../contracts/messages.js';
 import { validateCalibration } from '../contracts/schema.js';
@@ -26,7 +28,15 @@ import { normalizeInstrument } from '../contracts/instruments.js';
 import { StretchBank } from '../engine/stretch-bank.js';
 import { analyzeRun, makeSweep, summarizeRuns, SIDELOBE_GUARD_S } from './latency-math.js';
 
-/** @typedef {import('../contracts/types.js').Calibration} Calibration */
+/**
+ * What tells one output from another where the browser does not: the label that it gives, the output latency (ms) in
+ * steps of 10 ms, and on Android the setting `audioBuffer`, which changes the latency.
+ * @typedef {[label: string, latencyMs: number, audioBuffer?: string]} Route
+ */
+/**
+ * `restarted`: the audio was restarted after this measurement, so it counts only as an estimate.
+ * @typedef {import('../contracts/types.js').Calibration & { route?: Route, restarted?: boolean }} Calibration
+ */
 /** @typedef {import('../contracts/types.js').Instrument} Instrument */
 /** @typedef {import('../contracts/types.js').PartCalibration} PartCalibration */
 /** @typedef {import('./latency-math.js').RunResult} RunResult */
@@ -297,6 +307,16 @@ function within(p, ms, signal) {
 }
 
 /**
+ * Wake the context for a measurement or a take. A call or another app may have the audio.
+ * @param {AudioContext} ctx
+ */
+export async function wake(ctx) {
+  if (await ensureRunning(ctx) !== 'running') {
+    throw new Error('Another app has the audio. End the call or the other sound, then try again.');
+  }
+}
+
+/**
  * Measure the round trip from the context's output back to `monoInput` [IN §9].
  *
  * For each of `runs` sweeps: choose S = ceil((currentTime + lead + rand·0.2)·sr), arm the recorder for
@@ -330,8 +350,7 @@ export async function measureRoundTrip(ctx, monoInput, {
   if (typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext) {
     throw new TypeError('measureRoundTrip needs a real-time AudioContext (use createRecorder offline)');
   }
-  if (ctx.state === 'suspended') await ctx.resume();
-  if (ctx.state !== 'running') throw new Error(`measureRoundTrip: the AudioContext is ${ctx.state}`);
+  await wake(ctx);
   const sr = ctx.sampleRate;
   const sweep = makeSweep(sr);
   const L = sweep.length;
@@ -440,24 +459,24 @@ export function estimateRoundTripS({ baseLatency = 0, outputLatency = 0, inputLa
  * The storage key of a calibration: input label + output sink + render quantum size [IN §9 step 7].
  * Equal inputs give equal keys; `sinkId` '' (the default output) is written `default`, and a
  * renderSize of 'default' (or missing) is the 128-frame quantum Chrome renders by default.
- * @param {{ inputLabel?: string, sinkId?: string, renderSize?: number|string }} o
+ * @param {{ inputLabel?: string, sinkId?: string, renderSize?: number|string, route?: Route|[] }} o
  * @returns {string}
  */
-export function calibrationKey({ inputLabel = '', sinkId = '', renderSize = 'default' } = {}) {
+export function calibrationKey({ inputLabel = '', sinkId = '', renderSize = 'default', route = [] } = {}) {
   const label = String(inputLabel ?? '').trim();
   const sink = String(sinkId ?? '').trim() || 'default';
   let rs = renderSize;
   if (rs === undefined || rs === null || rs === '' || rs === 'default') rs = 128;
   else if (typeof rs === 'string' && /^\d+$/.test(rs.trim())) rs = Number(rs);
-  return JSON.stringify([label, sink, rs]);
+  return JSON.stringify([label, sink, rs, ...route]);
 }
 
 /**
  * The key of a stored calibration (from its own fields).
- * @param {Pick<Calibration, 'inputLabel'|'sinkId'|'renderQuantumSize'>} cal
+ * @param {Pick<Calibration, 'inputLabel'|'sinkId'|'renderQuantumSize'|'route'>} cal
  */
 export function keyOf(cal) {
-  return calibrationKey({ inputLabel: cal.inputLabel, sinkId: cal.sinkId, renderSize: cal.renderQuantumSize });
+  return calibrationKey({ inputLabel: cal.inputLabel, sinkId: cal.sinkId, renderSize: cal.renderQuantumSize, route: cal.route });
 }
 
 /** @param {StorageLike|null|undefined} storage @returns {Record<string, unknown>} */
@@ -489,16 +508,17 @@ function assertValid(cal) {
 }
 
 /**
- * Store `cal` under its key (computed from its inputLabel, sinkId and renderQuantumSize) and return
- * the key. Throws a TypeError for an invalid calibration. Other keys are left alone.
+ * Store `cal` under its key (computed from its own fields) and return the key. Throws a TypeError for an invalid
+ * calibration. Other keys are left alone, except `replaces`: the key of the record that `cal` takes the place of.
  * @param {Calibration} cal
- * @param {{ storage?: StorageLike|null }} [o]
+ * @param {{ storage?: StorageLike|null, replaces?: string }} [o]
  * @returns {string}
  */
-export function saveCalibration(cal, { storage = globalThis.localStorage ?? null } = {}) {
+export function saveCalibration(cal, { storage = globalThis.localStorage ?? null, replaces } = {}) {
   assertValid(cal);
   const key = keyOf(cal);
   const all = readAll(storage);
+  if (replaces !== undefined) delete all[replaces];
   all[key] = cal;
   writeAll(storage, all);
   return key;
@@ -516,11 +536,49 @@ export function loadCalibration(key, { storage = globalThis.localStorage ?? null
   return validateCalibration(v).length === 0 ? /** @type {Calibration} */ (v) : null;
 }
 
+/** Two output latencies (s) further apart than this belong to two outputs. */
+export const OUTPUT_LATENCY_TOL_S = 0.03;
+
+/**
+ * The calibration for an output that the browser does not name (`route`): of the records for this input, output and
+ * render size the one whose output fits best, the newest of those that fit equally. The latency moves by a few
+ * milliseconds from one start to the next, so it need not be in the same step of 10 ms. What is not known now (a label
+ * of '', a latency of null before audio has played) excludes nothing.
+ * @param {{ inputLabel?: string, sinkId?: string, renderSize?: number|string, outputLabel?: string,
+ *           latencyS?: number|null, audioBuffer?: string }} o
+ * @param {{ storage?: StorageLike|null }} [opts]
+ * @returns {Calibration|null}
+ */
+export function findCalibration({ outputLabel = '', latencyS = null, audioBuffer, ...at }, { storage = globalThis.localStorage ?? null } = {}) {
+  const plain = calibrationKey(at);
+  const steps = (/** @type {Calibration} */ cal) => (latencyS === null ? 0 : Math.round(Math.abs(cal.outputLatency - latencyS) * 100));
+  const fitting = Object.values(readAll(storage))
+    .filter((v) => validateCalibration(v).length === 0)
+    .map((v) => /** @type {Calibration} */ (v))
+    .filter((cal) => keyOf({ ...cal, route: undefined }) === plain
+      && (!outputLabel || !cal.outputLabel || cal.outputLabel === outputLabel)
+      && (latencyS === null || Math.abs(cal.outputLatency - latencyS) <= OUTPUT_LATENCY_TOL_S)
+      && (cal.route?.[2] === undefined || cal.route[2] === audioBuffer));
+  return fitting.sort((a, b) => steps(a) - steps(b) || Date.parse(b.date) - Date.parse(a.date))[0] ?? null;
+}
+
+/**
+ * The audio was restarted: every stored measurement counts only as an estimate until it is made again, because the
+ * system may have chosen other buffers.
+ * @param {{ storage?: StorageLike|null }} [o]
+ */
+export function markRestarted({ storage = globalThis.localStorage ?? null } = {}) {
+  const all = readAll(storage);
+  const cals = Object.values(all).filter((v) => validateCalibration(v).length === 0);
+  for (const cal of cals) /** @type {Calibration} */ (cal).restarted = true;
+  if (cals.length) writeAll(storage, all);
+}
+
 /**
  * Merge `partial` into the calibration stored under `key` and store it again (every other field is
  * kept). Returns the updated calibration, or null when nothing is stored under `key`. Throws a
  * TypeError when the result is invalid (nothing is written then). The key fields (inputLabel,
- * sinkId, renderQuantumSize) cannot move a record to another key.
+ * sinkId, renderQuantumSize, route) cannot move a record to another key.
  * @param {string} key
  * @param {Partial<Calibration>} partial
  * @param {{ storage?: StorageLike|null }} [o]
@@ -546,7 +604,7 @@ export function updateCalibration(key, partial, { storage = globalThis.localStor
  * @param {{ method: Calibration['method'], rttFrames: number, sampleRate: number, jitterMs?: number,
  *           polarity?: 1|-1, psr?: number, runs?: number, renderQuantumSize?: number, baseLatency?: number,
  *           outputLatency?: number, engineOffsetMs?: number, loopChannel?: 0|1|null, headphones?: boolean,
- *           inputLabel?: string, sinkId?: string, outputLabel?: string, date?: string }} m
+ *           inputLabel?: string, sinkId?: string, outputLabel?: string, route?: Route, date?: string }} m
  * @param {Calibration|null} [prev]
  * @returns {Calibration}
  */
@@ -571,6 +629,7 @@ export function makeCalibration(m, prev = null) {
     inputLabel: m.inputLabel ?? '',
     sinkId: m.sinkId ?? '',
     outputLabel: m.outputLabel ?? '',
+    ...(m.route ? { route: m.route } : {}),
     date: m.date ?? new Date().toISOString(),
     method: m.method,
     parts: prev?.parts ?? {},
@@ -617,7 +676,7 @@ export function partPatch(cal, instrument, patch) {
 /**
  * `fol/configure` arguments (§8.6) for the player's instrument: the round trip, then the bleed and noise floor
  * that apply to `instrument` on `channel` (partCalibration). With headphones there is no speaker bleed to
- * subtract and no adaptation.
+ * subtract and no adaptation, but the noise floor of the room counts too.
  * @param {Calibration|null|undefined} cal
  * @param {boolean} headphones settings.headphones
  * @param {{ instrument: Instrument, channel?: 0|1|'sum'|null }} o the instrument as for partCalibration

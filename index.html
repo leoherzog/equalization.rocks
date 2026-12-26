@@ -581,8 +581,22 @@
                       <div class="wa-stack wa-gap-s">
                         <p id="follow-warning-text"></p>
                         <p id="follow-bench-link"><a href="#session/bench">Open the Test bench</a></p>
+                        <wa-button data-setup="open" size="s" appearance="outlined" hidden>Measure the latency</wa-button>
                       </div>
                     </wa-callout>
+                    <wa-callout id="follow-setup" variant="neutral" hidden>
+                      <div class="wa-stack wa-gap-s">
+                        <p data-field="error"></p>
+                        <p data-field="text"></p>
+                        <div class="wa-cluster wa-gap-s">
+                          <wa-button variant="brand" data-setup="step"></wa-button>
+                          <wa-button appearance="outlined" data-setup="speaker">Go on without headphones</wa-button>
+                          <wa-button appearance="outlined" data-setup="estimate">Use the estimate</wa-button>
+                          <wa-button appearance="plain" data-setup="close">Not now</wa-button>
+                        </div>
+                      </div>
+                    </wa-callout>
+                    <p id="follow-update-ios" class="wa-caption-s" hidden>Update iOS for a more dependable microphone.</p>
                     <form id="follow-form" class="wa-stack wa-gap-m">
                       <wa-switch id="follow-toggle" name="follow" data-aria-keyshortcuts="F">Follow my tempo and position</wa-switch>
                       <wa-switch id="headphones" name="headphones">I use headphones</wa-switch>
@@ -724,7 +738,7 @@
                 <h3 slot="header" id="latency-title" class="wa-heading-m">Latency calibration</h3>
                 <div class="wa-stack wa-gap-m">
                   <ol>
-                    <li>Connect an output of your interface to its second input with a cable, or hold a microphone to a speaker.</li>
+                    <li>Hold an earpiece or a speaker to the microphone, or connect an output of your interface to its second input with a cable.</li>
                     <li>Choose that input and channel below.</li>
                     <li>Press Measure latency. You will hear a few short sweeps.</li>
                   </ol>
@@ -802,13 +816,13 @@
                 <template id="tpl-result-row">
                   <tr>
                     <th scope="row" data-field="take"></th>
-                    <td data-field="song"></td>
-                    <td data-field="recorded"></td>
-                    <td data-field="median"></td>
-                    <td data-field="p95"></td>
-                    <td data-field="worst"></td>
-                    <td data-field="lost"></td>
-                    <td data-field="tempo"></td>
+                    <td data-field="song" data-label="Song"></td>
+                    <td data-field="recorded" data-label="Recorded"></td>
+                    <td data-field="median" data-label="Median error"></td>
+                    <td data-field="p95" data-label="95th percentile"></td>
+                    <td data-field="worst" data-label="Worst"></td>
+                    <td data-field="lost" data-label="Lock lost"></td>
+                    <td data-field="tempo" data-label="Tempo error"></td>
                     <td>
                       <wa-button-group>
                         <wa-button size="xs" appearance="outlined" data-action="show">Show</wa-button>
@@ -839,6 +853,11 @@
                       <tbody id="selftest-rows"></tbody>
                     </table>
                   </wa-scroller>
+                  <table class="wa-zebra-rows wa-tabular-nums" hidden>
+                    <caption class="wa-caption-s">The last import with each model on this device, pauses included</caption>
+                    <thead><tr><th scope="col">Separation</th><th scope="col">Seconds per segment</th><th scope="col">Date</th></tr></thead>
+                    <tbody id="rung-times"></tbody>
+                  </table>
                   <template id="tpl-selftest-row">
                     <tr>
                       <th scope="row" data-field="name"></th>

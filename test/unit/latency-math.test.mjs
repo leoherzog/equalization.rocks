@@ -504,7 +504,7 @@ describe('calibrate: bleed and bias per instrument (D33)', () => {
     };
     let clock = 0;
     // The clock advances one second per read, so the test never waits for the backing's round trip.
-    const ac = { state: 'running', sampleRate: 44100, get currentTime() { clock += 1; return clock; } };
+    const ac = { state: 'running', sampleRate: 44100, get currentTime() { clock += 1; return clock; }, addEventListener() {} };
     const mix = { mute: false, solo: false, volDb: 0 };
     const engine = {
       song: {}, context: ac, backingTap: {}, state: 'stopped',

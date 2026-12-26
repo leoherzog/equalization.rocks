@@ -26,6 +26,10 @@
 //   4. A follower reference of another FEATURE_VERSION (header version 1, listed under featureVersion 1) is
 //      detected when the song is reopened and rebuilt at FEATURE_VERSION.
 //   5. Leaving the Session Musician tab switches follow mode off; coming back restarts nothing.
+//   6. An iPhone (fakes, a phone's window, fingers, a seeded song): from the switch to a running Follow mode inside the
+//      card, by measuring through the air and by the estimate; a refusal; a microphone that goes silent, comes back
+//      and ends; a restart of the audio. Its microphone hears what the page plays (`phoneMicrophone`), and nothing opens
+//      the real one.
 // The song is seeded straight into storage rather than imported through wa.mjs importSong: the follower needs the
 // truth guitar stem as its reference (see above), which an import cannot give. It is opened from the library row
 // with openSong, the way a user does.
@@ -40,6 +44,7 @@ import path from 'node:path';
 import {
   openSession, wantStep, openSong, selectTab, setChecked, isChecked, setValue, valueOf, optionsOf, innerAttr,
 } from '../wa.mjs';
+import { noSidewaysScroll, tap } from '../touch.mjs';
 
 export const timeout = 900;
 
@@ -47,7 +52,58 @@ const scratch = process.env.S || (process.env.SESSION_PW ? path.dirname(process.
 const SONGS = process.env.SESSION_TESTSONGS || path.join(scratch, 'testsongs');
 const SHOTS = scratch ? path.join(scratch, 'r3', 'shots') : null;
 
-export default async ({ page, baseURL, log }) => {
+/**
+ * Give the page a microphone beside its loudspeaker: getUserMedia() answers with what the page plays (−20 dB) and noise
+ * at −70 dBFS, with a second channel of zeros as Safari has it. Refuses as WebKit does while the audio session is for playing only, and with the
+ * name in `__mic.refuse`. `__mic.tracks` are the tracks given out; `__mic.mute(on)` does what a call does to the last one.
+ */
+function phoneMicrophone() {
+  if (!navigator.mediaDevices) return; // the blank page before the app
+  const mic = { tracks: [], refuse: null, mute: null, types: [] };
+  globalThis.__mic = mic;
+  const { connect } = AudioNode.prototype;
+  const rooms = new WeakMap();
+  /** The air of a context: what goes to its destination comes in here too. */
+  const room = (ac) => {
+    if (!rooms.has(ac)) rooms.set(ac, new GainNode(ac, { gain: 0.1 }));
+    return rooms.get(ac);
+  };
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (to instanceof AudioDestinationNode && this.context instanceof AudioContext) connect.call(this, room(this.context));
+    return connect.call(this, to, ...rest);
+  };
+  navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'mic', label: mic.tracks.length ? 'iPhone Microphone' : '', groupId: '' }];
+  navigator.mediaDevices.getUserMedia = async () => {
+    const { type } = navigator.audioSession;
+    if (type !== 'auto' && type !== 'play-and-record') throw new DOMException('AudioSession category is not compatible with audio capture.', 'InvalidStateError');
+    if (mic.refuse) throw new DOMException('Permission denied', mic.refuse);
+    const ac = await globalThis.__session.getAudioContext();
+    const out = new MediaStreamAudioDestinationNode(ac, { channelCount: 2 });
+    const first = new ChannelMergerNode(ac, { numberOfInputs: 2 });
+    connect.call(first, out);
+    const hiss = new AudioBuffer({ length: ac.sampleRate, sampleRate: ac.sampleRate });
+    const samples = hiss.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() - 0.5) * 0.001;
+    const noise = new AudioBufferSourceNode(ac, { buffer: hiss, loop: true });
+    connect.call(noise, first, 0, 0);
+    noise.start();
+    connect.call(room(ac), first, 0, 0);
+    const [track] = out.stream.getAudioTracks();
+    let muted = false;
+    Object.defineProperties(track, {
+      label: { value: 'iPhone Microphone' }, muted: { get: () => muted },
+      getSettings: { value: () => ({ deviceId: 'mic', sampleRate: ac.sampleRate }) }, // Safari tells no channelCount
+    });
+    mic.mute = (on) => {
+      muted = on;
+      track.dispatchEvent(new Event(on ? 'mute' : 'unmute'));
+    };
+    mic.tracks.push(track);
+    return out.stream;
+  };
+}
+
+export default async ({ page, baseURL, log, launch }) => {
   const failures = [];
   const metrics = {};
   const metric = (name, value) => { metrics[name] = value; };
@@ -613,6 +669,204 @@ export default async ({ page, baseURL, log }) => {
     check(u.toggleChecked === false && !(await isChecked(page, '#follow-toggle')), 'the switch is checked again after returning');
     check(u.state === 'Off', `#follow-state after returning: ${u.state}`);
     check((await followStore()).enabled === false, 'follow mode restarted by itself after returning');
+  });
+
+  // ---- 6. an iPhone ------------------------------------------------------------------------
+  /** The page of the phone, opened by the first of its steps. @type {any} */
+  let phone = null;
+  const onPhone = async () => {
+    if (phone) return;
+    const context = await launch({ device: 'phone', fakes: 'ios', contextOptions: { baseURL } });
+    await context.addInitScript(phoneMicrophone);
+    phone = await context.newPage();
+    await openSession(phone, baseURL, 'play');
+    await phone.evaluate(async () => {
+      const S = window.__session;
+      const { seedSong } = await import('/test/browser/seed.js');
+      await S.services.session.open(await seedSong(S));
+      S.settings.set('headphones', false);
+    });
+    await phone.waitForFunction(() => window.__session.store.get('follow')?.startable, null, { timeout: 20000 });
+  };
+  const card = () => phone.evaluate(() => {
+    const seen = (el) => el.checkVisibility();
+    const setup = document.getElementById('follow-setup');
+    const warning = document.getElementById('follow-warning');
+    const f = window.__session.store.get('follow');
+    return {
+      on: f.enabled, state: document.getElementById('follow-state').textContent, display: f.display, step: f.setup?.step ?? null, codes: f.warningCodes, checked: document.getElementById('follow-toggle').checked,
+      setup: seen(setup) ? setup.querySelector('[data-field="text"]').textContent : null, error: setup.querySelector('[data-field="error"]').textContent,
+      buttons: [...setup.querySelectorAll('wa-button')].filter(seen).map((b) => b.textContent),
+      warning: seen(warning) ? document.getElementById('follow-warning-text').textContent : null,
+      measure: seen(warning.querySelector('[data-setup="open"]')), bench: seen(document.getElementById('follow-bench-link')),
+      session: navigator.audioSession.type, live: window.__mic.tracks.filter((t) => t.readyState === 'live').length, asked: window.__mic.tracks.length,
+      view: location.hash, channel: window.__session.store.get('input').channel, channels: window.__session.store.get('input').channels,
+      channelChoice: !document.getElementById('input-channel').disabled,
+    };
+  });
+  const phoneUntil = (fn, what, timeoutMs = 10000) => phone.waitForFunction(fn, null, { timeout: timeoutMs, polling: 20 })
+    .catch(async () => { throw new Error(`timed out waiting for ${what}: ${JSON.stringify(await card())}`); });
+  const press = (action) => tap(phone, `#follow-setup [data-setup="${action}"]`);
+  const same = (got, want, what) => check(Object.entries(want).every(([k, v]) => JSON.stringify(got[k]) === JSON.stringify(v)), `${what}: ${JSON.stringify(got)}`);
+  const phoneShot = async (name) => {
+    if (SHOTS) await phone.locator('#follow').screenshot({ path: path.join(SHOTS, `follow-phone-${name}.png`) }).catch(() => {});
+  };
+
+  await step('phone: a refusal switches back with one sentence', async () => {
+    await onPhone();
+    same(await card(), { on: false, warning: null, setup: null, asked: 0 }, 'before the first tap');
+    await phone.evaluate(() => { window.__mic.refuse = 'NotAllowedError'; });
+    await tap(phone, '#follow-toggle');
+    await phoneUntil(() => !document.getElementById('follow-warning').hidden, 'the refusal');
+    same(await card(), {
+      on: false, checked: false, setup: null, session: 'playback', bench: false,
+      warning: 'The microphone is blocked: allow it for this website in the browser’s page menu or in the Settings app, then try again.',
+    }, 'after a refusal');
+    await phone.evaluate(() => { window.__mic.refuse = null; });
+  });
+
+  await step('phone: from the switch to Follow mode in the card, through the air', async () => {
+    await onPhone();
+    const before = await card();
+    await tap(phone, '#follow-toggle');
+    await phoneUntil(() => window.__session.store.get('follow').setup, 'the setup');
+    const steps = [await card()];
+    await phoneShot('headphones');
+    await press('step');
+    await phoneUntil(() => window.__session.store.get('follow').setup?.step === 'listen', 'the silence step');
+    steps.push(await card());
+    await press('step');
+    await phoneUntil(() => window.__session.store.get('follow').setup?.step === 'measure', 'the measuring step');
+    steps.push(await card());
+    await phoneShot('measure');
+    check(await noSidewaysScroll(phone), 'the setup makes the page wider than the phone');
+    await press('step');
+    await phoneUntil(() => window.__session.store.get('follow').phase === 'on', 'Follow mode after measuring', 60000);
+    const on = await card();
+    const cal = await phone.evaluate(() => window.__session.store.get('calibration'));
+    metric('phone.measured', { steps, on, rttMs: cal.rttMs, psr: cal.psr, method: cal.method, loopChannel: cal.loopChannel, route: cal.route, guitar: cal.parts.guitar });
+    same(before, { session: 'playback' }, 'before');
+    same(steps[0], {
+      setup: 'Use headphones. With the speaker the device hears the band and loses you.', checked: true, warning: null, session: 'play-and-record',
+      buttons: ['I use headphones', 'Go on without headphones', 'Use the estimate', 'Not now'],
+    }, 'the first step');
+    same(steps[1], { setup: 'Press Listen, then stay quiet for 2 seconds.', buttons: ['Listen', 'Use the estimate', 'Not now'] }, 'the second step');
+    same(steps[2], { setup: 'Hold one earpiece to the microphone, then press Measure.', buttons: ['Measure', 'Use the estimate', 'Not now'] }, 'the third step');
+    same(on, { on: true, setup: null, warning: null, session: 'play-and-record', asked: 1, live: 1, view: '#session/play' }, 'Follow mode after measuring');
+    same(on, { channel: 0, channels: 1, channelChoice: false }, 'the input with a silent second channel');
+    check(cal.method === 'acoustic' && cal.loopChannel === 0 && cal.rttMs > 0 && cal.rttMs < 200, `the measurement: ${JSON.stringify(cal)}`);
+    check(cal.parts.guitar.noiseFloorDb > -120 && cal.parts.guitar.noiseFloorDb < -20, `the noise floor: ${cal.parts.guitar.noiseFloorDb}`);
+    await phoneShot('on');
+  });
+
+  await step('phone: a silent microphone holds the follower; Play goes on; an ended track is opened again', async () => {
+    await phone.evaluate(async () => {
+      const S = window.__session;
+      window.__updates = 0;
+      S.services.follow.onUpdate(() => { window.__updates++; });
+      await S.services.session.play();
+    });
+    await phoneUntil(() => window.__session.services.session.engine.state === 'playing' && window.__updates > 10, 'the follower to run', 15000);
+    const muted = await phone.evaluate(async () => {
+      const S = window.__session;
+      const t0 = performance.now();
+      const { currentTime } = S.services.session.engine.context;
+      window.__mic.mute(true);
+      while (S.store.get('follow').display !== 'waiting' && performance.now() - t0 < 5000) await new Promise((r) => { setTimeout(r, 5); });
+      const heldMs = performance.now() - t0;
+      await new Promise((r) => { setTimeout(r, 300); });
+      const at = window.__updates;
+      const x = S.services.session.engine.xAtT(S.services.session.engine.context.currentTime);
+      await new Promise((r) => { setTimeout(r, 1000); });
+      const ac = S.services.session.engine.context;
+      return { heldMs, late: window.__updates - at, rate: S.services.session.engine.xAtT(ac.currentTime) - x, playing: S.services.session.engine.state, t: ac.currentTime - currentTime };
+    });
+    const waiting = await card();
+    await phoneShot('waiting');
+    metric('phone.muted', { ...muted, waiting });
+    check(muted.heldMs <= 500 && muted.late === 0 && muted.playing === 'playing', `the hold: ${JSON.stringify(muted)}`);
+    check(Math.abs(muted.rate - 1) < 0.1, `the band went on at ${muted.rate} s in a second`);
+    same(waiting, { on: true, warning: 'Follow mode is waiting for the microphone.' }, 'while it is silent');
+
+    // The call is over: the user presses Play.
+    const again = await phone.evaluate(async () => {
+      const S = window.__session;
+      const { session, follow } = S.services;
+      const first = follow.lastStart.runId;
+      session.pause();
+      window.__mic.mute(false);
+      await new Promise((r) => { setTimeout(r, 300); });
+      window.__updates = 0;
+      await session.play();
+      return first;
+    });
+    await phoneUntil(() => window.__updates > 10, 'the follower after unmute');
+    const run = await phone.evaluate(() => window.__session.services.follow.lastStart);
+    check(run.runId !== again && run.synthetic === false, `the run after Play: ${JSON.stringify({ first: again, run })}`);
+    same(await card(), { on: true, warning: null, asked: 1 }, 'after unmute and Play');
+
+    // A call that ended the track: Play opens it again.
+    await phone.evaluate(async () => {
+      const S = window.__session;
+      const track = window.__mic.tracks.at(-1);
+      track.stop();
+      track.dispatchEvent(new Event('ended'));
+      S.services.session.pause();
+      await new Promise((r) => { setTimeout(r, 300); });
+      window.__ended = navigator.audioSession.type;
+      window.__updates = 0;
+      await S.services.session.play();
+    });
+    await phoneUntil(() => window.__updates > 10, 'the follower on the new track');
+    const back = await card();
+    metric('phone.ended', back);
+    check(await phone.evaluate(() => window.__ended) === 'playback', 'the ended track kept the audio session');
+    same(back, { on: true, warning: null, asked: 2, live: 1, session: 'play-and-record' }, 'after the track has ended');
+    await tap(phone, '#follow-toggle');
+    await phoneUntil(() => window.__session.store.get('follow').phase === 'off', 'Follow mode off');
+    same(await card(), { live: 0, session: 'playback' }, 'after switching off');
+    await phone.evaluate(() => window.__session.services.session.pause());
+
+    // With the measurement one tap is enough. Switching off twice releases the microphone once.
+    await tap(phone, '#follow-toggle');
+    await phoneUntil(() => window.__session.store.get('follow').phase === 'on', 'Follow mode after one tap');
+    same(await card(), { on: true, setup: null, warning: null, state: 'Listening', live: 1, session: 'play-and-record' }, 'after one tap');
+    await phone.evaluate(async () => {
+      const { follow } = window.__session.services;
+      await Promise.all([follow.disable(), follow.disable()]);
+    });
+    same(await card(), { live: 0, session: 'playback' }, 'after switching off twice');
+  });
+
+  await step('phone: after a restart of the audio the measurement counts no more; the estimate leads there too', async () => {
+    const said = 'The audio was restarted. Measure the latency again.';
+    await phone.evaluate(async () => {
+      const { EV, emit } = await import('/js/contracts/events.js');
+      emit(window.__session.bus, EV.AUDIO_LIFE, { state: 'running', restarted: true });
+    });
+    await phoneUntil(() => window.__session.store.get('follow').warningCodes?.includes('restarted'), 'the warning');
+    same(await card(), { warning: said, measure: true, bench: false }, 'after the restart');
+    await phoneShot('restarted');
+    await tap(phone, '#follow-warning [data-setup="open"]');
+    await phoneUntil(() => window.__session.store.get('follow').setup, 'the setup from the warning');
+    same(await card(), { step: 'listen', warning: null, live: 1 }, 'the setup from the warning');
+    await press('close');
+    await phoneUntil(() => !window.__session.store.get('follow').setup, 'the end of the setup');
+    same(await card(), { live: 0, session: 'playback', checked: false }, 'after Not now');
+
+    await phone.evaluate(() => {
+      localStorage.removeItem('session.latency.v1');
+      window.__session.services.calibration.refresh();
+    });
+    await tap(phone, '#follow-toggle');
+    await phoneUntil(() => window.__session.store.get('follow').setup, 'the setup without a calibration');
+    await press('estimate');
+    await phoneUntil(() => window.__session.store.get('follow').phase === 'on', 'Follow mode with the estimate');
+    const on = await card();
+    metric('phone.estimate', on);
+    same(on, { on: true, codes: ['estimate'], view: '#session/play', measure: true }, 'with the estimate');
+    await tap(phone, '#follow-toggle');
+    await phoneUntil(() => window.__session.store.get('follow').phase === 'off', 'Follow mode off');
   });
 
   await step('no alerts and no error events', async () => {

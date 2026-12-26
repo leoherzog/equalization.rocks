@@ -33,7 +33,7 @@ export const IDS = {
   follow: [
     'follow', 'follow-title', 'follow-form', 'follow-toggle', 'headphones', 'allow-input', 'input-device', 'input-channel',
     'input-level', 'input-level-label', 'follow-lead', 'follow-state', 'follow-tempo', 'follow-position', 'follow-confidence',
-    'follow-confidence-label', 'follow-warning', 'follow-warning-text', 'follow-bench-link',
+    'follow-confidence-label', 'follow-warning', 'follow-warning-text', 'follow-bench-link', 'follow-setup', 'follow-update-ios',
   ],
   footswitch: [
     'footswitch', 'footswitch-title', 'pedal-setup', 'connect', 'connect-title', 'reconnect-ble', 'midi-why', 'ble-why', 'hid-why', 'usb-why',
@@ -50,7 +50,7 @@ export const IDS = {
     'take-card', 'take-title', 'take-form', 'take-song', 'take-mode', 'take-rate', 'take-record', 'take-progress', 'take-readout',
     'results-card', 'results-title', 'error-plot', 'results-rows', 'tpl-result-row', 'result-detail',
     // self-tests
-    'developer-tools', 'selftests', 'selftests-title', 'selftest-rows', 'tpl-selftest-row',
+    'developer-tools', 'selftests', 'selftests-title', 'selftest-rows', 'tpl-selftest-row', 'rung-times',
   ],
   dialogs: [
     'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume', 'default-count-in-bars',
@@ -161,6 +161,9 @@ export const HOOKS = {
     'meter#input-level.level.level-row[aria-labelledby="input-level-label"]': 1,
     'wa-callout#follow-warning[variant="warning"][role="alert"][hidden] > div > p#follow-warning-text': 1,
     'wa-callout#follow-warning > div > p#follow-bench-link > a[href="#session/bench"]': 1,
+    'wa-callout#follow-warning > div > wa-button[data-setup="open"][hidden]': 1,
+    'wa-callout#follow-warning + wa-callout#follow-setup[hidden] > div > p[data-field="error"] + p[data-field="text"]': 1,
+    'wa-callout#follow-setup wa-button:is([data-setup="step"], [data-setup="speaker"], [data-setup="estimate"], [data-setup="close"])': 4,
     'wa-slider#follow-lead[name="followLead"][label="The band"][with-tooltip] > span[slot="reference"]': 2,
     '#follow dl > .wa-split > dd > output': 3,
     'output#follow-state:not([aria-live])': 1,
@@ -213,6 +216,7 @@ export const HOOKS = {
     '#selftests wa-button[data-selftest="full-parity"]': 1,
     '#selftests wa-button[data-selftest="tier-b"]': 1,
     '#selftests wa-scroller > table[aria-labelledby="selftests-title"] > tbody#selftest-rows': 1,
+    '#selftests table[hidden] > caption ~ tbody#rung-times': 1,
   },
   dialogs: {
     '#session-overlays > #session-dialogs > wa-dialog': 3,
