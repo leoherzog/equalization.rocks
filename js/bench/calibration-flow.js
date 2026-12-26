@@ -104,6 +104,16 @@ function instrumentOf(ctx) {
 }
 
 /**
+ * Why the room cannot be measured now, or null.
+ * @param {AppContext} ctx
+ */
+function roomRefusal(ctx) {
+  if (ctx.store?.get('follow')?.enabled) return 'Switch Follow mode off first: the room is measured with the follower’s capture.';
+  const state = /** @type {any} */ (ctx.services?.session)?.engine?.state;
+  return state === 'playing' || state === 'count-in' ? 'Pause the band first: the room is measured in silence.' : null;
+}
+
+/**
  * The stems `instrument` can be on: its stem on the open song's separation model (`store.song.modelId`), or on
  * any separation model when no song is published (a page that drives the engine directly, as
  * latency-offline.html does), so guitar and keys may also be a 4-stem model's Other.
@@ -224,8 +234,8 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   /** The name of the output in use, as far as it is known ('' when not). Read only where the key has a route. */
   let outputLabel = '';
   /**
-   * A noise floor that waits for a calibration to belong to.
-   * @type {{ instrument: Instrument, channel: 0|1|'sum'|null, noiseFloorDb: number }|null}
+   * A noise floor that waits for a calibration of its input.
+   * @type {{ input: string, instrument: Instrument, channel: 0|1|'sum'|null, noiseFloorDb: number }|null}
    */
   let room = null;
 
@@ -310,8 +320,9 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
   /** Give the noise floor that was measured first to the calibration. @param {Calibration|null} cal */
   function storeRoom(cal) {
     if (!room || !cal) return;
-    const { instrument, channel, noiseFloorDb } = room;
+    const { input, instrument, channel, noiseFloorDb } = room;
     room = null;
+    if (input !== cal.inputLabel) return;
     // Another channel is another microphone: its speaker bleed is not known.
     const bleed = cal.parts[instrument]?.channel === channel ? {} : { bleedG: null };
     updateCurrent(partPatch(cal, instrument, { noiseFloorDb, channel, ...bleed }));
@@ -527,9 +538,8 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
    * @type {CalibrationService['measureRoom']}
    */
   async function measureRoom({ seconds = ROOM_SECONDS } = {}) {
-    if (ctx.store?.get('follow')?.enabled) throw new Error('Switch Follow mode off first: the room is measured with the follower’s capture.');
-    const engine = /** @type {any} */ (ctx.services?.session)?.engine;
-    if (engine?.state === 'playing' || engine?.state === 'count-in') throw new Error('Pause the band first: the room is measured in silence.');
+    const refusal = roomRefusal(ctx);
+    if (refusal) throw new Error(refusal);
     const sig = claim('room');
     /** @type {import('../follow/capture.js').Capture|null} */
     let cap = null;
@@ -545,7 +555,7 @@ export function createCalibrationService(ctx, { storage = globalThis.localStorag
       cap.start();
       const { noiseFloorDb } = await worker.call(OP.FOL_ESTIMATE_BLEED, { seconds, rtFrames: 0 }, { signal: sig });
       sig.throwIfAborted();
-      room = { instrument, channel: ctx.store?.get('input')?.channel ?? null, noiseFloorDb };
+      room = { input: inputLabel(), instrument, channel: ctx.store?.get('input')?.channel ?? null, noiseFloorDb };
       storeRoom(refresh());
     } finally {
       cap?.dispose();
@@ -852,10 +862,10 @@ function bindLatencyCard(ctx, svc, doc) {
   measureBtn?.addEventListener('click', () => {
     const method = methodSel?.value === 'acoustic' ? 'acoustic' : 'cable';
     const channel = channelSel?.value === '0' ? 0 : 1;
-    const hp = settingOf(ctx, 'headphones') === true;
-    run(hp ? ROOM_PROMPT : 'Measuring the round trip…', async () => {
-      // Without headphones the bleed test measures the noise floor.
-      if (hp) await svc.measureRoom();
+    // Without headphones the bleed test measures the noise floor. The latency can also be measured while the band plays.
+    const quiet = settingOf(ctx, 'headphones') === true && !roomRefusal(ctx);
+    run(quiet ? ROOM_PROMPT : 'Measuring the round trip…', async () => {
+      if (quiet) await svc.measureRoom();
       const cal = await svc.measure({
         method,
         channel,
