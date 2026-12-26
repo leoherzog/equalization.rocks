@@ -39,7 +39,7 @@
     "image": "https://equalization.rocks/assets/og-image.png",
     "applicationCategory": "MultimediaApplication",
     "operatingSystem": "Any",
-    "browserRequirements": "Requires the Web Audio API. Session Musician needs Chrome or Edge 135 or later. The Mixer needs Chrome 103, Firefox 114, or Safari 16.4. Splitting a song into stems also needs WebGPU.",
+    "browserRequirements": "Requires the Web Audio API. Session Musician needs a browser from 2025 or later with WebAssembly, SharedArrayBuffer, AudioWorklet, Web Locks and the origin private file system. The Mixer needs AudioWorklet, module workers and DecompressionStream. Splitting a song there also needs WebGPU.",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "author": { "@type": "Person", "name": "Leo Herzog", "url": "https://herzog.tech/" }
@@ -60,7 +60,56 @@
       applyColorScheme('auto'); // site storage is blocked
     }
   </script>
+  <!-- The page is isolated with require-corp, so every stylesheet must be fetched with CORS. The kit adds its links
+       without crossorigin; this hook adds it. Remove it when the kit offers a setting for it. -->
+  <script>
+    document.createElement = function (name, options) {
+      const el = Document.prototype.createElement.call(this, name, options);
+      if (el.localName === 'link') {
+        el.crossOrigin = 'anonymous';
+        // The site has its own Inter: the kit's links to this font host get no address, so they load nothing.
+        el.setAttribute = (key, value) => {
+          if (!String(value).startsWith('https://fonts.bunny.net')) Element.prototype.setAttribute.call(el, key, value);
+        };
+      }
+      return el;
+    };
+  </script>
   <script src="https://kit.webawesome.com/c091c003930a4b78.js" crossorigin="anonymous"></script>
+  <script>
+    // An @import inside a CORS stylesheet is not fetched with CORS, so the kit's imported sheets are linked here, in the
+    // order of the imports.
+    {
+      const first = document.getElementById('wa-native-css');
+      for (const name of [
+        'layers',
+        ...['fouce', 'visually-hidden', 'scroll-lock', 'placeholder', 'align-items', 'justify-content', 'flex-wrap',
+          'border-radius', 'gap', 'text', 'layout', 'prose', 'size', 'variants'].map((n) => `utilities/${n}`),
+        ...['brand', 'neutral', 'success', 'warning', 'danger'].map((n) => `color/variants/${n}`),
+        ...['base', 'default', 'bright'].map((n) => `color/palettes/${n}`),
+      ]) {
+        first?.before(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL(`${name}.css`, first.href) }));
+      }
+      for (const link of document.querySelectorAll('link:not([href])')) link.remove();
+      delete document.createElement;
+    }
+    // A kit update may add an import that the list above lacks.
+    addEventListener('load', async () => {
+      const links = [...document.querySelectorAll('link[rel="stylesheet"][crossorigin]')];
+      const linked = new Set(links.map((l) => l.href));
+      for (const link of links) {
+        for (const rule of link.sheet?.cssRules ?? []) {
+          if (!(rule instanceof CSSImportRule)) continue;
+          const { href, origin } = new URL(rule.href, link.href);
+          if (origin !== new URL(link.href).origin || linked.has(href)) continue;
+          const add = Object.assign(document.createElement('link'), { rel: 'stylesheet', crossOrigin: 'anonymous', href });
+          await new Promise((done) => { add.onload = add.onerror = done; link.before(add); });
+          links.push(add);
+          linked.add(href);
+        }
+      }
+    });
+  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -159,7 +208,7 @@
   <!-- The page's live region and Session Musician's dialogs live outside #tabs: an inactive panel is display:none and aria-hidden. -->
   <div id="session-overlays"><output id="announcer" class="wa-visually-hidden"></output></div>
 
-  <!-- Session Musician's browser gate: cloned into #session-root by js/boot.js when a check fails. -->
+  <!-- Session Musician's browser gate: cloned into #session-root by js/boot.js when a check fails or another tab takes over. -->
   <template id="tpl-session-gate">
     <wa-callout id="gate" variant="warning">
       <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
@@ -170,6 +219,8 @@
         <wa-details summary="What this browser is missing" appearance="plain">
           <ul id="gate-missing"></ul>
         </wa-details>
+        <div hidden><wa-button data-action="take-over" variant="brand">Use it here</wa-button></div>
+        <div hidden><wa-button data-action="reload" variant="brand">Reload the page</wa-button></div>
         <div id="gate-get-browser-row">
           <div id="gate-get-browser" class="wa-cluster wa-gap-s">
             <wa-button href="https://www.google.com/chrome/" variant="brand">Get Chrome</wa-button>

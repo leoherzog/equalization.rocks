@@ -6,7 +6,56 @@
   <link rel="icon" href="data:,">
   <title>Latency calibration test: recorder worklet, GCC-PHAT, Signalsmith offset, calibration card</title>
   <!-- The card is built from Web Awesome components: the same kit the app page loads defines them. -->
+  <!-- The page is isolated with require-corp, so every stylesheet must be fetched with CORS. The kit adds its links
+       without crossorigin; this hook adds it. Remove it when the kit offers a setting for it. -->
+  <script>
+    document.createElement = function (name, options) {
+      const el = Document.prototype.createElement.call(this, name, options);
+      if (el.localName === 'link') {
+        el.crossOrigin = 'anonymous';
+        // The site has its own Inter: the kit's links to this font host get no address, so they load nothing.
+        el.setAttribute = (key, value) => {
+          if (!String(value).startsWith('https://fonts.bunny.net')) Element.prototype.setAttribute.call(el, key, value);
+        };
+      }
+      return el;
+    };
+  </script>
   <script src="https://kit.webawesome.com/c091c003930a4b78.js" crossorigin="anonymous"></script>
+  <script>
+    // An @import inside a CORS stylesheet is not fetched with CORS, so the kit's imported sheets are linked here, in the
+    // order of the imports.
+    {
+      const first = document.getElementById('wa-native-css');
+      for (const name of [
+        'layers',
+        ...['fouce', 'visually-hidden', 'scroll-lock', 'placeholder', 'align-items', 'justify-content', 'flex-wrap',
+          'border-radius', 'gap', 'text', 'layout', 'prose', 'size', 'variants'].map((n) => `utilities/${n}`),
+        ...['brand', 'neutral', 'success', 'warning', 'danger'].map((n) => `color/variants/${n}`),
+        ...['base', 'default', 'bright'].map((n) => `color/palettes/${n}`),
+      ]) {
+        first?.before(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL(`${name}.css`, first.href) }));
+      }
+      for (const link of document.querySelectorAll('link:not([href])')) link.remove();
+      delete document.createElement;
+    }
+    // A kit update may add an import that the list above lacks.
+    addEventListener('load', async () => {
+      const links = [...document.querySelectorAll('link[rel="stylesheet"][crossorigin]')];
+      const linked = new Set(links.map((l) => l.href));
+      for (const link of links) {
+        for (const rule of link.sheet?.cssRules ?? []) {
+          if (!(rule instanceof CSSImportRule)) continue;
+          const { href, origin } = new URL(rule.href, link.href);
+          if (origin !== new URL(link.href).origin || linked.has(href)) continue;
+          const add = Object.assign(document.createElement('link'), { rel: 'stylesheet', crossOrigin: 'anonymous', href });
+          await new Promise((done) => { add.onload = add.onerror = done; link.before(add); });
+          links.push(add);
+          linked.add(href);
+        }
+      }
+    });
+  </script>
 </head>
 <body>
   <h1>Latency calibration</h1>
@@ -309,9 +358,9 @@
       const dom = new DOMParser().parseFromString(html, 'text/html');
       // Session's markup is a template in the host page; the card sits in its content fragment.
       const markup = dom.getElementById('tpl-session').content;
-      const card = document.importNode(markup.getElementById('latency-card'), true);
+      const card = document.adoptNode(markup.getElementById('latency-card').cloneNode(true));
       // The headphones switch sits on the Follow mode card, and the calibration flow binds it by id.
-      card.append(document.importNode(markup.getElementById('headphones'), true));
+      card.append(document.adoptNode(markup.getElementById('headphones').cloneNode(true)));
       document.getElementById('card-host').append(card);
       // Until the kit has defined every wa-* element of the card, .disabled, .value and .checked are plain
       // properties and a click toggles nothing, so the assertions below would pass or fail for the wrong reason.

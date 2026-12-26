@@ -1,7 +1,7 @@
 // shell spec: node tools/run-browser-tests.mjs shell
-// Checks the §11.2 id and attribute contract, routing, the Web Awesome dialogs and alerts, shortcuts, the composition root's
-// broken feature modules and every gate case (ARCHITECTURE.md §2.4, §11.3). Session Musician is the
-// first tab of the host page: its views are a nested tab group, and its gate shows inside its own panel.
+// Checks the §11.2 id and attribute contract, routing, the Web Awesome dialogs and alerts, shortcuts and the composition
+// root's broken feature modules (ARCHITECTURE.md §2.4). Session Musician is the first tab of the host page: its views are
+// a nested tab group. The gate has its own spec (gate.spec.mjs).
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +10,7 @@ import {
   typeInto, valueOf, wantStep,
 } from '../wa.mjs';
 import * as MARKUP from '../../markup-ids.mjs';
+import { classifyConsole } from '../../../tools/run-browser-tests.mjs';
 
 export const timeout = 240;
 
@@ -80,32 +81,12 @@ const RADIOS = [
 const SETTINGS_FIELDS = ['modelPolicy', 'instrument', 'sinkId', 'clickVolume', 'renderSize', 'countIn', 'countInBars',
   'vampBars', 'nextQuantize', 'defaultXfadeMs', 'pauseSeparationWhilePlaying', 'letterShortcuts', 'debugOverlay'];
 
-// ---- §11.3 exact gate strings ----
-const GATE = {
-  brand: { title: 'Session Musician runs in Google Chrome or Microsoft Edge', footer: true },
-  isolation: {
-    title: 'The server is misconfigured',
-    reason: 'Session Musician needs cross-origin isolation. Start it with the project’s dev server (tools/serve.py).',
-    footer: false,
-  },
-  lock: {
-    title: 'Session Musician is already open',
-    reason: 'Session Musician is already open in another tab. Close it there, then reload.',
-    footer: false,
-  },
-  insecure: {
-    title: 'Open Session Musician from its dev server',
-    reason: 'Session Musician needs a secure origin. Open http://localhost:8642/ on this computer.',
-    footer: false,
-  },
-  old: { title: 'Please update your browser', reason: 'This version of Chrome or Edge is too old for Session Musician.', footer: true },
-};
 const SITE_TITLE = ' · Session Musician · Equalization Rocks!';
 const VIEW_LABELS = { library: 'Songs', play: 'Play', footswitch: 'Footswitch', bench: 'Test bench' };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export default async ({ page, context, baseURL, startServer, launch, log, repoRoot }) => {
+export default async ({ page, baseURL, launch, log, repoRoot }) => {
   const failures = [];
   const metrics = {};
   const check = (cond, msg) => {
@@ -132,67 +113,6 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
   const openApp = (p) => openSession(p, baseURL, 'library');
   /** Click a view's tab and wait until the router has shown the view and focused its heading. */
   const go = (view) => selectView(page, view);
-  /** Wait until the gate shows inside the Session Musician panel. */
-  const waitGate = (p) => p.waitForFunction(() => {
-    const gate = document.querySelector('#session-root > #gate');
-    return gate && !gate.hidden && document.getElementById('gate-title').textContent !== ''
-      && !document.querySelector('#session-root :not(:defined)') && !document.documentElement.classList.contains('wa-cloak');
-  }, null, { timeout: 10000 });
-  /** Gate state of a page (after boot settles). */
-  const gateState = (p) => p.evaluate(() => {
-    const gate = document.querySelector('#session-root > #gate');
-    return {
-      gateHidden: !gate || gate.hidden,
-      appHidden: !document.getElementById('app') || document.getElementById('app').hidden,
-      headerHidden: document.querySelector('wa-page > header').hidden,
-      title: document.getElementById('gate-title')?.textContent ?? null,
-      reason: document.getElementById('gate-reason')?.textContent ?? null,
-      footerHidden: document.getElementById('gate-get-browser-row')?.hidden ?? null,
-      missing: [...document.querySelectorAll('#gate-missing li')].map((li) => li.textContent),
-      // The Web Awesome gate: a warning callout in the panel, an h2 title, two link buttons in a class-less row.
-      tag: gate?.localName ?? null,
-      variant: gate?.getAttribute('variant') ?? null,
-      titleTag: document.getElementById('gate-title')?.localName ?? null,
-      visible: Boolean(gate?.checkVisibility() && gate.getBoundingClientRect().height > 20),
-      inPanel: Boolean(gate?.closest('#tabs > wa-tab-panel[name="session"]')),
-      rowShown: gate ? getComputedStyle(document.getElementById('gate-get-browser-row')).display !== 'none' : null,
-      detailsShown: gate ? getComputedStyle(document.getElementById('gate-missing').closest('wa-details')).display !== 'none' : null,
-      links: [...document.querySelectorAll('#gate-get-browser > wa-button')].map((b) => [b.textContent.trim(), b.getAttribute('href')]),
-      otherTabs: [...document.querySelectorAll('#gate-other-tabs:not([hidden]) a')].map((a) => a.getAttribute('href')),
-      loading: Boolean(document.getElementById('session-loading')),
-      hasSession: Boolean(window.__session),
-    };
-  });
-  /** The other tabs keep working behind a gate: Signal Chain and Mixer can be selected, then Session again. */
-  const otherTabsWork = async (name, p) => {
-    const shown = [];
-    for (const tab of ['signal-chain', 'mixer']) {
-      try {
-        await selectTab(p, tab);
-        shown.push(await p.evaluate((n) => document.querySelector(`#tabs > wa-tab-panel[name="${n}"]`).checkVisibility(), tab));
-      } catch (e) {
-        shown.push(`${tab}: ${String(e?.message ?? e).split('\n')[0]}`);
-      }
-    }
-    check(JSON.stringify(shown) === '[true,true]', `${name}: Signal Chain and Mixer behind the gate: ${JSON.stringify(shown)}`);
-    await selectTab(p, 'session').catch(() => {});
-  };
-  const expectGate = (name, s, want, appRequested) => {
-    check(!s.gateHidden, `${name}: #gate is not shown in #session-root`);
-    check(s.appHidden, `${name}: the app is visible behind the gate`);
-    check(!s.headerHidden, `${name}: the page header is hidden`);
-    check(s.title === want.title, `${name}: title ${JSON.stringify(s.title)} ≠ ${JSON.stringify(want.title)}`);
-    if (want.reason) check(s.reason === want.reason, `${name}: reason ${JSON.stringify(s.reason)} ≠ ${JSON.stringify(want.reason)}`);
-    check(s.footerHidden === !want.footer, `${name}: #gate-get-browser hidden=${s.footerHidden}, expected ${!want.footer}`);
-    check(s.tag === 'wa-callout' && s.variant === 'warning' && s.titleTag === 'h2', `${name}: gate is <${s.tag} variant=${s.variant}> with a <${s.titleTag}> title`);
-    check(s.visible && s.inPanel && !s.loading, `${name}: gate visible=${s.visible}, in the Session panel=${s.inPanel}, starting line still there=${s.loading}`);
-    check(s.rowShown === want.footer, `${name}: the browser links show=${s.rowShown}, expected ${want.footer}`);
-    check(s.detailsShown === s.missing.length > 0, `${name}: the missing list shows=${s.detailsShown} with ${s.missing.length} entries`);
-    check(JSON.stringify(s.links) === '[["Get Chrome","https://www.google.com/chrome/"],["Get Edge","https://www.microsoft.com/edge"]]', `${name}: gate links ${JSON.stringify(s.links)}`);
-    check(!s.hasSession, `${name}: window.__session exists`);
-    if (appRequested !== undefined) check(!appRequested, `${name}: js/app.js was requested`);
-  };
-
   await page.setViewportSize({ width: 1280, height: 900 });
 
   // ------------------------------------------------------------------ boot
@@ -200,9 +120,11 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     const t0 = Date.now();
     await openApp(page);
     metrics.bootMs = Date.now() - t0;
-    const s = await gateState(page);
-    check(s.gateHidden, 'boot: #gate is visible in CfT on localhost');
-    check(!s.appHidden && !s.headerHidden, 'boot: the app is hidden');
+    const s = await page.evaluate(() => ({
+      gate: Boolean(document.getElementById('gate')),
+      shown: document.getElementById('app').checkVisibility() && document.querySelector('wa-page > header').checkVisibility(),
+    }));
+    check(!s.gate && s.shown, `boot: ${JSON.stringify(s)}`);
   });
 
   // ------------------------------------------------------------------ §11.2 contract
@@ -421,7 +343,7 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
     check(m.tooltip, 'wa-tooltip is not defined after the mount (data-wa-preload on the late-added #app was not honoured)');
     check(m.preload === 12 && m.undefinedTags.length === 0, `preload tags not defined: ${JSON.stringify(m)}`);
     check(m.notDefined === 0, `${m.notDefined} undefined elements after the mount`);
-    // mountSession() gives up waiting after 2 s; a warm mount near that means a tag never became defined.
+    // mountSession() waits 2 s more after the last tag that came; a warm mount near that means that one never came.
     check(m.mountMs !== null && m.mountMs < 1500, `warm mountSession() took ${m.mountMs} ms`);
   });
 
@@ -1221,126 +1143,13 @@ export default async ({ page, context, baseURL, startServer, launch, log, repoRo
       if (/Failed to load resource: the server responded with a status of (404|500)/.test(e.text)) {
         try { return featurePaths.has(new URL(e.url).pathname); } catch { return false; }
       }
-      return false;
+      return classifyConsole({ type: 'error', ...e }) === 'ignored';
     };
     const unexpected = consoleErrors.filter((e) => !allowed(e));
     check(unexpected.length === 0, `unexpected console errors: ${JSON.stringify(unexpected)}`);
     const brokenLogs = consoleErrors.filter((e) => /^Session: feature/.test(e.text)).length;
     check(brokenLogs === 5, `console.error for broken features: ${brokenLogs} (expected 5)`);
     metrics.brokenFeatureLogs = brokenLogs;
-    await c.close();
-  });
-
-  // ------------------------------------------------------------------ gate: brand
-  await step('gate: brand', async () => {
-    const p = await context.newPage();
-    const urls = [];
-    p.on('request', (req) => urls.push(new URL(req.url()).pathname));
-    await p.addInitScript(() => {
-      Object.defineProperty(NavigatorUAData.prototype, 'brands', { configurable: true, get: () => [{ brand: 'Firefox', version: '140' }] });
-    });
-    await p.goto('/');
-    await waitGate(p);
-    await sleep(300);
-    const s = await gateState(p);
-    expectGate('brand', s, GATE.brand, urls.includes('/js/app.js'));
-    check(s.reason.includes('Chrome and Edge'), `brand: reason ${s.reason}`);
-    check(JSON.stringify(s.otherTabs) === '["#signal-chain","#mixer"]', `brand: links to the other tabs ${JSON.stringify(s.otherTabs)}`);
-    log(`brand gate: requests ${JSON.stringify(urls)}; missing list ${JSON.stringify(s.missing)}`);
-    await otherTabsWork('brand', p);
-    await p.close();
-
-    // The brand rule itself, without the automation exception (navigator.webdriver overridden to false).
-    // Chrome and Edge pass the brand check and then meet the first page's lock; Chromium and forks do not.
-    const cases = [
-      [['Chromium', 'Not_A Brand'], GATE.brand],
-      [['Brave', 'Chromium', 'Not_A Brand'], GATE.brand],
-      [['Google Chrome', 'Chromium', 'Not_A Brand'], GATE.lock],
-      [['Microsoft Edge', 'Chromium', 'Not_A Brand'], GATE.lock],
-    ];
-    for (const [brands, want] of cases) {
-      const q = await context.newPage();
-      const reqs = [];
-      q.on('request', (req) => reqs.push(new URL(req.url()).pathname));
-      await q.addInitScript((list) => {
-        Object.defineProperty(NavigatorUAData.prototype, 'brands', { configurable: true, get: () => list.map((brand) => ({ brand, version: '160' })) });
-        Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false });
-      }, brands);
-      await q.goto('/');
-      await waitGate(q);
-      expectGate(`brands ${brands[0]}`, await gateState(q), want, reqs.includes('/js/app.js'));
-      await q.close();
-    }
-  });
-
-  // ------------------------------------------------------------------ gate: blocking feature missing
-  await step('gate: old browser', async () => {
-    const p = await context.newPage();
-    const urls = [];
-    p.on('request', (req) => urls.push(new URL(req.url()).pathname));
-    await p.addInitScript(() => { delete HTMLButtonElement.prototype.commandForElement; });
-    await p.goto('/');
-    await waitGate(p);
-    const s = await gateState(p);
-    expectGate('old browser', s, GATE.old, urls.includes('/js/app.js'));
-    check(JSON.stringify(s.missing) === '["Chrome or Edge 135 or later"]', `old browser: missing ${JSON.stringify(s.missing)}`);
-    await otherTabsWork('old browser', p);
-    await p.close();
-  });
-
-  // ------------------------------------------------------------------ gate: second tab
-  await step('gate: second page', async () => {
-    const p = await context.newPage();
-    const urls = [];
-    p.on('request', (req) => urls.push(new URL(req.url()).pathname));
-    const t0 = Date.now();
-    await p.goto('/');
-    await waitGate(p);
-    metrics.secondTabGateMs = Date.now() - t0;
-    expectGate('second page', await gateState(p), GATE.lock, urls.includes('/js/app.js'));
-    await otherTabsWork('second page', p);
-    await p.close();
-    // The first page still runs.
-    check(await page.evaluate(() => !document.getElementById('gate') && Boolean(window.__session)), 'first page lost the app');
-  });
-
-  // ------------------------------------------------------------------ gate: --coep none
-  await step('gate: no isolation', async () => {
-    const srv = await startServer({ coep: 'none' });
-    const p = await context.newPage();
-    const urls = [];
-    p.on('request', (req) => urls.push(new URL(req.url()).pathname));
-    await p.goto(srv.url);
-    await waitGate(p);
-    const isolated = await p.evaluate(() => crossOriginIsolated);
-    check(!isolated, '--coep none page is isolated');
-    expectGate('coep none', await gateState(p), GATE.isolation, urls.includes('/js/app.js'));
-    await otherTabsWork('coep none', p);
-    await p.close();
-    await srv.stop();
-  });
-
-  // ------------------------------------------------------------------ gate: insecure LAN origin
-  await step('gate: insecure origin', async () => {
-    const port = new URL(baseURL).port;
-    // Own console check: Chromium itself logs an error that it ignores COOP on an untrustworthy origin,
-    // which is exactly the situation this case sets up. Every other error-level message fails the test.
-    const c = await launch({ args: ['--host-resolver-rules=MAP lan.test 127.0.0.1'], consoleCheck: false });
-    const p = c.pages()[0] ?? await c.newPage();
-    const urls = [];
-    const consoleErrors = [];
-    p.on('console', (m) => { if (m.type() === 'error' || m.type() === 'assert') consoleErrors.push(m.text()); });
-    p.on('pageerror', (e) => consoleErrors.push(`uncaught: ${e.message}`));
-    p.on('request', (req) => urls.push(req.url()));
-    await p.goto(`http://lan.test:${port}/`);
-    await waitGate(p);
-    const secure = await p.evaluate(() => [location.href, isSecureContext]);
-    check(secure[0].startsWith('http://lan.test:') && secure[1] === false, `lan.test page: ${secure}`);
-    expectGate('lan.test', await gateState(p), GATE.insecure, urls.some((u) => u.endsWith('/js/app.js')));
-    await otherTabsWork('lan.test', p);
-    const unexpected = consoleErrors.filter((t) => !/^The Cross-Origin-Opener-Policy header has been ignored, because the URL's origin was untrustworthy/.test(t));
-    check(unexpected.length === 0, `lan.test console errors: ${JSON.stringify(unexpected)}`);
-    log(`lan.test console: ${JSON.stringify(consoleErrors)}`);
     await c.close();
   });
 

@@ -3,19 +3,24 @@
 // every feature module in js/features.js: all `install(ctx)` in order, then all `mount(ctx)` in order.
 // boot.js imports this module only after the browser gate has passed.
 
+import { peekSharedContext } from './audio/context.js';
 import { testHooksEnabled } from './contracts/constants.js';
 import { EV, emit } from './contracts/events.js';
+import { WORKER } from './contracts/messages.js';
 import { FEATURES } from './features.js';
+import { holdsLock, onLockLost } from './lock.js';
 import { createStore } from './state/store.js';
 import { createSettings } from './state/settings.js';
 import { createAnnouncer } from './ui/announcer.js';
 import { installErrors } from './ui/errors.js';
 import { sessionActive } from './ui/host-tab.js';
 import { installLeave } from './ui/leave.js';
+import { closeModal } from './ui/modal.js';
 import { startRouter } from './ui/router.js';
 import { installSettingsView } from './ui/settings-view.js';
 import { installShortcutHints, installShortcuts } from './ui/shortcuts.js';
 import { installWakeLock } from './ui/wake-lock.js';
+import { terminateWorker } from './util/worker-pool.js';
 
 /**
  * @typedef {import('./contracts/types.js').AppContext} AppContext
@@ -60,6 +65,7 @@ function initialState(settings) {
     cues: { pending: [], vamping: false },
     improv: { enabled: false, intensity: 0, lastDecision: '' },
     footswitch: { devices: [], learning: null },
+    audioLife: { state: 'running' },
   };
 }
 
@@ -87,6 +93,64 @@ async function loadFeature(path) {
   } catch (error) {
     return { status: 'broken', error };
   }
+}
+
+/**
+ * Let the song store write only while this page holds the lock. A page that was stopped for a while still has the old
+ * manifests in memory and would write them over what another page has saved since.
+ * @param {any} songs ctx.services.songs
+ */
+function guardSongs(songs) {
+  for (const name of ['create', 'patch', 'delete', 'clearAll']) {
+    const write = songs[name].bind(songs);
+    songs[name] = async (/** @type {unknown[]} */ ...args) => {
+      if (!holdsLock()) throw new DOMException('Another page runs Session Musician now', 'AbortError');
+      return write(...args);
+    };
+  }
+}
+
+/**
+ * How long the jobs may take to end, once the lock is lost, before their workers go: less than the second that
+ * js/lock.js gives this page before the lock is stolen.
+ */
+const STOP_MS = 700;
+
+/**
+ * Another page runs Session Musician now: end everything here that sounds, listens or touches OPFS. The views stay,
+ * hidden behind the gate. An import can be resumed from its files.
+ * @param {AppContext & { ready: Promise<void> }} ctx
+ */
+async function stopFeatures(ctx) {
+  await ctx.ready;
+  const endWorkers = () => { for (const name of Object.values(WORKER)) terminateWorker(name); };
+  // Without the lock the other page uses the files already, so no worker may finish what it was writing.
+  if (!holdsLock()) endWorkers();
+  const s = /** @type {any} */ (ctx.services);
+  const steps = [
+    () => s.session?.pause(),
+    () => s.takes?.cancel(),
+    () => s.calibration?.cancel(),
+    () => s.follow?.enabled && s.follow.disable(),
+    () => s.footswitch?.stop(),
+    () => s.importer?.cancelAll(),
+    async () => {
+      await s.session?.close();
+      await s.session?.flush(); // the position is on the disk
+      await s.session?.engine?.dispose();
+    },
+    ...[...document.querySelectorAll('#session-dialogs > wa-dialog')].map((dialog) => () => closeModal(dialog)),
+  ];
+  const stopped = Promise.all(steps.map(async (fn) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.warn('Session: a step of stopping failed', err);
+    }
+  }));
+  await Promise.race([stopped, new Promise((r) => setTimeout(r, STOP_MS))]);
+  endWorkers();
+  await peekSharedContext()?.close();
 }
 
 /**
@@ -149,7 +213,7 @@ function start() {
 
   installErrors(ctx);
   installSettingsView(ctx);
-  installShortcuts(ctx, { active: sessionActive });
+  const offShortcuts = installShortcuts(ctx, { active: sessionActive });
   startRouter(ctx);
   installWakeLock(ctx);
 
@@ -172,6 +236,7 @@ function start() {
         reportBroken(ctx, path, 'install', err);
       }
     }
+    if (ctx.services.songs) guardSongs(ctx.services.songs);
     for (const { path, mod } of installed) {
       try {
         await mod.mount?.(ctx);
@@ -184,6 +249,10 @@ function start() {
     document.getElementById('session-loading')?.remove();
     installLeave(ctx);
   })();
+  onLockLost(() => {
+    offShortcuts();
+    return stopFeatures(ctx);
+  });
   // Test hook (§12): automation on localhost only. `ctx.ready` settles once every install and mount has run.
   if (testHooksEnabled()) /** @type {any} */ (globalThis).__session = ctx;
   return ctx;

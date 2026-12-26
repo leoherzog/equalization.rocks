@@ -8,7 +8,7 @@
 
 ### Session Musician
 
-- Pick a song file (WAV, MP3, FLAC, AAC/M4A or anything else Chrome decodes, up to 10 minutes) and it is split into drums, bass, guitar, keys, vocals and everything else, with HTDemucs, on your graphics processor when the browser offers WebGPU and on the CPU otherwise. Settings also offers SCNet, a smaller model with four stems
+- Pick a song file (WAV, MP3, FLAC, AAC/M4A or anything else your browser decodes, up to 10 minutes) and it is split into drums, bass, guitar, keys, vocals and everything else, with HTDemucs, on your graphics processor when the browser offers WebGPU and on the CPU otherwise. Settings also offers SCNet, a smaller model with four stems
 - The beats, bars, sections, chords and key are found and stored with the stems, so a song opens at once the next time
 - Your instrument (guitar, bass, keys, vocals or drums) is muted and marked "your part"; mix the other stems, loop a section, start with a count-in, and change the tempo from 50% to 150% without changing the pitch
 - Follow mode: the band listens to you through an audio input and follows your tempo and position, after a one-time latency measurement on the Test bench
@@ -16,7 +16,7 @@
 - Let the band improvise: it can stretch a solo you play strongly, or wait for you when you drop out, and it can play softer or dig in with your intensity
 - A Test bench that measures the round-trip latency, records takes against the song and scores how well the band followed
 
-Session Musician runs in **Google Chrome or Microsoft Edge, version 135 or later**, on a desktop computer. Other browsers, including Chromium forks such as Brave, Opera and Vivaldi, see a short explanation in the Session Musician tab, and the other tabs work as usual. WebGPU makes separation fast; without it, separation runs on the CPU and is slower. Only one browser tab can run Session Musician at a time.
+Session Musician needs a **browser from 2025 or later**: Chrome or Edge 135, Firefox 144, Safari 26.2, or newer. It is made for a desktop computer, and most of its testing is in Chrome. Where something is missing, such as file storage in some private windows, the Session Musician tab says so, and the other tabs work as usual. WebGPU makes separation fast; without it, separation runs on the CPU and is slower. Only one browser tab can run Session Musician at a time; another tab can take it over.
 
 The first import downloads the separation model (about 216 MB) and the analysis models (about 30 MB) from Hugging Face, and the ONNX Runtime engine from jsDelivr. They stay in your browser's storage with your songs and stems. Session Musician and the Mixer each keep their own copy of the HTDemucs model, so using both stores it twice. Your songs are never uploaded.
 
@@ -77,7 +77,7 @@ There is no build step. Serve the folder with the dev server, which sends the cr
 python3 tools/serve.py
 ```
 
-Then open `http://localhost:8642/` (use `localhost`, not `127.0.0.1`). Any other static file server works for Signal Chain and the Mixer, but the Session Musician tab then explains that the server sends no isolation headers. The UI comes from a [Web Awesome Pro](https://webawesome.com/) kit loaded in `index.html`, so a fork needs its own kit in place of mine.
+Then open `http://localhost:8642/` (use `localhost`, not `127.0.0.1`). Any other static file server works for Signal Chain and the Mixer, but the Session Musician tab then says that the page is not isolated. The UI comes from a [Web Awesome Pro](https://webawesome.com/) kit loaded in `index.html`, so a fork needs its own kit in place of mine.
 
 ## Icons and Social Cards
 

@@ -187,10 +187,10 @@ describe('_headers', () => {
     assert.deepEqual(lines, [
       '/*',
       '  Cross-Origin-Opener-Policy: same-origin',
-      '  Cross-Origin-Embedder-Policy: credentialless',
+      '  Cross-Origin-Embedder-Policy: require-corp',
     ]);
     const serve = read('tools/serve.py');
-    assert.match(serve, /coep = "credentialless"/, 'the dev server default COEP changed: update _headers too');
+    assert.match(serve, /coep = "require-corp"/, 'the dev server default COEP changed: update _headers too');
     assert.match(serve, /"Cross-Origin-Opener-Policy", "same-origin"/);
     assert.doesNotMatch(serve, /Cross-Origin-Resource-Policy/);
   });
