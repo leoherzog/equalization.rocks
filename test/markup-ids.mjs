@@ -19,14 +19,16 @@ export const IDS = {
     // transport
     'transport', 'transport-title', 'timeline', 'chord-strip', 'position', 'position-readout', 'play-pause', 'stop', 'to-start',
     'song-sections', 'section-list', 'tpl-section-item',
+    // more of it for fingers
+    'mini-play', 'bar-steps', 'bar-back', 'bar-forward', 'quick-keys', 'loop-here', 'part-mute',
     // practice
     'practice', 'practice-title', 'transport-settings', 'tempo', 'tempo-readout', 'tempo-warning', 'count-in', 'count-in-bars',
-    'loop', 'loop-from', 'loop-to', 'grid-tools', 'meter-select', 'grid-uncertain',
+    'loop', 'loop-from', 'loop-to', 'tempo-steps', 'grid-tools', 'meter-select', 'grid-uncertain',
     // stems
     'mixer-card', 'mixer-title', 'stems', 'mixer-rows', 'tpl-mixer-row', 'mixer-footer', 'intensity-follow', 'band-intensity-row',
-    'band-intensity-label', 'band-intensity',
+    'band-intensity-label', 'band-intensity', 'improvise',
     // cues
-    'cues', 'cues-title', 'cue-buttons', 'cue-status', 'improvise',
+    'cues', 'cues-title', 'cue-play', 'cue-buttons', 'cue-status',
   ],
   follow: [
     'follow', 'follow-title', 'follow-form', 'follow-toggle', 'headphones', 'allow-input', 'input-device', 'input-channel',
@@ -102,7 +104,7 @@ export const HOOKS = {
     // transport
     '#play-main.wa-flank\\:end > #play-left.wa-stack + #play-right.wa-stack': 1,
     '#play-left > wa-card#transport + wa-card#cues + wa-card#practice': 1,
-    '#practice form#transport-settings + wa-details#grid-tools + wa-details[summary="Keyboard shortcuts"]': 1,
+    '#practice form#transport-settings + wa-details#grid-tools + wa-details[summary="Keyboard shortcuts"] + wa-details[summary="What the cues do"]': 1,
     '#practice wa-details[summary="Keyboard shortcuts"] dl > .wa-split > dd > kbd:first-child': 13,
     '#play-right > wa-card#mixer-card + wa-card#follow': 1,
     // Without a song these two cards stay hidden.
@@ -111,11 +113,15 @@ export const HOOKS = {
     'figure > canvas#timeline[aria-hidden="true"] + div#chord-strip[aria-hidden="true"] + wa-slider#position[label="Position"] + figcaption > output#position-readout[aria-live="off"]': 1,
     'wa-button-group[label="Transport"] > wa-button': 3,
     'wa-button-group[label="Transport"] > wa-button#play-pause[variant="brand"]': 1,
+    'figure + wa-button-group#bar-steps[label="Move by bars"] > wa-button#bar-back + wa-button#bar-forward': 1,
+    'wa-button-group[label="Transport"] + #quick-keys > wa-button#loop-here + wa-button#part-mute + wa-button[data-cue="previous"] + wa-button[data-cue="tap-tempo"]': 1,
+    'wa-button#mini-play[hidden] + wa-button#open-settings': 1,
     'wa-button#stop': 1,
     'wa-button#to-start': 1,
     'nav#song-sections[aria-label="Song sections"] > ol#section-list': 1,
     'form#transport-settings wa-slider#tempo[label="Tempo"] > span#tempo-warning[slot="hint"][hidden]': 1,
     'wa-slider#tempo + output#tempo-readout[for="tempo"][aria-live="off"]': 1,
+    'form#transport-settings > wa-button-group#tempo-steps[label="Tempo steps"] > wa-button[data-tempo]': 4,
     'form#transport-settings wa-switch#count-in[name="countIn"]': 1,
     'form#transport-settings wa-select#count-in-bars[name="countInBars"][label="Count-in length"][value="1"]': 1,
     'form#transport-settings wa-switch#loop[name="loop"]': 1,
@@ -132,15 +138,17 @@ export const HOOKS = {
     '#cue-buttons.wa-grid > .wa-grid > wa-button[size="xl"][data-cue]': 4,
     '#cue-buttons > .wa-grid:first-child > wa-button[data-cue="again"] + wa-button[data-cue="next"]': 1,
     '#cue-buttons > .wa-grid:last-child > wa-button[data-cue="vamp"] + wa-button[data-cue="out"]': 1,
+    '#cues .wa-flank > wa-button#cue-play[size="xl"][appearance="outlined"] + #cue-buttons': 1,
     '#cues output#cue-status': 1,
-    'wa-switch#improvise[name="improvise"][hidden]': 1,
     // stems
     'wa-card#mixer-card > form#stems > wa-scroller > table.wa-tabular-nums[aria-labelledby="mixer-title"] > tbody#mixer-rows': 1,
     '#stems thead th[scope="col"]': 5,
     '#stems thead th[id]': 0,
     // The footer wrapper has no slot until improviser.js un-hides it: a card draws a bar for any slotted child.
     'wa-card#mixer-card > div#mixer-footer[hidden]:not([class]):not([slot])': 1,
+    'wa-switch#improvise[name="improvise"][hidden]': 1,
     '#mixer-footer wa-switch#intensity-follow[name="intensityFollow"][hidden]': 1,
+    '#mixer-footer wa-switch#improvise + wa-switch#intensity-follow': 1,
     '#mixer-footer div#band-intensity-row[hidden]:not([class]) > meter#band-intensity.level.level-row[aria-labelledby="band-intensity-label"]': 1,
   },
   follow: {

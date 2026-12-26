@@ -235,6 +235,13 @@ wa-page > main {
   --min-column-size: 7rem;
 }
 
+/* A mouse has the keys and the scrubber for what these do. */
+@media not (pointer: coarse) {
+  :is(#cue-play, #quick-keys, #bar-steps, #tempo-steps) {
+    display: none;
+  }
+}
+
 /* Equal-width digits keep readouts that change while you watch, and the seek bar beside the Mixer's timecode, from
    jittering; wa-tabular-nums is for tables only. */
 :is(#mx-clock, #app :is(output, time, data, samp)) {
@@ -393,6 +400,155 @@ td wa-button-group::part(button-group) {
 /* === Touch: Songs === */
 
 /* === Touch: Play === */
+
+@media (pointer: coarse) {
+  /* The dock: Play and the four cues stay at the bottom of the window while the page scrolls behind them. */
+  #cues {
+    --spacing: var(--wa-space-s);
+    order: 1;
+    position: sticky;
+    inset-block-end: env(safe-area-inset-bottom, 0px);
+    z-index: 2;
+  }
+
+  #cues::part(header) {
+    display: none;
+  }
+
+  /* One line for the status at all times, so that the buttons never move. */
+  #cues p {
+    order: -1;
+    min-block-size: 1lh;
+  }
+
+  #cues wa-button {
+    --wa-form-control-height: 4rem;
+    --wa-form-control-padding-inline: var(--wa-space-xs);
+    font-size: clamp(1rem, 5vw, 1.25rem);
+  }
+
+  /* Only the four cues: the page must scroll from Play and from the card. */
+  #cue-buttons wa-button {
+    touch-action: none;
+  }
+
+  #cues .wa-flank {
+    --flank-size: 5rem;
+    align-items: stretch;
+  }
+
+  /* As high as the cues beside it; the theme leaves room for its shadow. */
+  #cue-play::part(button) {
+    block-size: calc(100% - var(--wa-shadow-offset-y-s));
+  }
+
+  #cue-buttons {
+    --min-column-size: 12rem;
+  }
+
+  #cue-buttons > .wa-grid {
+    --min-column-size: 4rem;
+  }
+
+  /* A control that takes the focus comes to rest above the dock, which has two rows on a phone held upright. */
+  :root:has(#play:not([hidden])) {
+    scroll-padding-block-end: 9rem;
+
+    @media (width < 40rem) {
+      scroll-padding-block-end: 14rem;
+    }
+  }
+
+  #timeline {
+    block-size: clamp(4rem, 14svh, 6rem);
+  }
+
+  #chord-strip {
+    font-size: var(--wa-font-size-l);
+  }
+
+  html[data-by-touch] #section-list wa-tooltip {
+    display: none;
+  }
+
+  /* Mute and Solo take a finger on 44 px around their boxes. */
+  #mixer-rows wa-checkbox::part(control)::after {
+    content: '';
+    position: absolute;
+    inset: calc((100% - 2.75rem) / 2);
+  }
+}
+
+/* One column. The two stacks give up their boxes, so that the dock is sticky over all cards. */
+@media (pointer: coarse) and (width < 63rem) {
+  #play-main {
+    flex-flow: column nowrap;
+    align-items: stretch;
+  }
+
+  :is(#play-left, #play-right) {
+    display: contents;
+  }
+
+  #play-main wa-card:not(#cues) {
+    --spacing: var(--wa-space-m);
+  }
+
+  /* The box around the cards begins a window above them, so that the dock is in the window at the top of the page too.
+     What stands there keeps its touches. */
+  #play-main:has(#transport:not([hidden])) {
+    margin-block-start: -100svh;
+    pointer-events: none;
+  }
+
+  #transport {
+    margin-block-start: 100svh;
+  }
+
+  #play-main wa-card {
+    pointer-events: auto;
+  }
+}
+
+/* The sections stand in one row that scrolls sideways. */
+@media (pointer: coarse) and ((width < 40rem) or (height < 30rem)) {
+  #section-list {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    /* Room for the focus ring, which the row would cut off. */
+    padding: var(--wa-space-2xs);
+    margin: calc(-1 * var(--wa-space-2xs));
+  }
+
+  #section-list > li {
+    flex: none;
+  }
+}
+
+/* The Stems table fits a phone of 320 px: no Level column, and as little room between the others as fingers allow. */
+@media (pointer: coarse) and (width < 30rem) {
+  #stems :is(th, td) {
+    padding-inline: 0 var(--wa-space-2xs);
+  }
+
+  #stems :is(th, td):last-child {
+    display: none;
+  }
+
+  #mixer-rows wa-checkbox {
+    min-inline-size: 2.5rem;
+  }
+
+  #mixer-rows wa-slider {
+    min-inline-size: 4.5rem;
+  }
+
+  /* The thumb at the end needs this room; what a finger may miss it by must not make the table scroll. */
+  #mixer-rows td:has(wa-slider) {
+    padding-inline-end: var(--wa-space-xs);
+    overflow-x: clip;
+  }
+}
 
 /* === Touch: Follow mode and Test bench === */
 

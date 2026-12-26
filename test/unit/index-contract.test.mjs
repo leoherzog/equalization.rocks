@@ -342,8 +342,11 @@ describe('index.html: Session Musician templates', () => {
     test('every custom element is closed explicitly and cue buttons are wa-buttons', () => {
       assert.doesNotMatch(html, /<wa-[\w-]+[^>]*\/>/);
       const cues = els.filter((e) => 'data-cue' in e.attrs);
-      assert.deepEqual(cues.map((e) => [e.tag, e.attrs['data-cue']]), [['wa-button', 'again'], ['wa-button', 'next'], ['wa-button', 'vamp'], ['wa-button', 'out']]);
-      assert.ok(cues.every((e) => inside(e, one('cue-buttons'))));
+      assert.ok(cues.every((e) => e.tag === 'wa-button'));
+      const cuesIn = (id) => cues.filter((e) => inside(e, one(id))).map((e) => e.attrs['data-cue']);
+      assert.deepEqual(cuesIn('cue-buttons'), ['again', 'next', 'vamp', 'out']);
+      assert.deepEqual(cuesIn('quick-keys'), ['previous', 'tap-tempo']);
+      assert.equal(cues.length, 6);
     });
   });
 });
