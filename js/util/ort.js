@@ -1,7 +1,7 @@
 // ONNX Runtime Web with its WebAssembly binary, for every thread that runs a model (ARCHITECTURE.md §1, §2.7).
 //
 // Two builds (ORT_BUILDS): 'webgpu', the default, runs models on the GPU and on the processor; 'wasm' is the plain
-// processor build for phones and tablets, without the asyncify code that takes WebKit's compiler gigabytes (§5.4).
+// processor build for phones and tablets, without the asyncify code that takes WebKit's compiler more than 1 GB (§5.4).
 //
 // The entry modules and their Emscripten glue are vendored under ORT_DIR, because a cross-origin import() cannot carry
 // integrity. The binaries are not: static hosts cap a file at 25 MiB (Cloudflare does) and the default one has

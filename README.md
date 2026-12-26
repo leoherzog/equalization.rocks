@@ -102,7 +102,7 @@ Models, downloaded at run time from Hugging Face at pinned revisions and not red
 Libraries, vendored in `vendor/`:
 
 - [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.31.1, © Microsoft Corporation, MIT License, in `vendor/onnxruntime-web/`. Its WebAssembly binary is fetched at run time from jsDelivr.
-- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 1.3.2, © Signalsmith Audio, MIT License, with five local patches, in `vendor/signalsmith-stretch/`
+- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 1.3.2, © Signalsmith Audio, MIT License, with seven local patches, in `vendor/signalsmith-stretch/`
 - [fft.js](https://github.com/indutny/fft.js) 4.0.4, © Fedor Indutny, MIT License, in `vendor/fft.js/`
 
 Session Musician also ports MIT code from LinkSeg-web, musetric (constant-Q transform, chord smoothing and downbeat tracker) and openmirlab's Beat This! inference; the downbeat tracker descends from madmom and the mel filterbanks restate torchaudio's (both BSD-2-Clause). `vendor/VENDOR.md` lists the commits and carries the license notices. The Foote segmentation follows msaf's design, and the jump graph takes ideas from InfiniteJukeboxAlgorithm (both MIT). Its follower restates parameters of the GPL-2 MATCH Vamp plugin but copies none of its code.
