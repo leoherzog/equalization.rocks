@@ -491,7 +491,8 @@ export class SongSession extends EventTarget {
   /** Whether Follow mode, a take or a calibration needs the context, also while the song is paused. */
   #contextInUse() {
     const s = /** @type {any} */ (this.#ctx.services);
-    return Boolean(s.follow?.enabled || s.takes?.status.busy || s.calibration?.busy);
+    const take = s.takes?.status;
+    return Boolean(s.follow?.enabled || take?.busy || take?.recording || s.calibration?.busy);
   }
 
   /** On a phone or tablet, suspend the context some time after the band has stopped: other apps get their sound back. */
@@ -1238,7 +1239,7 @@ export class SongSession extends EventTarget {
     if (this.#status === BLOCKED || this.#status === RESTARTED) this.#setStatus('');
     try {
       const ac = /** @type {AudioContext} */ (engine.context);
-      // Both in the user's tap, so nothing waits before them.
+      // At once, while the user's tap still counts.
       this.#media.setState('playing');
       usePlayback();
       if (this.#latencyOld()) await suspendOwn(ac);
