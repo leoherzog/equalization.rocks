@@ -87,7 +87,7 @@ equalization.rocks/
       beatthis.js dbn.js grid-build.js linkseg.js structure.js foote.js stage-a.js     stage A
       cqt.js chords.js key.js jumpgraph.js intensity.js stage-b.js                     stage B
     import/
-      decode.js pipeline.js
+      decode.js pipeline.js lifecycle.js inbox.js
     play/
       session.js restore.js
     audio/
@@ -120,7 +120,7 @@ equalization.rocks/
     import-worker.js               both in one worker and one heap, for phones and tablets
     parity-worker.js               the processor's side of the GPU parity check, started and ended by separation-ops.js
     separation-ops.js  analysis-ops.js   the ops that these three serve
-    io-worker.js                   long-lived OPFS reader: stem loading for playback
+    io-worker.js                   long-lived OPFS reader and writer: stem loading for playback, large files
     follower-worker.js             live follower, take recording, offline replay
   worklets/
     capture-processor.js           frame-stamped capture of [instrument, backing tap] into a SlotRing
@@ -297,8 +297,8 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 
 | Path | Shape | Writer |
 |---|---|---|
-| `library` | `SongSummary[]` (`{songId, title, durationS, bpm, modelId, bytes, status, fileName}`; the filter matches title or file name) | `song-store.js`, `import/pipeline.js` |
-| `imports` | `Record<jobId, {jobId, kind, status, fileName, title, songId, stage, value, max, label, stages, error?}>`: `kind` import/resume/repair/regrid; `status` queued/running/cancelling/failed; `stages[id] = {state, value, max, label}` with `state` waiting/running/paused/done/skipped/failed/cancelled and `value: null` = indeterminate (separation and stage A run in parallel, so one `stage` cannot describe a card) | `import/pipeline.js` |
+| `library` | `SongSummary[]` (`{songId, title, durationS, bpm, modelId, bytes, status, fileName, stage, error?}`; the filter matches title or file name; `stage` is what an unfinished import does next) | `song-store.js`, `import/pipeline.js` |
+| `imports` | `Record<jobId, {jobId, kind, status, fileName, title, songId, stage, value, max, label, stages, error?}>`: `kind` import/resume/repair/regrid; `status` queued/running/paused/cancelling/failed; `stages[id] = {state, value, max, label}` with `state` waiting/running/paused/done/skipped/failed/cancelled and `value: null` = indeterminate (separation and stage A run in parallel, so one `stage` cannot describe a card); on phones and tablets also `question`, `note`, `keepOpen` and `songOpen` for the card (§15.5) | `import/pipeline.js` |
 | `song` | `{songId, title, modelId, instrument, instrumentStem, stems: StemName[], stageB: string, durationS} \| null`; `instrument` is the normalized setting the song was opened with, and `instrumentStem` its stem | `play/session.js` (`play/restore.js` only calls its subscribers again, §15.6) |
 | `transport` | `{state: 'stopped'|'count-in'|'playing'|'paused', x, a, bar, beat, section, rate, tempoPct}` (updated ≤ 10 Hz; views read precise position from `session.position()` in rAF). While paused or stopped, `x`, `a`, `bar`, `beat` and `section` are the **resume** position (`planner.resumeX`), not the audible tail, because a pause or seek lands `L_sched` ahead | `play/session.js` |
 | `mix` | `Record<StemName, {mute, solo, volDb}>` | `play/session.js` |
@@ -344,12 +344,12 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 
 | File | Exports |
 |---|---|
-| `js/storage/opfs.js` | `root() → Promise<FileSystemDirectoryHandle>` (creates `session/v1`); `dir(path: string[], {create}) → handle`; `readFile(path) → ArrayBuffer`; `writeFile(path, data: BufferSource|string)` (async writable, atomic via `.tmp` + move where supported, else overwrite); `readJson(path)`, `writeJson(path, obj)`; `exists(path)`; `remove(path, {recursive})`; `list(path) → {name, kind, size?}[]`; `usage() → {usage, quota}` (`navigator.storage.estimate()`); `persist() → boolean` (`navigator.storage.persist()`); worker-only `openSync(path, {create, mode: 'readwrite'|'read-only'}) → FileSystemSyncAccessHandle` and `withSync(path, opts, fn)` (opens, runs `fn(handle)`, closes in `finally`). Readers always pass `mode: 'read-only'` (§0.2). |
+| `js/storage/opfs.js` | `root() → Promise<FileSystemDirectoryHandle>` (creates `session/v1`); `dir(path: string[], {create}) → handle`; `readFile(path) → ArrayBuffer`; `writeFile(path, data: BufferSource|Blob|string)` (async writable, atomic via `.tmp` + move where supported, else overwrite; an `ArrayBuffer` above 1 MB goes to `writeSync` in a worker, and a page uses `io/write` for it, because WebKit never frees the temporary file of a `createWritable()`, bug 337393); `getFile(path)`; `readJson(path)`, `writeJson(path, obj)`; `exists(path)`; `remove(path, {recursive})`; `list(path) → {name, kind, size?}[]`; `usage() → {usage, quota}` (`navigator.storage.estimate()`); `persist() → boolean` (`navigator.storage.persist()`); `removeLeftovers()` (at start: `*.tmp` and the files of `export/` that are older than the page); `mixerCopy(name)` (a file of the Mixer's root folder `models/`, read only); `onDisk(fn, bytes)` runs one write, truncate or flush and turns every sign of a full disk (`QuotaExceededError`, WebKit's `InvalidStateError`, a short count) into a `DiskFullError` named `QuotaExceededError`; worker-only `writeSync(path, data: ArrayBuffer|Blob)` (a sync handle on `<name>.tmp`, then a move; a `Blob` in blocks of 4 MB; one write per path at a time); `openSync(path, {create, mode: 'readwrite'|'read-only'}) → FileSystemSyncAccessHandle` and `withSync(path, opts, fn)` (opens, runs `fn(handle)`, closes in `finally`). Readers always pass `mode: 'read-only'` (§0.2). Only Chromium knows that mode; elsewhere every handle is exclusive, so `openSync` tries again for 2 s when the file is busy. |
 | `js/storage/pcm-file.js` | Planar int16 file format `.s16` (§4.3): `class S16Writer { constructor(syncHandle, frames, channels=2); writeRange(frame0, chans: Float32Array[], n) }` (scales by 1/PCM_SCALE, clamps, TPDF dither off); `readS16Into(syncHandle, frames, targets, {from=0, to=frames})` (worker-only; `Int16Array` targets get the stored values, `Float32Array` targets get them × PCM_SCALE); `s16Bytes(frames, channels)`. Also raw float files `.f32` (mono, little-endian) helpers `F32Appender` for takes. |
 | `js/storage/hash.js` | `sha256Hex(buf: ArrayBuffer|Uint8Array) → Promise<string>` (`crypto.subtle.digest`). |
-| `js/storage/model-cache.js` | Worker-side: `ensureModel(spec: ModelSpec, {source, onProgress(loaded, total), signal}) → Promise<Uint8Array>`. Order: OPFS hit with matching `.json` record → read and return (no re-hash unless the record is missing). Otherwise `fetch(url, {mode: 'cors', credentials: 'omit', signal})`, stream into a sync access handle, report progress from `Content-Length`, resume with `Range: bytes=<have>-` after a network error or a page reload (max 3 retries). A resumed response is accepted only if `status === 206` and its body length equals `total − have`; on a `200` (servers that ignore `Range`, such as `serve.py`) the file is truncated to 0 and the full body written from offset 0. Then SHA-256 the whole file; on mismatch delete it and, if this attempt had resumed, retry once from scratch before throwing `ModelIntegrityError`. Writes `<file>.json` `{sha256, bytes, fetchedAt, url}`. Never caches the signed CDN URL [SEP §7]. `deleteModel(spec)`, `modelStatus(spec) → 'missing'|'partial'|'ready'`. |
+| `js/storage/model-cache.js` | Worker-side: `ensureModel(spec: ModelSpec, {source, onProgress(loaded, total), signal}) → Promise<Uint8Array>`. Order: OPFS hit with matching `.json` record → read and return (no re-hash unless the record is missing); then the Mixer's copy of HTDemucs, when its hash is right. Otherwise `fetch(url, {mode: 'cors', credentials: 'omit', signal})`, stream into a sync access handle, report progress from `Content-Length`, resume with `Range: bytes=<have>-` after a network error or a page reload (3 retries, counted anew when the file has grown 1 MB beyond its highest size; a device that is offline gets 60 s to come back; a full disk is not tried again). A resumed response is accepted only if `status === 206` and its body length equals `total − have`; on a `200` (servers that ignore `Range`, such as `serve.py`) the file is truncated to 0 and the full body written from offset 0. Then SHA-256 the whole file; on mismatch delete it and, if this attempt had resumed, retry once from scratch before throwing `ModelIntegrityError`. Writes `<file>.json` `{sha256, bytes, fetchedAt, url}`. Never caches the signed CDN URL [SEP §7]. `deleteModel(spec)`, `modelStatus(spec) → 'missing'|'partial'|'ready'`; `missingModels(ids)`, on any thread, says which a download has to bring. |
 | `js/storage/song-store.js` | Main thread, the **only writer of `manifest.json`**. `class SongStore extends EventTarget`: `list() → SongSummary[]`; `get(songId) → SongManifest|null`; `create(init) → SongManifest`; `patch(songId, partial) → SongManifest` (deep-merge, bumps `updatedAt`, serialized per song); `delete(songId)`; `clearAll()` (songs only, keeps models); `loadAnalysis(songId) → Analysis|null` (validates `ANALYSIS_VERSION` and model SHAs, §4.5); `paths(songId) → {dir, manifest, mix, stem(modelId, stem), stems(modelId), progress(modelId), analysisDir, analysis, beatLogits, followerRef(sr, modelId, stem), file(rel), takes, take(takeId)}` (`followerRef` builds its name with `followerRefFile`, §4.2); `install(ctx)` registers `ctx.services.songs` and fills `store.library` on start. `setBusy(songId, busy)` is called by the importer around every job; `delete`/`clearAll` refuse (`{ok: false, reason: 'busy'}`) while a song is busy (§5.1). |
-| `workers/io-worker.js` | Long-lived OPFS reader, so playback never waits behind a separation segment and never keeps ORT's heap alive: `serveRpc` with `io/load-stems` (§3.3), reading each `.s16` with a `read-only` sync handle into the target Pcm SharedArrayBuffers, without a conversion when they are int16. |
+| `workers/io-worker.js` | Long-lived OPFS reader and writer, so playback never waits behind a separation segment and never keeps ORT's heap alive: `serveRpc` with `io/load-stems` (§3.3), reading each `.s16` with a `read-only` sync handle into the target Pcm SharedArrayBuffers, without a conversion when they are int16, and `io/write` for files above 1 MB (`writeSync`). |
 
 ### 2.6 DSP
 
@@ -419,13 +419,15 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 
 | File | Exports |
 |---|---|
-| `js/import/decode.js` | `decodeFile(file: File) → {pcm: Pcm, durationS, sourceRate, sourceChannels}`: `new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes)` resamples to 44.1 kHz [SEP §3 step 0]; mono is duplicated; more than 2 channels are down-mixed by rendering through an `OfflineAudioContext` with `channelCount: 2, channelInterpretation: 'speakers'`. Rejects songs longer than `MAX_SONG_SECONDS`. **Quantises** every sample to the `.s16` grid (`Math.round(clamp(s / PCM_SCALE, −32768, 32767)) × PCM_SCALE`) while copying into SharedArrayBuffers (`createPcm`, via `getChannelData(c)` reads, §0.2), and returns the int16 planes too, so `mix.s16` and the in-memory mix are the same numbers. Main thread only (Web Audio is not available in workers). |
-| `js/import/pipeline.js` | `class ImportPipeline extends EventTarget` with `importFile(file) → jobId`, `cancel(jobId)`, `cancelSong(songId)`, `cancelAll()`, `resume(songId, file?)`, `repair(songId, {stem} = {}) → Promise` and `regrid(songId, {stem} = {}) → Promise` (§5.1 "other jobs"), `busy(songId) → boolean`; `install(ctx)` registers `ctx.services.importer` and wires the file input and drop target in `#import`. Stage machine and job queue in §5.1. Writes the manifest through `ctx.services.songs` only. |
-| `js/ui/library-view.js` | Renders `store.library` into `#library-rows` from `#tpl-library-row`; filter (`#library-filter`); Play (→ `ctx.services.session.open(songId)` and route the Play view; disabled with a reason while the song's import is running), Delete (confirm → cancels the song's job, then `songs.delete`); Resume (→ `importer.resume(songId)`; when `mix.s16` is missing it asks for the file again with `#song-file` and checks its SHA-256 against `songId`); renders running jobs from `store.imports` with `#tpl-import-job`; storage meter `#storage-use`. |
+| `js/import/decode.js` | `decodeFile(file: File, {bytes, float, signal}) → {pcm: Pcm|null, s16, frames, durationS, sourceRate, sourceChannels}` (`float: false` leaves out `pcm`): `new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes)` resamples to 44.1 kHz [SEP §3 step 0]; mono is duplicated; more than 2 channels are down-mixed by rendering through an `OfflineAudioContext` with `channelCount: 2, channelInterpretation: 'speakers'`. Rejects songs longer than `MAX_SONG_SECONDS`; `checkLength(file)` does it before the file is read, exactly from a WAV or AIFF header, and for the other types only on a phone or tablet and when the browser says more than twice the limit. An MP3 or AAC file without a length tag counts as unknown: the browser guesses there from the first frame. In WebKit a decode that is more than 1 s shorter than the container says is refused (bug 325481). **Quantises** every sample to the `.s16` grid (`Math.round(clamp(s / PCM_SCALE, −32768, 32767)) × PCM_SCALE`) while copying into SharedArrayBuffers (`createPcm`, via `getChannelData(c)` reads, §0.2), and returns the int16 planes too, so `mix.s16` and the in-memory mix are the same numbers. Main thread only (Web Audio is not available in workers). |
+| `js/import/pipeline.js` | `class ImportPipeline extends EventTarget` with `importFile(file) → jobId`, `cancel(jobId)`, `cancelSong(songId)`, `cancelAll()`, `resume(songId, file?)`, `repair(songId, {stem} = {}) → Promise` and `regrid(songId, {stem} = {}) → Promise` (§5.1 "other jobs"), `busy(songId) → boolean`, `resumable()`, `continueJob(id)`, `discard(inboxId)`, `answer(jobId, rung)`, `registerFileHandler({accepts, handle})`; pure `importPlan({tier, needSep, needA}) → string[]` (the steps in order) and `downloadQuestion()`; `install(ctx)` registers `ctx.services.importer`, wires the file input and drop target in `#library-card` and looks for what an earlier page left (`recover()`). Stage machine and job queue in §5.1. Writes the manifest through `ctx.services.songs` only. |
+| `js/import/lifecycle.js` | Phones and tablets only: `class Lifecycle` with `heavy(step, {signal, serves, onWait, onPause, onGo})`, which runs one heavy step under `withHeavyLock('import')` with as many pauses as it takes and keeps the attempt record, `goOn()`, `save()`, `set(why, on)`; `awakeWhilePicking(input)` (§15.5). |
+| `js/import/inbox.js` | Phones and tablets only: `class Inbox` with `add(file, seconds)`, `open(entry)`, `update(entry)`, `remove(id)`, `list()` over `inbox/` (§4.2). |
+| `js/ui/library-view.js` | Renders `store.library` into `#library-rows` from `#tpl-library-row`; filter (`#library-filter`); Play (→ `ctx.services.session.open(songId)` and route the Play view; disabled with a reason while the song's import is running), Delete (confirm → cancels the song's job, then `songs.delete`); Resume (→ `importer.continueJob(songId)`; when `mix.s16` is missing it asks for the file again with `#song-file` and checks its SHA-256 against `songId`); `#library-continue` with what waits for a tap, first "Continue with <title>" from `ctx.services.restore`; renders running jobs from `store.imports` with `#tpl-import-job`; storage meter `#storage-use`, on Android and in WebKit only the used space, because the quota is not real there, and in WebKit without `navigator.storage.persisted()` the advice to keep the original files. |
 
 **Pipeline details.**
 - `cancel(jobId)`, `cancelSong(songId)` and `cancelAll()` return Promises that resolve once the job's RPCs have settled, its workers are terminated and the song is no longer busy (a worker that never answers is terminated after 20 s); `cancel()` of a failed job dismisses its card. A new job for a song dismisses that song's failed job cards.
-- Also `needsFile(songId)`, `askForFile(songId)`, `jobs()`, `whenIdle()`, `refreshLibrary()`, `attach(doc)` and `exclusive(name, fn)` (runs `fn({signal})` from the import queue, never beside an import; the bench runs its separation and analysis self-tests through it). `repair()` resolves `{songId, stageB, followerRef, ran}` (and resolves with `stageB: 'failed'` plus a non-fatal `EV.ERROR` when stage B fails); `regrid()` resolves `{songId, stageB, followerRef, beats}`. `wasReported(error)` tells a caller that a job was cancelled or already alerted, so it does not alert again.
+- Also `needsFile(songId)`, `askForFile(songId)`, `jobs()`, `whenIdle()`, `refreshLibrary()`, `attach(doc)` and `exclusive(name, fn)` (runs `fn({signal})` from the import queue under `withHeavyLock('import')`, never beside an import; the bench runs its separation and analysis self-tests through it). `repair()` resolves `{songId, stageB, followerRef, ran}` (and resolves with `stageB: 'failed'` plus a non-fatal `EV.ERROR` when stage B fails); `regrid()` resolves `{songId, stageB, followerRef, beats}`. `wasReported(error)` tells a caller that a job was cancelled or already alerted, so it does not alert again.
 - A cancel during hash or decode leaves nothing (the manifest needs `frames ≥ 1`, so it is created only after decode, together with `mix.s16`). A song that must be decoded again loses its old `stems/` and `analysis/` first, keeping `title` and `user`, so a resume never mixes statistics from two decodes.
 - `sep/separate` always runs with `resume: true`, except the WASM re-run after a gpu-mismatch (`resume: false`). After a successful separation the stems of other models are removed.
 - `manifest.analysis.status`: 'running' during stage A, 'stage-a' after it, 'done' once stage B is done or failed (`stageB` says which). A cancel during stage A sets 'none'; during stage B 'stage-a' with `stageB: 'pending'`. A stage-B failure does not fail the import ("Ready to play … chords and jump points are missing"). `an/regrid` never sets 'running': it writes `{status: 'done', stageB: 'done'}` on success and leaves the manifest alone on failure or cancel. Resuming a song whose files are all valid resets a stale status from `analysis.json`.
@@ -633,6 +635,7 @@ import-worker (module Worker, per job; page lifetime on iOS before Safari 27.3, 
 
 io-worker (module Worker, page lifetime)
   io/load-stems: OPFS (read-only handles) → stem Pcm SABs
+  io/write: files above 1 MB → OPFS (mix.s16, the inbox)
 
 follower-worker (module Worker, page lifetime)
   drains capture SlotRing (SAB) every 10 ms → Framer → FeatureExtractor ×2 → ActivityGate
@@ -717,7 +720,7 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 | `an/stage-a` | `mixPath` instead of `pcm` | reads `mix.s16` in blocks |
 | `an/stage-b` | `modelId: 'mix'`, `stemPaths: {mix}` | chords and jump points from the full mix |
 | `an/throttle` | `{paused}` → `{}` | the running op waits before its next model run, until it is let go or cancelled |
-| `io/write` | `{path, buffer}` or `{path, file}` → `{bytes}` | writes a large file through `<name>.tmp`; one write per path at a time; a short count or an `InvalidStateError` from a write fails as `disk-full` |
+| `io/write` | `{path, buffer}` or `{path, file}` → `{bytes}` | writes a large file through `<name>.tmp`; one write per path at a time; a short count or an `InvalidStateError` from a write fails with a `QuotaExceededError` |
 
 The analysis worker is the only writer of `analysis.json`; the main thread's SongStore is the only writer of `manifest.json` and patches `followerRefs` and `analysis.stageB` from these results.
 
@@ -818,6 +821,8 @@ session/v1/
   songs/<songId>/analysis/a<ANALYSIS_VERSION>/analysis.json
   songs/<songId>/analysis/a<ANALYSIS_VERSION>/beat-logits.f32     interleaved [beatL, downL] × T, for an/regrid
   songs/<songId>/analysis/a<ANALYSIS_VERSION>/follower-44100-f<FEATURE_VERSION>-<modelId>-<stem>.bin
+  inbox/<id>  inbox/<id>.json                        a picked file until its song exists, and {id, name, size, type, at, seconds, decoding?, died?} (phones and tablets, §15.5)
+  export/                                            files on their way out; removed at the next start
   takes/<takeId>/meta.json  mic.f32  back.f32  engine.json  follower.json  control.json  controller.json  cues.json  score.json
 ```
 
@@ -952,10 +957,10 @@ Deleting a song removes `songs/<songId>/` and its takes. "Clear the stem cache" 
 
 ### 5.1 Import stages (`ImportPipeline`, main thread)
 
-Each stage maps to one `<li data-stage="…">` of the import-job card (the `data-stage` values are exactly the bold stage ids below); stage changes (not percentages) are announced.
+This is the import of a desktop; a phone or tablet runs the same stages one after the other (§15.5). Each stage maps to one `<li data-stage="…">` of the import-job card (the `data-stage` values are exactly the bold stage ids below); stage changes (not percentages) are announced.
 
 1. **hash**: read the `File` into an `ArrayBuffer`, `sha256Hex` → `songId`. If the manifest exists with `separation.status === 'done'` and a valid analysis (§4.7), skip to open (stage B or follower-reference gaps are repaired on open, §2.10). If it exists but is incomplete, resume.
-2. **decode**: `decodeFile` → quantised `Pcm` (SharedArrayBuffers, 44.1 kHz stereo) and its int16 planes; write `mix.s16` from the main thread with `createWritable` (no worker holds a handle yet); create the manifest (`status: running`). From here on a resume never needs the original file.
+2. **decode**: `decodeFile` → quantised `Pcm` (SharedArrayBuffers, 44.1 kHz stereo) and its int16 planes; write `mix.s16` in the io worker (`io/write`); create the manifest (`status: running`). From here on a resume never needs the original file.
 3. **model**: a fresh separation worker (`terminateWorker` + `getWorker`), `sep/init` with `settings.modelPolicy` (§5.2), which downloads the separation model if needed (`sep/progress` phase `download`, shown as MB of total). A fresh analysis worker gets `an/init {numThreads: backend === 'webgpu' ? 4 : 2}`.
 4. **separate** and **analyze-a** start together:
    - `sep/separate` on the quantised Pcm: parity check on first use of a device (§5.2), then finalized stem ranges are streamed to disk; progress per segment with RTF and ETA; pauses between segments while the transport plays (`sep/throttle`, driven by `store.transport.state` when `settings.pauseSeparationWhilePlaying`); the throttle also holds the first-use parity check between its runs (§2.7).
@@ -965,7 +970,7 @@ Each stage maps to one `<li data-stage="…">` of the import-job card (the `data
 
 **Job queue.** Imports, resumes, repairs (`repair(songId)`: stage B and/or the follower reference for an existing song, with a fresh 4-thread analysis worker) and regrids (`regrid(songId)`: `an/regrid`) run one at a time from one FIFO queue in the pipeline, because each needs its own worker instances (§2.2). While a job holds a song: its library row's Play button is disabled ("Still importing"), `songs.delete`/`clearAll` refuse, and Delete or "Clear the stem cache" first cancel the job (`cancel`/`cancelAll`) and wait for it to close its handles.
 
-**Cancel and resume.** Cancel aborts the running RPCs; the manifest keeps `cancelled` and partial files, so `resume(songId)` can continue from `mix.s16` and `progress.json` (§2.7). If `mix.s16` is missing (cancelled during decode), Resume asks for the file again and checks its SHA-256 against `songId`. A failure in stage B does not block playback (navigation quality and follow mode degrade, §6.5).
+**Cancel and resume.** Cancel aborts the running RPCs; the manifest keeps `cancelled` and partial files, so `resume(songId)` can continue from `mix.s16` and `progress.json` (§2.7). `continueJob(id)` also takes what waits in the inbox (§15.5). If `mix.s16` is missing (cancelled during decode), Resume asks for the file again and checks its SHA-256 against `songId`. A failure in stage B does not block playback (navigation quality and follow mode degrade, §6.5).
 
 **One tab.** `boot.js` takes the `session-app` Web Lock when Session Musician starts (the first time its tab is the route) and holds it until the page goes or another one takes it over (§11.3); a second browser tab of the site shows the gate's "already open in another tab" message inside its own Session Musician panel, and its other tabs keep working. Two tabs never run jobs on the same OPFS files.
 
@@ -992,7 +997,7 @@ Each stage maps to one `<li data-stage="…">` of the import-job card (the `data
 
 ### 5.4 Weights download and caching
 
-`ensureModel` (§2.5) handles OPFS lookup, streamed download with progress, Range resume (206 only; a 200 restarts from 0), SHA-256 verification against the registry, and the `.json` record [SEP §7]. Model URLs are pinned to commit SHAs. For tests and development, `modelSource: 'local'` fetches the same files from `/_models/…`, served by `tools/serve.py --models-dir $S/models` (filled by `tools/fetch-models.py`; `serve.py` ignores `Range`, which exercises the 200 path); the integrity check is identical.
+`ensureModel` (§2.5) handles OPFS lookup, the Mixer's copy, streamed download with progress, Range resume (206 only; a 200 restarts from 0), SHA-256 verification against the registry, and the `.json` record [SEP §7]. Model URLs are pinned to commit SHAs. For tests and development, `modelSource: 'local'` fetches the same files from `/_models/…`, served by `tools/serve.py --models-dir $S/models` (filled by `tools/fetch-models.py`; `serve.py` ignores `Range`, which exercises the 200 path); the integrity check is identical.
 
 Download budget on first use: 216 MB (HTDemucs-6s) + about 29 MB (analysis models: Beat This! 10.6 MB, LinkSeg 1.6 MB, ChordMini 17.1 MB, CQT plan 24 KB).
 
@@ -1590,7 +1595,7 @@ Session Musician is the first tab of the host page, `<wa-tab-group id="tabs" act
 
 | View (hash) | Cards (`wa-card`) |
 |---|---|
-| Songs (`#session/library`) | Your songs (filter, table with Play/Resume/Delete in the second column, Add a song with a native file input and the selected instrument, storage meter; the whole card is the drop target), then running import jobs |
+| Songs (`#session/library`) | Your songs (what waits for a tap, filter, table with Play/Resume/Delete in the second column, Add a song with a native file input and the selected instrument, storage meter; the whole card is the drop target), then running import jobs |
 | Play (`#session/play`) | Left: Transport (timeline canvas, position slider, buttons, sections strip), Cues, "Tempo, count-in and loop" (with the beat grid tools and the keyboard shortcuts in closed `wa-details`). Right: Stems, Follow mode |
 | Footswitch (`#session/footswitch`) | Connect a pedal, Devices (with the raw input monitor in a closed `wa-details`), Pedal mapping |
 | Test bench (`#session/bench`) | Latency calibration, Record a take, Results, and a closed "Developer tools" `wa-details` with the Self-tests card |
@@ -1617,7 +1622,7 @@ Rules: the markup is static, in `#tpl-session` and `#tpl-session-gate`; no view 
 | Shell | `#session-root`, `#session-loading`, `#session-overlays`, `#announcer`, `#tpl-session`, `#tpl-session-gate`, `#session-dialogs`, `#app` (`data-wa-preload` lists the tags that occur only in row templates or are made by JS), `#session-views` | host `app.js`, `boot.js`, `router.js` |
 | Gate | `#gate` (`wa-callout`), `#gate-title` (`h2`), `#gate-reason`, `#gate-other-tabs`, `#gate-missing` (in a `wa-details`), `#gate-get-browser-row` (class-less wrapper) around `#gate-get-browser` (Get Chrome / Get Edge link buttons), `wa-button[data-action]` `take-over` and `reload`, each in a class-less wrapper | `boot.js` |
 | Global | `#alerts` (`wa-callout[role=alert]` cards), `#open-settings` (`data-dialog="open settings"`), `#about`, `#debug-overlay` (`<pre hidden>`) | `errors.js`, `settings-view.js`, `js/play/session.js` (overlay) |
-| Songs | `#library-title`; `#library-card` (the drop target too), `#import-form`, `#song-file` (native `<input type="file">`, no `multiple`), `#song-file-help`, `#import-instrument`; `#import-jobs` + `#tpl-import-job` (`wa-card` with an `h3` holding `cite[data-field=title]`, `li[data-stage=hash\|decode\|model\|separate\|analyze-a\|analyze-b\|save]` (the §5.1 stage ids, in order) each with `[data-field=label]`, `[data-field=state]` and a `wa-progress-bar`, and `wa-button[data-action=cancel-import]`); `#library-list-title`, `#library-filter` (`wa-input` in `<search>`); `#library-table`, `#library-rows` + `#tpl-library-row` (`[data-field=title\|length\|tempo\|stems\|size]`, a `wa-button-group` of `wa-button[data-action=open\|resume\|delete]`); `#library-empty`; `#storage-use` (`meter.level.level-row`), `#storage-use-label`, `#storage-use-text` | `library-view.js` |
+| Songs | `#library-title`; `#library-card` (the drop target too), `#import-form`, `#song-file` (native `<input type="file">`, no `multiple`), `#song-file-help`, `#import-instrument`; `#import-jobs` + `#tpl-import-job` (`wa-card` with an `h3` holding `cite[data-field=title]`, `li[data-stage=hash\|decode\|model\|separate\|analyze-a\|analyze-b\|save]` (the §5.1 stage ids, in order) each with `[data-field=label]`, `[data-field=state]` and a `wa-progress-bar`, then `[data-field=question\|note\|keep-open\|error]`, and `wa-button[data-action=go-on\|cancel-import]`); `#library-continue` (class-less wrapper) + `#tpl-library-continue` (`[data-field=text]`, `wa-button[data-action=continue\|discard]`); `#library-list-title`, `#library-filter` (`wa-input` in `<search>`); `#library-table` (with explicit table roles, because the cells stack on a phone), `#library-rows` + `#tpl-library-row` (`[data-field=title\|length\|tempo\|stems\|size]`, a `wa-button-group` of `wa-button[data-action=open\|resume\|delete]`); `#library-empty`; `#storage-use` (`meter.level.level-row`), `#storage-use-label`, `#storage-use-text`, `#storage-advice` | `library-view.js` |
 | Play: header | `#play-title`, `#play-song-title`, `#play-empty` (shown with no song), `#play-status` (`<output>`), `#play-main` with exactly `#play-left`, `#play-right` | `play-view.js` |
 | Play: Transport | `#transport`; `#timeline` (canvas), `#chord-strip`, `#position` (`wa-slider`), `#position-readout`; `#play-pause`, `#stop`, `#to-start` (`wa-button`); `#song-sections` (nav), `#section-list` (ol) + `#tpl-section-item` (a `wa-button[data-section]` with a `wa-tooltip`; the current one `aria-current` on its inner button, the queued one `data-queued`) | `play-view.js` |
 | Play: Tempo, count-in and loop | `#practice`, `#practice-title`; `#transport-settings` with `#tempo` (`wa-slider`), `#tempo-readout`, `#tempo-warning` (in the slider's hint slot), `#count-in` (`wa-switch`), `#count-in-bars`, `#loop` (`wa-switch`), `#loop-from`, `#loop-to` (`wa-select`); `#grid-tools` (`wa-details`) with `wa-button[data-grid=double\|half\|shift-back\|shift-forward]`, `#meter-select`, `#grid-uncertain` | `play-view.js`, `grid-tools.js` |
@@ -1851,12 +1856,12 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Browser check and one-tab lock | `gate` | `gate` |
 | Storage | `model-cache` | `storage` |
 | DSP | `dsp` | — |
-| Separation | `separation-dsp`, `onnx-rewrite` | `separation` |
+| Separation | `separation-dsp`, `onnx-rewrite`, `split-ladder` | `separation` |
 | Stage A | `beatthis`, `dbn`, `grid-tempo`, `structure`, `analysis-light` | `analysis-a` |
 | Stage B | `cqt`, `key`, `jumpgraph`, `analysis-light` | `analysis-b` |
 | Engine | `timemap`, `splicer`, `stems16`, `planner`, `engine-transport` | `engine-offline`, `engine-realtime` |
 | Calls, sleep and a closed page | `audio-life` | `audio-life`, `audio-output` |
-| Import | — | `import` |
+| Import | `import-plan`, `inbox` | `import`, `touch-import` |
 | Play | `repair-needs`, `chord-names`, `instruments-play` | `play`, `instruments` |
 | Input and capture | `input-service` | `capture` |
 | Follower | `features`, `follow-profiles`, `follower-selftest`, `instrument-follow` | `follower-worker` |
@@ -2084,7 +2089,30 @@ Heap of stage A and stage B together, measured in Node with the real models (`he
 
 ### 15.5 Import and storage
 
-`shared/accept.js` has the picker's list: on iOS extensions only, because `audio/*` makes the Files app offer videos. `limits.hiddenPauseMs` and `limits.whilePlaying` say when an import pauses; the finished segment is saved first.
+`shared/accept.js` has the picker's list: on iOS extensions only, because `audio/*` makes the Files app offer videos.
+
+**One thing after the other.** With `limits.light`, `importPlan()` gives: decode, the question about the download, stage A beside the download of the separation model, separation, stage B. All of it runs in `import-worker`, which reads `mix.s16` from the disk, so no float copy of the song and no bytes of the file outlive the decode. A new worker is made when the memory ran out (`LowMemoryError`), when the thread count changes after a careful analysis, and after playing on an `'end'` tier. On iOS before Safari 27.3 (`beforeSafari273`) an ended worker may keep its memory: there a page makes one import worker, keeps it for the next import, and after a `LowMemoryError` asks the user to close the tab and open the site again, because a reload does not free the memory there; Resume then goes on with the lighter model. A model whose download does not fit into the memory (`workerSpent: false`) needs no new worker.
+
+**Inbox.** A picked file is copied to `inbox/<id>` before anything else, then its JSON is written; a copy without its JSON is removed at the next start. It goes when the song exists or the import is cancelled. What is left offers "Continue" in `#library-continue`.
+
+**Pauses** (`js/import/lifecycle.js`). Decode, stage A, separation and stage B each run under `withHeavyLock('import')`. A step stops after its segment, which is on the disk, and lets the lock go for these reasons, the first that holds:
+
+| Reason | What the worker does |
+|---|---|
+| another tab takes over (`onLockAsked`) | waits; the files stay for the other tab |
+| the open song needs a repair or a regrid | gives up its model, on `'end'` tiers ends as well; the other analysis runs first |
+| the Mixer waits for the lock | `limits.whilePlaying` |
+| a song or a mix plays | `limits.whilePlaying`: `'pause'` waits, `'release'` also gives up the model, `'end'` ends the worker as well |
+| an open song of more than 64 MB, not on `'pause'` tiers | the same; the card offers "Continue the import", which closes the song |
+| the page is hidden (`limits.hiddenPauseMs`) | waits |
+
+Then it goes on by itself; after playing, 10 s of quiet come first, unless the tier only pauses. A decode cannot stop in the middle. An analysis waits between two runs of a model; where it has to give the model up, it starts again. A step that is done while it is told to stop keeps its result and still makes room. The worker keeps a pause until it is taken back, so every step begins with `{paused: false}`. A new import closes the open song first, except on `'pause'` tiers. The screen stays on from the tap on the file input, because WebKit wants a fresh tap for a wake lock and the picker uses it up.
+
+**Question.** Before the first download the card offers "Six stems" and "Four stems" with the sum of the missing files' `bytes`, and Cancel. The answer stays in `LS.rung` until the model in Settings changes. Only the ways are offered whose missing models and stems fit into the free space, also when an older answer names another one; where none fits, the import ends and says how much is needed and free. Not in WebKit, whose quota is an estimate. A repair or a regrid that needs a missing model asks in the same way, and a message leads from Play to the card in Songs.
+
+**After a death of the page** (`lastKill('import')`, §15.3) the same step is not done in the same way again. Decode: the file is not decoded again; the row in Songs says that it is too long. Analysis: once more with one thread and Foote's sections; after a second death the song stays without bars and chords, and "Try again" starts it once more. Separation: one tap goes on with the next rung, from the same `mix.s16`.
+
+**Card.** "Keep this page open.", the time left from the last five segments, and "This takes longer now because the device is warm." when a segment takes twice the time of the first.
 
 ### 15.6 Audio session and interruptions
 

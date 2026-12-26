@@ -392,6 +392,44 @@ td wa-button-group::part(button-group) {
 
 /* === Touch: Songs === */
 
+/* Six columns are wider than a phone: each song becomes a block, its buttons below its title. */
+@media (pointer: coarse) and (width < 40rem) {
+  #library-table,
+  #library-table :is(tbody, tr, th, td) {
+    display: block;
+  }
+
+  #library-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  #library-table tr {
+    padding-block: var(--wa-space-s);
+  }
+
+  #library-table :is(tbody th, td) {
+    padding: 0;
+    border: none;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  #library-table td:has(wa-button-group) {
+    margin-block: var(--wa-space-xs);
+  }
+
+  #library-table wa-button-group::part(button-group) {
+    flex-wrap: wrap;
+  }
+
+  #library-table td[data-field] {
+    display: inline;
+    margin-inline-end: var(--wa-space-s);
+    font-size: var(--wa-font-size-s);
+  }
+}
+
 /* === Touch: Play === */
 
 /* === Touch: Follow mode and Test bench === */

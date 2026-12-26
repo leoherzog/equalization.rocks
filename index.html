@@ -259,18 +259,21 @@
             <wa-card id="library-card" hidden>
               <h3 slot="header" id="library-list-title" class="wa-heading-m">Your songs</h3>
               <div class="wa-stack wa-gap-m">
+                <!-- What waits for a tap: the last song of a page that was closed, and imports that stopped. -->
+                <div id="library-continue" hidden><ul class="wa-stack wa-gap-s wa-list-plain"></ul></div>
                 <search>
                   <wa-input id="library-filter" name="q" type="search" label="Find a song" placeholder="Title or file name" with-clear>
                     <wa-icon slot="start" name="magnifying-glass"></wa-icon>
                   </wa-input>
                 </search>
                 <wa-scroller>
-                  <table id="library-table" class="wa-zebra-rows wa-hover-rows wa-tabular-nums" aria-labelledby="library-list-title">
-                    <thead><tr>
-                      <th scope="col">Song</th><th scope="col">Actions</th><th scope="col">Length</th>
-                      <th scope="col">Tempo</th><th scope="col">Stems</th><th scope="col">On this computer</th>
+                  <!-- The roles stay when a phone stacks the cells (styles.css). -->
+                  <table id="library-table" role="table" class="wa-zebra-rows wa-hover-rows wa-tabular-nums" aria-labelledby="library-list-title">
+                    <thead role="rowgroup"><tr role="row">
+                      <th role="columnheader" scope="col">Song</th><th role="columnheader" scope="col">Actions</th><th role="columnheader" scope="col">Length</th>
+                      <th role="columnheader" scope="col">Tempo</th><th role="columnheader" scope="col">Stems</th><th role="columnheader" scope="col">On this device</th>
                     </tr></thead>
-                    <tbody id="library-rows"></tbody>
+                    <tbody id="library-rows" role="rowgroup"></tbody>
                   </table>
                 </wa-scroller>
                 <p id="library-empty">No songs yet. Add one below.</p>
@@ -279,8 +282,8 @@
                      drops files outside accept without a word, and stops drops from reaching the card. -->
                 <form id="import-form" class="wa-stack wa-gap-xs">
                   <label for="song-file" class="wa-form-control-label">Add a song</label>
-                  <input type="file" id="song-file" name="song" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" aria-describedby="song-file-help">
-                  <small id="song-file-help" class="wa-form-control-hint">Or drop a file on this card. The song is separated on this computer and never uploaded. The first song also downloads about 250 MB of models.</small>
+                  <input type="file" id="song-file" name="song" aria-describedby="song-file-help">
+                  <small id="song-file-help" class="wa-form-control-hint">Choose a file, or drop it here. The song is separated on this device and never uploaded. The first song also downloads up to 250 MB of models.</small>
                   <p class="wa-caption-s">Your instrument: <strong id="import-instrument">Guitar</strong>. You can change it in Settings.</p>
                 </form>
               </div>
@@ -288,6 +291,7 @@
                 <span class="wa-form-control-label" id="storage-use-label">Storage used by this site</span>
                 <meter id="storage-use" class="level level-row" min="0" max="1" high="0.8" value="0" aria-labelledby="storage-use-label"></meter>
                 <span id="storage-use-text" class="wa-caption-s"></span>
+                <p id="storage-advice" class="wa-caption-s" hidden></p>
               </div>
             </wa-card>
 
@@ -334,26 +338,46 @@
                   </li>
                   <li data-stage="save">
                     <div class="wa-stack wa-gap-2xs">
-                      <div class="wa-split wa-caption-m"><span data-field="label">Save to this computer</span><span data-field="state">Waiting</span></div>
-                      <wa-progress-bar label="Save to this computer" value="0"></wa-progress-bar>
+                      <div class="wa-split wa-caption-m"><span data-field="label">Save to this device</span><span data-field="state">Waiting</span></div>
+                      <wa-progress-bar label="Save to this device" value="0"></wa-progress-bar>
                     </div>
                   </li>
                 </ol>
+                <div data-field="question" hidden>
+                  <div class="wa-stack wa-gap-s">
+                    <p data-field="question-text"></p>
+                    <ul class="wa-stack wa-gap-s wa-list-plain"></ul>
+                  </div>
+                </div>
+                <p data-field="note" hidden></p>
+                <p data-field="keep-open" hidden>Keep this page open.</p>
+                <p data-field="error" hidden></p>
+                <wa-button slot="footer" variant="brand" data-action="go-on" hidden>Continue the import</wa-button>
                 <wa-button slot="footer" appearance="outlined" data-action="cancel-import">Cancel</wa-button>
               </wa-card>
             </template>
 
+            <template id="tpl-library-continue">
+              <li class="wa-split wa-gap-xs">
+                <span data-field="text"></span>
+                <span class="wa-cluster wa-gap-2xs">
+                  <wa-button size="s" variant="brand" data-action="continue">Continue</wa-button>
+                  <wa-button size="s" appearance="outlined" data-action="discard">Remove</wa-button>
+                </span>
+              </li>
+            </template>
+
             <template id="tpl-library-row">
-              <tr>
-                <th scope="row" data-field="title"></th>
-                <td>
+              <tr role="row">
+                <th role="rowheader" scope="row" data-field="title"></th>
+                <td role="cell">
                   <wa-button-group label="Song actions">
                     <wa-button size="s" variant="brand" data-action="open">Play</wa-button>
                     <wa-button size="s" appearance="outlined" data-action="resume" hidden>Resume</wa-button>
                     <wa-button size="s" appearance="outlined" data-action="delete">Delete</wa-button>
                   </wa-button-group>
                 </td>
-                <td data-field="length"></td><td data-field="tempo"></td><td data-field="stems"></td><td data-field="size"></td>
+                <td role="cell" data-field="length"></td><td role="cell" data-field="tempo"></td><td role="cell" data-field="stems"></td><td role="cell" data-field="size"></td>
               </tr>
             </template>
           </div></section></wa-tab-panel>

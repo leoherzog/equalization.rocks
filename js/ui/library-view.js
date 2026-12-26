@@ -4,11 +4,13 @@
 //   (title or file name). Play → `ctx.services.session.open(songId)` and `#play`; it is disabled, with
 //   the reason in the row, while a job holds the song or the song is not separated yet. Delete →
 //   confirm → cancel the song's jobs (waiting until they have closed their files) → `songs.delete`.
-//   Resume → `importer.resume(songId)`, or, when `mix.s16` is missing, `importer.askForFile(songId)`
-//   (the picked file's SHA-256 must be the song id).
+//   Resume → `importer.continueJob(songId)`, which asks for the original file when `mix.s16` is missing.
+// - Puts first what waits for a tap (`#library-continue`): "Continue with <title>" while `ctx.services.restore` has a song of
+//   a closed page, files that were not imported yet, and what to do after the page died in an import (§15.3).
 // - Renders `store.imports` (queued, running and failed jobs) into `#import-jobs` from `#tpl-import-job`:
-//   one wa-card per job, one `<li data-stage>` per §5.1 stage with a labelled wa-progress-bar and its state text.
-// - Shows the storage meter `#storage-use` and the player's instrument under the file input.
+//   one wa-card per job, one `<li data-stage>` per §5.1 stage with a labelled wa-progress-bar and its state text. On a
+//   phone or tablet the card also asks before the first download and says why the import waits.
+// - Shows the storage in use (`#storage-use`) and the player's instrument under the file input.
 // The importer (js/import/pipeline.js) wires the file input and the drop target. No DOM access at
 // import time.
 
@@ -18,7 +20,8 @@ import { fmtBpm, fmtBytes, fmtIsoDuration, fmtPct, fmtTime } from './format.js';
 import { EV, emit } from '../contracts/events.js';
 import { INSTRUMENT_LABELS } from '../contracts/instruments.js';
 import { stemsForModel } from '../contracts/stems.js';
-import { MODEL_NAMES, wasReported } from '../import/pipeline.js';
+import { getDevice } from '../../shared/device.js';
+import { MODEL_NAMES, NO_ANALYSIS, wasReported } from '../import/pipeline.js';
 import { setInnerAria, setProgress, setText } from './wa.js';
 
 /** "6 · HTDemucs" @param {string} modelId */
@@ -32,7 +35,10 @@ function stemsText(modelId) {
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 
-const ACTIVE = new Set(['queued', 'running', 'cancelling']);
+const ACTIVE = new Set(['queued', 'running', 'paused', 'cancelling']);
+
+/** Whether to advise the Home Screen: only once it is known that Safari keeps the songs of such an app longer. */
+const HOME_SCREEN_ADVICE = false;
 
 /** Heading verb of a job card. @param {any} job */
 function jobHeading(job) {
@@ -70,10 +76,13 @@ class LibraryView {
     this.empty = $('library-empty');
     this.emptyText = this.empty?.textContent ?? '';
     this.filter = /** @type {HTMLInputElement|null} */ ($('library-filter'));
+    this.waiting = $('library-continue');
+    this.waitingTpl = /** @type {HTMLTemplateElement} */ ($('tpl-library-continue'));
     this.jobsEl = $('import-jobs');
     this.jobTpl = /** @type {HTMLTemplateElement} */ ($('tpl-import-job'));
     this.meter = /** @type {HTMLMeterElement|null} */ ($('storage-use'));
     this.meterText = $('storage-use-text');
+    this.advice = $('storage-advice');
   }
 
   get importer() {
@@ -95,6 +104,62 @@ class LibraryView {
       if (!cur || (cur.status === 'queued' && j.status !== 'queued')) held.set(j.songId, j);
     }
     return held;
+  }
+
+  // ---- what waits for a tap -------------------------------------------------------------------------
+
+  /** @returns {{ id: string, text: string, label?: string, act?: () => unknown, discard?: () => unknown }[]} */
+  waitingItems() {
+    const { restore } = /** @type {any} */ (this.ctx.services);
+    const last = restore?.pending();
+    const items = last ? [{ id: 'song', text: `Continue with “${last.title}”`, act: () => restore.open() }] : [];
+    for (const r of this.importer?.resumable() ?? []) {
+      const id = r.inboxId ?? r.songId;
+      const act = () => this.importer.continueJob(id);
+      const discard = () => this.importer.discard(id);
+      if (r.killed === 'decode') {
+        items.push({ id, text: `“${r.title}”: This file is too long for this device${r.seconds ? ` (${fmtTime(r.seconds, 0)})` : ''}. Try a shorter song.`, discard });
+      } else if (r.inboxId) items.push({ id, text: `“${r.title}” is not imported yet.`, act, discard });
+      else if (r.killed === 'separation') {
+        items.push(r.lighter
+          ? { id, text: `“${r.title}”: This device ran out of memory while splitting.`, label: 'Continue with the lighter model', act }
+          : { id, text: `“${r.title}”: This device cannot split songs.`, label: 'Try again', act });
+      }
+    }
+    return items;
+  }
+
+  renderWaiting() {
+    if (!this.waiting) return;
+    const list = /** @type {HTMLElement} */ (this.waiting.firstElementChild);
+    const items = this.waitingItems();
+    const key = JSON.stringify(items.map((i) => [i.id, i.text]));
+    if (this.waiting.dataset.key === key) return;
+    this.waiting.dataset.key = key;
+    if (list.contains(document.activeElement)) this.filter?.focus();
+    list.replaceChildren(...items.map(({ text, label = 'Continue', act, discard }) => {
+      const li = /** @type {HTMLElement} */ (/** @type {DocumentFragment} */ (this.waitingTpl.content.cloneNode(true)).firstElementChild);
+      /** @type {HTMLElement} */ (li.querySelector('[data-field="text"]')).textContent = text;
+      for (const [action, fn] of /** @type {const} */ ([['continue', act], ['discard', discard]])) {
+        const button = /** @type {HTMLElement} */ (li.querySelector(`[data-action="${action}"]`));
+        button.hidden = !fn;
+        if (action === 'continue') setText(button, label);
+        void setInnerAria(button, { 'aria-description': text });
+        button.addEventListener('click', () => this.attempt(text, async () => fn?.()));
+      }
+      return li;
+    }));
+    this.waiting.hidden = !items.length;
+  }
+
+  /** Run what a button asks for and show what goes wrong. @param {string} what @param {() => Promise<unknown>} fn */
+  async attempt(what, fn) {
+    try {
+      await fn();
+    } catch (err) {
+      if (wasReported(err)) return;
+      emit(this.ctx.bus, EV.ERROR, { message: `${what}: ${err instanceof Error ? err.message : String(err)}`, detail: err instanceof Error ? err : String(err), fatal: false });
+    }
   }
 
   // ---- library rows --------------------------------------------------------------------------------
@@ -180,6 +245,11 @@ class LibraryView {
       noteText = 'Import not finished. Resume to finish it.';
       resumable = true;
     }
+    const noBars = !job && r.error === NO_ANALYSIS && Boolean(r.modelId);
+    if (noBars) {
+      noteText = NO_ANALYSIS;
+      resumable = true;
+    }
     note.textContent = noteText;
     tr.dataset.status = job ? 'importing' : r.status;
 
@@ -218,6 +288,7 @@ class LibraryView {
     }
     const resume = /** @type {any} */ (tr.querySelector('wa-button[data-action="resume"]'));
     resume.hidden = !resumable;
+    setText(resume, noBars ? 'Try again' : 'Resume');
     if (resume.hidden && resume === document.activeElement) open.focus();
   }
 
@@ -229,14 +300,11 @@ class LibraryView {
     const songId = /** @type {string} */ (tr.dataset.songId);
     const row = (this.ctx.store.get('library') ?? []).find((/** @type {any} */ r) => r.songId === songId);
     const title = row?.title ?? songId.slice(0, 12);
-    try {
+    await this.attempt(`“${title}”`, async () => {
       if (btn.dataset.action === 'open') await this.play(songId);
       else if (btn.dataset.action === 'delete') await this.remove(songId, title);
-      else if (btn.dataset.action === 'resume') await this.resume(songId);
-    } catch (err) {
-      if (wasReported(err)) return;
-      emit(this.ctx.bus, EV.ERROR, { message: `“${title}”: ${err instanceof Error ? err.message : String(err)}`, detail: err instanceof Error ? err : String(err), fatal: false });
-    }
+      else if (btn.dataset.action === 'resume') await this.importer?.continueJob(songId);
+    });
   }
 
   /** @param {string} songId */
@@ -251,8 +319,8 @@ class LibraryView {
     const ok = await confirmDialog({
       title: `Delete “${title}”?`,
       body: this.importer?.busy(songId)
-        ? 'Its import is stopped, and its stems and analysis are removed from this computer. You can import the file again later.'
-        : 'Its stems and analysis are removed from this computer. You can import the file again later.',
+        ? 'Its import is stopped, and its stems and analysis are removed from this device. You can import the file again later.'
+        : 'Its stems and analysis are removed from this device. You can import the file again later.',
       confirmLabel: 'Delete',
       danger: true,
     });
@@ -268,13 +336,6 @@ class LibraryView {
     }
     await this.importer?.refreshLibrary();
     this.ctx.announce(`Deleted “${title}”.`);
-  }
-
-  /** @param {string} songId */
-  async resume(songId) {
-    if (!this.importer) return;
-    if (await this.importer.needsFile(songId)) this.importer.askForFile(songId);
-    else this.importer.resume(songId);
   }
 
   // ---- job cards ---------------------------------------------------------------------------------------
@@ -313,13 +374,11 @@ class LibraryView {
     for (const li of card.querySelectorAll('li[data-stage]')) {
       /** @type {HTMLElement} */ (li.querySelector('wa-progress-bar')).id = `${key}-${/** @type {HTMLElement} */ (li).dataset.stage}`;
     }
-    const err = document.createElement('p');
-    err.dataset.field = 'error';
-    err.hidden = true;
-    /** @type {HTMLElement} */ (card.querySelector('ol')).after(err);
     /** @type {HTMLElement} */ (card.querySelector('wa-button[data-action="cancel-import"]')).addEventListener('click', () => {
       this.importer?.cancel(jobId);
     });
+    const goOn = /** @type {HTMLElement} */ (card.querySelector('wa-button[data-action="go-on"]'));
+    goOn.addEventListener('click', () => void this.importer?.continueJob(jobId));
     return card;
   }
 
@@ -354,9 +413,17 @@ class LibraryView {
       if (st.state === 'waiting') text = 'Waiting';
       setText(state, text);
     }
-    const err = /** @type {HTMLElement} */ (card.querySelector('[data-field="error"]'));
-    err.hidden = job.status !== 'failed';
-    setText(err, job.status === 'failed' ? job.error ?? 'The import failed.' : '');
+    const line = (/** @type {string} */ field, /** @type {string} */ text) => {
+      const p = /** @type {HTMLElement} */ (card.querySelector(`[data-field="${field}"]`));
+      p.hidden = !text;
+      if (text) setText(p, text);
+    };
+    line('error', job.status === 'failed' ? job.error ?? 'The import failed.' : '');
+    line('note', job.status === 'failed' ? '' : job.note ?? '');
+    line('keep-open', job.keepOpen ? 'Keep this page open.' : '');
+    this.updateQuestion(card, job);
+    const goOn = /** @type {HTMLElement} */ (card.querySelector('wa-button[data-action="go-on"]'));
+    goOn.hidden = !job.songOpen;
     const btn = /** @type {any} */ (card.querySelector('wa-button[data-action="cancel-import"]'));
     setText(btn, job.status === 'failed' ? 'Dismiss' : job.status === 'cancelling' ? 'Cancelling…' : 'Cancel');
     btn.disabled = job.status === 'cancelling';
@@ -367,17 +434,53 @@ class LibraryView {
     }
   }
 
-  // ---- storage meter ------------------------------------------------------------------------------
+  /** The question before the first download. @param {HTMLElement} card @param {any} job */
+  updateQuestion(card, { jobId, question }) {
+    const box = /** @type {HTMLElement} */ (card.querySelector('[data-field="question"]'));
+    if (box.hidden === !question) return;
+    box.hidden = !question;
+    if (!question) return;
+    /** @type {HTMLElement} */ (box.querySelector('[data-field="question-text"]')).textContent = question.text;
+    /** @type {HTMLElement} */ (box.querySelector('ul')).replaceChildren(...question.options.map((/** @type {any} */ { rung, label, hint }) => {
+      const li = document.createElement('li');
+      li.className = 'wa-stack wa-gap-2xs wa-align-items-start';
+      const button = document.createElement('wa-button');
+      button.textContent = label;
+      button.dataset.rung = rung ?? '';
+      button.addEventListener('click', () => this.importer?.answer(jobId, rung));
+      li.append(button);
+      if (hint) {
+        const small = document.createElement('small');
+        small.textContent = hint;
+        li.append(small);
+        void setInnerAria(button, { 'aria-description': hint });
+      }
+      return li;
+    }));
+    // The card lies below the songs, and nothing goes on without the answer. The buttons get their size when they are drawn.
+    void Promise.all([...box.querySelectorAll('wa-button')].map((/** @type {any} */ b) => b.updateComplete)).then(() => box.scrollIntoView({ block: 'center' }));
+  }
+
+  // ---- storage --------------------------------------------------------------------------------------
 
   scheduleUsage() {
     if (this.usageTimer) return;
     this.usageTimer = setTimeout(async () => {
       this.usageTimer = null;
       try {
-        const { usage, quota } = await this.songs.usage();
+        const { android, webkit } = getDevice();
+        const { usage, quota: allowed } = await this.songs.usage();
+        const quota = android || webkit ? 0 : allowed; // a share of the disk there, whether that is free or not
         if (this.meter) {
           this.meter.max = 1;
           this.meter.value = quota > 0 ? Math.min(1, usage / quota) : 0;
+          this.meter.hidden = !quota;
+        }
+        if (this.advice) {
+          const lose = webkit && this.rows.size > 0 && await navigator.storage?.persisted?.() === false;
+          this.advice.hidden = !lose;
+          this.advice.textContent = 'Safari may delete these songs if you do not visit for a week or more. Keep the original files.'
+            + `${HOME_SCREEN_ADVICE ? ' Add this site to the Home Screen to keep them longer.' : ''}`;
         }
         if (this.meterText) this.meterText.textContent = quota > 0 ? `${fmtBytes(usage)} used of about ${fmtBytes(quota)} this site may use.` : `${fmtBytes(usage)} used.`;
       } catch (e) {
@@ -402,8 +505,10 @@ export function mount(ctx) {
   const view = new LibraryView(ctx);
   view.rowsEl.addEventListener('click', (e) => view.onRowClick(e));
   view.filter?.addEventListener('input', () => view.renderRows());
+  ctx.store.subscribe('song', () => view.renderWaiting());
   ctx.store.subscribe('library', () => {
     view.renderRows();
+    view.renderWaiting();
     view.scheduleUsage();
   });
   // Progress updates arrive several times a second: rows change only when the set of held songs does.
@@ -415,8 +520,10 @@ export function mount(ctx) {
       heldKey = key;
       view.renderRows();
     }
+    view.renderWaiting();
   });
   view.renderJobs();
   view.renderRows();
+  view.renderWaiting();
   view.scheduleUsage();
 }

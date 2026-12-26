@@ -1,19 +1,23 @@
-// Long-lived OPFS reader (ARCHITECTURE.md §2.5, §3.1, §3.3). It lives for the page, so playback
+// Long-lived OPFS reader and writer of large files (ARCHITECTURE.md §2.5, §3.1, §3.3). It lives for the page, so playback
 // never waits behind a separation segment and never keeps ORT's heap alive.
 //
 // io/load-stems {paths: Record<StemName, string[]>, frames, targets: Record<StemName, Pcm>} → {ms}
 //   reads each stem's `.s16` file with a read-only sync access handle (several readers may coexist,
 //   §0.2) into the target Pcm's SharedArrayBuffers: the int16 values as they are for format 's16',
 //   int16 × PCM_SCALE for 'f32'. Stems are read one after another; a cancel is honoured between stems.
+// io/write {path, buffer} or {path, file} → {bytes}
+//   writes a file above 1 MB (js/storage/opfs.js, `writeSync`). A full disk is a QuotaExceededError.
 
 import { serveRpc } from '../js/util/rpc.js';
 import { OP } from '../js/contracts/messages.js';
 import { pcmViews } from '../js/contracts/sab-layouts.js';
-import { withSync } from '../js/storage/opfs.js';
+import { withSync, writeSync } from '../js/storage/opfs.js';
 import { readS16Into } from '../js/storage/pcm-file.js';
 
 /** @typedef {import('../js/contracts/types.js').IoLoadStemsArgs} IoLoadStemsArgs */
 /** @typedef {import('../js/contracts/types.js').IoLoadStemsResult} IoLoadStemsResult */
+/** @typedef {import('../js/contracts/types.js').IoWriteArgs} IoWriteArgs */
+/** @typedef {import('../js/contracts/types.js').IoWriteResult} IoWriteResult */
 /** @typedef {import('../js/contracts/types.js').RpcHandlerContext} RpcHandlerContext */
 
 /**
@@ -44,4 +48,7 @@ async function loadStems({ paths, frames, targets }, { signal }) {
   return { ms: performance.now() - t0 };
 }
 
-serveRpc(self, { [OP.IO_LOAD_STEMS]: loadStems });
+/** @param {any} args IoWriteArgs @returns {Promise<IoWriteResult>} */
+const write = async ({ path, buffer, file }) => ({ bytes: await writeSync(path, buffer ?? file) });
+
+serveRpc(self, { [OP.IO_LOAD_STEMS]: loadStems, [OP.IO_WRITE]: write });

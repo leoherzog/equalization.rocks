@@ -2,6 +2,10 @@
 //
 //   hash → decode → model → (separate ∥ analyze-a) → analyze-b → save
 //
+// A phone or tablet (`limits.light`) does one heavy thing at a time, in one worker with one heap: `importPlan()` gives the
+// order, and js/import/lifecycle.js says when a step may run. There the song goes through `mix.s16`, never as floats
+// between threads, and a picked file is first copied to the inbox (js/import/inbox.js).
+//
 // Every job that needs a separation or analysis worker runs from one FIFO queue, one at a time, because
 // each job gets fresh worker instances (ORT fixes its WASM thread count once per worker and WASM memory
 // never shrinks, §2.2) and terminates them when it ends. Job kinds:
@@ -19,7 +23,7 @@
 // While a job holds a song, `songs.setBusy(songId, true)` keeps it from being deleted; Delete and "Clear the
 // stem cache" cancel the job first and wait until it has closed its files (cancel/cancelSong/cancelAll).
 //
-// The separation pauses between segments while the transport is in `count-in` or `playing` and
+// On a desktop the separation pauses between segments while the transport is in `count-in` or `playing` and
 // `settings.pauseSeparationWhilePlaying` is on (`sep/throttle`, §3.1).
 //
 // Store paths written here: `imports` (one entry per queued, running or failed job) and `library`.
@@ -27,24 +31,36 @@
 // `cancelled: true`). The manifest is written only through `ctx.services.songs` (§2.5).
 // No DOM or worker access at import time.
 
-import { SAMPLE_RATE } from '../contracts/constants.js';
+import { audioAccept } from '../../shared/accept.js';
+import { clearKills, lastKill } from '../../shared/attempts.js';
+import { getDevice, LIMITS } from '../../shared/device.js';
+import { withHeavyLock } from '../../shared/heavy-lock.js';
+import { LS, SAMPLE_RATE } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 import { MODELS, modelSource } from '../contracts/models.js';
-import { OP } from '../contracts/messages.js';
+import { OP, WORKER } from '../contracts/messages.js';
 import { stemsForModel, instrumentStem } from '../contracts/stems.js';
 import { mergeFollowerRefs, followerRefMissing, normalizeInstrument } from '../contracts/instruments.js';
+import { holdsLock, onLockAsked } from '../lock.js';
+import * as separationPolicy from '../separation/policy.js';
 import { sha256Hex } from '../storage/hash.js';
+import { missingModels } from '../storage/model-cache.js';
 import * as realOpfs from '../storage/opfs.js';
 import { s16Bytes } from '../storage/pcm-file.js';
-import { freshWorker, terminateWorker } from '../util/worker-pool.js';
+import { freshWorker, getWorker, terminateWorker } from '../util/worker-pool.js';
 import { fmtBpm, fmtBytes, fmtPct } from '../ui/format.js';
-import { decodeFile, isAudioFile, pcmFromS16 } from './decode.js';
+import { checkLength, decodeFile, isAudioFile, pcmFromS16 } from './decode.js';
+import { Inbox } from './inbox.js';
+import { awakeWhilePicking, Lifecycle, PLAYING } from './lifecycle.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
 /** @typedef {import('../contracts/types.js').SongManifest} SongManifest */
 /** @typedef {import('../contracts/types.js').Pcm} Pcm */
 /** @typedef {import('../contracts/types.js').RpcClient} RpcClient */
 /** @typedef {import('../contracts/types.js').StemName} StemName */
+/** @typedef {import('../contracts/types.js').ModelId} ModelId */
+/** @typedef {import('../contracts/types.js').SepRung} SepRung */
+/** @typedef {import('./inbox.js').InboxEntry} InboxEntry */
 /** @typedef {'import'|'resume'|'repair'|'regrid'|'task'} JobKind */
 /** @typedef {'queued'|'running'|'cancelling'|'done'|'failed'|'cancelled'} JobStatus */
 /** @typedef {'waiting'|'running'|'paused'|'done'|'skipped'|'failed'|'cancelled'} StageState */
@@ -52,9 +68,6 @@ import { decodeFile, isAudioFile, pcmFromS16 } from './decode.js';
 
 /** The §5.1 stage ids, in order (the `li[data-stage]` values of `#tpl-import-job`). */
 export const STAGES = Object.freeze(['hash', 'decode', 'model', 'separate', 'analyze-a', 'analyze-b', 'save']);
-
-/** Transport states in which the separation is paused (§3.1). */
-const PLAYING = new Set(['count-in', 'playing']);
 
 /** Display names of the separation models. */
 export const MODEL_NAMES = Object.freeze({ htdemucs6s: 'HTDemucs', htdemucs6s_full: 'HTDemucs', scnet4: 'SCNet' });
@@ -78,6 +91,23 @@ const AN_LABELS = Object.freeze({
 const MODEL_LABELS = Object.freeze({
   beatthis: 'the beat model', linkseg: 'the section model', chordmini: 'the chord model', cqtplan: 'the chord model',
 });
+
+/** What an analysis needs, and what is left of it after stage A. @type {ModelId[]} */
+const CHORD_MODELS = ['chordmini', 'cqtplan'];
+/** @type {ModelId[]} */
+const ANALYSIS_MODELS = ['beatthis', 'linkseg', ...CHORD_MODELS];
+/** Limits of LinkSeg that no song meets: the sections come from Foote's method, which needs no model. */
+const NO_LINKSEG = Object.freeze({ whole: 0, window: 0, hop: 0 });
+
+/** Why an import on a phone waits (js/import/lifecycle.js). */
+const PAUSED = Object.freeze({
+  lock: 'Paused', repair: 'Paused for the open song', asked: 'Waiting for the Mixer', playing: 'Paused while you play',
+  open: 'Paused while a song is open', hidden: 'Paused in the background',
+});
+const CANNOT_SPLIT = 'This device cannot split songs.';
+export const NO_ANALYSIS = 'This device could not find the bars and chords of this song.';
+const OUT_OF_MEMORY = 'This device ran out of memory while splitting.';
+const NEW_TAB = 'Close this tab and open the site again, then press Resume.';
 
 /** Minimum interval between two progress publications of one stage (download and segment events). */
 const PUBLISH_MS = 150;
@@ -120,6 +150,49 @@ export class FileMismatchError extends Error {
   }
 }
 
+/**
+ * The steps of an import, in order; the names are those of the functions in `#runImport`. A desktop separates and analyses
+ * side by side in two workers. A device with little memory does one thing after the other, so that all of it fits into
+ * the heap of one worker; only a download runs beside stage A.
+ * @param {{ tier: import('../../shared/device.js').Tier, needSep: boolean, needA: boolean }} o
+ * @returns {string[]}
+ */
+export function importPlan({ tier, needSep, needA }) {
+  const both = needSep && needA;
+  const steps = LIMITS[tier].light
+    ? ['decode', 'ask-download', needA && (both ? 'fetch+stage-a' : 'stage-a'), needSep && 'separate', 'stage-b']
+    : ['decode', needSep && 'model', 'analysis-worker', both ? 'separate+stage-a' : needSep ? 'separate' : needA && 'stage-a', 'stage-b'];
+  return /** @type {string[]} */ (steps.filter(Boolean));
+}
+
+/**
+ * The size of the missing files that a way to go on needs.
+ * @param {ModelId[]} missing @param {SepRung|null} way null when nothing is separated @param {(rung: SepRung) => ModelId} modelForRung
+ */
+const missingBytes = (missing, way, modelForRung) => missing
+  .filter((id) => ANALYSIS_MODELS.includes(id) || (way && id === modelForRung(way)))
+  .reduce((sum, id) => sum + MODELS[id].bytes, 0);
+
+/**
+ * The question before the first download: the ways to go on, each with the size of its missing files.
+ * @param {{ missing: ModelId[], rung: SepRung|null, ways: (SepRung|null)[], modelForRung: (rung: SepRung) => ModelId }} o
+ *  rung: the way without a question; ways: those that fit on the disk
+ * @returns {{ rung: SepRung|null, bytes: number, label: string, hint?: string }[]|null} null when `rung` fits and has all its files
+ */
+export function downloadQuestion({ missing, rung, ways, modelForRung }) {
+  if (ways.includes(rung) && !missingBytes(missing, rung, modelForRung)) return null;
+  return ways.map((way) => {
+    const bytes = missingBytes(missing, way, modelForRung);
+    const label = `${!way ? 'Continue' : way === 'cpu6' ? 'Six stems' : 'Four stems'}${bytes ? ` (${fmtBytes(bytes)})` : ''}`;
+    return { rung: way, bytes, label, ...(way === 'cpu4' && { hint: 'Guitar and piano stay together in Other.' }) };
+  });
+}
+
+/** Write a file above 1 MB in the io worker. @param {string[]} path @param {ArrayBuffer|Blob} data */
+const writeInWorker = (path, data) => (data instanceof ArrayBuffer
+  ? getWorker(WORKER.IO).call(OP.IO_WRITE, { path, buffer: data }, { transfer: [data] })
+  : getWorker(WORKER.IO).call(OP.IO_WRITE, { path, file: data }));
+
 /** @param {unknown} e */
 const isAbort = (e) => /** @type {any} */ (e)?.name === 'AbortError';
 /** @param {unknown} e */
@@ -128,6 +201,8 @@ const messageOf = (e) => (e instanceof Error ? e.message : String(e ?? 'Unknown 
 const abortError = (message = 'Cancelled') => new DOMException(message, 'AbortError');
 /** @param {string} name */
 const titleOf = (name) => String(name ?? '').replace(/\.[^./\\]*$/, '') || String(name ?? '');
+/** @param {string|null} id */
+const modelName = (id) => /** @type {any} */ (MODEL_NAMES)[id ?? ''] ?? id;
 /** @param {number} s */
 const fmtEta = (s) => (s >= 90 ? `about ${Math.round(s / 60)} min left` : `about ${Math.max(1, Math.round(s))} s left`);
 
@@ -156,9 +231,22 @@ export const wasReported = (e) => e instanceof Object && reported.has(e);
  *   sep: RpcClient|null, an: RpcClient|null, held: boolean, segDone: number, segTotal: number,
  *   lastPublish: Record<string, number>, timers: Record<string, any>, phase?: string,
  *   anStage: string, fn?: (opts: {signal: AbortSignal}) => any, result?: any, stem?: StemName|null,
+ *   received?: Promise<InboxEntry|null>, inbox?: InboxEntry|null, bytes?: ArrayBuffer[],
+ *   waiting?: string|null, idle?: boolean, note?: string, onSaved?: () => void,
+ *   question?: { text: string, options: NonNullable<ReturnType<typeof downloadQuestion>> }|null,
+ *   answer?: (rung: SepRung|null) => void, pace?: { at: number, first: number, last: number[] }|null,
  *   promise: Promise<any>, resolve: (v: any) => void, reject: (e: any) => void,
  *   ended: Promise<void>, end: () => void, startedAt: number,
  * }} Job
+ */
+
+/**
+ * What one import knows; `#runImport` makes it and its steps fill it in.
+ * @typedef {{
+ *   songId: string, policy: string, mixOk: boolean, manifest: SongManifest|null, frames: number, pcm: Pcm|null, init: any,
+ *   rung: SepRung|null, needSep: boolean, needA: boolean, fetched: Promise<void>|null, separated: any, stageB: string|null,
+ * }} ImportState
+ *  mixOk: `mix.s16` was there already; pcm, init: desktop only; rung, fetched: phone or tablet only
  */
 
 export class ImportPipeline extends EventTarget {
@@ -166,6 +254,21 @@ export class ImportPipeline extends EventTarget {
   /** @type {any} */ #songs;
   /** @type {typeof realOpfs} */ #opfs;
   /** @type {{ freshWorker: typeof freshWorker, terminateWorker: typeof terminateWorker }} */ #workers;
+  /** Throws when another tab runs Session Musician; the song store checks that itself. @type {() => void} */ #check;
+  /** @type {(path: string[], data: ArrayBuffer|Blob) => Promise<unknown>} */ #write;
+  /** @type {typeof missingModels} */ #missingModels;
+  /** @type {any} js/separation/policy.js */ #policy;
+  /** @type {import('../../shared/device.js').Device} */ #device = getDevice();
+  /** On a phone or tablet: when a heavy step may run. @type {Lifecycle|null} */ #life = null;
+  /** The worker of a phone or tablet. @type {RpcClient|null} */ #importWorker = null;
+  /** @type {number|null} */ #threads = null;
+  /** Its heap is full, and this page may not make another one. */ #heapFull = false;
+  /** @type {Inbox} */ #inbox;
+  /** Files that an earlier page, or a failed import, left in the inbox. @type {Map<string, InboxEntry>} */ #left = new Map();
+  /** The song in whose import an earlier page died. @type {{ songId: string, step: string }|null} */ #killed = null;
+  /** The analysis of the open song, while an import waits for it. @type {Promise<void>|null} */ #lent = null;
+  /** Another tab takes over: the files stay for it. */ #leaving = false;
+  /** @type {{ accepts(file: File): boolean, handle(file: File): unknown }[]} */ #handlers = [];
   /** @type {Job[]} */ #queue = [];
   /** @type {Job|null} */ #current = null;
   /** @type {Map<string, Job>} jobs that are queued, running or failed (not yet dismissed) */ #jobs = new Map();
@@ -175,23 +278,38 @@ export class ImportPipeline extends EventTarget {
   #refreshAgain = false;
   /** @type {any} */ #refreshTimer = null;
   /** @type {{ songId: string, fileName: string, title: string } | null} */ #fileRequest = null;
-  /** @type {{ input: HTMLInputElement|null, help: HTMLElement|null, card: HTMLElement|null, helpText: string }} */
+  /** @type {{ input: HTMLInputElement|null, help: HTMLElement|null, card: HTMLElement|null, helpText: string, stayAwake?: () => void }} */
   #dom = { input: null, help: null, card: null, helpText: '' };
 
   /**
    * @param {AppContext} ctx needs `store`, `bus`, `settings`, `announce` and `services.songs`
-   * @param {{ opfs?: typeof realOpfs, workers?: { freshWorker: typeof freshWorker, terminateWorker: typeof terminateWorker } }} [opts]
+   * @param {{ opfs?: typeof realOpfs, workers?: { freshWorker: typeof freshWorker, terminateWorker: typeof terminateWorker },
+   *           write?: (path: string[], data: ArrayBuffer|Blob) => Promise<unknown>, mayWrite?: () => boolean,
+   *           missing?: typeof missingModels, policy?: any, quietMs?: number }} [opts] stand-ins for tests
    */
-  constructor(ctx, { opfs = realOpfs, workers = { freshWorker, terminateWorker } } = {}) {
+  constructor(ctx, {
+    opfs = realOpfs, workers = { freshWorker, terminateWorker }, write = writeInWorker, mayWrite = holdsLock,
+    missing = missingModels, policy = separationPolicy, quietMs,
+  } = {}) {
     super();
     this.#ctx = ctx;
     this.#songs = /** @type {any} */ (ctx.services).songs;
     if (!this.#songs) throw new Error('import: ctx.services.songs is missing (install js/storage/song-store.js first)');
     this.#opfs = opfs;
     this.#workers = workers;
+    this.#check = () => { if (!mayWrite()) throw abortError('Another page runs Session Musician now'); };
+    this.#write = async (path, data) => {
+      this.#check();
+      return write(path, data);
+    };
+    this.#missingModels = missing;
+    this.#policy = policy;
+    this.#inbox = new Inbox({ opfs, write: this.#write, check: this.#check });
+    if (this.#device.limits.light) this.#life = new Lifecycle({ store: ctx.store, limits: this.#device.limits, quietMs });
     this.#paused = this.#wantPaused();
     ctx.store.subscribe('transport', () => this.#onTransport());
     ctx.settings.subscribe?.('pauseSeparationWhilePlaying', () => this.#onTransport());
+    ctx.settings.subscribe?.('modelPolicy', () => this.#choose(null)); // the newer choice counts
     this.#songs.addEventListener?.('change', (/** @type {CustomEvent} */ e) => {
       if (e.detail?.kind === 'patch') this.#scheduleRefresh();
       else this.refreshLibrary();
@@ -212,7 +330,74 @@ export class ImportPipeline extends EventTarget {
   }
 
   /**
-   * Queue the continuation of an incomplete song from what is on this computer (`mix.s16`,
+   * Imports that wait for a tap: files in the inbox of a phone or tablet, and songs that are not finished.
+   * @returns {{ songId: string|null, inboxId: string|null, title: string, stage: string, killed: string|null, seconds?: number|null, lighter?: boolean }[]}
+   *  stage: what comes next; killed: the step in which the page died; lighter: a lighter way to separate is left
+   */
+  resumable() {
+    const files = [...this.#left.values()].filter((e) => ![...this.#jobs.values()].some((j) => j.inbox?.id === e.id && j.status !== 'failed'))
+      .map((e) => ({ songId: null, inboxId: e.id, title: titleOf(e.name), stage: 'decode', killed: e.died ? 'decode' : null, seconds: e.seconds }));
+    const songs = (this.#ctx.store.get('library') ?? [])
+      .filter((/** @type {any} */ r) => (['failed', 'cancelled', 'incomplete'].includes(r.status) || r.error === NO_ANALYSIS) && !this.busy(r.songId))
+      .map((/** @type {any} */ r) => ({
+        songId: r.songId, inboxId: null, title: r.title, stage: r.stage, killed: this.#killed?.songId === r.songId ? this.#killed?.step ?? null : null,
+        lighter: this.#killed?.songId === r.songId && this.#killed?.step === 'separation' && this.#rung() !== null,
+      }));
+    return [...files, ...songs];
+  }
+
+  /**
+   * Go on with an import: a file in the inbox, a song that is not finished (with the lighter model after a death in the
+   * separation), or a job that waits because a song is open, which is then closed. Call from a user gesture.
+   * @param {string} id songId, inboxId or jobId
+   */
+  async continueJob(id) {
+    const job = [...this.#jobs.values()].find((j) => (j.id === id || j.songId === id) && j.status === 'running');
+    if (job) {
+      await this.#closeSong();
+      return;
+    }
+    const entry = this.#left.get(id);
+    if (entry?.died) return;
+    if (entry) {
+      const file = await this.#inbox.open(entry);
+      this.#dropFailed((j) => j.inbox?.id === id);
+      this.#enqueue(this.#newJob('import', { file, inbox: entry, received: Promise.resolve(entry), fileName: entry.name, title: titleOf(entry.name) }));
+    } else if (await this.needsFile(id)) this.askForFile(id);
+    else {
+      const m = await this.#songs.get(id);
+      if (m.separation.status === 'done' && m.analysis.error === NO_ANALYSIS) {
+        const status = await this.#songs.loadAnalysis(id) ? 'stage-a' : 'none';
+        await this.#songs.patch(id, { analysis: { status, stageB: 'pending', error: undefined } });
+      } else if (this.#killed?.songId === id && this.#killed.step === 'separation' && !this.#rung()) clearKills('import');
+      this.#killed = null;
+      this.resume(id);
+    }
+  }
+
+  /** Forget a file in the inbox. @param {string} inboxId */
+  async discard(inboxId) {
+    this.#left.delete(inboxId);
+    this.#dropFailed((j) => j.inbox?.id === inboxId);
+    await this.#inbox.remove(inboxId);
+    this.refreshLibrary();
+  }
+
+  /** The answer to a job's question before the first download. @param {string} jobId @param {SepRung|null} rung */
+  answer(jobId, rung) {
+    this.#jobs.get(jobId)?.answer?.(rung);
+  }
+
+  /**
+   * Let another feature take a kind of file that is picked or dropped here.
+   * @param {{ accepts(file: File): boolean, handle(file: File): unknown }} handler
+   */
+  registerFileHandler(handler) {
+    this.#handlers.push(handler);
+  }
+
+  /**
+   * Queue the continuation of an incomplete song from what is on this device (`mix.s16`,
    * `progress.json`, a valid stage-A analysis). `file` is needed only when `mix.s16` is missing
    * (see needsFile); its SHA-256 must equal `songId`.
    * @param {string} songId
@@ -285,6 +470,7 @@ export class ImportPipeline extends EventTarget {
       this.#drop(job);
       const error = abortError('Cancelled before it started');
       markReported(error);
+      this.#forgetFile(job);
       job.reject(error);
       job.end();
       if (job.kind !== 'task') emit(this.#ctx.bus, EV.IMPORT_FAILED, { jobId: job.id, songId: job.songId, kind: job.kind, error: 'Cancelled', cancelled: true });
@@ -300,8 +486,9 @@ export class ImportPipeline extends EventTarget {
       job.ctrl.abort(abortError('Cancelled'));
       // A worker that never answers (crashed after its first reply) must not block Delete forever.
       const timer = setTimeout(() => {
+        if (job === this.#current && this.#lent) return; // it has stopped and waits for the analysis of the open song
         console.warn(`import: job ${job.id} did not stop within ${CANCEL_GRACE_MS} ms; terminating its workers`);
-        this.#terminate(job);
+        this.#terminate(job, true);
       }, CANCEL_GRACE_MS);
       job.ended.finally(() => clearTimeout(timer));
     }
@@ -355,6 +542,7 @@ export class ImportPipeline extends EventTarget {
     const { input, help } = this.#dom;
     if (help) help.textContent = `To finish importing “${row?.title ?? 'this song'}”, choose ${row?.fileName ? `“${row.fileName}”` : 'its file'} again.`;
     input?.removeAttribute('aria-invalid');
+    this.#dom.stayAwake?.();
     try {
       input?.showPicker();
     } catch {
@@ -419,6 +607,10 @@ export class ImportPipeline extends EventTarget {
     const help = doc.getElementById('song-file-help');
     const card = doc.getElementById('library-card');
     this.#dom = { input, help, card, helpText: help?.textContent ?? '' };
+    if (input) {
+      input.accept = audioAccept();
+      if (this.#device.handheld) this.#dom.stayAwake = awakeWhilePicking(input);
+    }
     // No aria-invalid until a bad file is chosen: an aria-invalid="false" would claim something about a file input
     // nobody has used yet.
     input?.removeAttribute('aria-invalid');
@@ -466,8 +658,13 @@ export class ImportPipeline extends EventTarget {
       }
       return;
     }
-    const bad = files.filter((f) => !isAudioFile(f));
-    for (const f of files.filter((x) => isAudioFile(x))) this.importFile(f);
+    const own = files.filter((f) => {
+      const handler = this.#handlers.find((h) => h.accepts(f));
+      handler?.handle(f);
+      return !handler;
+    });
+    const bad = own.filter((f) => !isAudioFile(f));
+    for (const f of own.filter((x) => isAudioFile(x))) this.importFile(f);
     if (bad.length) this.#setInvalid(new NotAudioError(bad[0].name).message);
     else this.#clearInvalid();
   }
@@ -490,6 +687,47 @@ export class ImportPipeline extends EventTarget {
     if (!this.#fileRequest) return;
     this.#fileRequest = null;
     this.#clearInvalid();
+  }
+
+  // ---- start and end of the page --------------------------------------------------------------------------
+
+  /**
+   * What an earlier page left: files in the inbox, and the song in whose import the page died. The step of that death is not
+   * done in the same way again (§15.3).
+   */
+  async recover() {
+    if (!this.#life && !this.#device.handheld) return;
+    const kill = lastKill('import');
+    for (const entry of await this.#inbox.list()) {
+      if (entry.decoding) {
+        entry.decoding = false;
+        entry.died = kill?.step === 'decode';
+        await this.#inbox.update(entry);
+      }
+      this.#left.set(entry.id, entry);
+    }
+    if (kill?.step === 'decode') clearKills('import');
+    else if (kill) {
+      const died = (/** @type {SongManifest} */ m) => (kill.step === 'separation' ? m.separation.status === 'running'
+        : m.analysis.status === 'running' || m.analysis.stageB === 'running');
+      const rows = await this.#songs.list();
+      const songs = (await Promise.all(rows.map((/** @type {any} */ r) => this.#songs.get(r.songId).catch(() => null)))).filter((m) => m && died(m));
+      const song = songs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      if (song) this.#killed = { songId: song.songId, step: kill.step };
+      if (song && kill.step === 'analysis' && kill.count > 1) {
+        const status = await this.#songs.loadAnalysis(song.songId) ? 'done' : 'failed';
+        await this.#songs.patch(song.songId, { analysis: { status, stageB: 'failed', error: NO_ANALYSIS } });
+      }
+    }
+  }
+
+  /** Another tab takes over: save what the running import has. Its files stay, so that the other tab can go on. */
+  async save() {
+    this.#leaving = true;
+    if (this.#life) return this.#life.save();
+    const job = this.#current;
+    if (!job?.sep || job.stages.separate.state !== 'running') return undefined; // a paused one has saved its segment
+    return Promise.race([this.#holdSeparation(job, job.sep, true, 'hidden'), job.ended]);
   }
 
   // ---- queue ---------------------------------------------------------------------------------------
@@ -516,13 +754,65 @@ export class ImportPipeline extends EventTarget {
 
   /** @param {Job} job */
   #enqueue(job) {
-    if (job.songId) this.#dropFailed(job.songId);
+    if (job.songId) this.#dropFailed((j) => j.songId === job.songId);
     this.#queue.push(job);
     this.#jobs.set(job.id, job);
+    if (job.file && !job.received && this.#device.handheld) {
+      job.received = this.#receive(job.file); // now, not when its turn comes
+      job.received.catch(() => {}); // the job reports it
+    }
     this.#publish(job, 'hash');
+    if (job.kind === 'import' || job.kind === 'resume') {
+      // The song and an import do not fit into a phone together.
+      if (this.#life && this.#device.limits.whilePlaying !== 'pause') void this.#closeSong();
+    } else if (job.kind !== 'task') this.#askTurn();
     if (job.songId) this.#scheduleRefresh(0);
     queueMicrotask(() => this.#pump());
     return job;
+  }
+
+  /** Copy a picked file to the inbox of a phone or tablet. @param {File} file @returns {Promise<InboxEntry|null>} */
+  async #receive(file) {
+    const seconds = await checkLength(file);
+    return this.#device.handheld ? this.#inbox.add(file, seconds) : null;
+  }
+
+  /** The job does not need its file in the inbox any more. @param {Job} job */
+  async #forgetFile(job) {
+    if (this.#leaving) return; // the tab that takes over goes on with it
+    const entry = job.inbox ?? await job.received?.catch(() => null);
+    if (!entry) return;
+    job.inbox = null;
+    this.#left.delete(entry.id);
+    await this.#inbox.remove(entry.id).catch((e) => console.warn('import: could not remove a file from the inbox', e));
+  }
+
+  /** Close the open song for an import. */
+  async #closeSong() {
+    if (this.#ctx.store.get('song')) await /** @type {any} */ (this.#ctx.services).session?.close?.();
+    this.#life?.goOn();
+  }
+
+  /** On a phone the analysis of the open song does not wait for an import: that stops and lends the device. */
+  #askTurn() {
+    if (!this.#life || !this.#current || !['import', 'resume'].includes(this.#current.kind)) return;
+    this.#life.set('repair', true);
+    if (this.#current.idle) this.#lend();
+  }
+
+  /** Run the analysis jobs in the queue while the current import waits. */
+  #lend() {
+    const run = async () => {
+      for (;;) {
+        const i = this.#queue.findIndex((j) => j.kind === 'repair' || j.kind === 'regrid');
+        if (i < 0) return;
+        await this.#runJob(this.#queue.splice(i, 1)[0]);
+      }
+    };
+    this.#lent ??= run().finally(() => {
+      this.#lent = null;
+      this.#life?.set('repair', false);
+    });
   }
 
   #pump() {
@@ -544,7 +834,7 @@ export class ImportPipeline extends EventTarget {
     /** @type {any} */ let result;
     /** @type {unknown} */ let error = null;
     try {
-      if (job.kind === 'task') result = await /** @type {any} */ (job.fn)({ signal: job.ctrl.signal });
+      if (job.kind === 'task') result = await withHeavyLock('import', () => /** @type {any} */ (job.fn)({ signal: job.ctrl.signal }), { signal: job.ctrl.signal });
       else if (job.kind === 'repair') result = await this.#runRepair(job);
       else if (job.kind === 'regrid') result = await this.#runRegrid(job);
       else result = await this.#runImport(job);
@@ -552,10 +842,14 @@ export class ImportPipeline extends EventTarget {
       error = e;
     }
     // Clean up before anything is announced: workers gone, song released, library current.
+    if (job === this.#current) await this.#lent;
     this.#terminate(job);
+    if (job.kind !== 'task') this.#life?.end(error === null);
     this.#release(job);
     if (job.kind !== 'task') await this.refreshLibrary();
     const cancelled = error !== null && job.ctrl.signal.aborted && isAbort(error);
+    if (error === null || cancelled || ['DecodeError', 'SongTooLongError'].includes(/** @type {any} */ (error).name)) await this.#forgetFile(job);
+    else if (job.inbox) this.#left.set(job.inbox.id, job.inbox);
     if (error === null) {
       job.status = 'done';
       job.result = result;
@@ -579,7 +873,8 @@ export class ImportPipeline extends EventTarget {
       job.reject(error);
     } else {
       job.status = 'failed';
-      job.error = messageOf(error);
+      job.waiting = null;
+      job.error = this.#errorText(job, error);
       console.warn(`import: job ${job.id} (${job.kind}) failed`, error);
       if (job.kind === 'task') this.#drop(job);
       else {
@@ -595,9 +890,18 @@ export class ImportPipeline extends EventTarget {
     job.end();
   }
 
-  /** Dismiss the failed jobs of a song: a new job for it replaces them. @param {string} songId */
-  #dropFailed(songId) {
-    for (const j of [...this.#jobs.values()]) if (j.status === 'failed' && j.songId === songId) this.#drop(j);
+  /** What the user reads. A full disk has one name in every browser (js/storage/opfs.js). @param {Job} job @param {unknown} error */
+  #errorText(job, error) {
+    const { name, sizes } = /** @type {any} */ (error) ?? {};
+    if (name !== 'QuotaExceededError') return messageOf(error);
+    const next = job.kind === 'repair' || job.kind === 'regrid' ? 'open this one again'
+      : job.songId && this.#libraryRow(job.songId) ? 'press Resume' : job.inbox ? 'press Continue' : 'choose the file again';
+    return `Not enough storage${sizes ? `: ${sizes}` : ''}. Delete a song and ${next}.`;
+  }
+
+  /** Dismiss failed jobs that a new job replaces. @param {(job: Job) => boolean} which */
+  #dropFailed(which) {
+    for (const j of [...this.#jobs.values()]) if (j.status === 'failed' && which(j)) this.#drop(j);
   }
 
   /** Remove a finished, cancelled or dismissed job from the job list and from `store.imports`. @param {Job} job */
@@ -613,12 +917,52 @@ export class ImportPipeline extends EventTarget {
     });
   }
 
-  /** @param {Job} job */
-  #terminate(job) {
+  /** End the job's workers. @param {Job} job @param {boolean} [stuck] one does not answer */
+  #terminate(job, stuck = false) {
     if (job.sep) this.#workers.terminateWorker('separation');
     if (job.an) this.#workers.terminateWorker('analysis');
     job.sep = null;
     job.an = null;
+    if (this.#importWorker && job.kind !== 'task') this.#endImportWorker(stuck);
+  }
+
+  /**
+   * The one worker of a phone or tablet. On iOS before Safari 27.3 an ended worker may keep its memory, so a page makes
+   * only one there and keeps it for the next import.
+   * @param {number|null} [threads] a worker keeps the thread count of its first model, so another count needs a new one
+   * @returns {RpcClient}
+   */
+  #lightWorker(threads = null) {
+    if (this.#heapFull) throw new Error(`${OUT_OF_MEMORY} ${NEW_TAB} It goes on with the lighter model.`);
+    const { beforeSafari273 } = this.#device;
+    const worker = this.#importWorker;
+    if (worker?.closed && beforeSafari273) throw new Error(NEW_TAB);
+    if (worker && !worker.closed) {
+      this.#threads ??= threads;
+      if (beforeSafari273 || !threads || threads === this.#threads) return worker;
+      this.#workers.terminateWorker(WORKER.IMPORT);
+    }
+    this.#threads = threads;
+    this.#importWorker = this.#workers.freshWorker(WORKER.IMPORT);
+    return this.#importWorker;
+  }
+
+  /** @param {boolean} [force] */
+  #endImportWorker(force = false) {
+    if (this.#device.beforeSafari273 && !force) {
+      const release = this.#importWorker?.call(OP.SEP_RELEASE, {});
+      release?.catch((e) => console.warn('import: sep/release failed', e));
+      return;
+    }
+    this.#workers.terminateWorker(WORKER.IMPORT);
+    if (!this.#device.beforeSafari273) this.#importWorker = null;
+  }
+
+  /** Give up the model of the import worker, and with 'end' the worker. @param {'release'|'end'} how */
+  async #dropModel(how) {
+    const worker = this.#importWorker;
+    await worker?.call(OP.SEP_RELEASE, {});
+    if (how === 'end') this.#endImportWorker();
   }
 
   /** Mark the job's song busy (delete and clearAll refuse while it is). @param {Job} job */
@@ -640,10 +984,17 @@ export class ImportPipeline extends EventTarget {
   /** @param {Job} job */
   #snapshot(job) {
     return {
-      jobId: job.id, kind: job.kind, status: job.status, fileName: job.fileName, title: job.title, songId: job.songId,
+      // 'paused' lets the screen go off (js/ui/wake-lock.js); while a song plays, that holds it.
+      jobId: job.id, kind: job.kind,
+      status: job.status === 'running' && (job.question || ['playing', 'open'].includes(job.waiting ?? '')) ? 'paused' : job.status,
+      fileName: job.fileName, title: job.title, songId: job.songId, inboxId: job.inbox?.id ?? null,
       stage: job.stage, value: job.value ?? 0, max: job.max ?? 1, label: job.label ?? '',
       stages: Object.fromEntries(STAGES.map((s) => [s, { ...job.stages[s] }])),
       ...(job.error ? { error: job.error } : {}),
+      ...(this.#device.handheld ? {
+        question: job.question ?? null, note: job.note ?? '', songOpen: job.waiting === 'open',
+        keepOpen: job.status === 'running' && !job.waiting && !job.question,
+      } : {}),
     };
   }
 
@@ -722,11 +1073,12 @@ export class ImportPipeline extends EventTarget {
   async #rows() {
     const rows = await this.#songs.list();
     return Promise.all(rows.map(async (/** @type {any} */ r) => {
-      let fileName = '';
+      let m = null;
       try {
-        fileName = (await this.#songs.get(r.songId))?.fileName ?? '';
+        m = await this.#songs.get(r.songId);
       } catch { /* unreadable manifest: no file name */ }
-      return { ...r, fileName };
+      const stage = m?.separation.status === 'done' || m?.analysis.status === 'none' ? 'analysis' : 'separation';
+      return { ...r, fileName: m?.fileName ?? '', stage, error: m?.analysis.error ?? m?.separation.error };
     }));
   }
 
@@ -748,7 +1100,7 @@ export class ImportPipeline extends EventTarget {
 
   #onTransport() {
     const want = this.#wantPaused();
-    if (want === this.#paused) return;
+    if (this.#life || this.#leaving || want === this.#paused) return;
     this.#paused = want;
     const job = this.#current;
     if (!job?.sep) return;
@@ -799,7 +1151,9 @@ export class ImportPipeline extends EventTarget {
 
   /** @param {SongManifest} m @param {string} policy */
   async #isComplete(m, policy) {
-    return this.#stemsValid(m, policy) && await this.#stemFilesOk(m) && !!(await this.#songs.loadAnalysis(m.songId));
+    // Stage B is finished here on a phone, because it does not fit beside the loaded song.
+    return this.#stemsValid(m, policy) && await this.#stemFilesOk(m) && !!(await this.#songs.loadAnalysis(m.songId))
+      && !(this.#life && ['pending', 'running'].includes(m.analysis.stageB));
   }
 
   /**
@@ -819,163 +1173,213 @@ export class ImportPipeline extends EventTarget {
   async #runImport(job) {
     const { signal } = job.ctrl;
     const songs = this.#songs;
-    let bytes = /** @type {ArrayBuffer|null} */ (null);
 
     // 1. hash
     if (job.file) {
       this.#stage(job, 'hash', { state: 'running', value: null, label: 'Reading the file' });
-      bytes = await job.file.arrayBuffer();
+      job.inbox = await (job.received ?? this.#receive(job.file));
+      if (job.inbox) job.file = await this.#inbox.open(job.inbox);
+      const bytes = await job.file.arrayBuffer();
       signal.throwIfAborted();
       const id = await sha256Hex(bytes);
       signal.throwIfAborted();
       if (job.songId && id !== job.songId) throw new FileMismatchError(job.file.name, job.fileName);
       job.songId = id;
+      job.bytes = [bytes];
       this.#stage(job, 'hash', { state: 'done', label: fmtBytes(job.file.size) });
     } else {
       this.#stage(job, 'hash', { state: 'skipped', label: 'Not needed' });
     }
     const songId = /** @type {string} */ (job.songId);
-    this.#dropFailed(songId);
+    this.#dropFailed((j) => j.songId === songId);
     this.#hold(job);
-    const paths = songs.paths(songId);
-    let manifest = await songs.get(songId);
+    const manifest = await songs.get(songId);
     if (manifest) {
       job.title = manifest.title;
       job.fileName ||= manifest.fileName;
     }
-    const policy = this.#ctx.settings.get('modelPolicy') ?? 'auto';
+    // On a phone the ladder chooses the model (js/separation/policy.js), so stems of any model count.
+    const policy = this.#life ? 'auto' : this.#ctx.settings.get('modelPolicy') ?? 'auto';
 
     // Already complete (separated, valid analysis): nothing to do; stage-B gaps are repaired on open.
     if (manifest && await this.#isComplete(manifest, policy)) {
       await this.#repairAnalysisStatus(manifest);
       for (const s of ['decode', 'model', 'separate', 'analyze-a', 'analyze-b']) this.#stage(job, s, { state: 'skipped', label: 'Already done' });
-      this.#stage(job, 'save', { state: 'done', label: 'Already on this computer' });
+      this.#stage(job, 'save', { state: 'done', label: 'Already on this device' });
       return { songId, already: true };
     }
 
-    // 2. decode (or read the saved mix: a resume never needs the original file)
-    /** @type {Pcm|null} */ let pcm;
-    let frames;
-    if (manifest && await this.#mixOk(manifest)) {
-      this.#stage(job, 'decode', { state: 'running', value: null, label: 'Reading the saved mix' });
-      const buf = await this.#opfs.readFile(paths.mix);
+    // What is left (§4.7): with a new mix everything.
+    const mixOk = !!manifest && await this.#mixOk(manifest);
+    /** @type {ImportState} */
+    const s = {
+      songId, policy, mixOk, manifest, frames: manifest?.frames ?? 0, pcm: null, init: null, rung: null, separated: null,
+      needSep: !(mixOk && this.#stemsValid(manifest, policy) && await this.#stemFilesOk(manifest)),
+      needA: !(mixOk && await songs.loadAnalysis(songId)),
+      fetched: null, stageB: null,
+    };
+    // The page died twice in this analysis. The rest of the song goes on without it.
+    const noAnalysis = !!this.#life && s.needSep && manifest?.analysis.error === NO_ANALYSIS;
+
+    /** @type {Record<string, () => Promise<unknown>>} the steps of `importPlan()` */
+    const steps = {
+      decode: () => this.#decode(job, s),
+      model: () => this.#initSeparation(job, s),
+      'analysis-worker': () => this.#initAnalysis(job, s),
+      'separate+stage-a': () => this.#besides(job, [this.#separate(job, s), this.#stageA(job, s)], s),
+      separate: () => (this.#life ? this.#separateLight(job, s) : this.#besides(job, [this.#separate(job, s)], s)),
+      'stage-a': () => (this.#life ? this.#stageA(job, s) : this.#besides(job, [this.#stageA(job, s)], s)),
+      'ask-download': () => this.#askDownload(job, s),
+      'fetch+stage-a': () => this.#stageABesideFetch(job, s),
+      'stage-b': () => this.#stageBIfNeeded(job, s),
+    };
+    const { tier } = this.#device;
+    for (const step of importPlan({ tier, needSep: s.needSep, needA: s.needA && !noAnalysis })) {
+      if (noAnalysis && step === 'stage-b') continue;
+      await steps[step]();
       signal.throwIfAborted();
-      frames = manifest.frames;
-      pcm = pcmFromS16(buf, frames);
-      this.#stage(job, 'decode', { state: 'done', label: 'From this computer' });
-    } else {
-      if (!job.file) throw new NeedsFileError(songId, manifest?.fileName ?? job.fileName);
-      this.#stage(job, 'decode', { state: 'running', value: null, label: '' });
-      const file = job.file;
-      const d = await decodeFile(file, { bytes: /** @type {ArrayBuffer} */ (bytes), signal });
-      bytes = null;
-      signal.throwIfAborted();
-      // Stems and analysis that belong to an earlier, lost mix are not trusted with a newly decoded one.
-      await this.#opfs.remove([...paths.dir, 'stems'], { recursive: true }).catch(() => {});
-      await this.#opfs.remove([...paths.dir, 'analysis'], { recursive: true }).catch(() => {});
-      await this.#opfs.writeFile(paths.mix, d.s16);
-      // No abort check between the mix and the manifest: from here on the song can always be resumed.
-      manifest = await songs.create({
-        songId, fileName: file.name, fileSize: file.size, fileType: file.type ?? '', frames: d.frames,
-        source: { sampleRate: d.sourceRate, channels: d.sourceChannels },
-        ...(manifest ? { title: manifest.title, user: manifest.user } : {}),
-      }, { replace: true }); // a manifest that exists but could not be read is replaced too
-      job.title = /** @type {SongManifest} */ (manifest).title;
-      pcm = d.pcm;
-      frames = d.frames;
-      if (!this.#persistAsked) {
-        this.#persistAsked = true;
-        this.#opfs.persist().catch(() => {});
+      if (step === 'decode') {
+        if (!s.needSep) this.#stage(job, 'model', { state: 'skipped', label: 'Not needed' });
+        if (!s.needSep) this.#stage(job, 'separate', { state: 'skipped', label: 'Already done' });
+        if (!s.needA) this.#stage(job, 'analyze-a', { state: 'skipped', label: 'Already done' });
+        if (noAnalysis) for (const id of ['analyze-a', 'analyze-b']) this.#stage(job, id, { state: 'skipped', label: NO_ANALYSIS });
       }
-      this.#stage(job, 'decode', { state: 'done', label: `${Math.round(d.durationS)} s · ${d.sourceRate / 1000} kHz` });
-      this.refreshLibrary(); // the row appears, marked as importing
-      signal.throwIfAborted();
     }
-    manifest = /** @type {SongManifest} */ (manifest);
-
-    // What is left (§4.7)
-    const needSep = !(this.#stemsValid(manifest, policy) && await this.#stemFilesOk(manifest));
-    const needA = !(await songs.loadAnalysis(songId));
-
-    // 3. model: fresh workers for this job
-    /** @type {any} */ let init = null;
-    if (needSep) {
-      this.#stage(job, 'model', { state: 'running', value: null, label: 'Checking for the model' });
-      job.sep = this.#workers.freshWorker('separation');
-      let downloaded = false;
-      init = await job.sep.call(OP.SEP_INIT, { policy, modelSource: modelSource() }, {
-        signal,
-        onEvent: (/** @type {any} */ d) => {
-          if (d?.phase !== 'download') return;
-          downloaded = true;
-          this.#stage(job, 'model', { state: 'running', value: d.loaded, max: d.total || 1, label: `${fmtBytes(d.loaded)} of ${fmtBytes(d.total)}` }, { throttle: true });
-        },
-      });
-      signal.throwIfAborted();
-      const name = /** @type {any} */ (MODEL_NAMES)[init.modelId] ?? init.modelId;
-      this.#stage(job, 'model', {
-        state: 'done',
-        label: `${downloaded ? 'Downloaded' : 'Ready'}: ${name} on ${init.backend === 'webgpu' ? 'the graphics processor' : 'the CPU'}`,
-      });
-      const prior = manifest.separation;
-      manifest = await songs.patch(songId, {
-        separation: {
-          status: 'running', modelId: init.modelId, modelSha256: /** @type {any} */ (MODELS)[init.modelId]?.sha256 ?? null, backend: init.backend,
-          error: undefined,
-          ...(prior.modelId !== init.modelId ? { stems: [], segmentsDone: 0, segments: 0, seconds: null, rtf: null } : {}),
-        },
-      });
-    } else {
-      this.#stage(job, 'model', { state: 'skipped', label: 'Not needed' });
-    }
-    job.an = this.#workers.freshWorker('analysis');
-    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: init?.backend === 'wasm' ? 2 : 4 }, { signal });
-    signal.throwIfAborted();
-
-    // 4. separate ∥ analyze-a. Only the two tasks hold the decoded mix from here on, so it is released
-    // as soon as both have finished (§5.1 step 6), before stage B.
-    const parallel = Promise.allSettled([
-      needSep ? this.#separate(job, init, manifest, /** @type {Pcm} */ (pcm), frames, policy) : Promise.resolve(this.#stage(job, 'separate', { state: 'skipped', label: 'Already done' })),
-      needA ? this.#stageA(job, manifest, /** @type {Pcm} */ (pcm), frames) : Promise.resolve(this.#stage(job, 'analyze-a', { state: 'skipped', label: 'Already done' })),
-    ]);
-    pcm = null;
-    const [sr, ar] = await parallel;
-    signal.throwIfAborted();
-    for (const r of [sr, ar]) if (r.status === 'rejected') throw r.reason;
-    const sepRes = needSep ? /** @type {PromiseFulfilledResult<any>} */ (sr).value : null;
-
-    // 5. analyze-b (the separation worker is already gone)
-    manifest = await songs.get(songId);
-    const b = await this.#stageBIfNeeded(job, /** @type {SongManifest} */ (manifest), needSep);
-    this.#workers.terminateWorker('analysis');
+    if (job.an) this.#workers.terminateWorker('analysis');
     job.an = null;
 
     // 6. save
     this.#stage(job, 'save', { state: 'running', value: null, label: '' });
     await this.refreshLibrary();
     this.#stage(job, 'save', { state: 'done', label: '' });
+    const { separated: sep } = s;
     return {
       songId,
-      stageB: b.stageB,
-      ...(b.stageB === 'failed' ? { warning: 'chords and jump points are missing' } : {}),
-      separation: sepRes ? {
-        modelId: sepRes.modelId, backend: sepRes.backend, segments: sepRes.segments, segmentsRun: sepRes.segmentsRun,
-        firstSegment: sepRes.firstSegment, resumed: sepRes.resumed, rtf: sepRes.rtf, seconds: sepRes.seconds,
+      stageB: s.stageB ?? 'pending',
+      ...(noAnalysis ? { warning: NO_ANALYSIS } : s.stageB === 'failed' ? { warning: 'chords and jump points are missing' } : {}),
+      separation: sep ? {
+        modelId: sep.modelId, backend: sep.backend, segments: sep.segments, segmentsRun: sep.segmentsRun,
+        firstSegment: sep.firstSegment, resumed: sep.resumed, rtf: sep.rtf, seconds: sep.seconds,
       } : null,
     };
   }
 
-  /**
-   * The separation of an import or resume, streaming stems into OPFS (§5.1 step 4). Re-runs once on the
-   * WASM path after a gpu-mismatch (§5.2 step 2). Terminates the separation worker when it ends.
-   * @param {Job} job @param {any} init sep/init result @param {SongManifest} manifest @param {Pcm} pcm
-   * @param {number} frames @param {string} policy
-   */
-  async #separate(job, init, manifest, pcm, frames, policy) {
+  /** 2. decode, or read the saved mix: a resume never needs the original file. @param {Job} job @param {ImportState} s */
+  async #decode(job, s) {
     const { signal } = job.ctrl;
-    const songId = manifest.songId;
+    const { songId, manifest } = s;
     const paths = this.#songs.paths(songId);
-    let modelId = init.modelId;
+    if (s.mixOk) {
+      if (!this.#life) {
+        this.#stage(job, 'decode', { state: 'running', value: null, label: 'Reading the saved mix' });
+        const buf = await this.#opfs.readFile(paths.mix);
+        signal.throwIfAborted();
+        s.pcm = pcmFromS16(buf, s.frames);
+      }
+      job.file = null;
+      job.bytes = [];
+      await this.#forgetFile(job);
+      this.#stage(job, 'decode', { state: 'done', label: 'From this device' });
+      return;
+    }
+    const { file } = job;
+    if (!file) throw new NeedsFileError(songId, manifest?.fileName ?? job.fileName);
+    this.#stage(job, 'decode', { state: 'running', value: null, label: '' });
+    const decode = async () => {
+      if (job.inbox) await this.#inbox.update({ ...job.inbox, decoding: true }); // a page that dies here never decodes it again
+      const d = await decodeFile(file, { bytes: job.bytes, float: !this.#life, signal });
+      signal.throwIfAborted();
+      // Stems and analysis that belong to an earlier, lost mix are not trusted with a newly decoded one.
+      this.#check();
+      await this.#opfs.remove([...paths.dir, 'stems'], { recursive: true }).catch(() => {});
+      await this.#opfs.remove([...paths.dir, 'analysis'], { recursive: true }).catch(() => {});
+      await this.#write(paths.mix, d.s16);
+      // No abort check between the mix and the manifest: from here on the song can always be resumed.
+      s.manifest = await this.#songs.create({
+        songId, fileName: file.name, fileSize: file.size, fileType: file.type ?? '', frames: d.frames,
+        source: { sampleRate: d.sourceRate, channels: d.sourceChannels },
+        ...(manifest ? { title: manifest.title, user: manifest.user } : {}),
+      }, { replace: true }); // a manifest that exists but could not be read is replaced too
+      s.pcm = d.pcm;
+      s.frames = d.frames;
+      return `${Math.round(d.durationS)} s · ${d.sourceRate / 1000} kHz`;
+    };
+    const label = await (this.#life ? this.#life.heavy({ kind: 'decode', start: decode }, this.#turns(job, () => 'decode')) : decode());
+    job.title = /** @type {SongManifest} */ (s.manifest).title;
+    job.file = null;
+    await this.#forgetFile(job);
+    if (!this.#persistAsked) {
+      this.#persistAsked = true;
+      this.#opfs.persist().catch(() => {});
+    }
+    this.#stage(job, 'decode', { state: 'done', label });
+    this.refreshLibrary(); // the row appears, marked as importing
+  }
+
+  /** 3. model: a fresh separation worker for this job. @param {Job} job @param {ImportState} s */
+  async #initSeparation(job, s) {
+    const { signal } = job.ctrl;
+    this.#stage(job, 'model', { state: 'running', value: null, label: 'Checking for the model' });
+    job.sep = this.#workers.freshWorker('separation');
+    let downloaded = false;
+    const init = await job.sep.call(OP.SEP_INIT, { policy: s.policy, modelSource: modelSource() }, {
+      signal,
+      onEvent: (/** @type {any} */ d) => { if (this.#onModelDownload(job, d)) downloaded = true; },
+    });
+    signal.throwIfAborted();
+    this.#stage(job, 'model', {
+      state: 'done',
+      label: `${downloaded ? 'Downloaded' : 'Ready'}: ${modelName(init.modelId)} on ${init.backend === 'webgpu' ? 'the graphics processor' : 'the CPU'}`,
+    });
+    s.init = init;
+    await this.#startsSeparation(s, init);
+  }
+
+  /** A download event of the separation model. @param {Job} job @param {any} d sep/progress @returns {boolean} it was one */
+  #onModelDownload(job, d) {
+    if (d?.phase !== 'download') return false;
+    this.#stage(job, 'model', { state: 'running', value: d.loaded, max: d.total || 1, label: `${fmtBytes(d.loaded)} of ${fmtBytes(d.total)}` }, { throttle: true });
+    return true;
+  }
+
+  /** @param {ImportState} s @param {{ modelId: string, backend: string }} init sep/init result */
+  async #startsSeparation(s, { modelId, backend }) {
+    s.manifest = await this.#songs.patch(s.songId, (/** @type {SongManifest} */ cur) => ({
+      separation: {
+        status: 'running', modelId, modelSha256: /** @type {any} */ (MODELS)[modelId]?.sha256 ?? null, backend, error: undefined,
+        ...(cur.separation.modelId !== modelId ? { stems: [], segmentsDone: 0, segments: 0, seconds: null, rtf: null } : {}),
+      },
+    }));
+  }
+
+  /** The analysis worker of a desktop. @param {Job} job @param {ImportState} s */
+  async #initAnalysis(job, s) {
+    job.an = this.#workers.freshWorker('analysis');
+    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: s.init?.backend === 'wasm' ? 2 : 4 }, { signal: job.ctrl.signal });
+  }
+
+  /**
+   * 4. separate ∥ analyze-a. Only the running tasks hold the decoded mix from here on, so it is released as soon as they
+   * have finished (§5.1 step 6), before stage B.
+   * @param {Job} job @param {Promise<unknown>[]} tasks @param {ImportState} s
+   */
+  async #besides(job, tasks, s) {
+    s.pcm = null;
+    const results = await Promise.allSettled(tasks);
+    job.ctrl.signal.throwIfAborted();
+    for (const r of results) if (r.status === 'rejected') throw r.reason;
+  }
+
+  /**
+   * The separation of an import or resume on a desktop, streaming stems into OPFS (§5.1 step 4). Re-runs once on the
+   * WASM path after a gpu-mismatch (§5.2 step 2). Terminates the separation worker when it ends.
+   * @param {Job} job @param {ImportState} s
+   */
+  async #separate(job, s) {
+    const { songId, pcm, frames, policy } = s;
+    const { signal } = job.ctrl;
+    const paths = this.#songs.paths(songId);
+    let modelId = s.init.modelId;
     this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'Starting' });
     const onEvent = (/** @type {any} */ d) => this.#onSepProgress(job, d);
     const args = (/** @type {string} */ id, /** @type {boolean} */ resume) => ({
@@ -1002,20 +1406,31 @@ export class ImportPipeline extends EventTarget {
         res = await job.sep.call(OP.SEP_SEPARATE, args(modelId, false), { signal, onEvent });
       }
     } catch (e) {
-      const cancelled = isAbort(e) && signal.aborted;
-      await this.#songs.patch(songId, {
-        separation: {
-          status: cancelled ? 'cancelled' : 'failed', segmentsDone: Math.min(job.segDone, job.segTotal), segments: job.segTotal,
-          error: cancelled ? undefined : messageOf(e),
-        },
-      }).catch((/** @type {unknown} */ err) => console.warn('import: could not record the separation state', err));
-      this.#stage(job, 'separate', { state: cancelled ? 'cancelled' : 'failed', label: cancelled ? 'Cancelled' : messageOf(e) });
+      await this.#separationFailed(job, songId, e);
       throw e;
     } finally {
       // Its WASM heap never shrinks (§5.1 step 5): the worker goes as soon as the separation ends.
       if (job.sep) this.#workers.terminateWorker('separation');
       job.sep = null;
     }
+    await this.#separationDone(job, s, res);
+  }
+
+  /** Record a separation that failed or was cancelled. @param {Job} job @param {string} songId @param {unknown} e */
+  async #separationFailed(job, songId, e) {
+    const cancelled = isAbort(e) && job.ctrl.signal.aborted;
+    await this.#songs.patch(songId, {
+      separation: {
+        status: cancelled ? 'cancelled' : 'failed', segmentsDone: Math.min(job.segDone, job.segTotal), segments: job.segTotal,
+        error: cancelled ? undefined : messageOf(e),
+      },
+    }).catch((/** @type {unknown} */ err) => console.warn('import: could not record the separation state', err));
+    this.#stage(job, 'separate', { state: cancelled ? 'cancelled' : 'failed', label: cancelled ? 'Cancelled' : messageOf(e) });
+  }
+
+  /** Record the stems. @param {Job} job @param {ImportState} s @param {any} res sep/separate result */
+  async #separationDone(job, s, res) {
+    const { songId } = s;
     const stems = stemsForModel(res.modelId).map((name) => ({ name, file: `stems/${res.modelId}/${name}.s16` }));
     await this.#songs.patch(songId, {
       separation: {
@@ -1028,7 +1443,279 @@ export class ImportPipeline extends EventTarget {
       state: 'done',
       label: `${stems.length} stems · ${typeof res.rtf === 'number' ? `${(1 / Math.max(res.rtf, 1e-6)).toFixed(1)}× real time` : ''}`,
     });
-    return res;
+    s.separated = res;
+  }
+
+  // ---- phones and tablets (§15.3) ------------------------------------------------------------------------------
+
+  /**
+   * What the job does while a heavy step of it waits.
+   * @param {Job} job @param {() => string} stageId @param {boolean} [serves] it works for the open song
+   * @returns {import('./lifecycle.js').HeavyOptions}
+   */
+  #turns(job, stageId, serves = false) {
+    const wait = (/** @type {import('./lifecycle.js').Why} */ why) => {
+      job.waiting = why;
+      if (job.pace) job.pace.at = 0;
+      this.#stage(job, stageId(), { state: 'paused', label: PAUSED[why] });
+      if (why === 'repair') this.#lend();
+    };
+    return {
+      signal: job.ctrl.signal,
+      serves,
+      onWait: () => wait('asked'),
+      onPause: wait,
+      onGo: () => {
+        if (!job.waiting) return;
+        job.waiting = null;
+        this.#stage(job, stageId(), { state: 'running', label: 'Continuing' });
+      },
+    };
+  }
+
+  /** The way to separate a song here: Settings, the last answer and the last death decide. @returns {SepRung|null} */
+  #rung() {
+    const rung = this.#policy.startRung({
+      tier: this.#device.tier, instrument: normalizeInstrument(this.#ctx.settings.get('instrument')) ?? 'guitar',
+      policy: this.#ctx.settings.get('modelPolicy') ?? 'auto', kill: lastKill('import'), choice: this.#choice(),
+    });
+    // A way that killed the page is not tried again, also when the record of the death is gone.
+    if (rung && lastKill('import')?.step === 'separation') this.#choose(rung);
+    return rung;
+  }
+
+  /** The way that the user, or a full heap, chose before. @returns {string|null} */
+  #choice() {
+    try {
+      return localStorage.getItem(LS.rung);
+    } catch {
+      return null; // site data is blocked
+    }
+  }
+
+  /** @param {SepRung|null} rung null forgets the choice */
+  #choose(rung) {
+    try {
+      if (rung) localStorage.setItem(LS.rung, rung);
+      else localStorage.removeItem(LS.rung);
+    } catch { /* site data is blocked: the choice counts for this song */ }
+  }
+
+  /**
+   * Before the first download on a phone or tablet: is there space for the models and the stems, and does the user want it?
+   * @param {Job} job @param {ImportState} s
+   */
+  async #askDownload(job, s) {
+    if (s.needSep) s.rung = this.#rung();
+    if (!this.#device.limits.askDownload) return;
+    const { rung } = s;
+    const { modelForRung } = this.#policy;
+    const missing = await this.#missingModels([
+      ...(rung ? /** @type {ModelId[]} */ ([modelForRung('cpu6'), modelForRung('cpu4')]) : []),
+      ...(s.needA ? ANALYSIS_MODELS : CHORD_MODELS),
+    ]);
+    const choice = rung && this.#choice();
+    const ways = await this.#waysThatFit(s, missing, !rung ? [null] : choice === 'cpu4' ? [choice] : ['cpu6', 'cpu4']);
+    const options = downloadQuestion({ missing, rung, ways, modelForRung });
+    if (!options || (choice && ways.includes(rung))) return;
+    s.rung = await this.#ask(job, options, rung && !ways.includes('cpu6') ? 'There is not enough storage for six stems.' : '');
+    if (s.rung && ways.length > 1) this.#choose(s.rung);
+  }
+
+  /**
+   * Those of the ways to go on for whose missing models and stems there is space. In WebKit, whose numbers are estimates, all.
+   * @param {ImportState} s @param {ModelId[]} missing @param {(SepRung|null)[]} ways
+   */
+  async #waysThatFit(s, missing, ways) {
+    const { usage, quota } = await this.#opfs.usage();
+    if (!quota || this.#device.webkit) return ways;
+    const { modelForRung } = this.#policy;
+    const begun = await this.#opfs.dirSize([...this.#songs.paths(s.songId).dir, 'stems']);
+    const need = (/** @type {SepRung|null} */ way) => missingBytes(missing, way, modelForRung)
+      + (way ? Math.max(0, stemsForModel(modelForRung(way)).length * s16Bytes(s.frames, 2) - begun) : 0);
+    const free = Math.max(0, quota - usage);
+    const fit = ways.filter((way) => need(way) <= free);
+    if (fit.length) return fit;
+    const sizes = `this song needs ${fmtBytes(Math.min(...ways.map(need)))}, and ${fmtBytes(free)} are free`;
+    throw Object.assign(new DOMException(sizes, 'QuotaExceededError'), { sizes });
+  }
+
+  /**
+   * The question for the analysis of a song that is open. The user is in Play then, so a message leads to it.
+   * @param {Job} job @param {ModelId[]} ids what the analysis needs
+   */
+  async #askModels(job, ids) {
+    if (!this.#device.limits.askDownload) return;
+    const { modelForRung } = this.#policy;
+    const options = downloadQuestion({ missing: await this.#missingModels(ids), rung: null, ways: [null], modelForRung });
+    if (!options) return;
+    emit(this.#ctx.bus, EV.ERROR, { message: `The analysis of “${job.title}” needs a download. Go on with it in Songs.`, fatal: false });
+    await this.#ask(job, options);
+  }
+
+  /**
+   * Show a question in the job's card and wait for the answer.
+   * @param {Job} job @param {NonNullable<ReturnType<typeof downloadQuestion>>} options @param {string} [why]
+   * @returns {Promise<SepRung|null>}
+   */
+  async #ask(job, options, why = '') {
+    const { signal } = job.ctrl;
+    signal.throwIfAborted(); // cancelled while the files on the disk were looked up
+    const before = job.stages.model;
+    const answer = Promise.withResolvers();
+    job.answer = answer.resolve;
+    const cancel = () => answer.reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    const download = options.some((o) => o.bytes);
+    const mobileData = download && /** @type {any} */ (navigator).connection?.type === 'cellular';
+    const text = [why, download && 'Session Musician has to download its models once.', mobileData && 'You are on mobile data.'].filter(Boolean).join(' ');
+    job.question = { text, options };
+    this.#stage(job, 'model', { state: 'paused', value: 0, label: 'Waiting for your answer' });
+    this.#ctx.announce(`“${job.title}” waits for your answer. ${text}`);
+    // The open song may use the device meanwhile.
+    job.idle = true;
+    if (this.#queue.some((j) => j.kind === 'repair' || j.kind === 'regrid')) this.#lend();
+    try {
+      return await answer.promise;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      job.idle = false;
+      job.question = null;
+      this.#stage(job, 'model', before);
+    }
+  }
+
+  /**
+   * Download the model of a rung. It goes on where it stopped when the worker ends for a song that plays.
+   * @param {Job} job @param {SepRung} rung @param {AbortSignal} [signal]
+   */
+  async #fetch(job, rung, signal = job.ctrl.signal) {
+    let downloaded = false;
+    this.#stage(job, 'model', { state: 'running', value: null, label: 'Checking for the model' });
+    for (;;) {
+      const worker = this.#lightWorker();
+      try {
+        await worker.call(OP.SEP_FETCH, { rung, modelSource: modelSource() }, {
+          signal, onEvent: (/** @type {any} */ d) => { if (this.#onModelDownload(job, d)) downloaded = true; },
+        });
+        break;
+      } catch (e) {
+        if (signal.aborted || !worker.closed || worker === this.#importWorker) throw e;
+      }
+    }
+    this.#stage(job, 'model', { state: 'done', label: `${downloaded ? 'Downloaded' : 'Ready'}: ${modelName(this.#policy.modelForRung(rung))}` });
+  }
+
+  /** Stage A with the download of the separation model beside it. @param {Job} job @param {ImportState} s */
+  async #stageABesideFetch(job, s) {
+    const stop = new AbortController();
+    if (s.rung) s.fetched = this.#fetch(job, s.rung, AbortSignal.any([job.ctrl.signal, stop.signal]));
+    s.fetched?.catch(() => {}); // the separation reports it
+    try {
+      await this.#stageA(job, s);
+    } catch (e) {
+      stop.abort();
+      await s.fetched?.catch(() => {});
+      throw e;
+    }
+  }
+
+  /**
+   * The separation on a phone or tablet, from `mix.s16` on the disk. When the memory runs out it goes on with the next way of
+   * the ladder: in a new worker, or, where that cannot be had, in a new page.
+   * @param {Job} job @param {ImportState} s
+   */
+  async #separateLight(job, s) {
+    const { songId, frames } = s;
+    const { limits } = this.#device;
+    const paths = this.#songs.paths(songId);
+    const onEvent = (/** @type {any} */ d) => this.#onSepProgress(job, d);
+    try {
+      for (;;) {
+        const { rung } = s;
+        if (!rung) throw new Error(CANNOT_SPLIT);
+        const modelId = this.#policy.modelForRung(rung);
+        try {
+          await (s.fetched ?? this.#fetch(job, rung));
+          await this.#startsSeparation(s, { modelId, backend: 'wasm' });
+          await this.#removeOtherStems(songId, modelId);
+          this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'Starting' });
+          const res = await /** @type {Lifecycle} */ (this.#life).heavy({
+            kind: 'separation',
+            rung,
+            start: async (signal) => {
+              const worker = this.#lightWorker(limits.threads);
+              await worker.call(OP.SEP_THROTTLE, { paused: false }); // a step that ended in a pause leaves it to the worker
+              await worker.call(OP.SEP_INIT, {
+                profile: 'light', rung, modelSource: modelSource(), numThreads: limits.threads, maxPages: limits.maxPages,
+              }, { signal, onEvent });
+              return worker.call(OP.SEP_SEPARATE, {
+                songId, modelId, frames, mixPath: paths.mix, paths: { stems: paths.stems(modelId), progress: paths.progress(modelId) }, resume: true,
+              }, { signal, onEvent });
+            },
+            hold: (paused, reason) => this.#holdSeparation(job, this.#importWorker, paused, reason),
+            drop: (how) => this.#dropModel(how),
+          }, this.#turns(job, () => 'separate'));
+          await this.#separationDone(job, s, res);
+          return;
+        } catch (e) {
+          if (/** @type {any} */ (e)?.name !== 'LowMemoryError') throw e;
+          const next = this.#policy.afterLowMemory(rung, this.#device);
+          const spent = /** @type {any} */ (e).workerSpent !== false; // false: only the download was too large for it
+          this.#heapFull = spent && next.needs === 'page';
+          if (spent && !this.#heapFull) this.#endImportWorker(true);
+          Object.assign(s, { rung: next.rung, fetched: null });
+          job.pace = null;
+          if (!next.rung) continue;
+          this.#choose(next.rung);
+          if (this.#heapFull) continue; // the next worker says that a new page is needed
+          job.note = `${OUT_OF_MEMORY} It goes on with the lighter model.`;
+          this.#ctx.announce(job.note);
+        }
+      }
+    } catch (e) {
+      await this.#separationFailed(job, songId, e);
+      throw e;
+    }
+  }
+
+  /**
+   * Stop a separation after its segment, or let it go on. Settles when the segment is on the disk.
+   * @param {Job} job @param {RpcClient|null} worker @param {boolean} paused @param {'playing'|'hidden'} reason
+   */
+  async #holdSeparation(job, worker, paused, reason) {
+    const saved = Promise.withResolvers();
+    job.onSaved = () => saved.resolve(undefined);
+    await worker?.call(OP.SEP_THROTTLE, { paused, reason });
+    if (paused) await saved.promise;
+  }
+
+  /**
+   * An analysis op: in the analysis worker of a desktop, or as a heavy step of a phone or tablet. When the page died in an
+   * analysis, the next one takes less memory: one thread, and sections without LinkSeg.
+   * @param {Job} job @param {string} op @param {any} args @param {'analyze-a'|'analyze-b'|null} stageId null for an/regrid
+   * @returns {Promise<any>}
+   */
+  #analyse(job, op, args, stageId) {
+    const onEvent = (/** @type {any} */ d) => this.#onAnProgress(job, d, stageId);
+    if (!this.#life) return /** @type {RpcClient} */ (job.an).call(op, args, { signal: job.ctrl.signal, onEvent });
+    const { limits } = this.#device;
+    return this.#life.heavy({
+      kind: 'analysis',
+      start: async (signal) => {
+        const careful = lastKill('import')?.step === 'analysis';
+        const numThreads = careful ? 1 : limits.threads;
+        const worker = this.#lightWorker(numThreads);
+        await worker.call(OP.AN_THROTTLE, { paused: false }); // as in the separation
+        await worker.call(OP.AN_INIT, {
+          modelSource: modelSource(), numThreads, profile: 'light', maxPages: limits.maxPages, beatFrames: limits.beatFrames,
+          linkseg: careful ? NO_LINKSEG : limits.linkseg,
+        }, { signal });
+        return worker.call(op, args, { signal, onEvent });
+      },
+      hold: async (paused) => this.#importWorker?.call(OP.AN_THROTTLE, { paused }),
+      drop: (how) => this.#dropModel(how),
+    }, this.#turns(job, () => job.anStage, job.kind === 'repair' || job.kind === 'regrid'));
   }
 
   /** @param {Job} job @param {any} d sep/progress */
@@ -1049,12 +1736,14 @@ export class ImportPipeline extends EventTarget {
       case 'separate': {
         job.segDone = d.segment;
         job.segTotal = d.segments;
-        const eta = Number.isFinite(d.etaS) && d.segment < d.segments ? ` · ${fmtEta(d.etaS)}` : '';
+        const etaS = this.#life ? this.#paceOf(job, d) : d.etaS;
+        const eta = Number.isFinite(etaS) && d.segment < d.segments ? ` · ${fmtEta(etaS)}` : '';
         this.#stage(job, 'separate', { state: 'running', value: d.segment, max: d.segments, label: `Segment ${d.segment} of ${d.segments}${eta}` }, { phase: d.phase });
         break;
       }
       case 'paused':
-        this.#stage(job, 'separate', { state: 'paused', value: st.value, label: 'Paused while the song plays' }, { phase: d.phase });
+        job.onSaved?.();
+        if (!this.#life) this.#stage(job, 'separate', { state: 'paused', value: st.value, label: 'Paused while the song plays' }, { phase: d.phase });
         break;
       case 'spot-check':
         this.#stage(job, 'separate', { state: 'running', label: 'Checking the result' }, { phase: d.phase });
@@ -1067,10 +1756,30 @@ export class ImportPipeline extends EventTarget {
     }
   }
 
+  /**
+   * The time left, from the last five segments, and a word about a device that got warm: phones slow down then.
+   * @param {Job} job @param {{ segment: number, segments: number }} d
+   * @returns {number|null} seconds
+   */
+  #paceOf(job, d) {
+    const pace = job.pace ??= { at: 0, first: 0, last: [] };
+    const now = performance.now();
+    const ms = pace.at && now - pace.at; // the first segment after a start or a pause has loading in its time
+    pace.at = now;
+    if (ms) {
+      pace.first ||= ms;
+      pace.last = [...pace.last, ms].slice(-5);
+      if (ms > 2 * pace.first) job.note = 'This takes longer now because the device is warm.';
+    }
+    if (!pace.last.length) return null;
+    return pace.last.reduce((a, b) => a + b) / pace.last.length / 1000 * (d.segments - d.segment);
+  }
+
   /** Remove stem folders of other models (an earlier policy or a failed model) after a separation. */
   async #removeOtherStems(/** @type {string} */ songId, /** @type {string} */ keep) {
     const dir = [...this.#songs.paths(songId).dir, 'stems'];
     try {
+      this.#check();
       for (const e of await this.#opfs.list(dir)) {
         if (e.kind === 'directory' && e.name !== keep) await this.#opfs.remove([...dir, e.name], { recursive: true });
       }
@@ -1080,20 +1789,19 @@ export class ImportPipeline extends EventTarget {
   }
 
   /**
-   * Stage A in the job's analysis worker (§5.1 step 4); stores `analysis.status = 'stage-a'`.
-   * @param {Job} job @param {SongManifest} manifest @param {Pcm} pcm @param {number} frames
+   * Stage A (§5.1 step 4); stores `analysis.status = 'stage-a'`. On a phone or tablet the worker reads the mix from the disk.
+   * @param {Job} job @param {{ songId: string, manifest: SongManifest|null, pcm: Pcm|null, frames: number }} song
    */
-  async #stageA(job, manifest, pcm, frames) {
+  async #stageA(job, { songId, manifest, pcm, frames }) {
     const { signal } = job.ctrl;
-    const songId = manifest.songId;
     const paths = this.#songs.paths(songId);
     job.anStage = 'analyze-a';
     this.#stage(job, 'analyze-a', { state: 'running', value: 0, max: 1, label: '' });
     await this.#songs.patch(songId, { analysis: { status: 'running', error: undefined } });
     try {
-      const a = await /** @type {RpcClient} */ (job.an).call(OP.AN_STAGE_A, {
-        songId, pcm, frames, dir: paths.analysisDir, user: manifest.user,
-      }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, 'analyze-a') });
+      const a = await this.#analyse(job, OP.AN_STAGE_A, {
+        songId, ...(this.#life ? { mixPath: paths.mix } : { pcm }), frames, dir: paths.analysisDir, user: manifest?.user,
+      }, 'analyze-a');
       await this.#songs.patch(songId, { analysis: { status: 'stage-a', stageB: 'pending', error: undefined } });
       this.refreshLibrary(); // tempo and sections can show already
       const bpm = a?.tempo?.songBpm;
@@ -1139,17 +1847,14 @@ export class ImportPipeline extends EventTarget {
 
   /**
    * Run stage B unless the analysis already has it for these stems (§5.1 step 5).
-   * @param {Job} job @param {SongManifest} m @param {boolean} separatedNow
-   * @returns {Promise<{ stageB: string, followerRef: object|null }>}
+   * @param {Job} job @param {ImportState} s
    */
-  async #stageBIfNeeded(job, m, separatedNow) {
+  async #stageBIfNeeded(job, s) {
+    const m = /** @type {SongManifest} */ (await this.#songs.get(s.songId));
     const a = await this.#songs.loadAnalysis(m.songId);
-    const needB = separatedNow || m.analysis.stageB !== 'done' || a?.stageB !== 'done' || a?.inputs?.stemsModelId !== m.separation.modelId;
-    if (!needB) {
-      this.#stage(job, 'analyze-b', { state: 'skipped', label: 'Already done' });
-      return { stageB: 'done', followerRef: null };
-    }
-    return this.#stageB(job, m);
+    const needB = s.separated || m.analysis.stageB !== 'done' || a?.stageB !== 'done' || a?.inputs?.stemsModelId !== m.separation.modelId;
+    if (!needB) this.#stage(job, 'analyze-b', { state: 'skipped', label: 'Already done' });
+    s.stageB = needB ? (await this.#stageB(job, m)).stageB : 'done';
   }
 
   /**
@@ -1184,9 +1889,9 @@ export class ImportPipeline extends EventTarget {
     this.#stage(job, 'analyze-b', { state: 'running', value: 0, max: 1, label: '' });
     await this.#songs.patch(songId, { analysis: { stageB: 'running' } });
     try {
-      const r = await /** @type {RpcClient} */ (job.an).call(OP.AN_STAGE_B, {
+      const r = await this.#analyse(job, OP.AN_STAGE_B, {
         songId, modelId, stem, stemPaths: paths.stems(modelId), frames: m.frames, dir: paths.analysisDir,
-      }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, 'analyze-b') });
+      }, 'analyze-b');
       await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({
         analysis: { status: 'done', stageB: 'done', error: undefined },
         followerRefs: mergeFollowerRefs(cur.followerRefs, r?.followerRef ?? null),
@@ -1216,7 +1921,8 @@ export class ImportPipeline extends EventTarget {
   // ---- repair and regrid -----------------------------------------------------------------------------
 
   /**
-   * Common start of repair/regrid: hold the song, check it is separated, start a 4-thread analysis worker.
+   * Common start of repair/regrid: hold the song, check it is separated, start a 4-thread analysis worker (on a phone or
+   * tablet the import worker does it, `#analyse`).
    * @param {Job} job
    */
   async #analysisJobStart(job) {
@@ -1228,10 +1934,21 @@ export class ImportPipeline extends EventTarget {
     job.title = m.title;
     if (m.separation.status !== 'done' || !m.separation.modelId) throw new Error('the song is not separated yet; resume its import first');
     for (const s of ['hash', 'decode', 'model', 'separate']) this.#stage(job, s, { state: 'skipped', label: 'Not needed' });
-    job.an = this.#workers.freshWorker('analysis');
-    await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: 4 }, { signal });
-    signal.throwIfAborted();
+    if (!this.#life) {
+      job.an = this.#workers.freshWorker('analysis');
+      await job.an.call(OP.AN_INIT, { modelSource: modelSource(), numThreads: 4 }, { signal });
+      signal.throwIfAborted();
+    }
     return m;
+  }
+
+  /** The mix of a song for stage A; a phone or tablet reads it in the worker. @param {Job} job @param {SongManifest} m @returns {Promise<Pcm|null>} */
+  async #savedMix(job, m) {
+    if (!(await this.#mixOk(m))) throw new NeedsFileError(m.songId, m.fileName);
+    if (this.#life) return null;
+    const pcm = pcmFromS16(await this.#opfs.readFile(this.#songs.paths(m.songId).mix), m.frames);
+    job.ctrl.signal.throwIfAborted();
+    return pcm;
   }
 
   /** @param {Job} job */
@@ -1243,20 +1960,23 @@ export class ImportPipeline extends EventTarget {
     const paths = this.#songs.paths(songId);
     /** @type {string[]} */ const ran = [];
     let a = await this.#songs.loadAnalysis(songId);
+    if (m.analysis.error === NO_ANALYSIS) {
+      // The page died in it twice. Only "Try again" in Songs starts it once more.
+      if (!a) throw new Error(NO_ANALYSIS);
+      return { songId, stageB: m.analysis.stageB, followerRef: null, ran };
+    }
+    // No stem term (D28): stage B is a property of the song, and an instrument change needs only the
+    // follower reference below.
+    const needB = !a || m.analysis.stageB !== 'done' || a.stageB !== 'done' || a.inputs?.stemsModelId !== modelId;
+    if (needB) await this.#askModels(job, a ? CHORD_MODELS : ANALYSIS_MODELS);
     if (!a) {
-      if (!(await this.#mixOk(m))) throw new NeedsFileError(songId, m.fileName);
-      const pcm = pcmFromS16(await this.#opfs.readFile(paths.mix), m.frames);
-      signal.throwIfAborted();
-      a = await this.#stageA(job, m, pcm, m.frames);
+      a = await this.#stageA(job, { songId, manifest: m, pcm: await this.#savedMix(job, m), frames: m.frames });
       ran.push('stage-a');
       m = /** @type {SongManifest} */ (await this.#songs.get(songId));
     } else {
       this.#stage(job, 'analyze-a', { state: 'skipped', label: 'Already done' });
     }
     let b = { stageB: m.analysis.stageB, followerRef: /** @type {any} */ (null) };
-    // No stem term (D28): stage B is a property of the song, and an instrument change needs only the
-    // follower reference below.
-    const needB = ran.length > 0 || m.analysis.stageB !== 'done' || a?.stageB !== 'done' || a?.inputs?.stemsModelId !== modelId;
     if (needB) {
       b = await this.#stageB(job, m);
       ran.push('stage-b');
@@ -1268,9 +1988,10 @@ export class ImportPipeline extends EventTarget {
     const stem = this.#jobStem(job, modelId);
     if (followerRefMissing(m, a, stem) && b.stageB === 'done' && !ran.includes('stage-b')) {
       this.#stage(job, 'analyze-b', { state: 'running', value: null, label: 'Preparing Follow mode' });
-      const r = await /** @type {RpcClient} */ (job.an).call(OP.AN_FOLLOWER_REF, {
+      job.anStage = 'analyze-b';
+      const r = await this.#analyse(job, OP.AN_FOLLOWER_REF, {
         songId, modelId, stem, stemPaths: paths.stems(modelId), frames: m.frames, sr: SAMPLE_RATE, dir: paths.analysisDir,
-      }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, 'analyze-b') });
+      }, 'analyze-b');
       await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({ followerRefs: mergeFollowerRefs(cur.followerRefs, r.followerRef) }));
       b.followerRef = r.followerRef;
       ran.push('follower-ref');
@@ -1288,11 +2009,11 @@ export class ImportPipeline extends EventTarget {
     const modelId = /** @type {any} */ (m.separation.modelId);
     const paths = this.#songs.paths(songId);
     if (!(await this.#mixOk(m))) throw new NeedsFileError(songId, m.fileName);
-    if (await this.#opfs.fileSize(paths.beatLogits) === null) {
+    const noBeats = await this.#opfs.fileSize(paths.beatLogits) === null;
+    await this.#askModels(job, noBeats ? ANALYSIS_MODELS : ['linkseg', ...CHORD_MODELS]);
+    if (noBeats) {
       // No cached logits (stage A never finished): a full stage A with the user's grid edits, then stage B.
-      const pcm = pcmFromS16(await this.#opfs.readFile(paths.mix), m.frames);
-      signal.throwIfAborted();
-      const a = await this.#stageA(job, m, pcm, m.frames);
+      const a = await this.#stageA(job, { songId, manifest: m, pcm: await this.#savedMix(job, m), frames: m.frames });
       const b = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(songId)));
       this.#stage(job, 'save', { state: 'done', label: '' });
       return { songId, stageB: b.stageB, followerRef: b.followerRef, beats: a.beats.length };
@@ -1303,9 +2024,9 @@ export class ImportPipeline extends EventTarget {
     // a page that closes meanwhile leaves a song that still plays.
     /** @type {any} */ let r;
     try {
-      r = await /** @type {RpcClient} */ (job.an).call(OP.AN_REGRID, {
+      r = await this.#analyse(job, OP.AN_REGRID, {
         songId, dir: paths.analysisDir, modelId, stem: this.#jobStem(job, modelId), stemPaths: paths.stems(modelId), frames: m.frames, mixPath: paths.mix, user: m.user,
-      }, { signal, onEvent: (/** @type {any} */ d) => this.#onAnProgress(job, d, null) });
+      }, null);
     } catch (e) {
       const cancelled = isAbort(e) && signal.aborted;
       this.#stage(job, job.anStage, { state: cancelled ? 'cancelled' : 'failed', label: cancelled ? 'Cancelled' : messageOf(e) });
@@ -1331,5 +2052,7 @@ export async function install(ctx) {
   const pipeline = new ImportPipeline(ctx);
   /** @type {any} */ (ctx.services).importer = pipeline;
   if (typeof document !== 'undefined') pipeline.attach(document);
+  onLockAsked(() => pipeline.save());
+  await pipeline.recover().catch((e) => console.warn('import: could not look for unfinished imports', e));
   await pipeline.refreshLibrary();
 }

@@ -1,0 +1,975 @@
+// The import on phones and tablets (ARCHITECTURE.md §5.1, §5.5): what a file must be, the plan per tier, and the job with
+// a stand-in for the import worker: pauses, the heavy lock, kills, a full disk. Run: node --test test/unit/import-plan.test.mjs
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { LIMITS, setDevice } from '../../shared/device.js';
+import { holdPlaying, withHeavyLock } from '../../shared/heavy-lock.js';
+import { LS, MAX_SONG_SECONDS } from '../../js/contracts/constants.js';
+import { OP } from '../../js/contracts/messages.js';
+import { MODELS } from '../../js/contracts/models.js';
+import { stemsForModel } from '../../js/contracts/stems.js';
+import { audioAccept } from '../../shared/accept.js';
+import { createStore } from '../../js/state/store.js';
+import { SongStore } from '../../js/storage/song-store.js';
+import { AUDIO_EXTENSIONS, checkLength, decodeFile, isAudioFile, sniffSource } from '../../js/import/decode.js';
+import { downloadQuestion, importPlan, ImportPipeline, NO_ANALYSIS } from '../../js/import/pipeline.js';
+
+/** A device of a tier, on iOS unless told otherwise. */
+function device(tier, over = {}) {
+  return Object.freeze({
+    tier, ios: tier !== 'desktop', android: false, handheld: tier !== 'desktop', webkit: tier !== 'desktop', phone: tier === 'low', cores: 6,
+    beforeSafari273: false, limits: { ...LIMITS[tier], hiddenPauseMs: tier === 'desktop' ? null : 0 }, ...over,
+  });
+}
+
+/** Bytes from numbers and ASCII strings; `u32le` and `u32` make numbers of four bytes. */
+const bytes = (...parts) => new Uint8Array(parts.flatMap((p) => (typeof p === 'string' ? [...p].map((c) => c.charCodeAt(0)) : p)));
+const u32 = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const u32le = (n) => u32(n).reverse();
+const box = (type, ...parts) => { const body = bytes(...parts); return [...u32(body.length + 8), ...bytes(type), ...body]; };
+
+/** A WAV header that states `seconds` of 44.1 kHz stereo, 16 bit. */
+const wavHeader = (seconds) => bytes('RIFF', u32le(0), 'WAVE', 'fmt ', u32le(16), [1, 0, 2, 0], u32le(44100), u32le(176400), [4, 0, 16, 0], 'data', u32le(seconds * 176400));
+/** An M4A file with a sound track of `seconds`. */
+const m4a = (seconds) => bytes(box('ftyp', 'M4A '), box('moov', box('trak', box('mdia',
+  box('mdhd', u32(0), u32(0), u32(0), u32(48000), u32(seconds * 48000), u32(0)), box('hdlr', u32(0), u32(0), 'soun')))));
+
+/** A file that claims to be `size` bytes long. */
+const fileOf = (head, { size = head.length, name = 'song.wav', type = '' } = {}) => ({
+  name, type, size, slice: (a, b) => new Blob([head]).slice(a, b), arrayBuffer: async () => head.slice().buffer,
+});
+
+describe('what a file must be', () => {
+  test('the picker and the drop accept the same types', (t) => {
+    t.after(() => setDevice(null));
+    for (const tier of ['desktop', 'low']) {
+      setDevice(device(tier));
+      assert.deepEqual(audioAccept().split(',').filter((x) => x.startsWith('.')).map((x) => x.slice(1)).sort(), [...AUDIO_EXTENSIONS].sort());
+    }
+    assert.ok(isAudioFile({ name: 'Voice.qta', type: '' }));
+    assert.ok(!isAudioFile({ name: 'notes.txt', type: 'text/plain' }));
+  });
+
+  test('a header states the length', () => {
+    assert.equal(sniffSource(wavHeader(200), 200 * 176400 + 44).seconds, 200);
+    assert.equal(sniffSource(bytes([...wavHeader(0).subarray(0, 40)], u32le(0xffffffff)), 10 * 176400 + 44).seconds, 10, 'a size that nobody knew when it was written');
+    const aiff = bytes('FORM', u32(0), 'AIFF', 'COMM', u32(18), [0, 2], u32(441000), [0, 16], [0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(sniffSource(aiff), { container: 'aiff', channels: 2, sampleRate: 44100, seconds: 10 });
+    assert.deepEqual([sniffSource(m4a(63)).sampleRate, sniffSource(m4a(63)).seconds], [48000, 63]);
+  });
+
+  test('too long: exactly from a WAV header, on a phone from an estimate above twice the limit', async (t) => {
+    t.after(() => setDevice(null));
+    setDevice(device('low'));
+    const long = (s) => fileOf(wavHeader(s), { size: s * 176400 + 44 });
+    assert.equal(await checkLength(long(MAX_SONG_SECONDS)), MAX_SONG_SECONDS);
+    await assert.rejects(checkLength(long(MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
+    /** An MP3 whose first frame has 32 kbit/s, as a variable bit rate that begins in silence. */
+    const mp3 = (tag, id3 = []) => fileOf(bytes(id3, [0xff, 0xfb, 0x10, 0x64], Array(32).fill(0), tag, Array(400).fill(0)), { name: 'a.mp3' });
+    const estimate = (seconds) => async () => seconds;
+    for (const file of [mp3('Xing'), mp3('Info'), mp3('VBRI'), mp3('Xing', ['ID3', [4, 0, 0, 0, 0, 0x02, 0], Array(256).fill(0xff)].flat()), fileOf(m4a(10))]) {
+      assert.equal(await checkLength(file, estimate(2 * MAX_SONG_SECONDS)), 2 * MAX_SONG_SECONDS);
+      assert.equal(await checkLength(file, estimate(null)), null);
+      await assert.rejects(checkLength(file, estimate(2 * MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
+    }
+    assert.equal(await checkLength(mp3('LAME'), estimate(3 * MAX_SONG_SECONDS)), null, 'a guess from the first frame');
+    setDevice(device('desktop'));
+    assert.equal(await checkLength(mp3('Xing'), estimate(3 * MAX_SONG_SECONDS)), null, 'a desktop decodes it to know');
+    await assert.rejects(checkLength(long(MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
+  });
+
+  test('files that Safari cannot read', async (t) => {
+    t.after(() => { setDevice(null); delete globalThis.OfflineAudioContext; });
+    let answer;
+    globalThis.OfflineAudioContext = class { decodeAudioData() { return answer(); } };
+    const song = (seconds) => async () => ({ length: seconds * 44100, numberOfChannels: 1, getChannelData: () => new Float32Array(seconds * 44100) });
+    const file = () => fileOf(m4a(12), { name: 'a.m4a' });
+    const fails = async () => { throw Object.assign(new Error('no'), { name: 'EncodingError' }); };
+    setDevice(device('low'));
+    answer = fails;
+    await assert.rejects(decodeFile(file()), { message: 'This iPhone or iPad could not read the file. Update iOS, or choose an MP3 or WAV file.' });
+    await assert.rejects(decodeFile(fileOf(bytes('OggS'), { name: 'a.ogg' })), { message: '“a.ogg” could not be decoded as audio.' });
+    answer = song(10);
+    await assert.rejects(decodeFile(file()), { message: 'Safari read only part of this file. Convert it to WAV or FLAC first.' });
+    answer = song(11);
+    const held = [m4a(12).buffer];
+    const { pcm, frames, s16 } = await decodeFile(file(), { bytes: held, float: false });
+    assert.deepEqual([pcm, frames, s16.byteLength, held.length], [null, 11 * 44100, 11 * 44100 * 4, 0], 'no float copy, and the file is let go');
+    setDevice(device('desktop'));
+    answer = song(10);
+    assert.equal((await decodeFile(file())).frames, 441000);
+    answer = fails;
+    await assert.rejects(decodeFile(file()), { message: '“a.m4a” could not be decoded as audio.' });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------
+// The plan and the question
+// ------------------------------------------------------------------------------------------------
+
+/** A stand-in for js/separation/policy.js, whose own rules test/unit/split-ladder.test.mjs checks. */
+const policy = {
+  modelForRung: (rung) => ({ cpu6: 'htdemucs6s', cpu4: 'scnet4' })[rung],
+  startRung: ({ tier, kill, choice }) => {
+    const first = choice ?? (tier === 'mini' ? null : 'cpu6');
+    if (kill?.step !== 'separation') return first;
+    return kill.rung === 'cpu6' ? 'cpu4' : null;
+  },
+  afterLowMemory: (rung, { beforeSafari273 }) => ({ rung: rung === 'cpu6' ? 'cpu4' : null, needs: beforeSafari273 ? 'page' : 'worker' }),
+};
+
+describe('importPlan and downloadQuestion', () => {
+  test('a desktop works side by side, a phone or tablet one after the other', () => {
+    const plan = (tier, needSep, needA) => importPlan({ tier, needSep, needA }).join(' ');
+    assert.equal(plan('desktop', true, true), 'decode model analysis-worker separate+stage-a stage-b');
+    assert.equal(plan('desktop', true, false), 'decode model analysis-worker separate stage-b');
+    assert.equal(plan('desktop', false, true), 'decode analysis-worker stage-a stage-b');
+    assert.equal(plan('desktop', false, false), 'decode analysis-worker stage-b');
+    for (const tier of ['mid', 'low', 'mini']) {
+      assert.equal(plan(tier, true, true), 'decode ask-download fetch+stage-a separate stage-b');
+      assert.equal(plan(tier, true, false), 'decode ask-download separate stage-b');
+      assert.equal(plan(tier, false, true), 'decode ask-download stage-a stage-b');
+      assert.equal(plan(tier, false, false), 'decode ask-download stage-b');
+    }
+  });
+
+  test('each answer names the size of its own missing files', () => {
+    const size = (...ids) => `${Math.round(ids.reduce((sum, id) => sum + MODELS[id].bytes, 0) / 1e6)}`;
+    const analysis = ['beatthis', 'linkseg', 'chordmini', 'cqtplan'];
+    const ask = (missing, rung = 'cpu6', ways = rung ? ['cpu6', 'cpu4'] : [null]) => downloadQuestion({ missing, rung, ways, modelForRung: policy.modelForRung });
+    const labels = (...o) => ask(...o)?.map((way) => way.label.replace(/[.]\d+/, ''));
+    assert.deepEqual(labels([...analysis, 'htdemucs6s', 'scnet4']),
+      [`Six stems (${size(...analysis, 'htdemucs6s')} MB)`, `Four stems (${Math.floor(Number(size(...analysis, 'scnet4')))} MB)`]);
+    assert.deepEqual(ask(['scnet4'], 'cpu4').map((o) => [o.rung, o.label, o.hint]),
+      [['cpu6', 'Six stems', undefined], ['cpu4', 'Four stems (13 MB)', 'Guitar and piano stay together in Other.']]);
+    assert.deepEqual(labels([], 'cpu6', ['cpu4']), ['Four stems'], 'no space for six');
+    assert.equal(labels(['scnet4']), undefined, 'the model of this way is there');
+    assert.equal(labels(analysis, null).length, 1, 'nothing is separated: one way');
+    assert.equal(labels([]), undefined);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------
+// The job
+// ------------------------------------------------------------------------------------------------
+
+const SEGMENTS = 6;
+const RUNS = 3;
+const pause = (ms = 0) => new Promise((go) => { setTimeout(go, ms); });
+const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
+const until = async (what, ok) => {
+  for (let i = 0; i < 1500; i++) {
+    if (await ok()) return;
+    await pause(2);
+  }
+  assert.fail(`timed out: ${what}`);
+};
+
+/** The functions of js/storage/opfs.js that an import uses, in memory. Large files come only through `write`. */
+function memoryOpfs(files) {
+  const key = (p) => (Array.isArray(p) ? p.join('/') : String(p));
+  const sizeOf = (v) => (typeof v === 'string' ? v.length : v.size);
+  return {
+    async readJson(p) { const v = files.get(key(p)); return v === undefined ? null : JSON.parse(v); },
+    async writeJson(p, value) { files.set(key(p), JSON.stringify(value)); },
+    async exists(p) { const k = key(p); return [...files.keys()].some((f) => f === k || f.startsWith(`${k}/`)); },
+    async list(p) {
+      const k = `${key(p)}/`;
+      const names = new Map();
+      for (const f of files.keys()) {
+        if (!f.startsWith(k)) continue;
+        const [name, ...rest] = f.slice(k.length).split('/');
+        names.set(name, rest.length ? 'directory' : 'file');
+      }
+      return [...names].map(([name, kind]) => ({ name, kind })).sort((a, b) => (a.name < b.name ? -1 : 1));
+    },
+    async fileSize(p) { const v = files.get(key(p)); return v === undefined ? null : sizeOf(v); },
+    async getFile(p) { return files.get(key(p)); },
+    async dirSize(p) { return [...files].reduce((sum, [f, v]) => sum + (f.startsWith(`${key(p)}/`) ? sizeOf(v) : 0), 0); },
+    async remove(p) { const k = key(p); for (const f of [...files.keys()]) if (f === k || f.startsWith(`${k}/`)) files.delete(f); return true; },
+    async usage() { return { usage: 0, quota: 0 }; },
+    async persist() { return true; },
+  };
+}
+
+/**
+ * A page of a phone with what survives it: `files` and `stored` (localStorage). Its import worker is a stand-in that separates
+ * in segments and writes what the real one writes.
+ */
+async function page({ tier = 'low', over = {}, files = new Map(), stored = new Map(), missing = [], quota = 0, quietMs = 5, before = () => {} } = {}) {
+  setDevice(device(tier, over));
+  const listeners = new EventTarget();
+  globalThis.document = Object.assign(listeners, { visibilityState: 'visible' });
+  globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: (k) => stored.delete(k) };
+  globalThis.OfflineAudioContext = class { async decodeAudioData() { return { length: 44100, numberOfChannels: 1, getChannelData: () => new Float32Array(44100) }; } };
+  // A death of the last page counts from the first look of the next one, which a module of its own takes here.
+  (await import(`../../shared/attempts.js?page=${Math.random()}`)).lastKill('import');
+
+  /** ops: what the workers were asked; segments: those that ran; made: workers so far; alive: workers now */
+  const w = { ops: [], segments: [], runs: 0, made: 0, alive: 0, inits: [], hooks: {}, writes: [], mayWrite: true, closed: 0, alerts: [], done: [] };
+  const opfs = { ...memoryOpfs(files), usage: async () => ({ usage: 0, quota }) };
+  const songs = new SongStore({ opfs });
+  const put = (p, size) => files.set(p.join('/'), new Blob([new Uint8Array(size)]));
+
+  const makeWorker = () => {
+    w.made += 1;
+    w.alive += 1;
+    /** Who has to wait, as in the real worker until a throttle or the end of the worker takes it back. */
+    const held = { sep: false, an: false };
+    let changed = Promise.withResolvers();
+    const throttle = (who, on) => {
+      held[who] = on;
+      changed.resolve();
+      changed = Promise.withResolvers();
+    };
+    let models = 0;
+    const gone = new AbortController();
+    const wait = async (who, signal) => {
+      while (held[who] && !signal.aborted) await Promise.race([changed.promise, new Promise((go) => { signal.addEventListener('abort', go, { once: true }); })]);
+      signal.throwIfAborted();
+      if (gone.signal.aborted) await new Promise(() => {});
+    };
+    /** An analysis runs its models one after the other. After the last run nothing stops it. */
+    const analyse = async (hook, signal) => {
+      for (let run = 0; run < RUNS; run++) {
+        await pause(2);
+        await wait('an', signal);
+        w.runs += 1;
+        await hook?.(signal, run);
+      }
+    };
+    const run = {
+      async [OP.SEP_INIT](args) { models = 1; w.inits.push(args); return {}; },
+      async [OP.AN_INIT](args) { w.inits.push(args); return {}; },
+      async [OP.SEP_FETCH](args, { onEvent }) { w.hooks.fetch?.(args.rung); onEvent({ phase: 'download', loaded: 1, total: 2 }); await pause(2); return {}; },
+      async [OP.SEP_SEPARATE]({ modelId, paths, frames, mixPath }, { signal, onEvent }) {
+        assert.equal((await opfs.fileSize(mixPath)), frames * 4);
+        assert.equal(models, 1, 'the model is loaded');
+        for (let k = (await opfs.readJson(paths.progress))?.done ?? 0; k < SEGMENTS; k++) {
+          await pause(4);
+          if (gone.signal.aborted) return new Promise(() => {});
+          signal.throwIfAborted();
+          await w.hooks.segment?.(k, modelId);
+          w.segments.push(k);
+          await opfs.writeJson(paths.progress, { done: k + 1 });
+          onEvent({ phase: 'separate', segment: k + 1, segments: SEGMENTS });
+          if (k + 1 === SEGMENTS) break; // no pause after the last one
+          if (held.sep) onEvent({ phase: 'paused', segment: k + 1, segments: SEGMENTS });
+          await wait('sep', signal);
+        }
+        for (const name of stemsForModel(modelId)) put(paths.stems[name], frames * 4);
+        return { modelId, backend: 'wasm', segments: SEGMENTS, rtf: 1, seconds: 1 };
+      },
+      async [OP.SEP_THROTTLE]({ paused }) { throttle('sep', paused); },
+      async [OP.SEP_RELEASE]() { models = 0; return {}; },
+      async [OP.AN_THROTTLE]({ paused }) { throttle('an', paused); },
+      async [OP.AN_STAGE_A]({ songId, dir, mixPath, frames }, { signal }) {
+        assert.equal((await opfs.fileSize(mixPath)), frames * 4);
+        await analyse(w.hooks.stageA, signal);
+        await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'pending'));
+        return { tempo: { songBpm: 120 }, sections: [] };
+      },
+      async [OP.AN_STAGE_B]({ songId, dir, modelId }, { signal }) {
+        await analyse(w.hooks.stageB, signal);
+        await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'done', modelId));
+        return { followerRef: null };
+      },
+      async [OP.AN_FOLLOWER_REF]({ stem, modelId }) { w.hooks.followerRef?.(); return { followerRef: { sr: 44100, featureVersion: 1, modelId, stem, file: 'x' } }; },
+    };
+    const client = {
+      closed: false,
+      call(op, args, { signal = new AbortController().signal, onEvent = () => {} } = {}) {
+        w.ops.push(op);
+        if (signal.aborted) return Promise.reject(abortError());
+        const end = new Promise((_, no) => { gone.signal.addEventListener('abort', () => no(abortError()), { once: true }); });
+        return Promise.race([run[op](args, { signal, onEvent }).catch((e) => { throw signal.aborted ? abortError() : e; }), end]);
+      },
+      terminate() { gone.abort(); this.closed = true; w.alive -= 1; w.ops.push('end'); },
+    };
+    return client;
+  };
+  let worker = null;
+  const end = () => { if (worker && !worker.closed) worker.terminate(); };
+
+  const store = createStore({ transport: { state: 'stopped' }, imports: {}, library: [], song: null });
+  const bus = new EventTarget();
+  bus.addEventListener('error', (e) => w.alerts.push(e.detail.message));
+  const settings = { instrument: 'guitar', modelPolicy: 'auto' };
+  const heard = new Map();
+  const ctx = {
+    store, bus, announce: (text) => { (w.said ??= []).push(text); }, settings: { get: (k) => settings[k], subscribe: (k, fn) => heard.set(k, fn) },
+    services: { songs, session: { close: async () => { w.closed += 1; w.letGo?.(); store.set('song', null); store.set('transport', { state: 'stopped' }); } } },
+  };
+  await before({ songs, opfs, put });
+  const importer = new ImportPipeline(ctx, {
+    opfs, policy, quietMs, mayWrite: () => w.mayWrite, missing: async (ids) => ids.filter((id) => missing.includes(id)),
+    write: async (path, data) => {
+      w.writes.push(path.join('/'));
+      if (w.hooks.write) await w.hooks.write(path);
+      files.set(path.join('/'), data instanceof Blob ? data : new Blob([data]));
+    },
+    workers: { freshWorker: (name) => { assert.equal(name, 'import'); end(); worker = makeWorker(); return worker; }, terminateWorker: () => { end(); worker = null; } },
+  });
+  await importer.recover();
+  await importer.refreshLibrary();
+  return {
+    w, importer, store, songs, files, stored,
+    set: (key, value) => { settings[key] = value; heard.get(key)?.(value); },
+    kill: () => { end(); },
+    job: () => Object.values(store.get('imports') ?? {})[0],
+    label: () => { const j = Object.values(store.get('imports') ?? {})[0]; return j ? j.stages[j.stage].label : ''; },
+    show: (state) => { document.visibilityState = state; listeners.dispatchEvent(new Event('visibilitychange')); },
+    row: () => store.get('library')[0],
+    locked: async () => (await navigator.locks.query()).held.some((l) => l.name === 'equalization-heavy-work'),
+    attempt: () => JSON.parse(stored.get('equalization.attempts') ?? '{}').running?.import,
+    killed: () => JSON.parse(stored.get('equalization.attempts') ?? '{}').kills?.import,
+  };
+}
+
+const FIXTURE = JSON.parse(readFileSync(new URL('../fixtures/analysis-basic.json', import.meta.url), 'utf8'));
+/** An analysis that the song store takes. */
+const analysis = (songId, stageB, modelId = null) => ({
+  ...FIXTURE, songId, stageB, inputs: { ...FIXTURE.inputs, stemsModelId: modelId }, ...(stageB === 'pending' && { chords: null, key: null, jump: null, intensity: null }),
+});
+const song = (name = 'a.wav', salt = 1) => new File([wavHeader(1), new Uint8Array(400).fill(salt)], name, { type: 'audio/wav' });
+const inbox = (files) => [...files.keys()].filter((f) => f.startsWith('inbox/'));
+
+describe('an import on a phone', { concurrency: false }, () => {
+  /** Import `file` to the end. */
+  const finish = async (p, file = song()) => {
+    p.importer.importFile(file);
+    await pause();
+    await p.importer.whenIdle();
+  };
+  const ALL = ['htdemucs6s', 'scnet4', 'beatthis', 'linkseg', 'chordmini', 'cqtplan'];
+
+  test('one thing after the other in one worker, from the mix on the disk; the file stays in the inbox until the song exists', async () => {
+    const p = await page();
+    let kept;
+    p.w.hooks.write = async (path) => { if (path.at(-1) === 'mix.s16') kept = inbox(p.files).length; };
+    await finish(p);
+    assert.deepEqual(p.w.alerts, []);
+    assert.deepEqual(p.w.ops, ['sep/fetch', 'an/throttle', 'an/init', 'an/stage-a', 'sep/throttle', 'sep/init', 'sep/separate',
+      'an/throttle', 'an/init', 'an/stage-b', 'end']);
+    assert.equal(p.w.made, 1);
+    assert.deepEqual([kept, inbox(p.files).length], [2, 0], 'the file and its JSON, then neither');
+    assert.deepEqual(p.w.writes.map((f) => f.split('/').at(0)), ['inbox', 'songs']);
+    assert.equal(p.row().status, 'ready');
+    assert.equal(p.attempt(), undefined);
+    assert.equal(await p.locked(), false);
+    const { profile, rung, numThreads, maxPages } = p.w.inits[1];
+    assert.deepEqual({ profile, rung, numThreads, maxPages }, { profile: 'light', rung: 'cpu6', numThreads: 2, maxPages: 16384 });
+    assert.deepEqual(p.w.inits[0], { modelSource: p.w.inits[0].modelSource, numThreads: 2, profile: 'light', maxPages: 16384, beatFrames: 750, linkseg: LIMITS.low.linkseg });
+    // The same file again finds everything done.
+    await finish(p);
+    assert.deepEqual([p.w.made, inbox(p.files).length], [1, 0]);
+  });
+
+  test('nothing is downloaded before the answer, which is kept for the next song', async () => {
+    const p = await page({ missing: ALL });
+    p.importer.importFile(song());
+    await until('the question', () => p.job()?.question);
+    assert.deepEqual(p.w.ops, []);
+    const { options, text } = p.job().question;
+    assert.deepEqual([options.map((o) => o.rung), text], [['cpu6', 'cpu4'], 'Session Musician has to download its models once.']);
+    assert.equal(p.job().status, 'paused', 'the screen may go off');
+    p.importer.answer(p.job().jobId, 'cpu4');
+    await p.importer.whenIdle();
+    assert.equal(p.stored.get(LS.rung), 'cpu4');
+    assert.equal((await p.songs.get(p.row().songId)).separation.modelId, 'scnet4');
+    const ops = p.w.ops.length;
+    await finish(p, song('b.wav', 2));
+    assert.ok(p.w.ops.length > ops, 'no question for the second song');
+    // Another model in Settings counts more than the old answer.
+    p.set('modelPolicy', 'htdemucs6s');
+    assert.equal(p.stored.get(LS.rung), undefined);
+    p.importer.importFile(song('c.wav', 3));
+    await until('the question', () => p.job()?.question);
+    p.importer.answer(p.job().jobId, 'cpu6');
+    await p.importer.whenIdle();
+    assert.equal(p.w.inits.findLast((a) => a.rung).rung, 'cpu6');
+  });
+
+  test('Cancel at the question keeps the decoded song', async () => {
+    const p = await page({ missing: ALL });
+    p.importer.importFile(song());
+    await until('the question', () => p.job()?.question);
+    await p.importer.cancel(p.job().jobId);
+    assert.deepEqual([p.w.ops, inbox(p.files).length, p.row().status], [[], 0, 'incomplete']);
+    assert.deepEqual(p.importer.resumable().map((r) => [r.songId, r.killed]), [[p.row().songId, null]]);
+  });
+
+  test('Cancel just before the question: it is not asked', async () => {
+    const looked = Promise.withResolvers();
+    const p = await page({ missing: ALL, before: ({ opfs }) => { opfs.usage = () => looked.promise; } });
+    p.importer.importFile(song());
+    await until('the decode', () => p.job()?.stages.decode.state === 'done');
+    await pause(5);
+    const ended = p.importer.cancel(p.job().jobId).then(() => 'ended');
+    looked.resolve({ usage: 0, quota: 0 });
+    assert.deepEqual([await Promise.race([ended, pause(500)]), p.job()], ['ended', undefined]);
+  });
+
+  test('a device that cannot split still analyses, and says so', async () => {
+    const p = await page({ tier: 'mini', missing: ALL });
+    p.importer.importFile(song());
+    await until('the question', () => p.job()?.question);
+    assert.deepEqual(p.job().question.options.map((o) => o.rung), [null]);
+    p.importer.answer(p.job().jobId, null);
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.equal(p.job().error, 'This device cannot split songs.');
+    assert.ok(await p.songs.loadAnalysis(p.row().songId));
+    assert.ok(!p.w.ops.includes('sep/fetch') && !p.w.ops.includes('sep/init'));
+  });
+
+  test('a hidden page saves its segment and lets the lock go; shown again, the same worker goes on', async () => {
+    const p = await page();
+    p.importer.importFile(song());
+    await until('segment 2', () => p.w.segments.length === 2);
+    assert.equal(p.attempt().step, 'separation');
+    p.show('hidden');
+    await until('the pause', () => p.label() === 'Paused in the background');
+    const ran = p.w.segments.length;
+    assert.deepEqual([await p.locked(), p.attempt()], [false, undefined]);
+    await pause(30);
+    assert.equal(p.w.segments.length, ran);
+    p.show('visible');
+    await p.importer.whenIdle();
+    assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual([p.w.made, p.row().status], [1, 'ready']);
+  });
+
+  test('playing ends the worker after its segment and before the lock goes; quiet starts another one', async () => {
+    const p = await page();
+    p.importer.importFile(song());
+    await until('segment 2', () => p.w.segments.length === 2);
+    p.store.set('transport', { state: 'playing' });
+    await until('the pause', () => p.label() === 'Paused while you play');
+    assert.equal(p.w.alive, 0);
+    assert.deepEqual(p.w.ops.slice(-3), ['sep/throttle', 'sep/release', 'end']);
+    assert.equal(p.job().status, 'paused', 'the screen may go off');
+    p.store.set('transport', { state: 'stopped' });
+    await p.importer.whenIdle();
+    assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5], 'no segment twice');
+    assert.deepEqual([p.w.made, p.row().status], [2, 'ready']);
+  });
+
+  test('Safari before 27.3: one worker for the whole page, with playing in between and two imports', async () => {
+    const p = await page({ over: { beforeSafari273: true, limits: { ...LIMITS.low, hiddenPauseMs: 0, whilePlaying: 'release' } } });
+    for (const [i, file] of [song(), song('b.wav', 2)].entries()) {
+      p.importer.importFile(file);
+      await until('segment 2', () => p.w.segments.length === 6 * i + 2);
+      p.store.set('transport', { state: 'playing' });
+      await until('the pause', () => p.label() === 'Paused while you play');
+      assert.equal(p.w.ops.filter((op) => op === 'sep/release').length, 2 * i + 1);
+      p.store.set('transport', { state: 'stopped' });
+      await p.importer.whenIdle();
+    }
+    assert.deepEqual([p.w.made, p.w.alive, p.store.get('library').map((r) => r.status)], [1, 1, ['ready', 'ready']]);
+    assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5]);
+  });
+
+  test('a hidden page also stops the analysis, between two runs of a model', async () => {
+    const p = await page();
+    p.w.hooks.stageA = (_, run) => { if (run === 0) p.show('hidden'); };
+    p.importer.importFile(song());
+    await until('the pause', () => p.label() === 'Paused in the background');
+    await pause(30);
+    assert.deepEqual([p.w.runs, p.w.segments.length, await p.locked()], [1, 0, false]);
+    p.show('visible');
+    await p.importer.whenIdle();
+    assert.deepEqual([p.w.runs, p.w.made, p.row().status], [2 * RUNS, 1, 'ready'], 'no run twice');
+  });
+
+  for (const [name, over] of [['', {}], [', Safari before 27.3', { beforeSafari273: true, limits: { ...LIMITS.low, hiddenPauseMs: 0, whilePlaying: 'release' } }]]) {
+    test(`Play in the last moment of stage A${name}: its result counts, the worker makes room, and stage B runs later`, async () => {
+      const p = await page({ over });
+      p.w.hooks.stageA = async (_, run) => {
+        if (run < RUNS - 1) return;
+        p.store.set('transport', { state: 'playing' });
+        await pause(10);
+      };
+      p.importer.importFile(song());
+      await until('the pause', () => p.label() === 'Paused while you play');
+      assert.deepEqual([p.w.alive, p.w.ops.at(-1), p.w.runs], over.beforeSafari273 ? [1, 'sep/release', RUNS] : [0, 'end', RUNS]);
+      p.store.set('transport', { state: 'stopped' });
+      await p.importer.whenIdle();
+      assert.deepEqual([p.w.runs, p.row().status], [2 * RUNS, 'ready']);
+    });
+  }
+
+  test('Play in the last segment: the worker does not stay while the song plays', async () => {
+    const p = await page();
+    p.w.hooks.segment = async (k) => {
+      if (k < SEGMENTS - 1) return;
+      p.store.set('transport', { state: 'playing' });
+      await pause(10);
+    };
+    p.importer.importFile(song());
+    await until('the pause', () => p.job()?.stage === 'analyze-b' && p.label() === 'Paused while you play');
+    assert.equal(p.w.alive, 0);
+    p.store.set('transport', { state: 'stopped' });
+    await p.importer.whenIdle();
+    assert.deepEqual([p.w.segments, p.row().status], [[0, 1, 2, 3, 4, 5], 'ready']);
+  });
+
+  test('Safari before 27.3: a pause of one import does not stay for the next', async (t) => {
+    const over = { beforeSafari273: true, phone: false, limits: { ...LIMITS.mid, hiddenPauseMs: 0 } };
+    const other = async (p) => {
+      t.after(() => p.importer.cancelAll());
+      p.importer.importFile(song('b.wav', 2));
+      await until('the second song', () => p.store.get('library').some((r) => r.title === 'b' && r.status === 'ready'));
+      assert.equal(p.w.made, 1);
+    };
+    /** Cancel while a song plays, and import another one after it. */
+    const cancelled = async (hooks) => {
+      const p = await page({ tier: 'mid', over });
+      const play = () => p.store.set('transport', { state: 'playing' });
+      Object.assign(p.w.hooks, hooks(play));
+      p.importer.importFile(song());
+      await until('the pause', () => p.label() === 'Paused while you play');
+      await p.importer.cancel(p.job().jobId);
+      p.w.hooks = {};
+      p.store.set('transport', { state: 'stopped' });
+      await other(p);
+    };
+    await cancelled((play) => ({ stageA: (_, run) => { if (run === 0) play(); } }));
+    await cancelled((play) => ({ segment: (k) => { if (k === 1) play(); } }));
+    // Hidden during the last segment, after which the worker waits for nothing.
+    const p = await page({ tier: 'mid', over });
+    p.w.hooks.segment = async (k) => { if (k === SEGMENTS - 1) p.show('hidden'); };
+    p.importer.importFile(song());
+    await until('the pause', () => p.label() === 'Paused in the background');
+    p.w.hooks = {};
+    p.show('visible');
+    await p.importer.whenIdle();
+    await other(p);
+  });
+
+  test('a large tablet only waits while a song plays, and may keep that song open', async () => {
+    const p = await page({ tier: 'mid', over: { phone: false } });
+    p.importer.importFile(song());
+    await until('segment 2', () => p.w.segments.length === 2);
+    const letGo = holdPlaying('session', 200 * 2 ** 20);
+    p.store.set('transport', { state: 'playing' });
+    await until('the pause', () => p.label() === 'Paused while you play');
+    assert.deepEqual([p.w.alive, p.w.ops.includes('sep/release')], [1, false]);
+    p.store.set('transport', { state: 'stopped' });
+    await p.importer.whenIdle();
+    letGo();
+    assert.deepEqual([p.w.made, p.w.closed, p.row().status], [1, 0, 'ready']);
+  });
+
+  test('a large open song keeps the import waiting until the user goes on, which closes it', async () => {
+    const p = await page();
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    p.store.set('song', { songId: 'other' });
+    p.w.letGo = holdPlaying('session', 200 * 2 ** 20);
+    await until('the offer', () => p.job()?.songOpen);
+    assert.equal(p.w.alive, 0);
+    await p.importer.continueJob(p.job().jobId);
+    await p.importer.whenIdle();
+    assert.deepEqual([p.w.closed, p.row().status], [1, 'ready']);
+  });
+
+  test('a new import closes the open song first on a phone', async () => {
+    const p = await page();
+    p.store.set('song', { songId: 'other' });
+    await finish(p);
+    assert.equal(p.w.closed, 1);
+  });
+
+  test('the Mixer gets the lock after the segment, and the import waits for it', async () => {
+    const p = await page();
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    const load = Promise.withResolvers();
+    let at = null;
+    const mixer = withHeavyLock('mixer-load', () => { at = p.w.segments.length; return load.promise; });
+    await until('the Mixer loads', () => at !== null);
+    assert.ok(at <= 3, `after ${at} segments`);
+    await until('the label', () => p.label() === 'Waiting for the Mixer');
+    assert.equal(p.w.alive, 0, 'the model made room');
+    await pause(20);
+    assert.equal(p.w.segments.length, at);
+    load.resolve();
+    await mixer;
+    await p.importer.whenIdle();
+    assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5]);
+  });
+
+  test('a self-test waits for the Mixer too', async () => {
+    const p = await page();
+    const load = Promise.withResolvers();
+    const mixer = withHeavyLock('mixer-load', () => load.promise);
+    let locked = null;
+    const run = p.importer.exclusive('Self-test', async () => { locked = await p.locked(); return 'done'; });
+    await pause(20);
+    const early = locked;
+    load.resolve();
+    await mixer;
+    assert.deepEqual([early, await run, locked, await p.locked()], [null, 'done', true, false]);
+  });
+
+  test('an import that comes while the Mixer works says so before it decodes', async () => {
+    const p = await page();
+    const load = Promise.withResolvers();
+    const mixer = withHeavyLock('mixer-split', () => load.promise);
+    p.importer.importFile(song());
+    await until('the label', () => p.label() === 'Waiting for the Mixer');
+    assert.deepEqual([p.job().stage, p.store.get('library').length], ['decode', 0]);
+    load.resolve();
+    await mixer;
+    await p.importer.whenIdle();
+    assert.equal(p.row().status, 'ready');
+  });
+
+  test('cancelling a paused import ends it at once and keeps its segments', async () => {
+    const p = await page();
+    p.importer.importFile(song());
+    await until('segment 2', () => p.w.segments.length === 2);
+    p.show('hidden');
+    await until('the pause', () => p.label() === 'Paused in the background');
+    await p.importer.cancel(p.job().jobId);
+    assert.deepEqual([p.w.alive, p.row().status, p.job()], [0, 'cancelled', undefined]);
+    p.show('visible');
+    p.importer.resume(p.row().songId);
+    await pause();
+    await p.importer.whenIdle();
+    assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5]);
+  });
+
+  test('the analysis of the open song goes first, in the import worker', async () => {
+    const p = await page({ tier: 'mid', over: { phone: false } });
+    await finish(p);
+    const first = p.row().songId;
+    p.importer.importFile(song('b.wav', 2));
+    await until('segment 2', () => p.w.segments.length === 8);
+    const ran = p.w.segments.length;
+    const { ran: did } = await p.importer.repair(first, { stem: 'bass' });
+    assert.deepEqual(did, ['follower-ref']);
+    assert.ok(p.w.segments.length <= ran + 1);
+    await p.importer.whenIdle();
+    assert.deepEqual(p.w.segments.slice(6), [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual(p.store.get('library').map((r) => r.status), ['ready', 'ready']);
+  });
+
+  test('Cancel of an import that waits for that analysis does not end it, however long it takes', async (t) => {
+    const p = await page();
+    await finish(p);
+    const { songId } = p.row();
+    await p.songs.patch(songId, { analysis: { stageB: 'failed' } });
+    p.importer.importFile(song('b.wav', 2));
+    await until('segment 2', () => p.w.segments.length === SEGMENTS + 2);
+    p.w.hooks.stageB = () => pause(20);
+    const repair = p.importer.repair(songId);
+    const b = Object.values(p.store.get('imports')).find((j) => j.title === 'b');
+    await until('the pause', () => p.store.get(`imports.${b.jobId}`).stages.separate.label === 'Paused for the open song');
+    // The grace of a cancelled job, 20 s, passes at once.
+    const { setTimeout: real } = globalThis;
+    t.after(() => { globalThis.setTimeout = real; });
+    globalThis.setTimeout = (fn, ms) => real(fn, ms === 20000 ? 5 : ms);
+    await p.importer.cancel(b.jobId);
+    await repair;
+    assert.deepEqual([p.w.alerts, (await p.songs.get(songId)).analysis.stageB], [[], 'done']);
+  });
+
+  test('models that are gone are asked for before the analysis of the open song too', async () => {
+    const missing = [];
+    const p = await page({ missing });
+    await finish(p);
+    const { songId } = p.row();
+    await p.songs.patch(songId, { analysis: { stageB: 'failed' } });
+    missing.push('chordmini');
+    const ops = p.w.ops.length;
+    const repair = p.importer.repair(songId);
+    await until('the question', () => p.job()?.question);
+    assert.deepEqual(p.job().question.options.map((o) => o.label), ['Continue (17 MB)']);
+    assert.deepEqual(p.w.alerts, ['The analysis of “a” needs a download. Go on with it in Songs.']);
+    assert.equal(p.w.ops.length, ops);
+    p.importer.answer(p.job().jobId, null);
+    assert.deepEqual((await repair).ran, ['stage-b']);
+  });
+
+  test('memory runs out: at once the lighter model in a new worker, and it is remembered', async () => {
+    const p = await page();
+    p.w.hooks.segment = (k, modelId) => { if (k === 2 && modelId === 'htdemucs6s') throw Object.assign(new Error('low'), { name: 'LowMemoryError' }); };
+    p.importer.importFile(song());
+    await until('the note', () => p.job()?.note);
+    assert.equal(p.job().note, 'This device ran out of memory while splitting. It goes on with the lighter model.');
+    await p.importer.whenIdle();
+    const m = await p.songs.get(p.row().songId);
+    assert.deepEqual([m.separation.modelId, p.w.made, p.stored.get(LS.rung)], ['scnet4', 2, 'cpu4']);
+    assert.ok(![...p.files.keys()].some((f) => f.includes('htdemucs6s')), 'the files of the first model are gone');
+  });
+
+  test('the memory does not take the download: the lighter model in the same worker', async () => {
+    for (const beforeSafari273 of [false, true]) {
+      const p = await page({ over: { beforeSafari273 } });
+      p.w.hooks.fetch = (rung) => { if (rung === 'cpu6') throw Object.assign(new Error('low'), { name: 'LowMemoryError', workerSpent: false }); };
+      await finish(p);
+      assert.deepEqual([(await p.songs.get(p.row().songId)).separation.modelId, p.w.made, p.stored.get(LS.rung)], ['scnet4', 1, 'cpu4']);
+    }
+  });
+
+  test('memory runs out in Safari before 27.3: a reload would not help, a new tab does', async () => {
+    const p = await page({ over: { beforeSafari273: true } });
+    p.w.hooks.segment = () => { throw Object.assign(new Error('low'), { name: 'LowMemoryError' }); };
+    p.importer.importFile(song());
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.equal(p.job().error, 'This device ran out of memory while splitting. Close this tab and open the site again, then press Resume. '
+      + 'It goes on with the lighter model.');
+    assert.deepEqual([p.w.made, p.stored.get(LS.rung)], [1, 'cpu4']);
+    const next = await page({ over: { beforeSafari273: true }, files: p.files, stored: p.stored });
+    next.importer.resume(p.row().songId);
+    await pause();
+    await next.importer.whenIdle();
+    assert.equal((await next.songs.get(p.row().songId)).separation.modelId, 'scnet4');
+  });
+
+  /** Let the page die: what is stored stays as it is now. */
+  const die = async (p) => {
+    const files = new Map(p.files);
+    const stored = new Map(p.stored);
+    const gone = p.importer.cancelAll();
+    p.kill();
+    await gone;
+    return { files, stored };
+  };
+
+  test('the page dies in the decode: the file is offered no more, only its length is told', async () => {
+    const p = await page();
+    const held = Promise.withResolvers();
+    globalThis.OfflineAudioContext = class { decodeAudioData() { return held.promise; } };
+    p.importer.importFile(song());
+    await until('the decode', () => p.attempt()?.step === 'decode' && [...p.files.values()].some((f) => typeof f === 'string' && f.includes('"decoding":true')));
+    const left = { files: new Map(p.files), stored: new Map(p.stored) };
+    held.resolve({ length: 1, numberOfChannels: 1, getChannelData: () => new Float32Array(1) });
+    await p.importer.whenIdle();
+    const next = await page(left);
+    const [row] = next.importer.resumable();
+    assert.deepEqual([row.title, row.killed, typeof row.seconds], ['a', 'decode', 'number']);
+    await next.importer.continueJob(row.inboxId);
+    assert.deepEqual([next.job(), next.killed()], [undefined, undefined]);
+    await next.importer.discard(row.inboxId);
+    assert.equal(inbox(next.files).length, 0);
+  });
+
+  test('a page that is closed before the song exists offers the file again', async () => {
+    const p = await page();
+    const load = Promise.withResolvers();
+    const mixer = withHeavyLock('mixer-load', () => load.promise);
+    p.importer.importFile(song('Tune.wav'));
+    await until('the wait', () => p.label() === 'Waiting for the Mixer');
+    const left = await die(p);
+    load.resolve();
+    await mixer;
+    const next = await page(left);
+    const [row] = next.importer.resumable();
+    assert.deepEqual([row.title, row.killed, row.songId], ['Tune', null, null]);
+    await next.importer.continueJob(row.inboxId);
+    assert.deepEqual(next.importer.resumable(), []);
+    await next.importer.whenIdle();
+    assert.deepEqual([next.row().status, next.row().title, inbox(next.files).length], ['ready', 'Tune', 0]);
+  });
+
+  test('the page dies in the separation: one tap goes on with the lighter model, without another decode', async () => {
+    const p = await page();
+    p.importer.importFile(song());
+    await until('segment 3', () => p.w.segments.length === 3);
+    assert.deepEqual([p.attempt().step, p.attempt().rung], ['separation', 'cpu6']);
+    const next = await page(await die(p));
+    assert.equal(next.killed().step, 'separation');
+    const [row] = next.importer.resumable();
+    assert.deepEqual([row.killed, row.lighter], ['separation', true]);
+    globalThis.OfflineAudioContext = undefined;
+    await next.importer.continueJob(row.songId);
+    await next.importer.whenIdle();
+    assert.equal((await next.songs.get(row.songId)).separation.modelId, 'scnet4');
+    assert.deepEqual([next.row().status, next.killed(), next.stored.get(LS.rung)], ['ready', undefined, 'cpu4']);
+    assert.ok(!next.w.ops.includes('an/stage-a'), 'stage A was done');
+  });
+
+  test('the page dies in the analysis: once more with less, then the song stays without', async () => {
+    const p = await page();
+    const hang = () => new Promise(() => {});
+    p.w.hooks.stageA = hang;
+    p.importer.importFile(song());
+    await until('stage A', () => p.attempt()?.step === 'analysis' && p.w.ops.includes('an/stage-a'));
+    let next = await page(await die(p));
+    const { songId } = next.row();
+    next.w.hooks.stageA = hang;
+    await next.importer.continueJob(songId);
+    await until('stage A again', () => next.w.ops.includes('an/stage-a'));
+    const careful = next.w.inits.find((a) => a.linkseg);
+    assert.deepEqual([careful.numThreads, careful.linkseg.whole, careful.linkseg.window], [1, 0, 0]);
+    next = await page(await die(next));
+    assert.equal(next.killed().count, 2);
+    assert.equal(next.row().error, NO_ANALYSIS);
+    // The stems do not need it.
+    await next.importer.continueJob(songId);
+    await next.importer.whenIdle();
+    let m = await next.songs.get(songId);
+    assert.deepEqual([m.separation.status, m.analysis.error, next.w.ops.includes('an/stage-a')], ['done', NO_ANALYSIS, false]);
+    await assert.rejects(next.importer.repair(songId), { message: NO_ANALYSIS });
+    // "Try again"
+    assert.deepEqual(next.importer.resumable().map((r) => r.songId), [songId]);
+    await next.importer.continueJob(songId);
+    await next.importer.whenIdle();
+    m = await next.songs.get(songId);
+    assert.deepEqual([m.analysis.status, m.analysis.stageB, next.row().status, next.killed()], ['done', 'done', 'ready', undefined]);
+  });
+
+  test('the careful analysis goes well: the separation gets its threads back in a new worker', async () => {
+    const p = await page();
+    p.w.hooks.stageA = () => new Promise(() => {});
+    p.importer.importFile(song());
+    await until('stage A', () => p.w.ops.includes('an/stage-a'));
+    const next = await page(await die(p));
+    await next.importer.continueJob(next.row().songId);
+    await next.importer.whenIdle();
+    assert.deepEqual(next.w.inits.map((a) => a.numThreads), [1, 2, 2]);
+    assert.deepEqual([next.w.made, next.w.alive, next.row().status], [2, 0, 'ready']);
+  });
+
+  test('a full disk is tried once and named the same everywhere', async () => {
+    const full = () => { throw Object.assign(new Error('x'), { name: 'QuotaExceededError' }); };
+    const p = await page();
+    p.w.hooks.write = (path) => { if (path.at(-1) === 'mix.s16') full(); };
+    p.importer.importFile(song());
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.equal(p.job().error, 'Not enough storage. Delete a song and press Continue.');
+    assert.deepEqual(p.w.writes.map((f) => f.split('/').at(-1)).filter((f) => f === 'mix.s16').length, 1);
+    p.w.hooks.write = null;
+    await p.importer.continueJob(p.importer.resumable()[0].inboxId);
+    await p.importer.whenIdle();
+    assert.equal(p.row().status, 'ready');
+    // Not even the file fits.
+    p.w.hooks.write = full;
+    p.importer.importFile(song('b.wav', 2));
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.equal(p.job().error, 'Not enough storage. Delete a song and choose the file again.');
+  });
+
+  test('a full disk in the analysis of a song that is ready: the text names no button that is not there', async () => {
+    const p = await page();
+    await finish(p);
+    p.w.hooks.followerRef = () => { throw Object.assign(new Error('x'), { name: 'QuotaExceededError' }); };
+    await assert.rejects(p.importer.repair(p.row().songId, { stem: 'bass' }));
+    assert.equal(p.job().error, 'Not enough storage. Delete a song and open this one again.');
+  });
+
+  test('only what fits is offered, and too little space is told before the question; not in WebKit, which only guesses it', async () => {
+    const asked = async (o) => {
+      const p = await page({ missing: ALL, ...o });
+      p.importer.importFile(song());
+      await until('the question or the end', () => p.job()?.question || p.job()?.status === 'failed');
+      const { question, error } = p.job();
+      const options = question?.options.map((way) => way.rung);
+      assert.deepEqual(p.w.ops, []);
+      return { p, error, options, text: question?.text };
+    };
+    const over = { webkit: false };
+    const all = 'Session Musician has to download its models once.';
+    // Six stems of a second need 247 MB, four 43 MB.
+    const { p, ...four } = await asked({ over, quota: 150e6 });
+    assert.deepEqual(four, { error: undefined, options: ['cpu4'], text: `There is not enough storage for six stems. ${all}` });
+    p.importer.answer(p.job().jobId, 'cpu4');
+    await p.importer.whenIdle();
+    assert.deepEqual([(await p.songs.get(p.row().songId)).separation.modelId, p.stored.get(LS.rung)], ['scnet4', undefined], 'no choice to keep');
+    const six = new Map([[LS.rung, 'cpu6']]);
+    assert.deepEqual((await asked({ over, quota: 150e6, stored: six })).options, ['cpu4'], 'also with an older answer');
+    assert.deepEqual((await asked({ over, quota: 300e6 })).options, ['cpu6', 'cpu4']);
+    assert.deepEqual((await asked({ over, quota: 30e6 })).error,
+      'Not enough storage: this song needs 43 MB, and 30 MB are free. Delete a song and press Resume.');
+    const safari = await asked({ quota: 30e6 });
+    assert.deepEqual([safari.options, safari.text], [['cpu6', 'cpu4'], all]);
+  });
+
+  test('another tab takes over: the segment is saved, and nothing of the import is removed', async () => {
+    const p = await page();
+    p.importer.importFile(song());
+    p.importer.importFile(song('b.wav', 2));
+    await until('segment 2', () => p.w.segments.length === 2);
+    await p.importer.save();
+    const ran = p.w.segments.length;
+    p.w.mayWrite = false;
+    await p.importer.cancelAll();
+    const next = await page({ files: p.files, stored: p.stored });
+    assert.deepEqual(next.importer.resumable().map((r) => [r.title, Boolean(r.inboxId)]), [['b', true], ['a', false]]);
+    await next.importer.continueJob(next.row().songId);
+    await next.importer.whenIdle();
+    assert.deepEqual([...p.w.segments, ...next.w.segments], [0, 1, 2, 3, 4, 5], `${ran} before, the rest after`);
+  });
+
+  test('a page that may not write writes nothing', async () => {
+    const p = await page();
+    p.w.mayWrite = false;
+    p.importer.importFile(song());
+    await until('the end', async () => !p.job() || p.job().status === 'failed');
+    assert.equal(p.files.size, 0);
+  });
+
+  test('other features take their kind of file', async () => {
+    const p = await page();
+    const got = [];
+    p.importer.registerFileHandler({ accepts: (f) => f.name.endsWith('.zip'), handle: (f) => got.push(f.name) });
+    const input = Object.assign(new EventTarget(), { files: [new File([], 'x.zip')], setAttribute() {}, removeAttribute() {} });
+    p.importer.attach({ getElementById: (id) => (id === 'song-file' ? input : null) });
+    assert.equal(input.accept, audioAccept());
+    input.dispatchEvent(new Event('change'));
+    await pause();
+    assert.deepEqual([got, p.job()], [['x.zip'], undefined]);
+  });
+});
+
+describe('an import on a desktop', () => {
+  test('another tab takes over while the separation waits for the song that plays: nothing is left to save', async (t) => {
+    t.after(() => setDevice(null));
+    setDevice(device('desktop'));
+    globalThis.OfflineAudioContext = class { async decodeAudioData() { return { length: 44100, numberOfChannels: 1, getChannelData: () => new Float32Array(44100) }; } };
+    const throttled = [];
+    let paused = false;
+    /** One segment after the other; it tells of a pause once, when that begins. */
+    const separate = async ({ signal, onEvent }) => {
+      for (let k = 1; ; k++) {
+        await pause(2);
+        onEvent({ phase: 'separate', segment: k, segments: 1000 });
+        if (paused) onEvent({ phase: 'paused', segment: k, segments: 1000 });
+        while (paused && !signal.aborted) await pause(1);
+        if (signal.aborted) throw abortError();
+      }
+    };
+    const worker = {
+      closed: false,
+      async call(op, args, o) {
+        if (op === OP.SEP_THROTTLE) throttled.push(paused = args.paused);
+        return op === OP.SEP_INIT ? { modelId: 'htdemucs6s', backend: 'webgpu' } : op === OP.SEP_SEPARATE ? separate(o) : { tempo: { songBpm: 120 }, sections: [] };
+      },
+      terminate() {},
+    };
+    const store = createStore({ transport: { state: 'stopped' }, imports: {}, library: [], song: null });
+    const files = new Map();
+    const opfs = memoryOpfs(files);
+    const importer = new ImportPipeline({
+      store, bus: new EventTarget(), announce() {}, settings: { get: (k) => (k === 'instrument' ? 'guitar' : undefined) }, services: { songs: new SongStore({ opfs }) },
+    }, {
+      opfs, mayWrite: () => true, workers: { freshWorker: () => worker, terminateWorker() {} },
+      write: async (path, data) => { files.set(path.join('/'), new Blob([data])); },
+    });
+    const state = () => Object.values(store.get('imports'))[0]?.stages.separate.state;
+    const saved = () => Promise.race([importer.save().then(() => 'saved'), pause(500)]);
+    t.after(() => importer.cancelAll());
+    importer.importFile(song());
+    await until('the separation', () => state() === 'running');
+    store.set('transport', { state: 'playing' });
+    await until('the pause', () => state() === 'paused');
+    assert.equal(await saved(), 'saved');
+    store.set('transport', { state: 'stopped' }); // the page stops its features when the lock goes
+    await pause(10);
+    assert.deepEqual([throttled, state()], [[true], 'paused'], 'it does not go on for a moment');
+  });
+});
