@@ -267,6 +267,11 @@ export function testMounts(scratch) {
   };
 }
 
+/** The cases that a page skipped, with the reasons. @param {{name: string, skipped?: string}[]} [tests] window.__testResult.tests */
+export function skippedTests(tests = []) {
+  return tests.filter((t) => t.skipped).map((t) => `${t.name}: ${t.skipped}`);
+}
+
 /** @param {string} dir @param {string} id @param {object} obj @returns {string} the file */
 export function writeResult(dir, id, obj) {
   fs.mkdirSync(dir, { recursive: true });
@@ -592,7 +597,7 @@ export async function main(argv) {
         };
         const file = writeResult(resultsDir, t.id, record);
         process.stdout.write(`${JSON.stringify({
-          test: t.id, kind: t.kind, ok, ms, failures, metrics: record.metrics,
+          test: t.id, kind: t.kind, ok, ms, failures, skippedTests: skippedTests(record.tests), metrics: record.metrics,
           consoleIgnored: bucket.console.filter((c) => c.verdict === 'ignored').length, result: file,
         })}\n`);
       }

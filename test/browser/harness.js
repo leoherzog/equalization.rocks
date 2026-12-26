@@ -45,8 +45,8 @@ const testEnv = globalThis.__SESSION_TEST_ENV__ ?? null;
 /** True when the run was started with --with-full (htdemucs6s_full is in /_models/). */
 export const withFull = params.get('withFull') === '1' || testEnv?.withFull === true;
 
-/** False in WebKit and Firefox, and under the fakes of an iPhone (fakes.js). */
-export const isChromium = /\bChrome\//.test(globalThis.navigator?.userAgent ?? '');
+/** Headless it calls itself HeadlessChrome. False in WebKit and Firefox, and under the fakes of an iPhone (fakes.js). */
+export const isChromium = /Chrome\//.test(globalThis.navigator?.userAgent ?? '');
 
 export class AssertionError extends Error {
   constructor(message) {

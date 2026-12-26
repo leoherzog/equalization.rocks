@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   DEFAULT_TIMEOUT_S, classifyConsole, discoverTests, groupRuns,
-  pageTimeoutS, parseArgs, profileName, readSpec,
+  pageTimeoutS, parseArgs, profileName, readSpec, skippedTests,
 } from '../../tools/run-browser-tests.mjs';
 import { PARTS, main as runEngines, parseArgs as parseEngineArgs } from '../../tools/run-engine-tests.mjs';
 import { DEVICES, REPO_ROOT, isInsideRepo, launch, startServer } from '../../tools/pw.mjs';
@@ -613,9 +613,29 @@ describe('test/browser/harness.js in Node', () => {
     ]);
     assert.deepEqual(r.tests.filter((t) => t.skipped), [{ name: 'is skipped', ok: true, ms: 0, skipped: 'not in this browser' }]);
     assert.equal(globalThis.__testResult, r);
+    assert.deepEqual(skippedTests(r.tests), ['is skipped: not in this browser']);
     assert.equal(await h.finish(), r, 'finish publishes once');
   });
 
+  test('isChromium is true for Chrome with and without a window, and false for the other engines', async () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const chrome = (name) => `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) ${name}/159.0.0.0 Safari/537.36`;
+    const agents = [
+      [chrome('Chrome'), true], [chrome('HeadlessChrome'), true],
+      ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1', false],
+      ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:163.0) Gecko/20100101 Firefox/163.0', false],
+    ];
+    try {
+      for (const [i, [userAgent, want]] of agents.entries()) {
+        Object.defineProperty(globalThis, 'navigator', { value: { userAgent }, configurable: true });
+        const h = await import(`../../test/browser/harness.js?agent=${i}`);
+        assert.equal(h.isChromium, want, String(userAgent));
+      }
+    } finally {
+      if (own) Object.defineProperty(globalThis, 'navigator', own);
+      else delete globalThis.navigator;
+    }
+  });
 });
 
 describe('SESSION_STEPS step filter (test/browser/wa.mjs)', () => {

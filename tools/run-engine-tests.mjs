@@ -24,7 +24,7 @@ import { pathToFileURL } from 'node:url';
 import { LS } from '../js/contracts/constants.js';
 import { BRAND_UNTIL_GATE } from '../test/browser/flow.js';
 import { REPO_ROOT, acquireBrowserLock, startServer } from './pw.mjs';
-import { pageTimeoutS, scratchRoot, testMounts, writeResult } from './run-browser-tests.mjs';
+import { pageTimeoutS, scratchRoot, skippedTests, testMounts, writeResult } from './run-browser-tests.mjs';
 
 export const ENGINES = ['webkit', 'firefox'];
 /** The parts that need no driver. */
@@ -302,7 +302,7 @@ export async function main(argv) {
       const { tests = [], metrics = {}, logs = [] } = r.result ?? {};
       const line = {
         ok: !r.failures.length, ms: Date.now() - started, failures: r.failures, ...(r.skipped ? { skipped: r.skipped } : {}),
-        tests: tests.length, skippedTests: tests.filter((t) => t.skipped).map((t) => `${t.name}: ${t.skipped}`), metrics,
+        tests: tests.length, skippedTests: skippedTests(tests), metrics,
       };
       const result = writeResult(path.join(scratch, 'results'), `${part}.${opts.engine}`, { test: part, engine: opts.engine, ...line, tests, logs, finishedAt: new Date().toISOString() });
       print(part, { ...line, result });
