@@ -99,8 +99,8 @@ let heapPages = null;
 
 /**
  * Give the WebAssembly heap that ORT makes in this realm a hard maximum. Its glue always asks for 65,536 pages (4 GiB),
- * which an iPhone may refuse, and has no option for less. A run that needs more than `pages` then throws, where a phone
- * would end the page.
+ * which an iPhone may refuse, and has no option for less. A run that needs more than `pages` then throws
+ * (`std::bad_alloc`), where a phone would end the page.
  * @param {number} pages
  */
 function limitHeap(pages) {
@@ -121,7 +121,9 @@ const loads = new Map();
  * `env.wasm.numThreads`, `proxy` and `logLevel` before the first session. A second call in the same
  * realm returns the same module without fetching again; a failed load is forgotten, so a later call retries.
  * @param {{ source?: 'hf'|'local', build?: OrtBuild, maxPages?: number|null }} [opts] `maxPages` limits the heap of
- *   this realm (window or worker) and counts until the first session exists; null changes nothing
+ *   this realm (window or worker) and counts until the first session exists; null changes nothing. ORT keeps
+ *   the memory of a run that ended in `std::bad_alloc`, even after `session.release()`, so end the worker before you try
+ *   a smaller model
  * @returns {Promise<any>} the ORT module namespace
  */
 export function importOrt({ source = 'hf', build = 'webgpu', maxPages = null } = {}) {
