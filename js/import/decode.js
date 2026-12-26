@@ -5,11 +5,15 @@
 // through an OfflineAudioContext with a `channelCount: 2, channelInterpretation: 'speakers'` node.
 // Every sample is quantised to the `.s16` grid while it is copied into SharedArrayBuffers, and the
 // int16 planes are returned as well, so `mix.s16` and the in-memory mix are the same numbers (a resumed
-// separation reads exactly what a fresh one read).
+// separation reads exactly what a fresh one read). A phone or tablet gets the int16 planes only.
+//
+// A song that is too long is refused before the decode, which needs about 75 MB of memory for a minute: by the length
+// that a WAV or AIFF header states, or by an estimate of the browser when that is above twice the limit.
 //
 // Web Audio exists only on the main thread, so decodeFile() runs there. The other exports are pure and
 // import nothing from the browser at module scope.
 
+import { getDevice } from '../../shared/device.js';
 import { MAX_SONG_SECONDS, PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 import { createPcm, pcmViews } from '../contracts/sab-layouts.js';
 import { encodeS16, quantizeS16, s16Bytes } from '../storage/pcm-file.js';
@@ -17,7 +21,13 @@ import { encodeS16, quantizeS16, s16Bytes } from '../storage/pcm-file.js';
 /** @typedef {import('../contracts/types.js').Pcm} Pcm */
 
 /** File extensions accepted besides `audio/*` MIME types (the `#song-file` accept list, plus AIFF). */
-export const AUDIO_EXTENSIONS = Object.freeze(['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff']);
+export const AUDIO_EXTENSIONS = Object.freeze(['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff', 'qta']);
+
+/** How long the browser may take to estimate the length of a file. */
+const METADATA_TIMEOUT_MS = 5000;
+
+/** Seconds as in "12:40". @param {number} s */
+export const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
@@ -25,8 +35,7 @@ const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 export class SongTooLongError extends Error {
   /** @param {number} seconds @param {string} [fileName] */
   constructor(seconds, fileName = '') {
-    const m = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-    super(`${fileName ? `“${fileName}” is` : 'This song is'} ${m(seconds)} long; songs can be up to ${m(MAX_SONG_SECONDS)}.`);
+    super(`${fileName ? `“${fileName}” is` : 'This song is'} ${clock(seconds)} long; songs can be up to ${clock(MAX_SONG_SECONDS)}.`);
     this.name = 'SongTooLongError';
     this.seconds = seconds;
   }
@@ -67,7 +76,8 @@ export function isAudioFile(file) {
 
 // ---------------------------------------------------------------------------------------------
 // Source format sniffing. decodeAudioData resamples to the context rate and hides the file's own
-// rate, so the manifest's `source.sampleRate` comes from the container header.
+// rate, so the manifest's `source.sampleRate` comes from the container header. `seconds` is the length that the
+// header states.
 // ---------------------------------------------------------------------------------------------
 
 const MP3_RATES = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
@@ -91,17 +101,27 @@ function readExtended(v, at) {
   return se & 0x8000 ? -x : x;
 }
 
-/** @param {Uint8Array} b @param {DataView} v */
-function sniffRiff(b, v) {
+/** @param {Uint8Array} b @param {DataView} v @param {number} fileSize */
+function sniffRiff(b, v, fileSize) {
+  /** @type {Sniffed} */
+  const out = { container: 'wav', sampleRate: null, channels: null };
+  let byteRate = 0;
   let at = 12;
   while (at + 8 <= b.length) {
     const size = v.getUint32(at + 4, true);
-    if (hasAscii(b, at, 'fmt ') && at + 16 <= b.length) {
-      return { container: 'wav', channels: v.getUint16(at + 10, true), sampleRate: v.getUint32(at + 12, true) };
+    if (hasAscii(b, at, 'fmt ') && at + 20 <= b.length) {
+      out.channels = v.getUint16(at + 10, true);
+      out.sampleRate = v.getUint32(at + 12, true);
+      byteRate = v.getUint32(at + 16, true);
+    }
+    if (hasAscii(b, at, 'data')) {
+      // A program that writes into a pipe does not know the size and states a very large one, as RF64 does on purpose.
+      if (byteRate) out.seconds = Math.min(size, fileSize - at - 8) / byteRate;
+      return out;
     }
     at += 8 + size + (size & 1);
   }
-  return { container: 'wav', sampleRate: null, channels: null };
+  return out;
 }
 
 /** @param {Uint8Array} b @param {DataView} v */
@@ -110,7 +130,8 @@ function sniffAiff(b, v) {
   while (at + 8 <= b.length) {
     const size = v.getUint32(at + 4);
     if (hasAscii(b, at, 'COMM') && at + 26 <= b.length) {
-      return { container: 'aiff', channels: v.getUint16(at + 8), sampleRate: Math.round(readExtended(v, at + 16)) };
+      const sampleRate = Math.round(readExtended(v, at + 16));
+      return { container: 'aiff', channels: v.getUint16(at + 8), sampleRate, seconds: v.getUint32(at + 10) / sampleRate };
     }
     at += 8 + size + (size & 1);
   }
@@ -142,14 +163,14 @@ function sniffOgg(b, v) {
 }
 
 /**
- * Walk MP4 boxes for the first sound track's `mdhd` timescale (= its sample rate) and `mp4a` channels.
+ * Walk MP4 boxes for the first sound track's `mdhd` timescale (= its sample rate), its length there and `mp4a` channels.
  * @param {Uint8Array} b @param {DataView} v
  */
 function sniffMp4(b, v) {
-  /** @type {{ sampleRate: number|null, channels: number|null }} */
-  const out = { sampleRate: null, channels: null };
+  /** @type {Sniffed} */
+  const out = { container: 'mp4', sampleRate: null, channels: null };
   const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl']);
-  /** @param {number} from @param {number} to @param {{ sound: boolean, rate: number|null, ch: number|null }} track */
+  /** @param {number} from @param {number} to @param {{ sound: boolean, rate: number|null, ch: number|null, seconds?: number }} track */
   const walk = (from, to, track) => {
     let at = from;
     while (at + 8 <= to) {
@@ -164,22 +185,28 @@ function sniffMp4(b, v) {
       const end = Math.min(to, at + size);
       const p = at + head;
       if (type === 'trak') {
-        const t = { sound: false, rate: null, ch: null };
+        const t = { sound: false, rate: null, ch: null, seconds: undefined };
         walk(p, end, t);
         if (t.sound && out.sampleRate === null) {
           out.sampleRate = t.rate;
           out.channels = t.ch;
+          out.seconds = t.seconds;
         }
       } else if (CONTAINERS.has(type)) walk(p, end, track);
       else if (type === 'hdlr' && p + 12 <= end) track.sound = hasAscii(b, p + 8, 'soun');
-      else if (type === 'mdhd' && p + 24 <= end) track.rate = v.getUint32(p + (b[p] === 1 ? 20 : 12));
+      else if (type === 'mdhd' && p + 24 <= end) {
+        const v1 = b[p] === 1;
+        track.rate = v.getUint32(p + (v1 ? 20 : 12));
+        const length = v1 ? Number(v.getBigUint64(p + 24)) : v.getUint32(p + 16);
+        if (length < 0xffffffff) track.seconds = length / track.rate; // all ones: unknown
+      }
       else if (type === 'stsd' && p + 16 <= end) walk(p + 8, end, track);
       else if ((type === 'mp4a' || type === 'alac' || type === 'Opus' || type === 'fLaC') && p + 18 <= end) track.ch = v.getUint16(p + 16);
       at += size;
     }
   };
   walk(0, b.length, { sound: false, rate: null, ch: null });
-  return { container: 'mp4', ...out };
+  return out;
 }
 
 /** @param {Uint8Array} b */
@@ -209,17 +236,20 @@ function sniffMpegAudio(b) {
   return { container: null, sampleRate: null, channels: null };
 }
 
+/** @typedef {{ container: string|null, sampleRate: number|null, channels: number|null, seconds?: number }} Sniffed */
+
 /**
  * The container and native sample rate/channels from a file's first bytes (WAV/RF64, AIFF, FLAC,
- * Ogg Opus/Vorbis, MP4/M4A, ADTS AAC, MP3). Unknown values are null. Pure.
+ * Ogg Opus/Vorbis, MP4/M4A, ADTS AAC, MP3). Unknown values are null. `seconds`: WAV, AIFF and MP4 only. Pure.
  * @param {ArrayBuffer|Uint8Array} bytes
- * @returns {{ container: string|null, sampleRate: number|null, channels: number|null }}
+ * @param {number} [fileSize] when `bytes` is only the start of the file
+ * @returns {Sniffed}
  */
-export function sniffSource(bytes) {
+export function sniffSource(bytes, fileSize = bytes.byteLength) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    if ((hasAscii(b, 0, 'RIFF') || hasAscii(b, 0, 'RF64')) && hasAscii(b, 8, 'WAVE')) return sniffRiff(b, v);
+    if ((hasAscii(b, 0, 'RIFF') || hasAscii(b, 0, 'RF64')) && hasAscii(b, 8, 'WAVE')) return sniffRiff(b, v, fileSize);
     if (hasAscii(b, 0, 'FORM') && (hasAscii(b, 8, 'AIFF') || hasAscii(b, 8, 'AIFC'))) return sniffAiff(b, v);
     if (hasAscii(b, 0, 'fLaC')) return sniffFlac(b);
     if (hasAscii(b, 0, 'OggS')) return sniffOgg(b, v);
@@ -239,7 +269,7 @@ export function sniffSource(bytes) {
  * int16 values into `plane` and `int16 × PCM_SCALE` into `dst`. Returns the number of samples that
  * clipped. Pure.
  * @param {Float32Array} src
- * @param {Float32Array} dst may be a view on a SharedArrayBuffer
+ * @param {Float32Array|null} dst may be a view on a SharedArrayBuffer
  * @param {Int16Array} plane
  * @returns {number}
  */
@@ -250,7 +280,7 @@ export function quantizeInto(src, dst, plane) {
     const q = quantizeS16(src[i]);
     if (q === 32767 || q === -32768) clipped++;
     plane[i] = q;
-    dst[i] = q * PCM_SCALE;
+    if (dst) dst[i] = q * PCM_SCALE;
   }
   return clipped;
 }
@@ -300,33 +330,84 @@ async function downmixToStereo(buf) {
   return off.startRendering();
 }
 
+/** An <audio> element's estimate of a file's length, or null when it cannot read the format or does not say in time. @param {Blob} file */
+function mediaSeconds(file) {
+  if (typeof Audio === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    const url = URL.createObjectURL(file);
+    const finish = (/** @type {number|null} */ seconds) => {
+      clearTimeout(timer);
+      audio.onloadedmetadata = audio.onerror = null;
+      audio.removeAttribute('src'); // releases the element's decoder
+      audio.load();
+      URL.revokeObjectURL(url);
+      resolve(seconds);
+    };
+    const timer = setTimeout(() => finish(null), METADATA_TIMEOUT_MS);
+    audio.onloadedmetadata = () => finish(Number.isFinite(audio.duration) ? audio.duration : null);
+    audio.onerror = () => finish(null);
+    audio.preload = 'metadata';
+    audio.src = url;
+  });
+}
+
+/**
+ * Refuse a song that is too long before it is read as a whole. The exact check comes after the decode.
+ * @param {Blob & { name?: string }} file
+ * @param {(file: Blob) => Promise<number|null>} [estimate]
+ * @returns {Promise<number|null>} the length in seconds as far as it can be told
+ */
+export async function checkLength(file, estimate = mediaSeconds) {
+  const { container, seconds } = sniffSource(await file.slice(0, 1 << 16).arrayBuffer(), file.size);
+  const exact = (container === 'wav' || container === 'aiff') && seconds !== undefined;
+  // The browser guesses some lengths from the first frames, such as that of an MP3 with a variable bit rate.
+  const length = exact ? seconds : await estimate(file);
+  if (length !== null && length > (exact ? 1 : 2) * MAX_SONG_SECONDS) throw new SongTooLongError(length, file.name);
+  return length;
+}
+
+/** @param {string} name @param {any} e @param {string|null} container what decodeAudioData threw for the file */
+function decodeError(name, e, container) {
+  if (e?.name === 'EncodingError' && getDevice().ios && (container === 'mp4' || container === 'adts')) {
+    return new DecodeError('This iPhone or iPad could not read the file. Update iOS, or choose an MP3 or WAV file.', e);
+  }
+  return new DecodeError(`“${name}” could not be decoded as audio${e?.name === 'EncodingError' ? '' : ` (${e?.name ?? 'error'})`}.`, e);
+}
+
 /**
  * Decode a song file into the quantised 44.1 kHz stereo mix (main thread only, §2.9).
  *
  * Returns the Pcm (planar float32 SharedArrayBuffers), the int16 planes, and `s16`: one ArrayBuffer
  * holding both planes back to back, which is exactly the content of `mix.s16` (§4.3). `bytes` lets the
- * caller pass the file content it has already read (for hashing); decodeAudioData detaches it.
+ * caller pass the file content it has already read (for hashing) in an array that this function empties: the file must
+ * not stay in memory beside the decoded song.
  * @param {Blob & { name?: string }} file
- * @param {{ bytes?: ArrayBuffer, signal?: AbortSignal }} [opts]
- * @returns {Promise<{ pcm: Pcm, planes: Int16Array[], s16: ArrayBuffer, frames: number, durationS: number,
+ * @param {{ bytes?: ArrayBuffer[], float?: boolean, signal?: AbortSignal }} [opts] float: false leaves out `pcm`
+ * @returns {Promise<{ pcm: Pcm|null, planes: Int16Array[], s16: ArrayBuffer, frames: number, durationS: number,
  *   sourceRate: number, sourceChannels: number, container: string|null, clipped: number, ms: number }>}
  */
-export async function decodeFile(file, { bytes, signal } = {}) {
+export async function decodeFile(file, { bytes = [], float = true, signal } = {}) {
   const t0 = performance.now();
   signal?.throwIfAborted();
-  const data = bytes ?? await file.arrayBuffer();
+  if (!bytes.length) bytes.push(await file.arrayBuffer());
   signal?.throwIfAborted();
-  const sniff = sniffSource(data); // synchronous, before decodeAudioData detaches `data`
+  const name = file.name ?? 'This file';
+  const sniff = sniffSource(bytes[0]); // synchronous, before decodeAudioData detaches the bytes
   let buf;
   try {
-    buf = await new OfflineAudioContext(2, 1, SAMPLE_RATE).decodeAudioData(data);
+    const decoding = new OfflineAudioContext(2, 1, SAMPLE_RATE).decodeAudioData(bytes[0]);
+    bytes.length = 0; // WebKit works on a copy and detaches nothing
+    buf = await decoding;
   } catch (e) {
-    const name = /** @type {any} */ (e)?.name;
-    throw new DecodeError(`“${file.name ?? 'This file'}” could not be decoded as audio${name === 'EncodingError' ? '' : ` (${name ?? 'error'})`}.`, e);
+    throw decodeError(name, e, sniff.container);
   }
   signal?.throwIfAborted();
-  if (!buf.length) throw new DecodeError(`“${file.name ?? 'This file'}” holds no audio.`);
+  if (!buf.length) throw new DecodeError(`“${name}” holds no audio.`);
   const durationS = buf.length / SAMPLE_RATE;
+  if (sniff.container === 'mp4' && getDevice().webkit && durationS < (sniff.seconds ?? 0) - 1) {
+    throw new DecodeError('Safari read only part of this file. Convert it to WAV or FLAC first.');
+  }
   if (durationS > MAX_SONG_SECONDS) throw new SongTooLongError(durationS, file.name);
   const sourceChannels = buf.numberOfChannels;
   if (sourceChannels > 2) {
@@ -334,15 +415,15 @@ export async function decodeFile(file, { bytes, signal } = {}) {
     signal?.throwIfAborted();
   }
   const frames = buf.length;
-  const pcm = createPcm(frames, 2, SAMPLE_RATE);
-  const views = pcmViews(pcm);
+  const pcm = float ? createPcm(frames, 2, SAMPLE_RATE) : null;
+  const views = pcm && pcmViews(pcm);
   const s16 = new Int16Array(2 * frames);
   const planes = [s16.subarray(0, frames), s16.subarray(frames)];
   let clipped = 0;
   for (let c = 0; c < 2; c++) {
     // getChannelData reads (never copyFromChannel into a shared view, §0.2); mono is duplicated.
     const src = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1));
-    clipped += quantizeInto(src, views[c], planes[c]);
+    clipped += quantizeInto(src, views && views[c], planes[c]);
   }
   if (clipped) console.warn(`decode: ${clipped} samples clipped at the .s16 headroom (+6 dBFS)`);
   return {
