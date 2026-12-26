@@ -37,7 +37,7 @@ function rig() {
       if (refuse[id]) throw new DOMException('no', refuse[id]);
       const track = Object.assign(new EventTarget(), { label: `Interface ${id}`, live: true, stop() { this.live = false; } });
       opened.push({ id, track });
-      return /** @type {any} */ ({ stream: { id, getTracks: () => [track] }, track, settings: { deviceId: id, channelCount: 2 } });
+      return /** @type {any} */ ({ stream: { id, getTracks: () => [track] }, track, settings: { deviceId: id, channelCount: 2 }, release() {} });
     },
   });
   return {
