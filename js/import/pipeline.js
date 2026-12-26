@@ -991,7 +991,7 @@ export class ImportPipeline extends EventTarget {
       stage: job.stage, value: job.value ?? 0, max: job.max ?? 1, label: job.label ?? '',
       stages: Object.fromEntries(STAGES.map((s) => [s, { ...job.stages[s] }])),
       ...(job.error ? { error: job.error } : {}),
-      ...(this.#device.handheld ? {
+      ...(this.#life || this.#device.handheld ? { // the choice under "This device" can give a computer the lighter way
         question: job.question ?? null, note: job.note ?? '', songOpen: job.waiting === 'open',
         keepOpen: job.status === 'running' && !job.waiting && !job.question,
       } : {}),

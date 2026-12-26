@@ -392,6 +392,17 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.equal(p.w.inits.findLast((a) => a.rung).rung, 'cpu6');
   });
 
+  test('a computer for which the user chose "Phone" or "Tablet" shows the question too', async () => {
+    for (const tier of ['low', 'mid']) {
+      const p = await page({ tier, over: { ios: false, webkit: false, handheld: false, phone: false }, missing: ALL });
+      p.importer.importFile(song());
+      await until('the question', () => p.job()?.question);
+      p.importer.answer(p.job().jobId, 'cpu6');
+      await p.importer.whenIdle();
+      assert.equal(p.row().status, 'ready');
+    }
+  });
+
   test('Cancel at the question keeps the decoded song', async () => {
     const p = await page({ missing: ALL });
     p.importer.importFile(song());
