@@ -182,7 +182,7 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 					let method = data.shift();
 					let result = remoteMethods[method](...data);
 					if (result?.transfer) {
-						this.port.postMessage([messageId, result.value], result.transfer.filter(b => !(b instanceof SharedArrayBuffer))); // PATCH(session): SABs cannot be transferred
+						this.port.postMessage([messageId, result.value], result.transfer.filter(b => !(/* PATCH(session): absent without isolation */ typeof SharedArrayBuffer !== 'undefined' && b instanceof SharedArrayBuffer))); // PATCH(session): SABs cannot be transferred
 					} else {
 						this.port.postMessage([messageId, result]);
 					}
@@ -322,6 +322,8 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 						buffers.forEach((buffer, c) => {
 							let channelBuffer = audioBuffer[c%audioBuffer.length];
 							buffer.subarray(blockSamples).set(channelBuffer.subarray(startIndex, startIndex + count));
+							// PATCH(session): int16 chunks, scaled as PCM_SCALE in js/storage/pcm-file.js
+							if (channelBuffer instanceof Int16Array) for (let i = blockSamples, e = blockSamples + count; i < e; ++i) buffer[i] *= 2 / 32767;
 						});
 						inputSamples += count; // PATCH(session): advance across addBuffers chunks
 						audioSamples = bufferEnd;

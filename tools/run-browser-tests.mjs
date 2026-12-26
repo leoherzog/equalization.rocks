@@ -33,7 +33,7 @@ import { pathToFileURL } from 'node:url';
 import { stepFilter, stepTally } from '../test/browser/wa.mjs';
 import { LS } from '../js/contracts/constants.js';
 import { MODELS, localModelPath } from '../js/contracts/models.js';
-import { ORT_WASM, ORT_WASM_LOCAL_PATH } from '../js/util/ort.js';
+import { ORT_BUILDS } from '../js/util/ort.js';
 import {
   REPO_ROOT, appVersion, executableFor, isInsideRepo, launch, loadPlaywright, startServer,
 } from './pw.mjs';
@@ -415,10 +415,13 @@ export async function main(argv) {
       : 'real-song group: SESSION_REALSONGS is not set, so its specs report a skip');
   }
   {
-    // Pages load ORT's binary from the mirror (js/util/ort.js), so every test that runs a model needs it there.
-    const f = mounts.models && path.join(mounts.models, ...ORT_WASM_LOCAL_PATH.split('/'));
-    if (!f || !fs.existsSync(f) || fs.statSync(f).size !== ORT_WASM.bytes) {
-      info('warning: the model mirror lacks ONNX Runtime\'s binary, so every test that runs a model fails; add it with '
+    // Pages load ORT's binaries from the mirror (js/util/ort.js), so every test that runs a model needs them there.
+    const missing = Object.values(ORT_BUILDS).some(({ localPath, bytes }) => {
+      const f = mounts.models && path.join(mounts.models, ...localPath.split('/'));
+      return !f || !fs.existsSync(f) || fs.statSync(f).size !== bytes;
+    });
+    if (missing) {
+      info('warning: the model mirror lacks a binary of ONNX Runtime, so tests that run a model fail; add it with '
         + 'python3 -I tools/fetch-models.py --dest $S/models');
     }
   }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply Session's five-hunk patch (ARCHITECTURE.md section 7.9) to SignalsmithStretch.mjs.
+"""Apply Session's seven-hunk patch (ARCHITECTURE.md section 7.9) to SignalsmithStretch.mjs.
 
 Patched source: signalsmith-stretch 1.3.2, file SignalsmithStretch.mjs from the npm tarball
 (byte-identical to GitHub Signalsmith-Audio/signalsmith-stretch
@@ -21,13 +21,17 @@ Hunks:
      while the main thread holds the graph lock (probed in Chromium 159), which moved the read
      window back one quantum for that block. process() keeps the predicted frame of its next
      call and uses it when the scope's reading is behind it (the capture-processor.js method).
+  6. method replies again (it edits the line of hunk 3): a page without cross-origin isolation
+     has no SharedArrayBuffer, so naming it there threw ReferenceError and dropBuffers() never replied.
+  7. process() read loop: scale int16 chunks to the float32 values of js/storage/pcm-file.js
+     (2/32767 is its PCM_SCALE), so the stems can stay in memory as int16.
 
 Usage:
   python3 -I tools/patch-stretch.py <upstream SignalsmithStretch.mjs> <output path>
 
 Checks (each failure exits with status 1 and writes nothing):
   - the input's SHA-256 equals INPUT_SHA256;
-  - every hunk's `old` text occurs exactly once;
+  - every hunk's `old` text occurs exactly once in the text that the hunks before it leave;
   - the output's SHA-256 equals OUTPUT_SHA256.
 Run it with `python3 -I`: the input is downloaded data.
 """
@@ -37,7 +41,7 @@ import os
 import sys
 
 INPUT_SHA256 = '97530b11d5bc01015af4cde40d6aa55ff10c40aa1294ca4c8c5762027d517a46'
-OUTPUT_SHA256 = '99652fb3168210f992423c4538f43631d4b3b830200d38967699e13f838463c8'
+OUTPUT_SHA256 = 'db2a2576ab611569ac1edb9285b40dd28ccbe27185d3ac70bbfa01b95432da8f'
 MARKER = 'PATCH(session)'
 
 HUNKS = [
@@ -92,6 +96,18 @@ HUNKS = [
         "\t\t\tif (this.sessionNextFrame !== undefined && clockFrame < this.sessionNextFrame) clockFrame = this.sessionNextFrame;\n"
         "\t\t\tthis.sessionNextFrame = clockFrame + outputList[0][0].length;\n"
         "\t\t\tlet outputTime = clockFrame/sampleRate + this.outputLatencySeconds;\n",
+    ),
+    (
+        'hunk 6 (method replies: SharedArrayBuffer may not exist)',
+        "result.transfer.filter(b => !(b instanceof SharedArrayBuffer))",
+        "result.transfer.filter(b => !(/* PATCH(session): absent without isolation */ typeof SharedArrayBuffer !== 'undefined' && b instanceof SharedArrayBuffer))",
+    ),
+    (
+        'hunk 7 (process: int16 chunks)',
+        "\t\t\t\t\t\t\tbuffer.subarray(blockSamples).set(channelBuffer.subarray(startIndex, startIndex + count));\n",
+        "\t\t\t\t\t\t\tbuffer.subarray(blockSamples).set(channelBuffer.subarray(startIndex, startIndex + count));\n"
+        "\t\t\t\t\t\t\t// PATCH(session): int16 chunks, scaled as PCM_SCALE in js/storage/pcm-file.js\n"
+        "\t\t\t\t\t\t\tif (channelBuffer instanceof Int16Array) for (let i = blockSamples, e = blockSamples + count; i < e; ++i) buffer[i] *= 2 / 32767;\n",
     ),
 ]
 

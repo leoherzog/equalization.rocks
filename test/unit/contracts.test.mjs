@@ -26,7 +26,7 @@ import {
 import { Grid } from '../../js/contracts/grid.js';
 import { createRpcClient, serveRpc, withTransfer } from '../../js/util/rpc.js';
 import { getWorker, terminateWorker, freshWorker, isAlive, setWorkerFactory, workerUrl } from '../../js/util/worker-pool.js';
-import { ORT_WASM, ORT_WASM_INTEGRITY, ORT_WASM_LOCAL_PATH, ortWasmUrls, fetchOrtWasm } from '../../js/util/ort.js';
+import { ORT_BUILDS, ORT_WASM, ORT_WASM_INTEGRITY, ORT_WASM_LOCAL_PATH, ortWasmUrls, fetchOrtWasm, importOrt } from '../../js/util/ort.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const FIXTURE = path.join(ROOT, 'test/fixtures/analysis-basic.json');
@@ -1338,6 +1338,53 @@ describe('ORT binary (js/util/ort.js)', () => {
     const urls = ortWasmUrls('hf');
     urls.pop();
     assert.equal(ortWasmUrls('hf').length, 2, 'callers get a copy');
+  });
+
+  test('the plain build has its own entry, pin and URLs', () => {
+    const { wasm, webgpu } = ORT_BUILDS;
+    assert.deepEqual([webgpu.entry, wasm.entry], ['ort.webgpu.min.mjs', 'ort.wasm.min.mjs']);
+    assert.equal(wasm.bytes, 14848852);
+    assert.equal(wasm.integrity, `sha256-${Buffer.from('4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d', 'hex').toString('base64')}`);
+    assert.deepEqual(ortWasmUrls('hf', undefined, 'wasm'), [
+      'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.wasm',
+      'https://unpkg.com/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.wasm',
+    ]);
+    assert.deepEqual(ortWasmUrls('local', 'http://localhost:8642', 'wasm'),
+      ['http://localhost:8642/_models/onnxruntime-web@1.31.1/ort-wasm-simd-threaded.wasm']);
+    assert.throws(() => ortWasmUrls('hf', undefined, /** @type {any} */ ('jspi')), /unknown ORT build: jspi/);
+  });
+
+  test('importOrt loads each build once per source, with the binary of that build', async () => {
+    await withFetch((url) => new Response(url), async (calls) => {
+      const [desktop, again, plain] = await Promise.all([importOrt(), importOrt({ source: 'hf', build: 'webgpu' }), importOrt({ build: 'wasm' })]);
+      assert.equal(desktop, again);
+      assert.notEqual(desktop, plain);
+      assert.deepEqual(calls.map((c) => c.url), [ORT_BUILDS.webgpu.urls[0], ORT_BUILDS.wasm.urls[0]]);
+      assert.deepEqual(calls.map((c) => c.init.integrity), [ORT_BUILDS.webgpu.integrity, ORT_BUILDS.wasm.integrity]);
+      const text = (ort) => new TextDecoder().decode(ort.env.wasm.wasmBinary);
+      assert.deepEqual([desktop, plain].map(text), [ORT_BUILDS.webgpu.urls[0], ORT_BUILDS.wasm.urls[0]]);
+    });
+  });
+
+  test('maxPages lowers the maximum of shared memories in this realm, and null leaves WebAssembly alone', async () => {
+    const { Memory } = WebAssembly;
+    const grows = (d, by) => { try { new WebAssembly.Memory(d).grow(by); return true; } catch { return false; } };
+    try {
+      await withFetch(() => new Response('x'), async () => {
+        await importOrt({ build: 'wasm' });
+        assert.equal(WebAssembly.Memory, Memory, 'untouched without maxPages');
+        await importOrt({ build: 'wasm', maxPages: 4 });
+        assert.equal(grows({ initial: 1, maximum: 65536, shared: true }, 3), true);
+        assert.equal(grows({ initial: 1, maximum: 65536, shared: true }, 4), false, 'capped at 4 pages');
+        assert.equal(grows({ initial: 1, maximum: 65536 }, 4), true, 'a private memory is left alone');
+        assert.equal(grows({ initial: 1, maximum: 2, shared: true }, 2), false, 'a lower maximum stays');
+        await importOrt({ build: 'wasm', maxPages: 6 });
+        assert.equal(grows({ initial: 1, maximum: 65536, shared: true }, 5), true, 'the last call counts');
+        assert.throws(() => importOrt({ maxPages: 0 }), RangeError);
+      });
+    } finally {
+      WebAssembly.Memory = Memory;
+    }
   });
 
   test('fetchOrtWasm asks with integrity, no credentials and no referrer, and falls back to the next URL', async () => {
