@@ -1,14 +1,17 @@
 // The shared AudioContext (ARCHITECTURE.md §2.10, [IN §8.2], [GF §8]).
 //
-// - One context per page: `new AudioContext({sampleRate: 44100, latencyHint: 'interactive',
-//   renderSizeHint, sinkId})`. renderSizeHint is read only at construction, so a different render size
-//   needs a reload.
-// - It is resumed on the first user gesture (autoplay policy).
+// - One context per page: `new AudioContext({sampleRate: 44100, latencyHint, renderSizeHint, sinkId})`. The hint is
+//   'interactive', on Android 'playback' with the setting `audioBuffer: 'steady'`. Both hints are read only at
+//   construction, so another render size needs a reload, another buffer `session.restartAudio()`.
+// - A touch or key wakes it while it has never run (autoplay policy) and after every stop that the app did not make
+//   (§15.6). That starts no song. After `sleepSharedContext()` no touch wakes it, only the app.
 // - `setSink(id)` switches the output and emits `EV.SINK_CHANGED` on the bus (follow mode turns off and
 //   the calibration key changes, §8.6).
 // - `outputLooksBluetooth(ctx)`: null until at least 1 s of audio has been output since the context
 //   started or the sink last changed (outputLatency reads 0 before audio flows), then outputLatency > 60 ms.
 
+import { ensureRunning, suspendOwn, usePlayback, watchContext } from '../../shared/audio-session.js';
+import { getDevice } from '../../shared/device.js';
 import { SAMPLE_RATE } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 
@@ -16,11 +19,17 @@ import { EV, emit } from '../contracts/events.js';
 export const BLUETOOTH_LATENCY_S = 0.06;
 /** Audio that must have been output before outputLatency is trusted. */
 export const LATENCY_SETTLE_S = 1;
+/** How long closing a context may take: while a call has the audio it may never end. */
+const CLOSE_MS = 1000;
+/** What may wake the context. A touch counts as an activation from `pointerup` on, a mouse button from `pointerdown` on. */
+const GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
 
 /** @type {AudioContext|null} */
 let shared = null;
 /** @type {Promise<AudioContext> | null} */
 let creating = null;
+/** The gestures that wake the shared context. @type {ReturnType<typeof resumeOnGesture>|null} */
+let gestures = null;
 /** @type {EventTarget|null} */
 let busRef = null;
 /** Context time from which outputLatency is trusted (+ LATENCY_SETTLE_S). @type {WeakMap<BaseAudioContext, number>} */
@@ -58,38 +67,38 @@ function sinkChanged(ctx, sinkId) {
 }
 
 /**
- * Resume `ctx` on the first pointerdown or keydown on `target` (autoplay policy).
+ * Wake `ctx` on a touch or key on `target`: now, unless it runs, and again after every stop that the app did not make.
  * @param {AudioContext} ctx
  * @param {EventTarget} [target]
- * @returns {() => void} remove the listeners
+ * @returns {{ arm(): void, disarm(): void, end(): void }} disarm: until the next external stop; end: for good
  */
 export function resumeOnGesture(ctx, target = globalThis) {
-  if (!target?.addEventListener) return () => {};
-  const events = ['pointerdown', 'keydown', 'touchend'];
-  const handler = () => {
-    if (ctx.state === 'suspended') ctx.resume().catch((e) => console.warn('AudioContext.resume failed', e));
-    if (ctx.state !== 'suspended') remove();
+  const wake = async () => {
+    if (await ensureRunning(ctx) === 'running') disarm();
   };
-  const remove = () => events.forEach((e) => target.removeEventListener(e, handler, true));
-  events.forEach((e) => target.addEventListener(e, handler, true));
-  return remove;
+  const arm = () => { for (const e of GESTURES) target.addEventListener?.(e, wake, true); };
+  const disarm = () => { for (const e of GESTURES) target.removeEventListener?.(e, wake, true); };
+  const off = watchContext(ctx, { onExternalStop: (state) => { if (state !== 'closed') arm(); } });
+  if (ctx.state !== 'running') arm();
+  return { arm, disarm, end() { off(); disarm(); } };
 }
 
 /**
  * The page's AudioContext, created on first call.
- * @param {{ sinkId?: string, renderSize?: string|number, bus?: EventTarget }} [o]
+ * @param {{ sinkId?: string, renderSize?: string|number, audioBuffer?: 'fast'|'steady', bus?: EventTarget }} [o]
  * @returns {Promise<AudioContext>}
  */
-export async function getSharedContext({ sinkId = '', renderSize = 'default', bus } = {}) {
+export async function getSharedContext({ sinkId = '', renderSize = 'default', audioBuffer = 'fast', bus } = {}) {
   if (bus) setContextBus(bus);
   if (shared) return shared;
   if (creating) return creating;
   creating = (async () => {
     const rs = normalizeRenderSize(renderSize);
     /** @type {AudioContextOptions & { renderSizeHint?: string|number }} */
-    const opts = { sampleRate: SAMPLE_RATE, latencyHint: 'interactive' };
+    const opts = { sampleRate: SAMPLE_RATE, latencyHint: getDevice().android && audioBuffer === 'steady' ? 'playback' : 'interactive' };
     if (typeof BaseAudioContext !== 'undefined' && 'renderQuantumSize' in BaseAudioContext.prototype) opts.renderSizeHint = rs;
     let ctx;
+    usePlayback();
     if (sinkId) {
       try {
         ctx = new AudioContext({ ...opts, sinkId });
@@ -102,7 +111,7 @@ export async function getSharedContext({ sinkId = '', renderSize = 'default', bu
     settleFrom.set(ctx, 0);
     lastSink.set(ctx, typeof ctx.sinkId === 'string' ? ctx.sinkId : '');
     ctx.addEventListener?.('sinkchange', () => sinkChanged(ctx, typeof ctx.sinkId === 'string' ? ctx.sinkId : ''));
-    if (ctx.state === 'suspended') resumeOnGesture(ctx);
+    gestures = resumeOnGesture(ctx);
     return ctx;
   })();
   try {
@@ -115,6 +124,30 @@ export async function getSharedContext({ sinkId = '', renderSize = 'default', bu
 /** The shared context if it exists (never creates one). @returns {AudioContext|null} */
 export function peekSharedContext() {
   return shared;
+}
+
+/** Suspend the shared context because the app wants it. No touch on the page wakes it then. */
+export async function sleepSharedContext() {
+  if (!shared) return;
+  gestures?.disarm();
+  await suspendOwn(shared);
+}
+
+/** Wake the shared context without a song. When that fails, the next touch or key tries again. */
+export async function wakeSharedContext() {
+  if (!shared) return;
+  gestures?.arm();
+  if (await ensureRunning(shared) === 'running') gestures?.disarm();
+}
+
+/** Close the shared context and forget it: the next getSharedContext() makes a new one. */
+export async function closeSharedContext() {
+  const ctx = shared;
+  if (!ctx) return;
+  shared = null;
+  gestures?.end();
+  gestures = null;
+  await Promise.race([ctx.close().catch(() => {}), new Promise((resolve) => { setTimeout(resolve, CLOSE_MS); })]);
 }
 
 /**
