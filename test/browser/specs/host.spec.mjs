@@ -9,6 +9,7 @@
 // start Session even when the filter selects only the host-tab steps.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { dialogHidden, dialogShown, enabled, innerAttr, openSession, selectTab, selectView, setValue, wantStep } from '../wa.mjs';
@@ -198,7 +199,7 @@ export default async ({ page, baseURL, log }) => {
     await ready();
     metrics.preloadDefined = await page.evaluate(() => Object.fromEntries(
       document.getElementById('app').dataset.waPreload.split(' ').map((tag) => [tag, Boolean(customElements.get(tag))])));
-    // mountSession() waits at most 2 s for the components; on a slow kit fetch one may still be loading.
+    // mountSession() goes on 2 s after the last component that came; on a slow kit fetch one may still be loading.
     metrics.undefinedAtReady = await page.evaluate(() => [...new Set([...document.querySelectorAll('#app :not(:defined), #session-overlays :not(:defined)')].map((e) => e.localName))]);
     await page.waitForFunction(() => !document.querySelector('#app :not(:defined), #session-overlays :not(:defined)'), null, { timeout: 15000 }).catch(() => {});
     const s = await state();
@@ -534,6 +535,36 @@ export default async ({ page, baseURL, log }) => {
     await pick('#mx-reload', 'a.wav', silentWav(1));
     await page.waitForSelector('#mx-notices wa-callout[variant="danger"]', { timeout: 10000 }).catch(() => {});
     check(await page.evaluate(() => document.getElementById('mx-unpack').hidden), 'the status line kept moving after the audio engine failed');
+  });
+
+  await step('mixer drops', async () => {
+    await open('/#mixer');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mixer-drops-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'folder'));
+      for (const name of ['a.wav', 'folder/c.wav', 'folder/d.wav']) fs.writeFileSync(path.join(dir, name), silentWav(1));
+      fs.writeFileSync(path.join(dir, 'notes.txt'), 'not audio');
+      const cdp = await page.context().newCDPSession(page);
+      const drop = async (id, names) => {
+        await page.locator(id).scrollIntoViewIfNeeded();
+        const { x, y, width, height } = await page.locator(id).boundingBox();
+        const data = { items: [], files: names.map((name) => path.join(dir, name)), dragOperationsMask: 1 };
+        for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x: x + width / 2, y: y + height / 2, data });
+      };
+      const notices = () => page.evaluate(() => [...document.querySelectorAll('#mx-root wa-callout')].filter((c) => c.checkVisibility()).map((c) => c.textContent.trim()));
+      await page.evaluate(() => { navigator.gpu.requestAdapter = async () => null; });
+      await drop('#mx-split', ['a.wav', 'notes.txt']);
+      await page.waitForSelector('#mx-empty wa-callout', { timeout: 5000 }).catch(() => {});
+      const refused = await notices();
+      check(refused.length === 1 && /no graphics processor/.test(refused[0]), `a song and a text file on Split showed ${JSON.stringify(refused)}`);
+      // The refused file of that drop is no business of the next one.
+      await drop('#mx-load', ['folder']);
+      await page.waitForFunction(() => document.querySelectorAll('#mx-strips .strip').length === 2 && !document.getElementById('mx-start').disabled, null, { timeout: 20000 });
+      const folder = await notices();
+      check(folder.length === 0, `a folder of tracks showed ${JSON.stringify(folder)}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   await step('leaving a host tab stops its audio', async () => {

@@ -59,6 +59,8 @@ To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style
 - ⏳ Playback can start a few seconds after loading while the rest unpacks in the background
 - ⏯️ Start, Stop, and a seek bar for the whole session
 - 🔊 A Master card with shared reverb and echo, a master fader, and stereo meters
+- 📱 On a phone, narrow strips with the fader, mute and solo; tap a track's name for the rest
+- 💾 Open the last mix again after you closed the tab, with its faders and settings
 
 The Mixer needs Chrome 103, Firefox 114, Safari 16.4, or newer. Unpacked tracks live in your browser's storage until you load another session, so a large session can need a few gigabytes of free disk space. A private window keeps them in memory instead.
 

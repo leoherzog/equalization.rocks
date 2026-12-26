@@ -2,11 +2,17 @@
 // mixer-worker.js unpacks and serves the audio, and each track plays through a `track-player` node from
 // mixer-worklet.js; every node starts on the same context frame, so the tracks stay sample-aligned. A split session
 // instead takes one finished song, which separation-worker.js splits into six stems on the GPU while they play.
+// The last complete session can be opened again with its desk after the tab was closed.
 
 import { EFFECTS, makeImpulseResponse, makeDistortionCurve, signedDb } from './effects.js';
-import { onRoute } from './tabs.js';
+import { activeTab, onRoute } from './tabs.js';
+import { audioAccept, splitAccepted } from './shared/accept.js';
+import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from './shared/audio-session.js';
+import { isCoarse } from './shared/device.js';
+import { holdPlaying, withHeavyLock } from './shared/heavy-lock.js';
 import { lastInput } from './shared/input-mode.js';
 import { isSliderDragging } from './shared/touch-sliders.js';
+import { holdAwake } from './shared/wake-lock.js';
 
 const FLOOR_DB = -60;
 const GATE_OFF = -80;
@@ -25,8 +31,14 @@ const METER_STEP_DB = 0.5;
 const DRIVE_HEADROOM = 4;
 // Private windows keep unpacked audio in memory, so the threshold is sized for RAM rather than disk.
 const STORAGE_WARN_BYTES = 1.5e9;
-const ACCEPT = '.zip,.wav,.wave,.aif,.aiff,.aifc,.flac,.mp3,.m4a,.ogg,.opus,audio/*';
-const SPLIT_ACCEPT = '.wav,.wave,.aif,.aiff,.aifc,.flac,.mp3,.m4a,.ogg,.opus,audio/*';
+// The worklet keeps up to four seconds of each track, as floats.
+const TRACK_BYTES_PER_FRAME = 4 * 4;
+const ACCEPT = audioAccept({ extra: ['.zip', '.wave', '.aifc'] });
+const SPLIT_ACCEPT = audioAccept({ extra: ['.wave', '.aifc'] });
+// The last complete session: { v: 1, name, desk }, where `name` is its PCM file.
+const MIX_KEY = 'equalization.mix';
+const DESK_SAVE_MS = 500;
+const PLACE_SAVE_S = 5;
 // Bounds main's copies of the decoded song and the separation worker's copy of the whole song. The length is read
 // before the decode too, since decodeAudioData holds the whole song as floats before it reports one.
 const SPLIT_MAX_SECONDS = 15 * 60;
@@ -42,6 +54,8 @@ const STEMS = [
 ];
 const LEVEL_ATTRS = `class="level" min="${FLOOR_DB}" max="0" low="-18" high="-3" optimum="${FLOOR_DB}" value="${FLOOR_DB}"`;
 const FADER_ATTRS = `class="fader wa-visually-hidden-hint" orientation="vertical" size="xs" label="Volume" min="${FLOOR_DB}" max="6" step="0.5" tooltip-placement="right"`;
+// A phone or a tablet held sideways has no room for whole strips, so it gets the compact desk, as in styles.css.
+const compact = matchMedia('(pointer: coarse) and ((width < 48rem) or (height < 50rem))');
 
 const TIPS = {
   name: 'One recorded track. Its controls run top to bottom in the order the sound flows through them, except Delay and Reverb, which pick up the sound after Pan and Volume, so turning a track down also turns down its echo and reverb.',
@@ -95,6 +109,7 @@ const SPLIT_ERRORS = {
 };
 
 const percent = (v) => `${v}%`;
+const baseName = (file) => file.name.replace(/\.[^.]*$/, '');
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const FORMATS = {
@@ -126,12 +141,24 @@ const KNOBS = [
   { key: 'reverb', label: 'Reverb', min: 0, max: 100 },
 ];
 
+const MASTER_KNOBS = [
+  { key: 'decay', label: 'Reverb decay', min: 0.1, max: 5, step: 0.1 },
+  { key: 'time', label: 'Delay time', min: 10, max: 1000, step: 10 },
+  { key: 'feedback', label: 'Delay feedback', min: 0, max: 90 },
+];
+
+const FADER = { key: 'fader', min: FLOOR_DB, max: 6 };
+
 const dbToGain = (db) => (db <= FLOOR_DB ? 0 : 10 ** (db / 20));
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 // Screen readers announce a control's hint, so it carries the teaching text; wa-visually-hidden-hint hides it on screen.
 const hintAttr = (key) => `hint="${escapeHtml(TIPS[key])}"`;
 const calloutHtml = (variant, size, message, icon = 'triangle-exclamation') =>
   `<wa-callout variant="${variant}" size="${size}"><wa-icon slot="icon" name="${icon}"></wa-icon>${escapeHtml(message)}</wa-callout>`;
+
+/** One slider for each control of a track or of Master. */
+const knobsHtml = (owner, knobs, values, attrs, after = () => '') => knobs.map(({ key, label, min, max, step = 1 }) => `
+    <wa-slider id="mx-${owner}-${key}" data-tip="${key}" ${attrs} label="${label}" ${hintAttr(key)} min="${min}" max="${max}" step="${step}" value="${values[key]}"${min < 0 && max > 0 ? ' indicator-offset="0"' : ''}></wa-slider>${after(key)}`).join('');
 
 /** A file picker's dropzone content. The picker's label does not name its button, so the text does, out of sight. */
 const dropzoneHtml = (label, text) => `<wa-icon slot="dropzone" name="upload" class="wa-font-size-2xl"></wa-icon>
@@ -154,12 +181,18 @@ root.innerHTML = `
       <p>
         Songs are usually recorded one instrument at a time, each on its own track.
         Mixing balances those tracks into one finished song. If you only have the finished song,
-        the Mixer can split it into instrument stems for you. Your files stay on this computer.
+        the Mixer can split it into instrument stems for you. Your files stay on this device.
       </p>
+      <div id="mx-last" hidden>
+        <div class="wa-cluster wa-gap-s">
+          <wa-button id="mx-reopen" variant="brand"><wa-icon slot="start" name="clock-rotate-left"></wa-icon>Open the last mix</wa-button>
+          <span id="mx-last-title" class="wa-caption-m"></span>
+        </div>
+      </div>
       <wa-file-input id="mx-load" label="Load a session" hint="A .zip of WAV or AIFF files, or several audio files." multiple accept="${ACCEPT}">
         ${dropzoneHtml('Load a session', 'Drop files here or click to browse')}
       </wa-file-input>
-      <wa-file-input id="mx-split" label="Split a song into stems" hint="${escapeHtml(HAS_WEBGPU ? 'One finished song, split on this computer into drums, bass, guitar, piano, vocals, and everything else. The first split downloads a 216 MB model from Hugging Face; your song is never uploaded.' : NO_WEBGPU)}" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}>
+      <wa-file-input id="mx-split" label="Split a song into stems" hint="${escapeHtml(HAS_WEBGPU ? 'One finished song, split on this device into drums, bass, guitar, piano, vocals, and everything else. The first split downloads a 216 MB model from Hugging Face; your song is never uploaded.' : NO_WEBGPU)}" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}>
         ${dropzoneHtml('Split a song into stems', 'Drop a file here or click to browse')}
       </wa-file-input>
       <div id="mx-empty-notices" aria-live="polite"></div>
@@ -167,7 +200,7 @@ root.innerHTML = `
   </div>
   <div id="mx-session" hidden>
     <div class="wa-stack wa-gap-s">
-      <div class="wa-flank">
+      <div id="mx-toolbar" class="wa-flank">
         <div class="wa-cluster wa-gap-xs">
           <wa-button id="mx-start" variant="brand" size="s" disabled><wa-icon slot="start" name="play"></wa-icon>Start</wa-button>
           <wa-tooltip for="mx-start">${TIPS.start}</wa-tooltip>
@@ -188,11 +221,11 @@ root.innerHTML = `
               </div>
             </div>
             <wa-file-input id="mx-reload" size="xs" multiple accept="${ACCEPT}">
-              <span slot="dropzone" class="wa-cluster wa-gap-xs wa-caption-m"><wa-icon name="folder-open"></wa-icon>Load another session</span>
+              <span slot="dropzone" class="wa-cluster wa-gap-xs wa-caption-m"><wa-icon name="folder-open"></wa-icon><span>Load another session</span></span>
             </wa-file-input>
             <wa-tooltip id="mx-reload-tip" for="mx-reload">${TIPS.reload}</wa-tooltip>
             <wa-file-input id="mx-resplit" size="xs" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}>
-              <span slot="dropzone" class="wa-cluster wa-gap-xs wa-caption-m"><wa-icon name="scissors"></wa-icon>Split a song</span>
+              <span slot="dropzone" class="wa-cluster wa-gap-xs wa-caption-m"><wa-icon name="scissors"></wa-icon><span>Split a song</span></span>
             </wa-file-input>
             <wa-tooltip for="mx-resplit">${TIPS.resplit}</wa-tooltip>
           </div>
@@ -205,6 +238,7 @@ root.innerHTML = `
         </wa-scroller>
         <div id="mx-master"></div>
       </div>
+      <div id="mx-panel" hidden></div>
     </div>
   </div>`;
 
@@ -224,6 +258,8 @@ const emptyNoticesEl = document.getElementById('mx-empty-notices');
 const noticesEl = document.getElementById('mx-notices');
 const stripsEl = document.getElementById('mx-strips');
 const masterSlot = document.getElementById('mx-master');
+const panelEl = document.getElementById('mx-panel');
+const lastEl = document.getElementById('mx-last');
 
 seek.valueFormatter = clock;
 
@@ -234,7 +270,15 @@ seek.valueFormatter = clock;
 function notice(variant, message, icon) {
   const parent = mix ? noticesEl : emptyNoticesEl;
   parent.insertAdjacentHTML('beforeend', calloutHtml(variant, 's', message, icon));
-  return parent.lastElementChild;
+  const callout = parent.lastElementChild;
+  // On a touch screen the strips fill the window, so the place above them is out of it or behind the toolbar.
+  if (isCoarse()) reveal(callout);
+  return callout;
+}
+
+/** Scrolls to a new callout. The kit loads wa-callout on first use, and it has its full height only once it has rendered. */
+function reveal(callout) {
+  customElements.whenDefined('wa-callout').then(() => callout.updateComplete).then(() => callout.scrollIntoView({ block: 'nearest' }));
 }
 
 /**
@@ -271,19 +315,29 @@ let pickId = 0;
 let refusal = null;
 let mix = null;
 
-/** Closes the current session and opens an empty one with its own worker, shared by `load()` and `split()`. */
-function startSession() {
+/**
+ * Closes the current session and opens an empty one with its own worker, shared by `load()`, `split()` and `reopen()`.
+ * @param {string} title What the system's media controls call the session.
+ */
+function startSession(title) {
   const session = ++loadId;
   const focused = document.activeElement;
-  const focusLost = [emptyEl, noticesEl, stripsEl, masterSlot].some((el) => el.contains(focused));
+  const focusLost = [emptyEl, noticesEl, stripsEl, masterSlot, panelEl].some((el) => el.contains(focused));
   teardown();
   const worker = new Worker('mixer-worker.js', { type: 'module' });
   const m = {
-    id: session, worker, ctx: null, rate: 0, strips: [], state: 'opening',
-    position: 0, duration: 0, frontier: 0, done: false, ready: false,
-    generation: 0, transport: null, primeWait: null, decay: 2, delaySeconds: 0.35, feedbackGain: 0.35,
-    autoStopTimer: 0, suspendTimer: 0, seekTimer: 0, shownSecond: null,
+    id: session, title, worker, ctx: null, rate: 0, strips: [], state: 'opening',
+    position: 0, duration: 0, frontier: 0, done: false, ready: false, lost: false,
+    generation: 0, transport: null, primeWait: null, master: null, open: null,
+    autoStopTimer: 0, suspendTimer: 0, seekTimer: 0, deskTimer: 0, shownSecond: null,
     files: null, split: null, separator: null, asWav: null, songLength: null,
+    // The PCM file of a complete session, and the desk that a reopened one had.
+    saved: null, desk: null,
+    // What the unpacked audio takes in all, and what of it is in memory, in a browser without OPFS.
+    bytes: 0, memory: 0, warned: false,
+    unwatch: null, media: null, playHolds: null, stopNotice: null,
+    // Until endLoad(): the screen stays on, and an import of Session Musician waits.
+    awake: holdAwake('mixer-load'), loading: new AbortController(), unpacked: null,
   };
   mix = m;
   worker.onmessage = (e) => {
@@ -314,8 +368,16 @@ function startSession() {
   return m;
 }
 
+/** Nothing more is unpacked, so the screen may go dark and an import may go on. Idempotent. */
+function endLoad(m) {
+  m.awake();
+  m.loading.abort();
+  m.unpacked?.();
+}
+
 /** Ends a session that cannot go on: hides the status line, stops a split and says why. */
 function failSession(m, message) {
+  endLoad(m);
   unpackEl.hidden = true;
   if (m.split) stopSplit(m);
   announce('');
@@ -324,7 +386,7 @@ function failSession(m, message) {
 
 function load(files) {
   pickId++;
-  const m = startSession();
+  const m = startSession(files.length === 1 ? baseName(files[0]) : `${files.length} tracks`);
   announce('Loading the session');
   m.files = Array.from(files);
   m.worker.postMessage({ type: 'open', files });
@@ -335,6 +397,11 @@ function teardown() {
   mix = null;
   stopMeters();
   if (!m) return;
+  if (m.deskTimer) saveDesk(m);
+  endLoad(m);
+  releasePlay(m);
+  m.media?.release();
+  m.unwatch?.();
   clearTimeout(m.autoStopTimer);
   clearTimeout(m.suspendTimer);
   clearTimeout(m.seekTimer);
@@ -345,13 +412,17 @@ function teardown() {
   stripObserver.disconnect();
   stripsEl.replaceChildren();
   masterSlot.replaceChildren();
+  panelEl.replaceChildren();
+  panelEl.hidden = true;
   noticesEl.replaceChildren();
 }
 
 function onWorkerMessage(m, msg) {
   if (msg.type === 'tracks') onTracks(m, msg.tracks);
+  else if (msg.type === 'reopened') onTracks(m, msg.tracks, msg.rate);
   else if (msg.type === 'format') onFormat(m, msg.id, msg.channels, msg.frames);
-  else if (msg.type === 'progress') onProgress(m, msg.frontier, msg.done);
+  else if (msg.type === 'progress') onProgress(m, msg);
+  else if (msg.type === 'saved') onSaved(m, msg.name);
   else if (msg.type === 'decode') onDecode(m, msg.id, msg.blob);
   else if (msg.type === 'as-wav') m.asWav?.(msg.blob);
   else if (msg.type === 'length') m.songLength?.(msg.seconds);
@@ -374,21 +445,32 @@ function sessionRate(tracks) {
   return 0;
 }
 
-async function onTracks(m, tracks) {
+/**
+ * @param {Array} tracks The worker's track list.
+ * @param {number|null} [saved] The rate of a reopened session, whose audio is stored at it.
+ */
+async function onTracks(m, tracks, saved = null) {
   if (!tracks.length) {
+    endLoad(m);
     unpackEl.hidden = true;
     announce('');
     notice('warning', 'No audio files were found. Choose a .zip of WAV or AIFF files, or several audio files.');
     return;
   }
   // Stems come out at the model's rate, and a streaming track needs the context at exactly that rate.
-  const rate = m.split ? m.split.rate : sessionRate(tracks);
+  const rate = saved ?? (m.split ? m.split.rate : sessionRate(tracks));
+  usePlayback();
   try {
     m.ctx = rate ? new AudioContext({ sampleRate: rate, latencyHint: LATENCY }) : new AudioContext({ latencyHint: LATENCY });
   } catch {
     failSession(m, `This browser cannot mix audio recorded at ${rate} Hz.`);
     return;
   }
+  m.unwatch = watchContext(m.ctx, {
+    onExternalStop: () => stopOutside(m),
+    onRemotePlay: () => playRemote(m),
+  });
+  m.media = claimMedia({ title: m.title, onPlay: () => playRemote(m), onPause: () => stopOutside(m) });
   try {
     // Constructing an AudioWorkletNode before this resolves throws.
     await m.ctx.audioWorklet.addModule('mixer-worklet.js');
@@ -403,23 +485,50 @@ async function onTracks(m, tracks) {
   // The stems sum back to the song's own level, so a split session's master starts at 0 dB.
   buildMaster(m, m.split ? 1 : playable);
   buildStrips(m, tracks);
-  warnStorage(m, tracks);
+  if (!saved) {
+    // The worker folds more than two channels into stereo.
+    for (const t of tracks) if (m.strips[t.id].streaming) countStorage(m, Math.min(t.channels, 2), t.frames * (m.rate / t.rate));
+    warnStorage(m);
+  }
   offerSplit(m, tracks);
   m.state = 'stopped';
-  m.worker.postMessage({ type: 'extract', sampleRate: m.rate });
+  // A split runs without the lock, and a reopened session has nothing to unpack.
+  if (m.split || saved) m.worker.postMessage({ type: 'extract', sampleRate: m.rate });
+  else unpack(m);
   scheduleSuspend(m);
   updateTransport();
 }
 
-function warnStorage(m, tracks) {
-  let bytes = 0;
-  for (const t of tracks) {
-    const k = t.kind === 'pcm' ? t.rate / m.rate : 0;
-    // The worker folds more than two channels into stereo.
-    if (STREAM_FACTORS.includes(k)) bytes += Math.ceil(t.frames / k) * Math.min(t.channels, 2) * 2;
-  }
-  if (bytes <= STORAGE_WARN_BYTES) return;
-  notice('warning', `This session unpacks to about ${(bytes / 1e9).toFixed(1)} GB. The browser keeps that in its own storage while you mix, and a private window keeps it in memory, so it may run out of room.`);
+/**
+ * Has the worker unpack the session. On a phone or tablet this first waits for an import of Session Musician to pause,
+ * and the import then waits until endLoad().
+ */
+function unpack(m) {
+  const { signal } = m.loading;
+  const start = () => {
+    if (signal.aborted) return undefined;
+    setStatus('Unpacking', 'Unpacking', null);
+    m.worker.postMessage({ type: 'extract', sampleRate: m.rate });
+    return new Promise((resolve) => { m.unpacked = resolve; });
+  };
+  const onWait = () => {
+    if (signal.aborted) return;
+    setStatus('Unpacking', 'Waiting for the import to pause', null);
+    announce('Waiting for the import to pause');
+  };
+  // Refused only when the session ended meanwhile, or by a browser that blocks the site's storage.
+  withHeavyLock('mixer-load', start, { onWait, signal }).catch(start);
+}
+
+/** Adds a track's stored size, two bytes a sample. A track that the browser decodes tells its length only then. */
+function countStorage(m, channels, frames) {
+  m.bytes += Math.ceil(frames) * channels * 2;
+}
+
+function warnStorage(m) {
+  if (m.warned || m.bytes <= STORAGE_WARN_BYTES) return;
+  m.warned = true;
+  notice('warning', `This session unpacks to at least ${(m.bytes / 1e9).toFixed(1)} GB. The browser keeps that in its own storage while you mix, and a private window keeps it in memory, so it may run out of room.`);
 }
 
 // One loose song was probably meant to be split; splitting is never chosen for the user.
@@ -440,6 +549,10 @@ function onFormat(m, id, channels, frames) {
   const t = m.strips[id];
   if (t.failed) return;
   t.card.querySelector('wa-progress-bar')?.remove();
+  if (!t.streaming) {
+    countStorage(m, channels, frames);
+    warnStorage(m);
+  }
   if (frames > m.duration) {
     m.duration = frames;
     seek.max = Math.ceil((frames / m.rate) * 10) / 10;
@@ -450,9 +563,9 @@ function onFormat(m, id, channels, frames) {
   updateTransport();
 }
 
-function onProgress(m, frontier, done) {
-  m.frontier = frontier;
-  m.done = done;
+function onProgress(m, { frontier, done, memory }) {
+  Object.assign(m, { frontier, done, memory });
+  if (done) endLoad(m);
   // The split status owns the bar while the song splits. A grown frontier moves the stop at its edge.
   if (m.split) {
     if (done) endSplit(m);
@@ -468,12 +581,32 @@ function onProgress(m, frontier, done) {
     setStatus('Unpacking', `Unpacking ${pct}%`, pct);
   }
   updateTransport();
-  if (done && !livePlayers(m).length) announce('No track could be read.');
+  // The place of a reopened session. Its audio is all there with the first progress.
+  if (m.desk && done) seekTo(m, m.desk.place);
+  if (done && !livePlayers(m).length) {
+    announce('No track could be read.');
+    // The compact desk says why only in the panel.
+    if (compact.matches && m.open === null) togglePanel(m, 0);
+  }
 }
 
 function onError(m, msg) {
   if (msg.id !== null) {
     failStrip(m, m.strips[msg.id], msg.message);
+    return;
+  }
+  if (msg.reopen) {
+    closeSession();
+    if (msg.reopen === 'gone') forgetMix();
+    refuse(msg.message);
+    return;
+  }
+  // The stored audio cannot be read any more, so nothing can play.
+  if (msg.lost) {
+    m.lost = true;
+    stop(m);
+    failSession(m, msg.message);
+    updateTransport();
     return;
   }
   // The worker stopped storing audio; what it stored stays playable. Its message is the notice.
@@ -494,9 +627,43 @@ async function onDecode(m, id, blob) {
     m.worker.postMessage({ type: 'pcm', id, channels }, channels.map((c) => c.buffer));
   } catch {
     if (m.id !== loadId) return;
-    m.worker.postMessage({ type: 'pcm-error', id });
-    failStrip(m, m.strips[id], 'This browser cannot play this file’s format.');
+    const error = 'This browser cannot play this file’s format.';
+    m.worker.postMessage({ type: 'pcm-error', id, error });
+    failStrip(m, m.strips[id], error);
   }
+}
+
+/** Files that the picker leaves out of the pick that it reports next. */
+let unread = [];
+
+/** Shows why a pick is refused, in place of the last such message. */
+function refuse(message) {
+  refusal?.remove();
+  unread = [];
+  refusal = notice('danger', message);
+  reveal(refusal);
+}
+
+function refuseUnread() {
+  if (unread.length) refuse(unread.length === 1 ? `${unread[0].name} is not an audio file.` : `${unread.length} files are not audio files.`);
+}
+
+// wa-file-input drops a file that `accept` does not name without a word, and says nothing when no file is left. The
+// native input inside it still reports every file, and so does a drop. Dropped folders are searched by the component.
+for (const input of root.querySelectorAll('wa-file-input')) {
+  const check = (files) => {
+    const { ok, dropped } = splitAccepted(files, input.accept);
+    unread = dropped;
+    if (!ok.length) refuseUnread();
+  };
+  input.addEventListener('input', (e) => {
+    const inner = e.composedPath()[0];
+    if (inner !== input) check(inner.files);
+  });
+  input.addEventListener('drop', ({ dataTransfer }) => {
+    const items = [...dataTransfer?.items ?? []].filter((item) => item.webkitGetAsEntry?.()?.isFile);
+    if (!input.disabled) check(items.map((item) => item.getAsFile()));
+  }, true);
 }
 
 for (const input of [document.getElementById('mx-load'), reloadInput]) {
@@ -506,6 +673,7 @@ for (const input of [document.getElementById('mx-load'), reloadInput]) {
     // Clearing fires no event and keeps the multiple-file list from growing with every pick.
     input.files = [];
     load(files);
+    refuseUnread();
   });
 }
 
@@ -523,6 +691,131 @@ noticesEl.addEventListener('click', (e) => {
   if (e.target.closest('#mx-offer-split') && m?.files?.length) split(m.files[0]);
 });
 
+// --- The last mix ---
+// mixer-worker.js keeps the audio of the last complete session, and localStorage its desk, so that a closed tab, which
+// a phone does by itself, costs no work.
+
+const inRange = (values, knobs) => Object.fromEntries(knobs
+  .filter(({ key }) => Number.isFinite(values[key]))
+  .map(({ key, min, max }) => [key, Math.min(max, Math.max(min, values[key]))]));
+
+/**
+ * What localStorage holds of the last mix. Everything in it is checked, and a missing value takes its default later.
+ * @param {string|null} text
+ * @returns {{ name: string, desk: { title: string, place: number, master: object, tracks: object[] } }|null}
+ */
+export function readMix(text) {
+  try {
+    const { v, name, desk } = JSON.parse(text);
+    if (v !== 1 || !/^mixer-[\w-]+\.pcm$/.test(name)) return null;
+    return {
+      name,
+      desk: {
+        title: String(desk.title),
+        place: Number.isFinite(desk.place) ? Math.max(0, desk.place) : 0,
+        master: inRange(desk.master, [...MASTER_KNOBS, FADER]),
+        tracks: desk.tracks.map((t) => ({ values: inRange(t.values, [...KNOBS, FADER]), mute: t.mute === true, solo: t.solo === true })),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The desk of a session as readMix() reads it. `place` is in seconds. */
+export function deskOf(m) {
+  return {
+    title: m.title, place: positionFrames(m, m.ctx.currentTime) / m.rate, master: m.master,
+    tracks: m.strips.map(({ values, mute, solo }) => ({ values, mute, solo })),
+  };
+}
+
+function lastMix() {
+  try {
+    return readMix(localStorage.getItem(MIX_KEY));
+  } catch {
+    // Expected where site storage is blocked.
+    return null;
+  }
+}
+
+function forgetMix() {
+  lastEl.hidden = true;
+  try {
+    localStorage.removeItem(MIX_KEY);
+  } catch {
+    // Expected where site storage is blocked.
+  }
+}
+
+function saveDesk(m) {
+  clearTimeout(m.deskTimer);
+  m.deskTimer = 0;
+  if (!m.saved) return;
+  try {
+    localStorage.setItem(MIX_KEY, JSON.stringify({ v: 1, name: m.saved, desk: deskOf(m) }));
+  } catch {
+    // Expected where site storage is blocked.
+  }
+}
+
+/** Saves the desk of a complete session soon, once for a whole drag. */
+function deskChanged(m) {
+  if (m.saved) m.deskTimer ||= setTimeout(() => saveDesk(m), DESK_SAVE_MS);
+}
+
+/** The worker has the whole session stored under this name. */
+function onSaved(m, name) {
+  m.saved = name;
+  saveDesk(m);
+}
+
+// A phone can end a hidden tab without another event. With two tabs, the mix that was left last is the last mix.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && mix) saveDesk(mix);
+});
+
+/**
+ * Offers the last mix if its files are still there, and has the files of closed tabs removed. Runs once, when the Mixer
+ * first shows.
+ */
+function offerLastMix() {
+  const last = lastMix();
+  const worker = new Worker('mixer-worker.js', { type: 'module' });
+  worker.onmessage = ({ data }) => {
+    worker.terminate();
+    // A session may have been loaded meanwhile.
+    if (!data.kept || lastMix()?.name !== last.name) return;
+    document.getElementById('mx-last-title').textContent = last.desk.title;
+    lastEl.hidden = false;
+  };
+  worker.postMessage({ type: 'clean', keep: last?.name ?? null });
+}
+
+document.getElementById('mx-reopen').addEventListener('click', () => {
+  const last = lastMix();
+  if (!last) {
+    forgetMix();
+    return;
+  }
+  pickId++;
+  const m = startSession(last.desk.title);
+  m.desk = last.desk;
+  setStatus('Opening', 'Opening the last mix', null);
+  announce('Opening the last mix');
+  m.worker.postMessage({ type: 'reopen', name: last.name });
+});
+
+/** Goes back to the file pickers. */
+function closeSession() {
+  loadId++;
+  teardown();
+  sessionEl.hidden = true;
+  emptyEl.hidden = false;
+  announce('');
+  updateTransport();
+}
+
 // --- Splitting ---
 // separation-worker.js splits the song and posts each finished range of stems straight to mixer-worker.js over a
 // MessagePort, which stores them as streaming tracks. Main only decodes the song and relays control messages.
@@ -534,7 +827,6 @@ noticesEl.addEventListener('click', (e) => {
 async function canSplit(file) {
   const pick = ++pickId;
   refusal?.remove();
-  refusal = null;
   let message = null;
   if (file.size > SPLIT_MAX_BYTES) {
     message = 'This file is too large to split. Songs up to 15 minutes long can be split.';
@@ -551,12 +843,7 @@ async function canSplit(file) {
       message = SPLIT_ERRORS[gpu.code] ?? SPLIT_ERRORS.failed;
     }
   }
-  if (message) {
-    const callout = notice('danger', message);
-    refusal = callout;
-    // The kit loads wa-callout on first use, and it reaches its full height only once it has rendered.
-    customElements.whenDefined('wa-callout').then(() => callout.updateComplete).then(() => callout.scrollIntoView({ block: 'nearest' }));
-  }
+  if (message) refuse(message);
   return !message;
 }
 
@@ -567,7 +854,8 @@ async function canSplit(file) {
  */
 async function split(file) {
   if (!await canSplit(file)) return;
-  const m = startSession();
+  const m = startSession(baseName(file));
+  refuseUnread();
   const separator = new Worker('separation-worker.js', { type: 'module' });
   m.separator = separator;
   separator.onmessage = (e) => {
@@ -745,7 +1033,7 @@ function onSeparatorMessage(m, msg) {
     s.phase = msg.phase;
     if (msg.phase === 'download') {
       Object.assign(s, { loaded: msg.loaded, total: msg.total });
-      s.downloadNotice ??= notice('brand', 'Downloading the stem model, 216 MB, from Hugging Face. This happens once; the browser keeps it for later splits. Your song stays on this computer.', 'cloud-arrow-down');
+      s.downloadNotice ??= notice('brand', 'Downloading the stem model, 216 MB, from Hugging Face. This happens once; the browser keeps it for later splits. Your song stays on this device.', 'cloud-arrow-down');
     } else {
       removeDownloadNotice(s);
       if (msg.phase === 'separate') Object.assign(s, { segment: msg.segment, segments: msg.segments });
@@ -824,6 +1112,7 @@ function stopSplit(m) {
   m.separator = null;
   if (s.stopped) return;
   s.stopped = true;
+  endLoad(m);
   m.worker.postMessage({ type: 'split-stopped' });
   unpackEl.hidden = true;
   removeSplitNotices(s);
@@ -872,55 +1161,66 @@ function meterTap(ctx, source, channels) {
 
 function buildMaster(m, trackCount) {
   const ctx = m.ctx;
-  const masterDb = Math.min(0, Math.max(-24, Math.round(-10 * Math.log10(Math.max(1, trackCount)))));
+  m.master = {
+    decay: 2, time: 350, feedback: 35, fader: Math.min(0, Math.max(-24, Math.round(-10 * Math.log10(Math.max(1, trackCount))))),
+    ...m.desk?.master,
+  };
   m.bus = new GainNode(ctx);
-  m.masterFader = new GainNode(ctx, { gain: dbToGain(masterDb) });
+  m.masterFader = new GainNode(ctx, { gain: dbToGain(m.master.fader) });
   m.bus.connect(m.masterFader).connect(ctx.destination);
   m.masterMeters = meterTap(ctx, m.masterFader, 2).map((analyser) => ({ analysers: [analyser], el: null, shown: FLOOR_DB }));
 
   // A mono reverb input gives every source the IR's full stereo width, whatever its pan.
   m.reverbIn = new GainNode(ctx, { channelCount: 1, channelCountMode: 'explicit' });
-  m.convolver = new ConvolverNode(ctx, { buffer: makeImpulseResponse(ctx, m.decay) });
+  m.convolver = new ConvolverNode(ctx, { buffer: makeImpulseResponse(ctx, m.master.decay) });
   m.reverbIn.connect(m.convolver).connect(m.bus);
 
   m.delayIn = new GainNode(ctx);
-  m.delay = new DelayNode(ctx, { maxDelayTime: 2, delayTime: m.delaySeconds });
-  m.feedback = new GainNode(ctx, { gain: m.feedbackGain });
+  m.delay = new DelayNode(ctx, { maxDelayTime: 2, delayTime: m.master.time / 1000 });
+  m.feedback = new GainNode(ctx, { gain: m.master.feedback / 100 });
   m.delayIn.connect(m.delay).connect(m.bus);
   m.delay.connect(m.feedback).connect(m.delay);
 
+  drawMaster(m);
+}
+
+/** Fills the Master card for the desk that shows. */
+function drawMaster(m) {
+  const meters = (tip) => ['Left', 'Right'].map((side) => `
+          <div class="wa-stack wa-gap-xs wa-align-items-center">
+            <meter id="mx-master-${side.toLowerCase()}" ${LEVEL_ATTRS} aria-label="${side} level"></meter>
+            <span class="wa-form-control-label wa-font-size-xs" aria-hidden="true">${side[0]}</span>
+          </div>${tip(side.toLowerCase())}`).join('');
+  const tip = (key, text = TIPS[key], attrs = '') => `
+        <wa-tooltip for="mx-master-${key}"${attrs}>${text}</wa-tooltip>`;
+  const fader = `<wa-slider id="mx-master-fader" ${FADER_ATTRS} ${hintAttr('master')} value="${m.master.fader}" with-tooltip></wa-slider>`;
   // A name's tooltip appends its id to the heading's aria-labelledby, so each name refers to itself first.
-  masterSlot.innerHTML = `
+  masterSlot.innerHTML = compact.matches ? `
     <wa-card class="strip" role="group" aria-labelledby="mx-master-name">
-      <h2 slot="header" id="mx-master-name" class="wa-heading-m wa-text-truncate" tabindex="0" aria-labelledby="mx-master-name">Master</h2>
-      <wa-tooltip for="mx-master-name">${TIPS.masterName}</wa-tooltip>
-      <div class="wa-stack wa-gap-s">
-        <wa-slider id="mx-master-decay" class="wa-visually-hidden-hint" label="Reverb decay" ${hintAttr('decay')} size="xs" min="0.1" max="5" step="0.1" value="${m.decay}" with-tooltip></wa-slider>
-        <wa-tooltip for="mx-master-decay">${TIPS.decay}</wa-tooltip>
-        <wa-slider id="mx-master-time" class="wa-visually-hidden-hint" label="Delay time" ${hintAttr('time')} size="xs" min="10" max="1000" step="10" value="350" with-tooltip></wa-slider>
-        <wa-tooltip for="mx-master-time">${TIPS.time}</wa-tooltip>
-        <wa-slider id="mx-master-feedback" class="wa-visually-hidden-hint" label="Delay feedback" ${hintAttr('feedback')} size="xs" min="0" max="90" value="35" with-tooltip></wa-slider>
-        <wa-tooltip for="mx-master-feedback">${TIPS.feedback}</wa-tooltip>
+      ${openerHtml('master', 'Master')}
+      <div class="wa-cluster wa-flex-nowrap wa-gap-2xs wa-align-items-start wa-justify-content-center">
+        ${fader}${meters(() => '')}
+      </div>
+    </wa-card>` : `
+    <wa-card class="strip" role="group" aria-labelledby="mx-master-name">
+      <h2 slot="header" id="mx-master-name" class="wa-heading-m wa-text-truncate" tabindex="0" aria-labelledby="mx-master-name">Master</h2>${tip('name', TIPS.masterName)}
+      <div class="wa-stack wa-gap-s">${knobsHtml('master', MASTER_KNOBS, m.master, 'class="wa-visually-hidden-hint" size="xs" with-tooltip', tip)}
         <wa-divider></wa-divider>
         <div class="wa-cluster wa-flex-nowrap wa-gap-xs wa-align-items-start wa-justify-content-center">
-          <wa-slider id="mx-master-fader" ${FADER_ATTRS} ${hintAttr('master')} value="${masterDb}" with-tooltip></wa-slider>
-          <wa-tooltip for="mx-master-fader" placement="left">${TIPS.master}</wa-tooltip>
-          <div class="wa-stack wa-gap-xs wa-align-items-center">
-            <meter id="mx-master-left" ${LEVEL_ATTRS} aria-label="Left level"></meter>
-            <span class="wa-form-control-label wa-font-size-xs" aria-hidden="true">L</span>
-          </div>
-          <wa-tooltip for="mx-master-left">${TIPS.masterMeter}</wa-tooltip>
-          <div class="wa-stack wa-gap-xs wa-align-items-center">
-            <meter id="mx-master-right" ${LEVEL_ATTRS} aria-label="Right level"></meter>
-            <span class="wa-form-control-label wa-font-size-xs" aria-hidden="true">R</span>
-          </div>
-          <wa-tooltip for="mx-master-right">${TIPS.masterMeter}</wa-tooltip>
+          ${fader}${tip('fader', TIPS.master, ' placement="left"')}${meters((side) => tip(side, TIPS.masterMeter))}
         </div>
       </div>
     </wa-card>`;
-  for (const slider of masterSlot.querySelectorAll('wa-slider')) slider.valueFormatter = FORMATS[slider.id.slice(10)];
+  prepareCard(masterSlot);
   m.masterMeters[0].el = document.getElementById('mx-master-left');
   m.masterMeters[1].el = document.getElementById('mx-master-right');
+}
+
+/** Gives a card's sliders their units, and the name on the compact desk its closed state. */
+function prepareCard(card) {
+  for (const slider of card.querySelectorAll('wa-slider')) slider.valueFormatter = FORMATS[slider.id.split('-')[2]];
+  const opener = card.querySelector('[id$="-open"]');
+  if (opener) setInnerAria(opener, { 'aria-expanded': false });
 }
 
 function buildStrips(m, tracks) {
@@ -932,6 +1232,7 @@ function buildStrips(m, tracks) {
     return t;
   });
   stripsEl.replaceChildren(fragment);
+  updateAudible(m);
   requestAnimationFrame(() => setTimeout(() => enableValueBubbles(m, 0)));
 }
 
@@ -953,68 +1254,95 @@ function createStrip(m, info) {
   // Every stem shares the song's file name, so a name like x.L.wav or one with "click" in it must not pan or mute them.
   const stem = info.stem !== undefined;
   const side = stem ? undefined : /\.([LR])\.[^.]+$/i.exec(info.path)?.[1].toUpperCase();
-  const mute = !stem && /click/i.test(info.name);
+  const desk = m.desk?.tracks[info.id];
+  const mute = desk?.mute ?? (!stem && /click/i.test(info.name));
   const t = {
     id: info.id, name: info.name, path: info.path, stem: info.stem,
     streaming: info.kind === 'pcm' && STREAM_FACTORS.includes(info.rate / m.rate),
-    values: { gate: GATE_OFF, comp: 0, low: 0, mid: 0, high: 0, drive: 0, pan: side === 'L' ? -100 : side === 'R' ? 100 : 0, delay: 0, reverb: 0, fader: 0 },
-    mute, solo: false, audible: !mute, failed: false, player: null, bubbles: false,
+    values: {
+      gate: GATE_OFF, comp: 0, low: 0, mid: 0, high: 0, drive: 0, pan: side === 'L' ? -100 : side === 'R' ? 100 : 0, delay: 0, reverb: 0, fader: 0,
+      ...desk?.values,
+    },
+    mute, solo: desk?.solo ?? false, audible: !mute, failed: false, error: null, player: null, channels: 0, bubbles: false,
   };
   t.card = document.createElement('wa-card');
   t.card.className = 'strip';
   t.card.setAttribute('role', 'group');
   t.card.setAttribute('aria-labelledby', `mx-${t.id}-name`);
-  t.card.innerHTML = stripHtml(t);
-  for (const slider of t.card.querySelectorAll('wa-slider')) slider.valueFormatter = FORMATS[slider.dataset.tip];
-  for (const button of t.card.querySelectorAll('wa-button')) setToggle(button, t[button.dataset.tip]);
-  t.stack = t.card.querySelector('.wa-stack');
-  t.level = { analysers: [], el: t.card.querySelector('meter'), shown: FLOOR_DB };
+  t.level = { analysers: [], el: null, shown: FLOOR_DB };
+  drawStrip(t);
   buildStripAudio(m, t);
   if (info.kind === 'error') failStrip(m, t, info.error || 'This track could not be read.');
-  else if (!t.streaming) t.stack.insertAdjacentHTML('afterbegin', '<wa-progress-bar indeterminate label="Decoding"></wa-progress-bar>');
   return t;
 }
 
+/** Fills a strip's card from the state of its track, for the desk that shows. */
+function drawStrip(t) {
+  t.card.innerHTML = compact.matches ? compactStripHtml(t) : stripHtml(t);
+  t.stack = t.card.querySelector('.wa-stack');
+  t.level.el = t.card.querySelector('meter');
+  t.level.el.value = t.level.shown;
+  t.bubbles = false;
+  prepareCard(t.card);
+  for (const button of t.card.querySelectorAll('[data-tip="mute"], [data-tip="solo"]')) setToggle(button, t[button.dataset.tip]);
+  if (t.failed) drawFailure(t);
+  else if (!t.streaming && !t.player) t.stack.insertAdjacentHTML('afterbegin', '<wa-progress-bar indeterminate label="Decoding"></wa-progress-bar>');
+}
+
+const togglesHtml = (i) => `
+        <wa-button id="mx-${i}-mute" data-tip="mute" size="xs">Mute</wa-button>
+        <wa-button id="mx-${i}-solo" data-tip="solo" size="xs">Solo</wa-button>`;
+
+const faderHtml = (t) => `
+      <div class="wa-cluster wa-flex-nowrap wa-gap-xs wa-align-items-start wa-justify-content-center">
+        <wa-slider id="mx-${t.id}-fader" data-tip="fader" ${FADER_ATTRS} ${hintAttr('fader')} value="${t.values.fader}"></wa-slider>
+        <meter id="mx-${t.id}-meter" data-tip="meter" ${LEVEL_ATTRS} aria-hidden="true"></meter>
+      </div>`;
+
 function stripHtml(t) {
   const i = t.id;
-  const knobs = KNOBS.map(({ key, label, min, max }) => `
-    <wa-slider id="mx-${i}-${key}" data-tip="${key}" class="wa-visually-hidden-hint" label="${label}" ${hintAttr(key)} size="xs" min="${min}" max="${max}" value="${t.values[key]}"${min < 0 && max > 0 ? ' indicator-offset="0"' : ''}></wa-slider>`).join('');
   return `
     <h2 slot="header" id="mx-${i}-name" data-tip="name" class="wa-heading-m wa-text-truncate" tabindex="0" aria-labelledby="mx-${i}-name">${escapeHtml(t.name)}</h2>
-    <div class="wa-stack wa-gap-s">${knobs}
-      <div class="wa-cluster wa-flex-nowrap wa-gap-xs">
-        <wa-button id="mx-${i}-mute" data-tip="mute" size="xs">Mute</wa-button>
-        <wa-button id="mx-${i}-solo" data-tip="solo" size="xs">Solo</wa-button>
-      </div>
-      <div class="wa-cluster wa-flex-nowrap wa-gap-xs wa-align-items-start wa-justify-content-center">
-        <wa-slider id="mx-${i}-fader" data-tip="fader" ${FADER_ATTRS} ${hintAttr('fader')} value="0"></wa-slider>
-        <meter id="mx-${i}-meter" data-tip="meter" ${LEVEL_ATTRS} aria-hidden="true"></meter>
-      </div>
+    <div class="wa-stack wa-gap-s">${knobsHtml(i, KNOBS, t.values, 'class="wa-visually-hidden-hint" size="xs"')}
+      <div class="wa-cluster wa-flex-nowrap wa-gap-xs">${togglesHtml(i)}
+      </div>${faderHtml(t)}
     </div>`;
 }
+
+/** The compact desk's strip holds what a mix needs at every moment. Its name opens the rest in the panel. */
+function compactStripHtml(t) {
+  return `
+    ${openerHtml(t.id, t.name)}
+    <div class="wa-stack wa-gap-xs">${faderHtml(t)}${togglesHtml(t.id)}
+    </div>`;
+}
+
+const openerHtml = (owner, name) =>
+  `<h2 slot="header" id="mx-${owner}-name"><wa-button id="mx-${owner}-open" size="xs" appearance="plain">${escapeHtml(name)}</wa-button></h2>`;
 
 // The player applies gate and comp before the EQ. Routing never changes.
 function buildStripAudio(m, t) {
   const ctx = m.ctx;
-  t.low = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 100 });
-  t.mid = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1000, Q: 0.7 });
-  t.high = new BiquadFilterNode(ctx, { type: 'highshelf', frequency: 10000 });
+  t.low = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 100, gain: t.values.low });
+  t.mid = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1000, Q: 0.7, gain: t.values.mid });
+  t.high = new BiquadFilterNode(ctx, { type: 'highshelf', frequency: 10000, gain: t.values.high });
   for (const filter of [t.low, t.mid, t.high]) {
     for (const param of [filter.frequency, filter.Q, filter.gain, filter.detune]) param.automationRate = 'k-rate';
   }
   t.headroom = new GainNode(ctx, { gain: 1 / DRIVE_HEADROOM });
   // Oversampling adds latency in Chrome, which would shift this track against the others.
-  t.shaper = new WaveShaperNode(ctx, { oversample: 'none', curve: driveCurve(0) });
+  t.shaper = new WaveShaperNode(ctx, { oversample: 'none', curve: driveCurve(t.values.drive) });
   t.fader = new GainNode(ctx, { gain: t.audible ? dbToGain(t.values.fader) : 0 });
   t.panner = new StereoPannerNode(ctx, { pan: t.values.pan / 100 });
-  t.delaySend = new GainNode(ctx, { gain: 0 });
-  t.reverbSend = new GainNode(ctx, { gain: 0 });
+  t.delaySend = new GainNode(ctx, { gain: t.values.delay / 100 });
+  t.reverbSend = new GainNode(ctx, { gain: t.values.reverb / 100 });
   t.low.connect(t.mid).connect(t.high).connect(t.headroom).connect(t.shaper).connect(t.fader).connect(t.panner).connect(m.bus);
   t.panner.connect(t.delaySend).connect(m.delayIn);
   t.panner.connect(t.reverbSend).connect(m.reverbIn);
 }
 
 function createPlayer(m, t, channels, frames) {
+  t.channels = channels;
   t.player = new AudioWorkletNode(m.ctx, 'track-player', {
     numberOfInputs: 0,
     numberOfOutputs: 1,
@@ -1048,11 +1376,12 @@ function createPlayer(m, t, channels, frames) {
 function failStrip(m, t, message) {
   if (t.failed) return;
   t.failed = true;
+  t.error = message;
   t.card.querySelector('wa-progress-bar')?.remove();
   // A song the browser cannot read cannot be split either.
   document.getElementById('mx-offer-split')?.closest('wa-callout').remove();
-  t.stack.insertAdjacentHTML('afterbegin', calloutHtml('danger', 'xs', message));
-  for (const el of t.card.querySelectorAll('wa-slider, wa-button')) el.disabled = true;
+  drawFailure(t);
+  if (m.open === t.id) drawPanel(m);
   settlePrime(m, t);
   // A strip can fail while it is being built, before it is in m.strips.
   t.audible = false;
@@ -1060,6 +1389,69 @@ function failStrip(m, t, message) {
   updateAudible(m);
   updateTransport();
 }
+
+/** Shows why a track does not play: in its strip, or where that is too narrow, in the panel that its name opens. */
+function drawFailure(t) {
+  for (const el of t.card.querySelectorAll('wa-slider, wa-button[data-tip]')) el.disabled = true;
+  const opener = t.card.querySelector(`#mx-${t.id}-open`);
+  if (opener) {
+    opener.variant = 'danger';
+    opener.insertAdjacentHTML('afterbegin', '<wa-icon slot="start" name="triangle-exclamation" label="Does not play:"></wa-icon>');
+  } else {
+    t.stack.insertAdjacentHTML('afterbegin', calloutHtml('danger', 'xs', t.error));
+  }
+}
+
+// --- Compact desk ---
+
+/**
+ * Opens a track's controls, or Master's, in the panel below the compact desk, or closes them when they are open.
+ * @param {number|'master'} owner
+ */
+function togglePanel(m, owner) {
+  const before = m.open;
+  m.open = owner === before ? null : owner;
+  if (before !== null) setExpanded(before, false);
+  if (m.open !== null) setExpanded(m.open, true);
+  drawPanel(m);
+  if (m.open === null) return;
+  // The sliders reach their full height only once they have rendered.
+  Promise.all(Array.from(panelEl.querySelectorAll('wa-slider'), (slider) => slider.updateComplete))
+    .then(() => panelEl.scrollIntoView({ block: 'start' }));
+}
+
+function setExpanded(owner, open) {
+  setInnerAria(document.getElementById(`mx-${owner}-open`), { 'aria-expanded': open });
+}
+
+function drawPanel(m) {
+  panelEl.hidden = m.open === null;
+  if (m.open === null) {
+    panelEl.replaceChildren();
+    return;
+  }
+  const t = m.strips[m.open];
+  const attrs = 'size="s" with-tooltip';
+  const body = !t ? knobsHtml('master', MASTER_KNOBS, m.master, attrs)
+    : t.failed ? calloutHtml('danger', 's', t.error) : knobsHtml(t.id, KNOBS, t.values, attrs);
+  panelEl.innerHTML = `
+    <wa-card role="group" aria-labelledby="mx-panel-name">
+      <h2 slot="header" id="mx-panel-name" class="wa-heading-m">${t ? escapeHtml(t.name) : 'Master'}</h2>
+      <div class="wa-grid">${body}</div>
+    </wa-card>`;
+  prepareCard(panelEl);
+}
+
+// A rotation changes the desk of a tablet. The cards are drawn again from the state of the session.
+compact.addEventListener('change', () => {
+  const m = mix;
+  if (!m?.master) return;
+  m.open = null;
+  drawPanel(m);
+  drawMaster(m);
+  for (const t of m.strips) drawStrip(t);
+  enableValueBubbles(m, 0);
+});
 
 // --- Controls ---
 
@@ -1078,19 +1470,17 @@ function setStripControl(m, t, key, value) {
 
 function setMasterControl(m, key, value, committed) {
   const now = m.ctx.currentTime;
+  m.master[key] = value;
   if (key === 'fader') {
     m.masterFader.gain.setTargetAtTime(dbToGain(value), now, SMOOTHING);
     return;
   }
   if (key === 'time') {
-    m.delaySeconds = value / 1000;
-    m.delay.delayTime.setTargetAtTime(m.delaySeconds, now, SMOOTHING);
+    m.delay.delayTime.setTargetAtTime(value / 1000, now, SMOOTHING);
   } else if (key === 'feedback') {
-    m.feedbackGain = Math.min(value / 100, 0.95);
-    m.feedback.gain.setTargetAtTime(m.feedbackGain, now, SMOOTHING);
+    m.feedback.gain.setTargetAtTime(value / 100, now, SMOOTHING);
   } else if (key === 'decay' && committed) {
     // Rebuilding a long IR on every input event would stall the page and drop the reverb out.
-    m.decay = value;
     m.convolver.buffer = makeImpulseResponse(m.ctx, value);
   }
   // A longer tail must keep an idle context running until it has died away.
@@ -1118,6 +1508,7 @@ function onControl(e, committed) {
   if (!m?.ctx || !match) return;
   const [, owner, key] = match;
   const el = e.target;
+  deskChanged(m);
   if (owner === 'master') {
     setMasterControl(m, key, el.value, committed);
     return;
@@ -1132,11 +1523,14 @@ root.addEventListener('change', (e) => onControl(e, true));
 function setToggle(button, on) {
   button.variant = on ? 'danger' : 'neutral';
   button.appearance = on ? 'accent' : 'outlined';
-  // wa-button has no pressed state and does not forward ARIA from its host, so both go on its inner button.
+  setInnerAria(button, { 'aria-pressed': on, 'aria-description': TIPS[button.dataset.tip] });
+}
+
+/** wa-button has no pressed or expanded state and does not forward ARIA from its host, so it goes on its inner button. */
+function setInnerAria(button, attributes) {
   customElements.whenDefined('wa-button').then(() => button.updateComplete).then(() => {
     const inner = button.shadowRoot.querySelector('button');
-    inner.setAttribute('aria-pressed', on);
-    inner.setAttribute('aria-description', TIPS[button.dataset.tip]);
+    for (const [name, value] of Object.entries(attributes)) inner.setAttribute(name, value);
   });
 }
 
@@ -1146,9 +1540,33 @@ stripsEl.addEventListener('click', (e) => {
   if (!button || button.disabled || !m) return;
   const t = m.strips[Number(button.id.split('-')[1])];
   const key = button.dataset.tip;
+  if (!key) {
+    togglePanel(m, t.id);
+    return;
+  }
   t[key] = !t[key];
   setToggle(button, t[key]);
   updateAudible(m);
+  deskChanged(m);
+});
+
+masterSlot.addEventListener('click', (e) => {
+  if (mix && e.target.closest('#mx-master-open')) togglePanel(mix, 'master');
+});
+
+// Browsers make a click only of a touch with one finger. While a finger holds a fader, the tap of another on a button
+// gets its click here.
+let fingers = 0;
+let clicked = false;
+window.addEventListener('touchstart', (e) => { fingers = e.touches.length; }, { capture: true, passive: true });
+root.addEventListener('pointerup', (e) => {
+  const button = e.pointerType === 'touch' && fingers > 1 && e.target.closest('wa-button');
+  clicked = button && document.elementFromPoint(e.clientX, e.clientY)?.closest('wa-button') === button;
+  if (clicked) button.click();
+});
+// One click is enough, should a browser make its own after all.
+root.addEventListener('touchend', (e) => {
+  if (clicked && e.cancelable) e.preventDefault();
 });
 
 // Teaching tooltips are created on first contact: one per control up front would double first paint.
@@ -1179,6 +1597,7 @@ stripsEl.addEventListener('focusin', onTipContact);
 // --- Transport ---
 
 function canStart(m) {
+  if (m.lost) return false;
   if (!(m.strips.every((t) => !t.streaming || t.player || t.failed) && m.frontier > 0)) return false;
   // While a song splits, Start waits for some audio past the position, so playback does not stop again at once.
   // A split that stopped early plays what it has.
@@ -1233,6 +1652,8 @@ function updateClock(m, force = false) {
   const second = seconds >= m.duration / rate ? total : Math.floor(seconds);
   if (!force && second === m.shownSecond) return;
   m.shownSecond = second;
+  // A phone can end a tab while it plays, without another event.
+  if (m.state === 'playing' && second % PLACE_SAVE_S === 0) deskChanged(m);
   clockEl.textContent = `${clock(second)} / ${clock(total)}`;
   if (m.seekTimer || isSliderDragging(seek)) return;
   seek.value = Math.min(seek.max, Math.round(seconds * 10) / 10);
@@ -1264,9 +1685,40 @@ function lead(m, min) {
   return Math.max(min, m.ctx.baseLatency);
 }
 
+/** From Start to Stop the screen stays on, an import waits and the system shows its media controls. */
+function holdPlay(m) {
+  const bytes = m.memory + livePlayers(m).reduce((sum, t) => sum + t.channels * m.rate * TRACK_BYTES_PER_FRAME, 0);
+  m.playHolds ??= [holdAwake('mixer'), holdPlaying('mixer', bytes)];
+  m.media.setState('playing');
+}
+
+function releasePlay(m) {
+  for (const release of m.playHolds ?? []) release();
+  m.playHolds = null;
+  m.media?.setState('paused');
+}
+
+/** Says why the mix does not play, in place of the last such message. */
+function sayStopped(m, message) {
+  m.stopNotice?.remove();
+  m.stopNotice = message && notice('warning', message, 'circle-pause');
+}
+
+/** The system stopped the context: for a call, another app, or its own Pause button. */
+function stopOutside(m) {
+  if (m.state !== 'playing' && m.state !== 'priming') return;
+  stop(m);
+  stopMeters();
+  dropMeters(m);
+  sayStopped(m, 'The device paused the sound, so the mix stopped here. Press Start to go on.');
+}
+
 // Primes every player at the current position, then starts them all on one context time.
 async function play(m) {
-  const resumed = m.ctx.resume().catch(() => {});
+  usePlayback();
+  const resumed = ensureRunning(m.ctx, { timeoutMs: PRIME_TIMEOUT_MS });
+  holdPlay(m);
+  sayStopped(m, null);
   clearTimeout(m.suspendTimer);
   if (m.position >= playableEnd(m)) m.position = 0;
   const generation = ++m.generation;
@@ -1276,9 +1728,14 @@ async function play(m) {
   const players = livePlayers(m);
   const primed = waitPrimed(m, players);
   for (const t of players) t.player.port.postMessage({ type: 'prime', generation, frame });
-  await Promise.all([primed, resumed]);
+  const [state] = await Promise.all([resumed, primed]);
   if (m.id !== loadId || m.generation !== generation) return;
   m.primeWait = null;
+  if (state !== 'running') {
+    stop(m);
+    sayStopped(m, 'The sound did not start. A call or another app may be using it. Press Start to try again.');
+    return;
+  }
   const when = m.ctx.currentTime + lead(m, START_LEAD);
   for (const t of livePlayers(m)) t.player.port.postMessage({ type: 'play', generation, when });
   m.transport = { generation, frame, when };
@@ -1289,8 +1746,15 @@ async function play(m) {
 }
 
 function stop(m) {
+  halt(m);
+  releasePlay(m);
+}
+
+/** Stops the tracks and keeps the place. */
+function halt(m) {
   if (m.state === 'playing') {
-    const at = m.ctx.currentTime + lead(m, STOP_LEAD);
+    // A context that the system stopped would play the lead when it runs again.
+    const at = m.ctx.currentTime + (m.ctx.state === 'running' ? lead(m, STOP_LEAD) : 0);
     for (const t of livePlayers(m)) t.player.port.postMessage({ type: 'stop', when: at });
     m.position = Math.round(positionFrames(m, at));
     m.transport = null;
@@ -1307,6 +1771,7 @@ function stop(m) {
   scheduleSuspend(m);
   updateClock(m, true);
   updateTransport();
+  deskChanged(m);
 }
 
 // rAF pauses in hidden tabs, so the end of the song, or of what is split so far, is caught by a timer.
@@ -1338,13 +1803,13 @@ function scheduleAutoStop(m) {
 function scheduleSuspend(m) {
   clearTimeout(m.suspendTimer);
   // Echoes fall 60 dB after ln(1e-3) / ln(feedback) repeats.
-  const echo = m.delaySeconds * (1 + Math.log(1e-3) / Math.log(m.feedbackGain));
+  const echo = (m.master.time / 1000) * (1 + Math.log(1e-3) / Math.log(m.master.feedback / 100));
   m.suspendTimer = setTimeout(() => {
     if (m.id !== loadId || m.state !== 'stopped') return;
-    m.ctx.suspend();
+    suspendOwn(m.ctx);
     dropMeters(m);
     stopMeters();
-  }, (Math.max(m.decay, echo) + 2) * 1000);
+  }, (Math.max(m.master.decay, echo) + 2) * 1000);
 }
 
 function seekTo(m, seconds) {
@@ -1354,13 +1819,15 @@ function seekTo(m, seconds) {
     seek.value = Math.floor((frame / m.rate) * 10) / 10;
   }
   const moving = m.state === 'playing' || m.state === 'priming';
-  if (moving) stop(m);
+  if (moving) halt(m);
   m.position = frame;
+  deskChanged(m);
   // A seek near a split's frontier stays stopped until more of the song is ready.
   if (moving && frame < playableEnd(m) && canStart(m)) {
     play(m);
     return;
   }
+  if (moving) releasePlay(m);
   updateClock(m, true);
   // Start's state depends on the position while a song splits.
   updateTransport();
@@ -1370,6 +1837,13 @@ startButton.addEventListener('click', () => {
   const m = mix;
   if (m?.state === 'stopped' && canStart(m)) play(m);
 });
+
+/** The system's Play button. On another tab the mix stays silent, since nothing there shows or stops it. */
+function playRemote(m) {
+  if (m.state !== 'stopped') return;
+  if (activeTab() === 'mixer' && canStart(m)) play(m);
+  else scheduleSuspend(m);
+}
 
 stopButton.addEventListener('click', () => {
   if (mix) stop(mix);
@@ -1478,8 +1952,14 @@ function dropMeters(m) {
 
 // --- Tabs ---
 
+let shown = false;
+
 // Stopping here also keeps the meter loop off while the Mixer panel is hidden.
 onRoute((route, previous) => {
+  if (route.tab === 'mixer' && !shown) {
+    shown = true;
+    offerLastMix();
+  }
   if (previous?.tab !== 'mixer' || route.tab === 'mixer') return;
   stopMeters();
   if (!mix) return;

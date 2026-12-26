@@ -109,10 +109,12 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
   const BAND = '#chain wa-slider[data-test="0"]';
   const KNOB = '#chain wa-slider[data-test="9"]';
 
+  /** Four tracks on the compact desk, with the controls of the first in the panel. */
   const loadMix = async () => {
     await page.evaluate(() => { location.hash = '#mixer'; });
-    await page.setInputFiles('#mx-load input[type=file]', [220, 330, 440].map((hz) => ({ name: `Tone ${hz}.wav`, mimeType: 'audio/wav', buffer: toneWav(40, hz) })));
-    await page.waitForFunction(() => document.getElementById('mx-start').disabled === false && document.getElementById('mx-2-low')?.withTooltip, null, { timeout: 30000 });
+    await page.setInputFiles('#mx-load input[type=file]', [220, 330, 440, 550].map((hz) => ({ name: `Tone ${hz}.wav`, mimeType: 'audio/wav', buffer: toneWav(40, hz) })));
+    await page.waitForFunction(() => document.getElementById('mx-start').disabled === false && document.getElementById('mx-3-fader')?.withTooltip, null, { timeout: 30000 });
+    await tap(page, '#mx-0-open');
     await page.evaluate(() => document.activeElement?.blur());
   };
 
@@ -244,7 +246,7 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
   // ---- Mixer ------------------------------------------------------------------------------------------------------
   await step('mixer: swipes scroll, two fingers move two faders', async () => {
     await loadMix();
-    metrics.mixer = { low: await scrolls('#mx-0-low'), fader: await scrolls('#mx-0-fader', label('#mx-0-fader')) };
+    metrics.mixer = { low: await scrolls('#mx-0-low'), fader: await scrolls('#mx-0-fader', '#mx-0-mute') };
     const strips = () => page.evaluate(() => {
       let el = document.getElementById('mx-0-fader');
       for (; el; el = el.assignedSlot ?? el.parentNode ?? el.host) if (el.scrollLeft > 0) return el.scrollLeft;
@@ -262,8 +264,8 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     });
     const faders = [await value('#mx-0-fader'), await value('#mx-1-fader')];
     metrics.mixer.faders = faders;
-    // 112 px are 66 dB.
-    check(faders.join() === '-16.5,-33' && still, `two fingers, 28 and 56 px down: ${faders}, the page ${still ? 'stood still' : 'moved'}`);
+    // 256 px are 66 dB.
+    check(faders.join() === '-7,-14.5' && still, `two fingers, 28 and 56 px down: ${faders}, the page ${still ? 'stood still' : 'moved'}`);
 
     const areas = await page.evaluate(() => {
       const meets = (el, x, y) => {
@@ -290,8 +292,8 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     if (!(await page.evaluate(() => document.getElementById('mx-0-fader')))) await loadMix();
     const bubble = (id) => page.evaluate((i) => document.getElementById(i).shadowRoot.querySelector('[part~="tooltip"]').open, id);
     let open = null;
-    await drag(page, thumb('#mx-1-mid'), { dx: 20, held: async () => { open = await bubble('mx-1-mid'); } });
-    check(open === true && (await bubble('mx-1-mid')) === false, `the value bubble was ${open} during the drag and is ${await bubble('mx-1-mid')} after it`);
+    await drag(page, thumb('#mx-0-mid'), { dx: 20, held: async () => { open = await bubble('mx-0-mid'); } });
+    check(open === true && (await bubble('mx-0-mid')) === false, `the value bubble was ${open} during the drag and is ${await bubble('mx-0-mid')} after it`);
 
     await tap(page, '#mx-1-mute');
     await page.waitForTimeout(400); // the kit opens a tooltip after 150 ms

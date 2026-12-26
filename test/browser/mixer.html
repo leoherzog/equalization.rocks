@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="90">
+  <link rel="icon" href="data:,">
+  <title>Mixer test: load, play, close and open again</title>
+  <style>iframe { inline-size: 390px; block-size: 844px; border: 0; }</style>
+</head>
+<body>
+  <h1>Mixer test</h1>
+  <p>Loads a WAV of each kind and one that only the browser can decode into the real Mixer, plays and stops it, and opens
+    it again after a reload. No driver is needed, so
+    <code>node tools/run-engine-tests.mjs --engine webkit mixer</code> runs it in the engine of iPhones too.</p>
+  <iframe></iframe>
+  <script type="module">
+    import { test, assert, metric, finish } from './harness.js';
+
+    const frame = document.querySelector('iframe');
+    const $ = (id) => frame.contentDocument.getElementById(id);
+    const RATE = 48000;
+    const SECONDS = 20;
+
+    /** The value of `fn` as soon as it is true, or an error after `ms`. */
+    async function until(what, ms, fn) {
+      const end = performance.now() + ms;
+      for (;;) {
+        const v = await fn();
+        if (v) return v;
+        if (performance.now() > end) throw new Error(`${what}: not within ${ms / 1000} s; messages: ${[...frame.contentDocument.querySelectorAll('#mx-root wa-callout')].map((c) => c.textContent.trim()).join(' | ')}`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+
+    /** A tone as a 16-bit WAV. The Mixer streams it, except at a rate that is no fraction of the session's. */
+    function tone(name, { rate = RATE, channels = 1 } = {}) {
+      const frames = rate * SECONDS;
+      const bytes = frames * channels * 2;
+      const v = new DataView(new ArrayBuffer(44 + bytes));
+      const text = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+      text(0, 'RIFF');
+      v.setUint32(4, 36 + bytes, true);
+      text(8, 'WAVEfmt ');
+      v.setUint32(16, 16, true);
+      v.setUint16(20, 1, true);
+      v.setUint16(22, channels, true);
+      v.setUint32(24, rate, true);
+      v.setUint32(28, rate * channels * 2, true);
+      v.setUint16(32, channels * 2, true);
+      v.setUint16(34, 16, true);
+      text(36, 'data');
+      v.setUint32(40, bytes, true);
+      for (let i = 0; i < frames * channels; i++) v.setInt16(44 + i * 2, 6000 * Math.sin((2 * Math.PI * 220 * Math.floor(i / channels)) / rate), true);
+      return new File([v.buffer], name, { type: 'audio/wav' });
+    }
+
+    async function open() {
+      frame.src = 'about:blank';
+      await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+      frame.src = '/#mixer';
+      await until('the page', 30000, () => frame.contentWindow.customElements.get('wa-file-input') && $('tabs')?.active === 'mixer' && $('mx-load').updateComplete);
+    }
+    const canStart = () => until('Start', 20000, () => !$('mx-start').disabled);
+    const values = () => [0, 1, 2].map((i) => $(`mx-${i}-fader`).value);
+
+    async function play() {
+      const from = Number($('mx-seek').value);
+      $('mx-start').click();
+      await until('playing', 5000, () => !$('mx-stop').disabled && !$('mx-start').loading);
+      const t0 = performance.now();
+      await until('the levels', 3000, () => [0, 1, 2].every((i) => $(`mx-${i}-meter`).value > -40));
+      await new Promise((r) => setTimeout(r, 3000 - (performance.now() - t0)));
+      $('mx-stop').click();
+      const played = Number($('mx-seek').value) - from;
+      assert(played > 2 && played < 4, `${played.toFixed(2)} s played in 3 s`);
+      return played;
+    }
+
+    let place;
+
+    test('load and play', async () => {
+      await open();
+      const input = $('mx-load');
+      input.files = [tone('mono.wav'), tone('stereo.wav', { channels: 2 }), tone('decoded.wav', { rate: 44100 })];
+      input.dispatchEvent(new Event('change'));
+      await canStart();
+      await until('all tracks', 20000, () => $('mx-unpack').hidden && !frame.contentDocument.querySelector('#mx-strips wa-progress-bar'));
+      assert($('mx-strips').children.length === 3, `${$('mx-strips').children.length} strips`);
+      metric('playedS', await play(), 's');
+      place = $('mx-seek').value;
+      $('mx-1-fader').value = -12;
+      $('mx-1-fader').dispatchEvent(new Event('input', { bubbles: true }));
+      await until('the saved desk', 3000, () => JSON.parse(localStorage.getItem('equalization.mix'))?.desk.tracks[1].values.fader === -12);
+    });
+
+    test('the last mix after a reload', async () => {
+      await open();
+      await until('the offer', 5000, () => $('mx-reopen').checkVisibility());
+      const t0 = performance.now();
+      $('mx-reopen').click();
+      await canStart();
+      metric('reopenMs', performance.now() - t0, 'ms');
+      await until('the place', 2000, () => $('mx-seek').value === place);
+      assert(values().join() === '0,-12,0', `the faders are at ${values()}`);
+      metric('playedAgainS', await play(), 's');
+    });
+
+    await finish();
+  </script>
+</body>
+</html>
