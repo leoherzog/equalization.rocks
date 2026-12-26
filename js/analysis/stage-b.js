@@ -16,7 +16,7 @@
 // stem's follower profile, and is written next to analysis.json as followerRefFile(sr, modelId, stem). Its per-bar
 // onset rate and activity go into intensity.parts[stem]. Stage B rebuilds the table, so it holds only this stem's
 // part; `an/follower-ref` adds a part to the table on disk and keeps the others (mergeFollowerRefResult,
-// workers/analysis-worker.js).
+// workers/analysis-ops.js).
 //
 // Pure module: no window, document, navigator or Web Audio at import time (OPFS is touched only
 // inside the functions, and the writer/reader are injectable for tests).
@@ -57,9 +57,12 @@ const VOCAL_HOP = SAMPLE_RATE / JUMP.vocalFps;
  * @property {any} [ort] onnxruntime-web module
  * @property {(id: string) => Promise<any>} [getSession] WASM session for a registry model (`chordmini`)
  * @property {(id: string) => Promise<Uint8Array|ArrayBuffer>} [getModelBytes] verified model bytes (`cqtplan`)
- * @property {(name: StemName) => Promise<Float32Array[]>|Float32Array[]} readStem the stem's stereo channels at 44.1 kHz
+ * @property {(name: StemName) => Promise<Float32Array[]>|Float32Array[]} readStem the stem's channels at 44.1 kHz, or its
+ *   mono as the only channel (js/dsp/resample.js monoMean gives the same samples)
  * @property {(stage: string, value: number, max: number) => void} [onProgress]
  * @property {AbortSignal} [signal]
+ * @property {(id: string) => Promise<void>} [endSession] called when a model is done
+ * @property {() => Promise<void>} [waitIfPaused] awaited before every model run
  * @property {(path: string[]|string, data: ArrayBuffer) => Promise<void>} [writeFile] test hook (default: OPFS)
  * @property {(path: string[]|string) => Promise<any>} [readJson] test hook (default: OPFS)
  * @property {number} [sr] follower reference sample rate (`an/follower-ref`; only 44,100)
@@ -106,6 +109,16 @@ export function levelEnvelopeDb(x) {
 }
 
 /**
+ * The mono of a stem as `readStem` gave it, `frames` long.
+ * @param {Float32Array[]} ch
+ * @param {number} frames
+ */
+function monoOf(ch, frames) {
+  const full = ch.map((c) => (c.length === frames ? c : c.subarray(0, frames)));
+  return full.length === 1 ? full[0] : monoMean(full);
+}
+
+/**
  * Read the stems one at a time and reduce each at once (§2.8). `instrument44k` is the mono of the resolved
  * instrument stem (`stem`); `backing22k` does not depend on it.
  * @param {StageBEnv & { grid: Analysis }} env
@@ -132,7 +145,7 @@ export async function reduceStems({ modelId, stem, stemPaths, frames, readStem, 
     if (!Array.isArray(ch) || ch.length < 1 || ch.some((c) => c.length < frames)) {
       throw new RangeError(`stage B: stem ${name} has ${ch?.map?.((c) => c.length).join('/')} samples, ${frames} expected`);
     }
-    const mono44 = monoMean(ch.map((c) => (c.length === frames ? c : c.subarray(0, frames))));
+    const mono44 = monoOf(ch, frames);
     if (name === inst) instrument44k = mono44;
     if (name === 'vocals') vocalsRms = levelEnvelopeDb(mono44);
     const mono22 = decimate2(mono44);
@@ -210,7 +223,8 @@ export async function runStageB(env) {
   lap('cqt');
   const session = await env.getSession('chordmini');
   lap('session');
-  const logits = await runChordMini(session, cq.F, cq.frames, ort, { signal });
+  const logits = await runChordMini(session, cq.F, cq.frames, ort, { signal, waitIfPaused: env.waitIfPaused })
+    .finally(() => env.endSession?.('chordmini'));
   lap('chordmini');
   const { frameIdx, segments } = decodeChords(logits, cq.frames);
   const bc = beatChords(frameIdx, grid);
@@ -294,7 +308,7 @@ export async function runFollowerRef(env) {
   signal?.throwIfAborted();
   const ch = await env.readStem(inst);
   if (!Array.isArray(ch) || ch.some((c) => c.length < frames)) throw new RangeError(`an/follower-ref: stem ${inst} is shorter than ${frames} frames`);
-  const mono = monoMean(ch.map((c) => (c.length === frames ? c : c.subarray(0, frames))));
+  const mono = monoOf(ch, frames);
   const ref = await followerReference({ ...env, sr }, mono, analysis);
   return { followerRef: ref.followerRef, stem: ref.stem, instrumentOnsetRate: ref.instrumentOnsetRate, instrumentActiveFrac: ref.instrumentActiveFrac };
 }

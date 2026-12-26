@@ -92,11 +92,11 @@ export function chordTones(idx) {
  * @param {Float32Array} F  `F[t·144 + b]` (log CQT of harm22k)
  * @param {number} frames
  * @param {{ Tensor: new (type: string, data: Float32Array, dims: number[]) => any }} ort
- * @param {{ signal?: AbortSignal, onProgress?: (run: number, runs: number) => void }} [opts]
+ * @param {{ signal?: AbortSignal, onProgress?: (run: number, runs: number) => void, waitIfPaused?: () => Promise<void> }} [opts]
  * @returns {Promise<Float32Array>} logits `[w·108 + i]·170 + c` for every frame of the `ceil(frames/108)`
  *   real windows (the padded frames of the last window included, because the smoothing counts them)
  */
-export async function runChordMini(session, F, frames, ort, { signal, onProgress } = {}) {
+export async function runChordMini(session, F, frames, ort, { signal, onProgress, waitIfPaused } = {}) {
   const { seqLen, batch, bins, classes } = CHORDMINI;
   if (!(Number.isInteger(frames) && frames >= 1)) throw new RangeError(`runChordMini: frames must be ≥ 1, got ${frames}`);
   if (F.length < frames * bins) throw new RangeError(`runChordMini: F has ${F.length} values, ${frames} frames need ${frames * bins}`);
@@ -107,6 +107,7 @@ export async function runChordMini(session, F, frames, ort, { signal, onProgress
   const runFrames = batch * seqLen;
   const logits = new Float32Array(windows * seqLen * classes);
   for (let r = 0; r < runs; r++) {
+    await waitIfPaused?.();
     signal?.throwIfAborted();
     const f0 = r * runFrames;
     const n = Math.min(runFrames, frames - f0);
