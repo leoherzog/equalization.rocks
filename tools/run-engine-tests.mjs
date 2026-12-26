@@ -234,8 +234,8 @@ export async function main(argv) {
   const t0 = Date.now();
   const engine = engines[/** @type {'webkit'|'firefox'} */ (opts.engine)];
   const dir = path.join(scratch, 'engine-host');
-  const reportFile = path.join(dir, `report-${process.pid}.jsonl`);
-  const injectFile = path.join(dir, `inject-${process.pid}.js`);
+  const reportFile = path.join(dir, 'report.jsonl');
+  const injectFile = path.join(dir, 'inject.js');
   let release = () => {};
   let server = null;
   /** @type {import('node:child_process').ChildProcess|null} */
@@ -274,6 +274,7 @@ export async function main(argv) {
     if (!missing) {
       ready = true;
       fs.mkdirSync(dir, { recursive: true });
+      fs.rmSync(reportFile, { force: true }); // of a run that was killed
       fs.writeFileSync(injectFile, `(${inject})(${JSON.stringify({ modelSourceKey: LS.modelSource, brand: BRAND_UNTIL_GATE })});`);
       server = await startServer({ ...testMounts(scratch), coep: 'require-corp', inject: injectFile, report: reportFile });
     }
