@@ -2046,9 +2046,12 @@ Heap of stage A and stage B together, measured in Node with the real models (`he
 
 | Song | `low`, `mini` | `mid` |
 |---|---|---|
-| 5 minutes, 570 to 600 beats | 297 MiB, in windows of 256 | 738 to 867 MiB, in one run |
-| 5.6 minutes, 670 beats | 297 MiB | 430 MiB, in windows of 384 |
+| 5 minutes, 570 to 580 beats | 297 MiB, in windows of 256 | 738 to 775 MiB, in one run |
+| 5 minutes, 595 to 600 beats | 297 MiB | 430 to 512 MiB, in windows of 384 |
+| 5.6 minutes, 670 beats | 297 MiB | 430 MiB |
 | 10 minutes, 1,190 beats | 297 MiB | 427 MiB |
+
+`mid` stops at 580 beats in one run because 595 took 867 MiB; no song of up to 580 took more than 787.
 
 ### 15.5 Import and storage
 

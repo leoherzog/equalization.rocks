@@ -1,7 +1,7 @@
 // What kind of device this page runs on and how much work it can take (ARCHITECTURE.md §15.1).
 // The one place with platform checks: no API tells the memory limit of a tab, or whether the system stops a hidden
-// page. After reports from real devices only LIMITS changes. Not for workers, which have neither `screen` nor `CSS`:
-// they get their limits in their messages. Pure at import time.
+// page. After reports from real devices only LIMITS changes. Workers have neither `screen` nor `CSS`: they get their
+// limits in their messages and take only the defaults, LIMITS.desktop, from here. Pure at import time.
 
 /** @typedef {'desktop'|'mid'|'low'|'mini'} Tier */
 /**
@@ -42,7 +42,7 @@ export const LIMITS = Object.freeze({
   mid: Object.freeze({
     light: true, threads: 4, maxPages: 16384, firstRung: 'cpu6',
     whilePlaying: 'pause', hiddenPauseMs: HIDDEN_PAUSE, askDownload: true, splitMinutes: 10,
-    beatFrames: 750, linkseg: Object.freeze({ whole: 600, window: 384, hop: 192 }),
+    beatFrames: 750, linkseg: Object.freeze({ whole: 580, window: 384, hop: 192 }),
     suspendAfterMs: 45000, awakeAfterStopMs: 300000,
   }),
   low: Object.freeze({
