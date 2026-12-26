@@ -1027,12 +1027,14 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
     const none = await page.evaluate(() => ({ left: document.querySelectorAll('#alerts > wa-callout').length, focus: document.activeElement?.id }));
     check(none.left === 0 && none.focus === 'library-title', `after the last dismissal: ${JSON.stringify(none)}`);
 
-    // An uncaught error whose stack names only a module of the three tools counts as one of Session Musician's, and
-    // the button for a reload comes with a message that asks for one.
-    const button = '#alerts > wa-callout:first-child wa-button[data-action="reload"]';
+    // The other two tools use shared/ too, so an uncaught error that names only a file there is not Session Musician's.
     await page.evaluate(() => dispatchEvent(new ErrorEvent('error', { message: 'Spec shared', filename: new URL('/shared/fake.js', location.href).href })));
     const shared = await alertList();
-    check(shared.length === 1 && shared[0].message.includes('Spec shared'), `an error in shared/: ${JSON.stringify(shared)}`);
+    check(shared.length === 0, `an error in shared/ made an alert: ${JSON.stringify(shared)}`);
+
+    // The button for a reload comes with a message that asks for one.
+    const button = '#alerts > wa-callout:first-child wa-button[data-action="reload"]';
+    await fire({ message: 'Spec kept', fatal: false });
     check(await page.locator(button).count() === 0, 'an alert that does not ask for a reload has the button');
     await fire({ message: 'Spec lost. Reload the page.', fatal: false });
     await page.evaluate(() => { window.__sameDocument = true; });

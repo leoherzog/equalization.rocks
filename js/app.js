@@ -30,7 +30,7 @@ import { terminateWorker } from './util/worker-pool.js';
 /** Absolute URL prefixes of Session's own code. A bare '/js/' substring is not enough: the kit's and CDN stack
  *  frames contain it too. */
 const BASE = new URL('../', import.meta.url).href;
-const SESSION_ROOTS = Object.freeze(['js/', 'shared/', 'workers/', 'worklets/', 'vendor/signalsmith-stretch/'].map((d) => BASE + d));
+const SESSION_ROOTS = Object.freeze(['js/', 'workers/', 'worklets/', 'vendor/signalsmith-stretch/'].map((d) => BASE + d));
 
 /**
  * Whether an uncaught error belongs to Session Musician (and so becomes an alert in its tab): its file or a stack
