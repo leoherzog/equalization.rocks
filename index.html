@@ -202,7 +202,7 @@
   <!-- The page's live region and Session Musician's dialogs live outside #tabs: an inactive panel is display:none and aria-hidden. -->
   <div id="session-overlays"><output id="announcer" class="wa-visually-hidden"></output></div>
 
-  <!-- Session Musician's browser gate: cloned into #session-root by js/boot.js when a check fails. -->
+  <!-- Session Musician's browser gate: cloned into #session-root by js/boot.js when a check fails or another tab takes over. -->
   <template id="tpl-session-gate">
     <wa-callout id="gate" variant="warning">
       <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
@@ -213,6 +213,8 @@
         <wa-details summary="What this browser is missing" appearance="plain">
           <ul id="gate-missing"></ul>
         </wa-details>
+        <div><wa-button data-action="take-over" variant="brand">Use it here</wa-button></div>
+        <div><wa-button data-action="reload" variant="brand">Reload the page</wa-button></div>
         <div id="gate-get-browser-row">
           <div id="gate-get-browser" class="wa-cluster wa-gap-s">
             <wa-button href="https://www.google.com/chrome/" variant="brand">Get Chrome</wa-button>
