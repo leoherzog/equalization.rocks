@@ -198,7 +198,7 @@ export default async ({ page, baseURL, log }) => {
     await ready();
     metrics.preloadDefined = await page.evaluate(() => Object.fromEntries(
       document.getElementById('app').dataset.waPreload.split(' ').map((tag) => [tag, Boolean(customElements.get(tag))])));
-    // mountSession() waits at most 2 s for the components; on a slow kit fetch one may still be loading.
+    // mountSession() goes on 2 s after the last component that came; on a slow kit fetch one may still be loading.
     metrics.undefinedAtReady = await page.evaluate(() => [...new Set([...document.querySelectorAll('#app :not(:defined), #session-overlays :not(:defined)')].map((e) => e.localName))]);
     await page.waitForFunction(() => !document.querySelector('#app :not(:defined), #session-overlays :not(:defined)'), null, { timeout: 15000 }).catch(() => {});
     const s = await state();
