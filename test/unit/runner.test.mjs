@@ -1,7 +1,7 @@
 // Unit tests for the dev server and test harness (ARCHITECTURE.md §13.2):
 // classifyConsole and the runner's pure helpers, tools/serve.py over real HTTP (headers, MIME
 // types, path traversal, Range, mounts), tools/fetch-models.py argument checks, pw.mjs guards,
-// and test/browser/harness.js semantics in Node.
+// the arguments of tools/run-engine-tests.mjs, and test/browser/harness.js semantics in Node.
 // Run: node --test test/unit/runner.test.mjs   (needs python3; no browser, no network)
 
 import assert from 'node:assert/strict';
@@ -14,10 +14,11 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
-  DEFAULT_TIMEOUT_S, classifyConsole, discoverTests,
-  pageTimeoutS, parseArgs, profileName,
+  DEFAULT_TIMEOUT_S, classifyConsole, discoverTests, groupRuns,
+  pageTimeoutS, parseArgs, profileName, readSpec,
 } from '../../tools/run-browser-tests.mjs';
-import { REPO_ROOT, isInsideRepo, launch, startServer } from '../../tools/pw.mjs';
+import { PARTS, main as runEngines, parseArgs as parseEngineArgs } from '../../tools/run-engine-tests.mjs';
+import { DEVICES, REPO_ROOT, isInsideRepo, launch, startServer } from '../../tools/pw.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 assert.equal(REPO_ROOT, path.resolve(HERE, '..', '..'));
@@ -149,6 +150,35 @@ describe('runner helpers', () => {
     }
   });
 
+  test('readSpec: the devices and fakes a spec asks for', () => {
+    const run = () => {};
+    assert.deepEqual(readSpec({ default: run }), { devices: ['desktop'], fakes: null });
+    assert.deepEqual(readSpec({ default: run, device: 'phone', fakes: 'ios' }), { devices: ['phone'], fakes: 'ios' });
+    assert.deepEqual(readSpec({ default: run, device: ['phone', 'tablet'] }).devices, ['phone', 'tablet']);
+    assert.match(readSpec({}).problem, /no default export function/);
+    for (const device of ['watch', [], ['phone', 'watch'], ['phone', 'phone'], 'toString']) {
+      assert.match(readSpec({ default: run, device }).problem, /use desktop, phone, tablet/, JSON.stringify(device));
+    }
+    assert.match(readSpec({ default: run, fakes: 'symbian' }).problem, /use ios, android/);
+  });
+
+  test('groupRuns: one browser for each device and fakes, and two result ids for a spec with two devices', () => {
+    const groups = groupRuns([
+      { id: 'smoke' },
+      { id: 'touch-play', devices: ['phone', 'tablet'], fakes: null },
+      { id: 'shell', devices: ['desktop'], fakes: null },
+      { id: 'ios-paths', devices: ['phone'], fakes: 'ios' },
+      { id: 'touch-shell', devices: ['phone'], fakes: null },
+      { id: 'broken', problem: 'cannot import spec' },
+    ]);
+    assert.deepEqual(groups.map((g) => [g.name, g.device, g.fakes, g.runs.map((t) => t.id)]), [
+      ['desktop', 'desktop', null, ['smoke', 'shell', 'broken']],
+      ['phone', 'phone', null, ['touch-play@phone', 'touch-shell']],
+      ['tablet', 'tablet', null, ['touch-play@tablet']],
+      ['phone-ios', 'phone', 'ios', ['ios-paths']],
+    ]);
+  });
+
   test('the repository has the smoke page', () => {
     assert.ok(discoverTests('smoke').some((t) => t.kind === 'page' && t.rel === 'test/browser/smoke.html'));
   });
@@ -168,19 +198,27 @@ describe('pw.mjs guards (no browser is started)', () => {
     await assert.rejects(launch({ profileDir: path.join(REPO_ROOT, 'profile') }), /outside the repository/);
     await assert.rejects(launch({ mode: 'chrome-beta', profileDir: path.join(tmp, 'smoke') }), /beta-<name>/);
     await assert.rejects(launch({ mode: 'cft', profileDir: path.join(tmp, 'beta-smoke') }), /Chrome Beta profile/);
+    await assert.rejects(launch({ device: /** @type {any} */ ('watch'), profileDir: path.join(tmp, 'smoke') }), /unknown device watch/);
+  });
+
+  test('the touch devices have a finger, the desktop has Playwright\'s defaults', () => {
+    assert.deepEqual(DEVICES.desktop, {});
+    assert.deepEqual([DEVICES.phone, DEVICES.tablet].map((/** @type {any} */ d) => [d.viewport.width, d.viewport.height, d.hasTouch, d.isMobile]),
+      [[390, 844, true, true], [1024, 768, true, true]]);
   });
 });
 
-/** HEAD/GET with the path sent exactly as given (like curl --path-as-is). */
-function request(port, reqPath, { method = 'HEAD', headers = {} } = {}) {
+/** HEAD/GET (or another method with a body) with the path sent exactly as given (like curl --path-as-is). */
+function request(port, reqPath, { method = 'HEAD', headers = {}, body = undefined } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path: reqPath, method, headers, agent: false }, (res) => {
       let bytes = 0;
-      res.on('data', (c) => { bytes += c.length; });
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, bytes }));
+      let text = '';
+      res.on('data', (c) => { bytes += c.length; text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, bytes, text }));
     });
     req.on('error', reject);
-    req.end();
+    req.end(body);
   });
 }
 
@@ -330,9 +368,91 @@ describe('tools/serve.py', () => {
     }
   });
 
-  test('only GET and HEAD', async () => {
+  test('only GET and HEAD, and no script in a page, without --report and --inject', async () => {
     const r = await request(srv.port, `/_models/${modelRel}`, { method: 'PUT' });
     assert.equal(r.status, 501);
+    assert.equal((await request(srv.port, '/_report', { method: 'POST', body: '{}' })).status, 501);
+    const page = await request(srv.port, '/test/browser/smoke.html', { method: 'GET' });
+    assert.equal(page.text, fs.readFileSync(path.join(REPO_ROOT, 'test/browser/smoke.html'), 'utf8'));
+  });
+
+  describe('--inject and --report', () => {
+    let own;
+    let report;
+    const script = 'globalThis.injected = "\\1 <b>";';
+
+    before(async () => {
+      report = path.join(tmp, 'report.jsonl');
+      const inject = path.join(tmp, 'inject.js');
+      fs.writeFileSync(inject, script);
+      own = await startServer({ inject, report });
+    });
+    after(() => own?.stop());
+
+    test('the script is the first thing in <head> of every HTML answer, never of another file, and there is no 304', async () => {
+      for (const p of ['/', '/index.html', '/?part=flow', '/test/browser/smoke.html?part=smoke']) {
+        const r = await request(own.port, p, { method: 'GET', headers: { 'If-Modified-Since': new Date().toUTCString() } });
+        assert.equal(r.status, 200, p);
+        assert.ok(r.text.includes(`<head><script>${script}</script>`), p);
+        assert.equal(Number(r.headers['content-length']), r.bytes, p);
+        assert.equal(r.headers['cross-origin-opener-policy'], 'same-origin', p);
+        assert.equal((await request(own.port, p)).bytes, 0, `HEAD ${p}`);
+      }
+      assert.ok(!(await request(own.port, '/js/contracts/constants.js', { method: 'GET' })).text.includes('injected'));
+      assert.equal((await request(own.port, '/no/such.html')).status, 404);
+      assert.equal((await request(own.port, '/js/../index.html')).status, 400);
+    });
+
+    test('a script that would end its element early is refused', async () => {
+      const bad = path.join(tmp, 'bad.js');
+      fs.writeFileSync(bad, 'x = "</SCRIPT>";');
+      await assert.rejects(startServer({ inject: bad }), /contains <\/script/);
+    });
+
+    test('POST /_report appends one line of JSON; other paths, other bodies and large ones are refused', async () => {
+      const post = (p, body, headers = {}) => request(own.port, p, { method: 'POST', body, headers });
+      assert.equal((await post('/_report', '{"a":\n 1}')).status, 204);
+      assert.equal((await post('/_report', '["é"]')).status, 204);
+      assert.equal((await post('/_report', 'not json')).status, 400);
+      assert.equal((await post('/_report', undefined, { 'Content-Length': String(64 << 20) })).status, 413);
+      assert.equal((await post('/index.html', '{}')).status, 404);
+      assert.equal((await post('/_report/x', '{}')).status, 404);
+      assert.deepEqual(fs.readFileSync(report, 'utf8').trim().split('\n').map((l) => JSON.parse(l)), [{ a: 1 }, ['é']]);
+    });
+  });
+});
+
+describe('tools/run-engine-tests.mjs (no browser is started)', () => {
+  test('parseArgs', () => {
+    assert.deepEqual(parseEngineArgs(['--engine', 'webkit']), { engine: 'webkit', parts: PARTS, help: false });
+    assert.deepEqual(parseEngineArgs(['--engine', 'firefox', 'flow', 'smoke']).parts, ['flow', 'smoke']);
+    assert.deepEqual(parseEngineArgs(['--engine', 'webkit', 'latency-offline']).parts, ['latency-offline']);
+    assert.throws(() => parseEngineArgs([]), /--engine must be webkit or firefox/);
+    assert.throws(() => parseEngineArgs(['--engine', 'chrome']), /--engine must be/);
+    assert.throws(() => parseEngineArgs(['--engine', 'webkit', 'nope']), /no part nope/);
+    assert.throws(() => parseEngineArgs(['--engine', 'webkit', '../index']), /no part/);
+    for (const part of PARTS) parseEngineArgs(['--engine', 'webkit', part]);
+  });
+
+  test('without swiftc the parts are skipped with the reason, and that is no failure', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'f3-engine-'));
+    const saved = { PATH: process.env.PATH, S: process.env.S, SESSION_BROWSER_LOCK: process.env.SESSION_BROWSER_LOCK };
+    const { write } = process.stdout;
+    const lines = [];
+    try {
+      Object.assign(process.env, { PATH: tmp, S: tmp, SESSION_BROWSER_LOCK: path.join(tmp, 'browser.lock') });
+      process.stdout.write = (/** @type {any} */ text) => { lines.push(JSON.parse(text)); return true; };
+      assert.equal(await runEngines(['--engine', 'webkit', 'flow', 'smoke']), 0);
+    } finally {
+      process.stdout.write = write;
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    assert.deepEqual(lines.map((l) => l.test ?? l.skipped), ['flow', 'smoke', 2]);
+    assert.match(lines[0].skipped, /swiftc: .*ENOENT/);
   });
 });
 
@@ -472,6 +592,8 @@ describe('test/browser/harness.js in Node', () => {
     });
     h.test('NaN never approximates', () => h.approx(NaN, NaN, 1, 'nan'));
     h.test('throws', () => { throw new RangeError('boom'); });
+    h.test('is skipped', () => { order.push('not reached'); }, { skip: 'not in this browser' });
+    h.test('is not skipped', () => {}, { skip: false });
     assert.equal(h.assert(false, 'outside any test'), false);
     const r = await h.finish();
     assert.deepEqual(order, ['a', 'b', 'c']);
@@ -487,8 +609,9 @@ describe('test/browser/harness.js in Node', () => {
     assert.deepEqual(r.logs, ['note {"x":1}']);
     assert.deepEqual(r.tests.map((t) => [t.name, t.ok]), [
       ['passes', true], ['fails on assert and stops', false], ['fails on approx', false],
-      ['NaN never approximates', false], ['throws', false],
+      ['NaN never approximates', false], ['throws', false], ['is skipped', true], ['is not skipped', true],
     ]);
+    assert.deepEqual(r.tests.filter((t) => t.skipped), [{ name: 'is skipped', ok: true, ms: 0, skipped: 'not in this browser' }]);
     assert.equal(globalThis.__testResult, r);
     assert.equal(await h.finish(), r, 'finish publishes once');
   });
