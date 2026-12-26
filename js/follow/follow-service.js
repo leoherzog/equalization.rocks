@@ -152,7 +152,8 @@ const messageOf = (e) => (e instanceof Error ? e.message : String(e));
  * output (`sinkId`), but "System default" stays '' when the system's default output changes (wired → Bluetooth), so
  * the calibration of the old device would be used silently. The calibration records the output's reported delay
  * (`outputLatency`) and the output's name (`outputLabel`); either one differing from
- * the output now is a different output: wired outputs differ by a few ms, Bluetooth adds 150–250 ms [GF §8]. Unknown values (a delay of 0 before audio flowed, an empty name) never count.
+ * the output now is a different output: wired outputs differ by a few ms, Bluetooth adds 150–250 ms [GF §8]. Unknown
+ * values (a delay of 0 before audio flowed, an empty name) never count.
  * @param {any} cal the Calibration
  * @param {{ outputLatency?: number|null, label?: string|null }} now `outputLatency` only once it can be trusted
  * @returns {null | { why: 'latency'|'device', then: number|string, now: number|string }}
