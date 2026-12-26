@@ -65,14 +65,20 @@ export default async ({ page, baseURL, launch, log }) => {
       bound: ['PageUp, ←, ↑', 'PageDown, →, ↓'],
     }, 'the view');
     same(await setupLine(), 'Last input: none yet', 'the line at first');
+    await press('ArrowRight');
+    same(await setupLine(), 'Last input: ArrowRight, Next', 'the line after a key');
+    // A pedal that worked before may be silent now: every visit starts anew, with its own 10 s.
+    await show('library');
+    await show('footswitch');
+    same(await setupLine(), 'Last input: none yet', 'the line on the next visit');
     await page.waitForFunction(() => document.querySelector('#pedal-setup output').textContent.startsWith('Nothing'), null, { timeout: 12000 });
     same(await setupLine(), "Nothing arrived. Press the pedal's mode switch and try again. Since iOS 18.4 a pedal that also "
       + 'sends MIDI may send no keys: turn its MIDI off, or choose its keyboard-only mode.', 'the line after 10 s');
-    await press('ArrowRight');
-    same(await setupLine(), 'Last input: ArrowRight, Next', 'the line after a key');
     await press('Space');
     check((await setupLine()).startsWith('Last input: Space, no cue'), `an unbound key: ${await setupLine()}`);
     same(await cues(), ['next'], 'the cues of ArrowRight and Space');
+    await page.evaluate(() => { __fakes.hide(); __fakes.show(); });
+    same(await setupLine(), 'Last input: none yet', "the line after a visit to the system's settings");
   });
 
   await step('learn Space and Enter with a finger', async () => {
@@ -192,6 +198,14 @@ export default async ({ page, baseURL, launch, log }) => {
     same(await cues(), ['next'], 'a second finger on Next while the first rests');
     await touch('touchEnd', []);
     same(await cues(), [], 'the first finger lifts');
+    // Two thumbs that drum on Next: the second lands before the first lifts.
+    const [left, right] = [{ ...at, x: at.x - 20, id: 0 }, { ...at, x: at.x + 20, id: 1 }];
+    await touch('touchStart', [left]);
+    await page.waitForTimeout(100);
+    await touch('touchStart', [left, right]);
+    await touch('touchEnd', [left]);
+    await touch('touchEnd', []);
+    same(await cues(), ['next', 'next'], 'two fingers that overlap on Next');
   });
 
   await step('after a touch the pedal comes first', async () => {
