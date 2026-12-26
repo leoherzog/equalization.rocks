@@ -995,7 +995,7 @@ export class ImportPipeline extends EventTarget {
       ...(job.error ? { error: job.error } : {}),
       ...(this.#device.handheld ? {
         question: job.question ?? null, note: job.note ?? '', songOpen: job.waiting === 'open', reload: job.reload ?? false,
-        keepOpen: job.status === 'running' && !job.waiting,
+        keepOpen: job.status === 'running' && !job.waiting && !job.question,
       } : {}),
     };
   }

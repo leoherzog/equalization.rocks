@@ -419,6 +419,10 @@ td wa-button-group::part(button-group) {
     margin-block: var(--wa-space-xs);
   }
 
+  #library-table wa-button-group::part(button-group) {
+    flex-wrap: wrap;
+  }
+
   #library-table td[data-field] {
     display: inline;
     margin-inline-end: var(--wa-space-s);

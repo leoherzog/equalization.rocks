@@ -449,6 +449,7 @@ class LibraryView {
       `Session Musician has to download its models once.${question.mobileData ? ' You are on mobile data.' : ''}`;
     /** @type {HTMLElement} */ (box.querySelector('ul')).replaceChildren(...question.options.map((/** @type {any} */ { rung, label, hint }) => {
       const li = document.createElement('li');
+      li.className = 'wa-stack wa-gap-2xs wa-align-items-start';
       const button = document.createElement('wa-button');
       button.textContent = label;
       button.dataset.rung = rung ?? '';
@@ -456,12 +457,13 @@ class LibraryView {
       li.append(button);
       if (hint) {
         const small = document.createElement('small');
-        small.textContent = ` ${hint}`;
+        small.textContent = hint;
         li.append(small);
         void setInnerAria(button, { 'aria-description': hint });
       }
       return li;
     }));
+    box.scrollIntoView({ block: 'nearest' }); // the card lies below the songs, and nothing goes on without the answer
   }
 
   // ---- storage --------------------------------------------------------------------------------------
