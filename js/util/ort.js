@@ -47,9 +47,6 @@ export const ORT_BUILDS = Object.freeze({
   wasm: buildOf('ort.wasm.min.mjs', ORT_WASM.builds.wasm),
 });
 
-/** The default build's integrity and mirror path. */
-export const { integrity: ORT_WASM_INTEGRITY, localPath: ORT_WASM_LOCAL_PATH } = ORT_BUILDS.webgpu;
-
 /** @param {OrtBuild} build */
 function pinOf(build) {
   if (!Object.hasOwn(ORT_BUILDS, build)) throw new TypeError(`unknown ORT build: ${String(build)}`);

@@ -26,7 +26,7 @@ import {
 import { Grid } from '../../js/contracts/grid.js';
 import { createRpcClient, serveRpc, withTransfer } from '../../js/util/rpc.js';
 import { getWorker, terminateWorker, freshWorker, isAlive, setWorkerFactory, workerUrl } from '../../js/util/worker-pool.js';
-import { ORT_BUILDS, ORT_WASM, ORT_WASM_INTEGRITY, ORT_WASM_LOCAL_PATH, ortWasmUrls, fetchOrtWasm, importOrt } from '../../js/util/ort.js';
+import { ORT_BUILDS, ORT_WASM, ortWasmUrls, fetchOrtWasm, importOrt } from '../../js/util/ort.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const FIXTURE = path.join(ROOT, 'test/fixtures/analysis-basic.json');
@@ -1326,8 +1326,8 @@ describe('ORT binary (js/util/ort.js)', () => {
     assert.equal(ORT_WASM.file, 'ort-wasm-simd-threaded.asyncify.wasm');
     assert.equal(ORT_WASM.sha256, HEX);
     assert.equal(ORT_WASM.bytes, 28747738);
-    assert.equal(ORT_WASM_INTEGRITY, `sha256-${Buffer.from(HEX, 'hex').toString('base64')}`);
-    assert.equal(ORT_WASM_INTEGRITY, 'sha256-yjGelTnNDx4pHPVgdHYBIerzllD12/hLblLAf0spROw=');
+    assert.equal(ORT_BUILDS.webgpu.integrity, `sha256-${Buffer.from(HEX, 'hex').toString('base64')}`);
+    assert.equal(ORT_BUILDS.webgpu.integrity, 'sha256-yjGelTnNDx4pHPVgdHYBIerzllD12/hLblLAf0spROw=');
     assert.ok(ORT_WASM.bytes > 25 * 2 ** 20, 'over the 25 MiB static-asset limit, hence fetched at run time');
   });
 
@@ -1336,7 +1336,7 @@ describe('ORT binary (js/util/ort.js)', () => {
       'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm',
       'https://unpkg.com/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm',
     ]);
-    assert.equal(ORT_WASM_LOCAL_PATH, 'onnxruntime-web@1.31.1/ort-wasm-simd-threaded.asyncify.wasm');
+    assert.equal(ORT_BUILDS.webgpu.localPath, 'onnxruntime-web@1.31.1/ort-wasm-simd-threaded.asyncify.wasm');
     assert.deepEqual(ortWasmUrls('local', 'http://localhost:8642'),
       ['http://localhost:8642/_models/onnxruntime-web@1.31.1/ort-wasm-simd-threaded.asyncify.wasm']);
     assert.throws(() => ortWasmUrls('local', 'null'), /no origin/);
@@ -1400,7 +1400,7 @@ describe('ORT binary (js/util/ort.js)', () => {
       assert.deepEqual([...new Uint8Array(buf)], [...bytes]);
       assert.deepEqual(calls.map((c) => new URL(c.url).hostname), ['cdn.jsdelivr.net', 'unpkg.com']);
       for (const { init } of calls) {
-        assert.deepEqual(init, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', integrity: ORT_WASM_INTEGRITY });
+        assert.deepEqual(init, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', integrity: ORT_BUILDS.webgpu.integrity });
       }
     });
   });
