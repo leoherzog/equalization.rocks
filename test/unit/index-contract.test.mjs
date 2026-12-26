@@ -4,35 +4,10 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { GATE_IDS, HOOKS, IDS } from '../markup-ids.mjs';
 
-// KEPT: the ids that existed before the Web Awesome conversion (the form `mixer` is `stems`).
-const KEPT_IDS = `
-  alerts allow-input announcer app band-intensity bench bench-title ble-why calibration-status chord-strip click-volume
-  confirm-body confirm-dialog connect connect-title count-in count-in-bars cue-status cues
-  cues-title debug-overlay default-count-in-bars default-xfade devices-card devices-rows devices-title engine-offset
-  error-body error-dialog error-plot follow follow-confidence follow-confidence-label follow-form follow-lead
-  follow-position follow-state follow-tempo follow-title follow-toggle follow-warning follow-warning-text footswitch
-  footswitch-title gate gate-get-browser gate-missing gate-reason gate-title grid-tools grid-uncertain headphones
-  hid-why hold-ms import-form import-jobs improvise input-channel input-device input-level
-  instrument intensity-follow latency-allow-input latency-card latency-channel latency-input latency-method
-  latency-offset latency-title library library-card library-empty library-filter library-list-title library-rows
-  library-table library-title loop loop-from loop-to mapping mapping-card mapping-rows mapping-title measure-bleed
-  measure-latency meter-select midi-why mixer-card mixer-rows mixer-title open-settings output-device play play-empty
-  play-left play-main play-pause play-right play-song-title play-status play-title position position-readout
-  raw-monitor reconnect-ble result-detail results-card results-rows results-title
-  rtt rtt-reported rtt-spread section-list selftest-rows selftests selftests-title settings settings-form
-  settings-storage settings-storage-text song-file song-file-help song-sections stems stop storage-use
-  storage-use-text take-card take-form take-progress take-rate take-readout take-record take-song take-title tempo
-  tempo-readout tempo-warning timeline to-start tpl-device-row tpl-import-job tpl-library-row tpl-mapping-row
-  tpl-mixer-row tpl-result-row tpl-section-item tpl-selftest-row transport transport-settings transport-title usb-why
-  use-estimate`.trim().split(/\s+/);
-// NEW: the ids rule 3 adds, then the ids that only the markup of F.3, F.6, F.7, F.9 and F.10 names: the labels of
-// the native meters, and the radio group that replaces the two `mode` radios.
-const NEW_IDS = `
-  main-content session-root session-loading session-overlays session-dialogs tpl-session tpl-session-gate
-  gate-get-browser-row session-views about cue-buttons mixer-footer band-intensity-row bench-top raw-monitor-scroller
-  storage-use-label band-intensity-label input-level-label settings-storage-label take-mode
-  practice practice-title bleed-why developer-tools gate-other-tabs import-instrument follow-bench-link`.trim().split(/\s+/);
+/** Every id of Session's markup, the gate included. */
+const KNOWN_IDS = [...Object.values(IDS), ...Object.values(GATE_IDS)].flat();
 const REMOVED_IDS = `
   nav-menu nav-menu-toggle settings-title confirm-title error-title confirm-form error-form mute-h solo-h vol-h lvl-h
   action-h render-size-help latency-offset-help hold-ms-help default-xfade-help
@@ -338,13 +313,15 @@ describe('index.html: Session Musician templates', () => {
       }
     });
 
-    test('ids: kept and new ids exactly once, removed ids gone, nothing else', () => {
-      for (const id of [...KEPT_IDS, ...NEW_IDS]) one(id);
+    test('ids: every id of markup-ids.mjs exactly once, removed ids gone, nothing else', () => {
+      for (const id of KNOWN_IDS) one(id);
       for (const id of REMOVED_IDS) assert.equal(byId(id).length, 0, `removed id "${id}"`);
-      const known = new Set([...KEPT_IDS, ...NEW_IDS]);
+      const known = new Set(KNOWN_IDS);
       const extra = els.filter((e) => inSession(e) && 'id' in e.attrs && !known.has(e.attrs.id)).map(where);
       assert.deepEqual(extra, [], 'an id in the Session templates that the design does not list');
-      assert.equal(new Set([...KEPT_IDS, ...NEW_IDS]).size, KEPT_IDS.length + NEW_IDS.length);
+      assert.equal(known.size, KNOWN_IDS.length, 'an id is listed for one view only');
+      const hooks = Object.values(HOOKS).flatMap((h) => Object.keys(h));
+      assert.equal(new Set(hooks).size, hooks.length, 'a hook is listed for one view only');
     });
 
     test('the wrappers that take `hidden` are class-less, and the Stems footer has no slot', () => {

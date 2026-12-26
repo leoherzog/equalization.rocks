@@ -9,7 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../tools/pw.mjs');
+const TOOLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../tools');
+const PW = path.join(TOOLS, 'pw.mjs');
 
 function tmpLock() {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-lock-test-'));
@@ -120,6 +121,40 @@ test('a waiting process gives up after SESSION_BROWSER_LOCK_TIMEOUT_S with a cle
     assert.notEqual(r.code, 0);
     assert.match(r.stderr, /only one Session test browser may run at a time/);
     await holder;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('both runners take the lock before they start anything, and a stopped one leaves no lock', async () => {
+  const { dir, lock } = tmpLock();
+  try {
+    const holder = child(lock, 6000);
+    while (!fs.existsSync(path.join(lock, 'owner.json'))) await new Promise((r) => setTimeout(r, 20));
+    // A stand-in for Playwright: the browser runner only looks at it before it asks for the lock.
+    const pw = path.join(dir, 'pw', 'node_modules', 'playwright');
+    fs.mkdirSync(pw, { recursive: true });
+    fs.writeFileSync(path.join(pw, 'package.json'), '{"version": "0"}');
+    fs.writeFileSync(path.join(pw, 'index.js'), 'module.exports = { chromium: {} };');
+    await Promise.all([['run-browser-tests.mjs', 'smoke'], ['run-engine-tests.mjs', '--engine', 'webkit', 'smoke']].map(async (args) => {
+      const p = spawn(process.execPath, [path.join(TOOLS, args[0]), ...args.slice(1)], {
+        env: { ...process.env, SESSION_BROWSER_LOCK: lock, S: dir, SESSION_PW: path.join(dir, 'pw') },
+      });
+      let err = '';
+      let out = '';
+      p.stdout.on('data', (b) => { out += b; });
+      const closed = new Promise((resolve) => p.on('close', resolve));
+      await new Promise((resolve) => p.stderr.on('data', (b) => {
+        err += b;
+        if (/waiting for the browser lock: held by pid \d+ \(test child\)/.test(err)) resolve(null);
+      }));
+      p.kill('SIGTERM');
+      assert.equal(await closed, 130, args[0]);
+      assert.doesNotMatch(err, /server http|webkit smoke/, args[0]);
+      assert.equal(out, '', args[0]);
+    }));
+    assert.equal((await holder).code, 0);
+    assert.ok(!fs.existsSync(lock));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

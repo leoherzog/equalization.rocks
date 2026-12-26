@@ -116,6 +116,8 @@ equalization.rocks/
     serve.py                       COOP/COEP static server, optional /_models and /_testsongs mounts
     fetch-models.py                download pinned models and ORT's binary into $S/models with SHA-256 checks
     run-browser-tests.mjs  pw.mjs  Playwright runner and launcher helpers (opt-in `--realsongs` group)
+    run-engine-tests.mjs           the same pages and a short flow in macOS's WebKit and in Firefox
+    engine-host.swift              the off-screen web view that the WebKit run starts
     run-realsong-tests.mjs         optional real-song suite (§13.7); needs SESSION_REALSONGS
     vendor.mjs  patch-stretch.py   reproducible vendoring and the Signalsmith patch
     build-site.mjs                 copies the published files into dist/ for Cloudflare Pages (§1 Deployment)
@@ -124,9 +126,13 @@ equalization.rocks/
     make-test-song.py              synthetic multi-instrument test songs with ground truth (`uv run`)
   test/
     unit/                          *.test.mjs (node --test)
+    markup-ids.mjs                 every element id and `data-hook` of the Session views, by view
     browser/
       harness.js  smoke.html  *.html   in-page tests that set window.__testResult
       wa.mjs                       page helpers for Web Awesome components
+      seed.js                      writes a finished song into storage without a model
+      fakes.js                     makes Chromium lack and do what Safari on an iPhone or a browser on Android does
+      flow.js                      start, open, play, Next, pause for every engine (`run-engine-tests.mjs`)
       specs/*.spec.mjs             Playwright page scripts for full-UI flows
     fixtures/
       analysis-basic.json          hand-written 16-bar Analysis used by engine and nav tests
@@ -1632,18 +1638,31 @@ Also in the host section: `wa-card > :is(h2, h3)[slot="header"] { margin: 0; }`,
 
 **Test hooks.** Hooks that bypass permission prompts or hardware exist only when `testHooksEnabled()` is true: `navigator.webdriver === true` on `localhost`, `127.0.0.1` or `[::1]`. They are `window.__session = ctx` (set by `js/app.js`; `ctx.ready` settles once every install and mount has run), `ctx.services.input.setTestSource(node)` and the other test setters of the input service (§2.11). Code that adds a hook checks the same function.
 
-**Dev server** (`tools/serve.py`). The root is the repository, the port 8642. `--models-dir`, `--testsongs-dir` and `--refdata-dir` mount `/_models/`, `/_testsongs/` and `/_refdata/` read-only, without directory listings; path traversal is rejected after percent-decoding, and so are backslashes. `--coep credentialless|require-corp|none` sets the header (`none` omits COOP and COEP, for the gate test). `--port 0` binds a free port and prints `PORT <n>`. It sends no `Permissions-Policy` header [IN §1] and ignores `Range` (§2.5 relies on that for its 200 path).
+**Dev server** (`tools/serve.py`). The root is the repository, the port 8642. `--models-dir`, `--testsongs-dir` and `--refdata-dir` mount `/_models/`, `/_testsongs/` and `/_refdata/` read-only, without directory listings; path traversal is rejected after percent-decoding, and so are backslashes. `--coep credentialless|require-corp|none` sets the header (`none` omits COOP and COEP, for the gate test). `--port 0` binds a free port and prints `PORT <n>`. It sends no `Permissions-Policy` header [IN §1] and ignores `Range` (§2.5 relies on that for its 200 path). Two options are for the engine runner only: `--inject FILE` puts a script at the start of `<head>` of every HTML answer, and `--report FILE` accepts `POST /_report` and appends its JSON as one line. Without them the server answers GET and HEAD only.
 
 **Model mirror** (`tools/fetch-models.py`). It reads `js/contracts/models.json`, verifies size and SHA-256 in a fresh staging directory and only then moves a file to `$dest/<repo>@<rev>/<file>` (`localModelPath`). `htdemucs6s_full` is fetched only with `--with-full`.
 
 **Runner** (`tools/run-browser-tests.mjs [filter] [--profile NAME] [--chrome-beta] [--headed] [--with-full] [--realsongs] [--root DIR]`).
-- It starts `serve.py --port 0` with `$S/models`, `$S/testsongs` and `$S/refdata`, and uses the persistent profile `$S/pw-profiles/<NAME>` (default NAME = the filter, or `all`; Chrome Beta uses `beta-<NAME>`).
-- A page test is `test/browser/*.html`; the runner waits for `window.__testResult`, for at most the seconds in `<meta name="test-timeout" content="…">` (default 120). A spec is `test/browser/specs/*.spec.mjs` with `export default async ({page, context, baseURL, startServer, launch, log, withFull}) => result` and an optional `export const timeout`.
+- It starts `serve.py --port 0` with `$S/models`, `$S/testsongs` and `$S/refdata`, and uses the persistent profile `$S/pw-profiles/<NAME>` (default NAME = the filter, or `all`; Chrome Beta uses `beta-<NAME>`). The lock (§13.1) is held for the whole run.
+- A page test is `test/browser/*.html`; the runner waits for `window.__testResult`, for at most the seconds in `<meta name="test-timeout" content="…">` (default 120). A spec is `test/browser/specs/*.spec.mjs` with `export default async ({page, context, baseURL, startServer, launch, log, withFull, device}) => result` and optional exports: `timeout`; `device`, one or an array of `'desktop'` (default), `'phone'` (390x844) and `'tablet'` (1024x768), the last two with a touch screen, so `(pointer: coarse)` matches; `fakes`, a profile of `test/browser/fakes.js`.
+- The specs are imported before the first browser starts and grouped by device and fakes. Each group gets one browser, one after the other, with the profile `<NAME>` (desktop) or `<NAME>-<device>`, and `-<fakes>` after it. A spec for several devices has a result for each, `<test>@<device>`. A context that a spec opens with `launch()` has the group's device and fakes unless it asks for others.
 - Every page gets `localStorage['session.dev.modelSource'] = 'local'` and `__SESSION_TEST_ENV__ = {withFull, modelSource}` through an init script.
 - Any `error`-level console message, uncaught page error or crash fails the test. The exceptions are a 404 for `/favicon.ico` and, on a page whose host is not `localhost`, a failed request to the kit's icon host (`classifyConsole`).
-- It prints one JSON line per test and a summary, writes `$S/results/<test>.json` and exits 1 on any failure. `SESSION_STEPS` runs only the matching steps of a spec, and a spec none of whose steps match fails.
+- It prints one JSON line per test, with the cases that a page skipped, and a summary, writes `$S/results/<test>.json` and exits 1 on any failure. `SESSION_STEPS` runs only the matching steps of a spec, and a spec none of whose steps match fails.
 
-**Page harness** (`test/browser/harness.js`): `test`, `assert`, `approx`, `metric`, `log`, `finish()` (sets `window.__testResult = {ok, failures, metrics, logs, tests}`), `loadWav(url)` and `loadF32(url)`.
+**Page harness** (`test/browser/harness.js`): `test`, `assert`, `approx`, `metric`, `log`, `finish()` (sets `window.__testResult = {ok, failures, metrics, logs, tests}`), `loadWav(url)` and `loadF32(url)`. An uncaught error of the page fails it, except the harmless "ResizeObserver loop" messages. `test(name, fn, {skip: reason})` marks a case that tests Chromium's own behaviour, such as two read-only handles on one file or 64-frame blocks; elsewhere it is listed as skipped with the reason.
+
+**Seeds** (`test/browser/seed.js`). `seedSong(session, {title, seconds, state}) → songId` writes a song without a model: simple tones, a string model as the guitar, and the analysis of `fixtures/analysis-basic.json` (16 bars at 120 BPM). `'ready'` has stems, the whole analysis and the follower's reference; `'stage-a'` has the mix, the bars and the sections (`separation.status` `'none'`); `'mix-only'` has chords and key too, but no stems (`'skipped'`). `removeSeed(session, songId)` deletes it. In Node `makeSeed()` gives the same files, which `seed.test.mjs` checks against the schema.
+
+**Fakes** (`test/browser/fakes.js`). `installFakes(profile, {brand})` runs before the page's own scripts, in the page and in its workers. The profiles `'ios'`, `'android'`, `'android-small'` (2 GB) and `'firefox-android'` remove the APIs that browser lacks and answer as it does: on iOS every file handle is exclusive, a busy file is an `InvalidStateError`, `audioSession` exists and there is no WebGPU adapter. `globalThis.__fakes` holds `missed` (what could not be removed; must be empty), `setAudioState(state)` and `settleResume()` (an interruption covers every audio context, new ones too), `hide()`, `show()`, `failDirectory()`, `refuseWakeLock()` (the next request) and `loseLock()` (another tab takes the page's lock). `brand` keeps the Chrome brand that the gate asks for.
+
+**Engine runner** (`tools/run-engine-tests.mjs --engine webkit|firefox [parts]`). It runs `flow` (`test/browser/flow.js`) and the pages `smoke`, `storage`, `capture`, `engine-offline`, `analysis-a`, `follower-worker` and `separation`, or the parts named, one browser at a time under the lock of §13.1.
+- The server sends COEP `require-corp`, whatever its default, because WebKit does not know `credentialless`.
+- WebKit is an off-screen `WKWebView` in a small program, `tools/engine-host.swift`, compiled with the installed `swiftc` into `$S/engine-host`. It keeps its storage in a data store of its own, which is deleted after the run, is never treated as covered (a covered web view is slowed down) and stops when its standard input closes, so it ends with the runner however the runner ends. Firefox is the installed one, headless, with its volume at 0 and a fresh profile in `$S/pw-profiles/engine-firefox`.
+- An injected script posts the state of the page to `/_report` once a second. A part fails on a failed test, a killed page, a browser that ended, its timeout, or a minute of silence, which is how a hung page shows.
+- While `BRAND_UNTIL_GATE` in `flow.js` is true, the page also gets the Chrome brand, because the gate asks for it.
+- A missing `swiftc`, a private WebKit call that is gone or a missing Firefox skips every part, with the reason, and is no failure. A web view program that does not compile is one. Results: `$S/results/<part>.<engine>.json`.
+- In Firefox 163 name the parts, because two of them fail there: `analysis-a` hangs until its timeout (cause unknown), and `separation` asks for a WebGPU adapter, which headless Firefox does not have.
 
 ## 13. Verification strategy
 
@@ -1653,15 +1672,17 @@ Also in the host section: `wa-card > :is(h2, h3)[slot="header"] { margin: 0; }`,
 |---|---|---|
 | Default (`cft`) | Chrome for Testing of Playwright 1.65.2, `launchPersistentContext($S/pw-profiles/<name>, {channel: 'chromium', headless: true, args})` | `channel: 'chromium'` selects the **full** Chromium build in headless mode too; plain `headless: true` asks for the separate headless shell, which the setup of §13.2 does not install. The browser reports only the "Chromium" brand, which the gate allows with `navigator.webdriver` on localhost (§11.3). |
 | `--headed` | same, `headless: false` | first fallback if `requestAdapter()` returns null |
+| Phone, tablet | same, for specs that ask for it (`device`, §12) | the size, the touch screen and `isMobile`; the engine stays Chromium on a Mac |
+| WebKit, Firefox | `tools/run-engine-tests.mjs` (§12) | a macOS web view and the installed Firefox. Neither shows what an iPhone or an Android phone does with memory, interruptions or the ring switch |
 | `--chrome-beta` | the installed Google Chrome Beta (`CHROME_BETA_PATH`), headed, profile `$S/pw-profiles/beta-<name>` | never shares a profile with Chrome for Testing, because a newer Chrome upgrades the profile it opens. It passes the brand gate natively; use it for final checks |
 
 Launch arguments: `--enable-unsafe-webgpu` (harmless where WebGPU is stable), `--autoplay-policy=no-user-gesture-required` (real-time AudioContext tests), `--use-fake-ui-for-media-stream`. Do not add `--enable-features=Vulkan` or `--disable-gpu`. Headless `getUserMedia` with fake devices can hang [IN §8.1], so no automated test calls `getUserMedia`: specs inject sources through test hooks (`AudioBufferSourceNode` → capture input). Device pickers (MIDI, Bluetooth, HID, USB) need real hardware and a person; automation covers keyboard, on-screen buttons and the parsers [IN §11].
 
 **Profiles and ports.** Each run uses its own persistent profile and its own server port, because two `launchPersistentContext` calls on one directory fail, two servers cannot bind one port, and specs that import or delete `short`/`basic` would disturb each other's OPFS. A profile keeps its OPFS only for the same origin, and the runner's free port gives every run a new origin, so OPFS (models, the parity verdict, songs) starts empty in every run even on a reused profile directory. A run that needs a model copies it from `/_models`, and specs seed what they need. The Playwright npm version must be the one its browser build belongs to (`PLAYWRIGHT_VERSION` in `tools/pw.mjs`, which warns otherwise).
 
-**Machine-wide browser lock.** Several headless test browsers at once, each separating a song on the GPU, can exhaust a 16 GB machine's memory and restart the computer. Every browser started through `tools/pw.mjs` (`launch()`, and the `chromium` that `loadPlaywright()` returns) therefore first takes one lock shared by every process of the user: a directory created atomically with `mkdir`, `~/.cache/session-dev/browser.lock` or `$SESSION_BROWSER_LOCK`, with `owner.json` (pid, label, since, boot time) inside. A second run waits, polling once a second and printing `[pw] waiting for the browser lock: held by pid … (label) for N s` on stderr once a minute; waiting is expected. The lock is re-entrant within a process, released when the process's last browser or context closes or the process exits, and taken over when its holder has died or was started before the last restart. `SESSION_BROWSER_LOCK_TIMEOUT_S` bounds the wait (default 4 h, 0 = forever); `node tools/pw.mjs --lock-status` prints the holder.
+**Machine-wide browser lock.** Several headless test browsers at once, each separating a song on the GPU, can exhaust a 16 GB machine's memory and restart the computer. Every browser started through `tools/pw.mjs` (`launch()`, and the `chromium` that `loadPlaywright()` returns), and every run of `tools/run-engine-tests.mjs`, therefore first takes one lock shared by every process of the user: a directory created atomically with `mkdir`, `~/.cache/session-dev/browser.lock` or `$SESSION_BROWSER_LOCK`, with `owner.json` (pid, label, since, boot time) inside. A second run waits, polling once a second and printing `[pw] waiting for the browser lock: held by pid … (label) for N s` on stderr once a minute; waiting is expected. The lock is re-entrant within a process, released when the process's last browser or context closes (the runners hold it until their run ends) or the process exits, and taken over when its holder has died or was started before the last restart. `SESSION_BROWSER_LOCK_TIMEOUT_S` bounds the wait (default 4 h, 0 = forever); `node tools/pw.mjs --lock-status` prints the holder.
 
-Launch test browsers only through `tools/pw.mjs`, never bypass the lock, never start several browser runs at once by hand, and never run two real-song imports at once. The lock serialises browsers; it does not make them share a profile or a port.
+Launch test browsers only through `tools/pw.mjs` or `tools/run-engine-tests.mjs`, never bypass the lock, never start several browser runs at once by hand, and never run two real-song imports at once. The lock serialises browsers; it does not make them share a profile or a port.
 
 ### 13.2 Commands
 
@@ -1687,6 +1708,8 @@ node tools/run-browser-tests.mjs                       # every browser page and 
 node tools/run-browser-tests.mjs separation            # one test (substring filter; profile 'separation')
 node tools/run-browser-tests.mjs smoke --chrome-beta --headed
 SESSION_STEPS='mixer restores' node tools/run-browser-tests.mjs host   # only the matching steps of a spec
+node tools/run-engine-tests.mjs --engine webkit        # the flow and seven pages in macOS's WebKit
+node tools/run-engine-tests.mjs --engine firefox flow  # one part in the installed Firefox
 python3 tools/serve.py                                 # dev: http://localhost:8642/ (the whole site; use localhost, not 127.0.0.1)
 python3 tools/serve.py --models-dir $S/models          # dev with the local model mirror; open /?models=local
 ```
@@ -1726,7 +1749,8 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 |---|---|---|
 | Contracts | `contracts` (the `instruments.js` rules included) | — |
 | Vendored files | `vendor` | — |
-| Dev server, runner, browser lock | `runner`, `pw-lock` | `smoke` |
+| Dev server, runners, browser lock | `runner`, `pw-lock` | `smoke` |
+| Seeded songs, fakes | `seed` | `ios-paths` |
 | Deployment | `deploy` (§1 Deployment) | — |
 | Host page and shell | `shell`, `index-contract`, `dom-rules`, `tabs`, `wa-adapter`, `wake-lock` | `shell`, `host` |
 | Storage | `model-cache` | `storage` |

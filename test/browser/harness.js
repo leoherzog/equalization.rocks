@@ -5,11 +5,14 @@
 //   test('async', async () => { approx(await something(), 0.5, 1e-3, 'value'); });
 //   await finish();   // sets window.__testResult = {ok, failures, metrics, logs, tests}
 //
+//   test('two readers', fn, { skip: !isChromium && 'elsewhere every handle is exclusive' });
+//
 // Tests run one after another in registration order (each may be async). Inside a test, a failed
 // assert()/approx() throws an AssertionError that ends that test and records one failure; outside
 // any test it records the failure and returns false. Uncaught errors and unhandled rejections
-// on the page are recorded as failures too. tools/run-browser-tests.mjs waits for
-// window.__testResult; while tests run, window.__testState shows progress (read on timeout).
+// on the page are recorded as failures too. tools/run-browser-tests.mjs (Chromium) and
+// tools/run-engine-tests.mjs (WebKit, Firefox) wait for window.__testResult; while tests run,
+// window.__testState shows progress (read on timeout).
 
 import { decodeWav } from '../../js/dsp/wav.js';
 
@@ -24,7 +27,7 @@ const state = {
   metrics: {},
   /** @type {string[]} */
   logs: [],
-  /** @type {{name: string, ok: boolean, ms: number}[]} */
+  /** @type {{name: string, ok: boolean, ms: number, skipped?: string}[]} */
   tests: [],
   done: false,
 };
@@ -41,6 +44,9 @@ const testEnv = globalThis.__SESSION_TEST_ENV__ ?? null;
 
 /** True when the run was started with --with-full (htdemucs6s_full is in /_models/). */
 export const withFull = params.get('withFull') === '1' || testEnv?.withFull === true;
+
+/** Headless it calls itself HeadlessChrome. False in WebKit and Firefox, and under the fakes of an iPhone (fakes.js). */
+export const isChromium = /Chrome\//.test(globalThis.navigator?.userAgent ?? '');
 
 export class AssertionError extends Error {
   constructor(message) {
@@ -73,6 +79,8 @@ function recordFailure(msg) {
 }
 
 globalThis.addEventListener?.('error', (ev) => {
+  // "ResizeObserver loop completed with undelivered notifications": the browser goes on in the next frame.
+  if (String(ev.message).startsWith('ResizeObserver loop')) return;
   recordFailure(`uncaught ${ev.error ? describe(ev.error) : ev.message}`);
 });
 globalThis.addEventListener?.('unhandledrejection', (ev) => {
@@ -83,12 +91,14 @@ globalThis.addEventListener?.('unhandledrejection', (ev) => {
  * Register a test. Tests run sequentially in registration order.
  * @param {string} name
  * @param {() => (void|Promise<void>)} fn
+ * @param {{ skip?: string|false|null }} [opts] skip: why this browser cannot run the test
  * @returns {Promise<boolean>} resolves to whether the test passed
  */
-export function test(name, fn) {
+export function test(name, fn, { skip } = {}) {
   const run = async () => {
-    const entry = { name, ok: true, ms: 0 };
+    const entry = { name, ok: true, ms: 0, ...(skip ? { skipped: skip } : {}) };
     state.tests.push(entry);
+    if (skip) return true;
     state.current = name;
     const t0 = performance.now();
     try {

@@ -5,14 +5,21 @@
 //
 // - Starts tools/serve.py on a free port with /_models, /_testsongs and /_refdata mounted from
 //   $SESSION_MODELS, $SESSION_TESTSONGS and $SESSION_REFDATA (each only when the directory exists).
+// - Holds the machine-wide browser lock (tools/pw.mjs) from start to end, so nothing else runs between two tests.
 // - Launches one persistent browser context with the profile $S/pw-profiles/<NAME> (NAME =
 //   --profile, else the filter, else "all"; Chrome Beta uses beta-<NAME>), so parallel runs never
-//   share a port, a profile or its OPFS.
+//   share a port, a profile or its OPFS. Specs for another device or with fakes come afterwards, each group in a
+//   browser of its own with the profile <NAME>-<device>[-<fakes>].
 // - Runs every test/browser/*.html whose name contains the filter (waits for window.__testResult;
 //   timeout from <meta name="test-timeout" content="seconds">, default 120) and every
 //   test/browser/specs/*.spec.mjs whose name contains it
-//   (`export default async ({page, context, baseURL, startServer, launch, log, withFull}) => result`,
-//   optional `export const timeout = seconds`).
+//   (`export default async ({page, context, baseURL, startServer, launch, log, withFull, device}) => result`).
+//   A spec may also export
+//     timeout = seconds
+//     device = 'desktop' (default), 'phone', 'tablet' or an array of them: for several the spec runs once on each, and the
+//       results are named <id>@<device>
+//     fakes = a profile of test/browser/fakes.js ('ios', 'android', …), put into every context of the spec
+//   `launch({device, fakes, …})` opens a context of the spec's own, by default like the one it got.
 // - Every page gets localStorage['session.dev.modelSource'] = 'local' and
 //   globalThis.__SESSION_TEST_ENV__ = {withFull, modelSource} through an init script.
 // - Console messages of error level ('error' and failed 'assert') fail the test, except
@@ -30,12 +37,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { FAKE_PROFILES, fakesScript } from '../test/browser/fakes.js';
+import { BRAND_UNTIL_GATE } from '../test/browser/flow.js';
 import { stepFilter, stepTally } from '../test/browser/wa.mjs';
 import { LS } from '../js/contracts/constants.js';
 import { MODELS, localModelPath } from '../js/contracts/models.js';
 import { ORT_WASM, ORT_WASM_LOCAL_PATH } from '../js/util/ort.js';
 import {
-  REPO_ROOT, appVersion, executableFor, isInsideRepo, launch, loadPlaywright, startServer,
+  DEVICES, REPO_ROOT, acquireBrowserLock, appVersion, executableFor, isInsideRepo, launch, loadPlaywright, startServer,
 } from './pw.mjs';
 
 /** Default per-test timeout in seconds (pages and specs). */
@@ -184,8 +193,60 @@ export function discoverTests(filter, { root = REPO_ROOT, browserDir = browserDi
   return [...pages, ...specs].map((t) => ({ ...t, rel: path.relative(root, t.file).split(path.sep).join('/') }));
 }
 
+/**
+ * Import a spec and read what it asks for. A spec that cannot run gets `problem` and is reported as a failed test.
+ * @param {{id: string, kind: 'page'|'spec', file: string}} t
+ */
+async function loadSpec(t) {
+  if (t.kind === 'page') return t;
+  let mod;
+  try {
+    mod = await import(pathToFileURL(t.file).href);
+  } catch (e) {
+    return { ...t, problem: `cannot import spec: ${clip(String(e?.stack ?? e), 1000)}` };
+  }
+  return { ...t, mod, ...readSpec(mod) };
+}
+
+/**
+ * The devices and fakes of a spec module, or its `problem`.
+ * @param {{default?: any, device?: any, fakes?: any}} mod
+ * @returns {{devices?: string[], fakes?: string|null, problem?: string}}
+ */
+export function readSpec(mod) {
+  if (typeof mod.default !== 'function') return { problem: 'spec has no default export function' };
+  const devices = [mod.device ?? 'desktop'].flat();
+  if (!devices.length || new Set(devices).size !== devices.length || !devices.every((d) => Object.hasOwn(DEVICES, d))) {
+    return { problem: `spec exports device ${JSON.stringify(mod.device)}: use ${Object.keys(DEVICES).join(', ')} or an array of them` };
+  }
+  const fakes = mod.fakes ?? null;
+  if (fakes !== null && !FAKE_PROFILES.includes(fakes)) {
+    return { problem: `spec exports fakes ${JSON.stringify(fakes)}: use ${FAKE_PROFILES.join(', ')}` };
+  }
+  return { devices, fakes };
+}
+
+/**
+ * The runs of the tests, grouped by what the browser must look like: one browser for each group. A spec for several
+ * devices is one run in each of their groups, with the id <id>@<device>.
+ * @param {{id: string, devices?: string[], fakes?: string|null}[]} tests
+ * @returns {{name: string, device: string, fakes: string|null, runs: object[]}[]} `name` is `device[-fakes]`
+ */
+export function groupRuns(tests) {
+  const groups = new Map();
+  for (const t of tests) {
+    const { devices = ['desktop'], fakes = null } = t;
+    for (const device of devices) {
+      const name = fakes ? `${device}-${fakes}` : device;
+      if (!groups.has(name)) groups.set(name, { name, device, fakes, runs: [] });
+      groups.get(name).runs.push({ ...t, id: devices.length > 1 ? `${t.id}@${device}` : t.id });
+    }
+  }
+  return [...groups.values()];
+}
+
 /** Scratch root: $S, else the parent of $SESSION_PW. Never inside the repository. */
-function scratchRoot() {
+export function scratchRoot() {
   const s = process.env.S || (process.env.SESSION_PW && path.dirname(path.resolve(process.env.SESSION_PW)));
   if (!s) throw new Error('set S (scratch root) or SESSION_PW');
   const abs = path.resolve(s);
@@ -197,7 +258,22 @@ function dirIfExists(p) {
   return p && fs.existsSync(p) && fs.statSync(p).isDirectory() ? path.resolve(p) : undefined;
 }
 
-function writeResult(dir, id, obj) {
+/** The directories behind /_models/, /_testsongs/ and /_refdata/ (undefined without a directory). @param {string} scratch */
+export function testMounts(scratch) {
+  return {
+    models: dirIfExists(process.env.SESSION_MODELS || path.join(scratch, 'models')),
+    testsongs: dirIfExists(process.env.SESSION_TESTSONGS || path.join(scratch, 'testsongs')),
+    refdata: dirIfExists(process.env.SESSION_REFDATA || path.join(scratch, 'refdata')),
+  };
+}
+
+/** The cases that a page skipped, with the reasons. @param {{name: string, skipped?: string}[]} [tests] window.__testResult.tests */
+export function skippedTests(tests = []) {
+  return tests.filter((t) => t.skipped).map((t) => `${t.name}: ${t.skipped}`);
+}
+
+/** @param {string} dir @param {string} id @param {object} obj @returns {string} the file */
+export function writeResult(dir, id, obj) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${id}.json`);
   const tmp = `${file}.${process.pid}.tmp`;
@@ -295,27 +371,21 @@ async function runPage(t, { context, baseURL, withFull }) {
 }
 
 async function runSpec(t, env) {
-  const { context, baseURL, withFull, mode, headed, profileDir, mounts, sink, initScript, root } = env;
+  const { context, baseURL, withFull, mode, headed, profileDir, mounts, sink, prepare, device, root } = env;
   const out = { timeoutS: DEFAULT_TIMEOUT_S, result: null, failures: [], logs: [] };
-  let mod;
-  try {
-    mod = await import(pathToFileURL(t.file).href);
-  } catch (e) {
-    out.failures.push(`cannot import spec: ${clip(String(e?.stack ?? e), 1000)}`);
+  if (t.problem) {
+    out.failures.push(t.problem);
     return out;
   }
-  if (typeof mod.default !== 'function') {
-    out.failures.push('spec has no default export function');
-    return out;
-  }
+  const { mod } = t;
   if (Number(mod.timeout) > 0) out.timeoutS = Number(mod.timeout);
   const auxContexts = [];
   const auxServers = [];
   let auxCount = 0;
-  const specLaunch = async ({ consoleCheck = true, profileDir: dir, ...rest } = {}) => {
-    const c = await launch({ mode, headed, profileDir: dir ?? `${profileDir}-aux${++auxCount}`, ...rest });
+  const specLaunch = async ({ consoleCheck = true, profileDir: dir, fakes = t.fakes, ...rest } = {}) => {
+    const c = await launch({ mode, headed, device, profileDir: dir ?? `${profileDir}-aux${++auxCount}`, ...rest });
     auxContexts.push(c);
-    await c.addInitScript(initScript.fn, initScript.arg);
+    await prepare(c, fakes);
     if (consoleCheck) sink.attach(c);
     return c;
   };
@@ -335,7 +405,7 @@ async function runSpec(t, env) {
   try {
     const r = await withTimeout(
       Promise.resolve().then(() => mod.default({
-        page, context, baseURL, startServer: specServer, launch: specLaunch, log, withFull, profileDir, repoRoot: root,
+        page, context, baseURL, startServer: specServer, launch: specLaunch, log, withFull, device, profileDir, repoRoot: root,
       })),
       out.timeoutS * 1000, 'spec',
     );
@@ -382,19 +452,22 @@ export async function main(argv) {
   const t0 = Date.now();
   let scratch;
   let profile;
-  let tests;
+  let groups;
+  let total = 0;
   const root = opts.root ? path.resolve(opts.root) : REPO_ROOT;
   try {
     if (!fs.existsSync(browserDirOf(root))) throw new Error(`no test/browser directory in ${root}`);
     loadPlaywright();
     scratch = scratchRoot();
     profile = profileName(opts);
-    tests = discoverTests(opts.filter, { root, ...(opts.realsongs ? { realsongsDir: realsongsDirOf(root) } : {}) });
+    const tests = discoverTests(opts.filter, { root, ...(opts.realsongs ? { realsongsDir: realsongsDirOf(root) } : {}) });
+    groups = groupRuns(await Promise.all(tests.map(loadSpec)));
+    for (const g of groups) total += g.runs.length;
   } catch (e) {
     process.stderr.write(`error: ${e.message}\n`);
     return 1;
   }
-  if (!tests.length) {
+  if (!total) {
     process.stderr.write(`error: no browser test matches ${JSON.stringify(opts.filter ?? '')}\n`);
     return 1;
   }
@@ -403,11 +476,7 @@ export async function main(argv) {
   const headed = opts.chromeBeta || opts.headed;
   const profileDir = path.join(scratch, 'pw-profiles', profile);
   const resultsDir = path.join(scratch, 'results');
-  const mounts = {
-    models: dirIfExists(process.env.SESSION_MODELS || path.join(scratch, 'models')),
-    testsongs: dirIfExists(process.env.SESSION_TESTSONGS || path.join(scratch, 'testsongs')),
-    refdata: dirIfExists(process.env.SESSION_REFDATA || path.join(scratch, 'refdata')),
-  };
+  const mounts = testMounts(scratch);
   for (const [k, v] of Object.entries(mounts)) if (!v) info(`note: /_${k}/ not mounted (no directory)`);
   if (opts.realsongs) {
     info(process.env.SESSION_REALSONGS
@@ -433,8 +502,12 @@ export async function main(argv) {
   }
 
   const env = { withFull: opts.withFull, modelSource: 'local' };
-  const initScript = { fn: initScriptFn, arg: { key: LS.modelSource, env } };
+  const prepare = async (c, fakes) => {
+    await c.addInitScript(initScriptFn, { key: LS.modelSource, env });
+    if (fakes) await c.addInitScript({ content: fakesScript(fakes, { brand: BRAND_UNTIL_GATE }) });
+  };
   const sink = new Sink();
+  let release = () => {};
   let server = null;
   let context = null;
   let cleaned = false;
@@ -443,6 +516,7 @@ export async function main(argv) {
     cleaned = true;
     if (context) await context.close().catch(() => {});
     if (server) await server.stop().catch(() => {});
+    release();
   };
   const onSignal = (sig) => {
     info(`${sig}: closing the browser and the server`);
@@ -455,72 +529,80 @@ export async function main(argv) {
   let failed = 0;
   let browser = null;
   try {
+    release = await acquireBrowserLock();
     server = await startServer({ ...mounts, root: root === REPO_ROOT ? undefined : root });
     info(`server ${server.url} (pid ${server.pid}); profile ${profileDir}; ${mode}${headed ? ' headed' : ' headless'}`);
-    context = await launch({ mode, headed, profileDir, contextOptions: { baseURL: server.url } });
-    await context.addInitScript(initScript.fn, initScript.arg);
-    sink.attach(context);
-    const blank = context.pages()[0] ?? await context.newPage();
-    const exe = executableFor(mode);
-    browser = {
-      executable: exe,
-      version: appVersion(exe),
-      userAgent: await blank.evaluate(() => navigator.userAgent).catch(() => null),
-    };
-    info(`browser: ${browser.version ?? '?'} (${browser.userAgent})`);
     if (stepFilter().length) info(`SESSION_STEPS filter: ${stepFilter().join(', ')} (a spec whose steps all miss it fails)`);
 
-    for (const t of tests) {
-      info(`${t.kind} ${t.id} …`);
-      const bucket = sink.begin();
-      const started = Date.now();
-      const run = t.kind === 'page'
-        ? await runPage(t, { context, baseURL: server.url, withFull: opts.withFull })
-        : await runSpec(t, {
-          context, baseURL: server.url, withFull: opts.withFull, mode, headed, profileDir, mounts, sink, initScript, root,
-        });
-      sink.end();
-      const ms = Date.now() - started;
-      const r = run.result;
-      const failures = [...run.failures];
-      if (r && typeof r === 'object') {
-        if (Array.isArray(r.failures)) failures.push(...r.failures.map(String));
-        if (r.ok === false && !(Array.isArray(r.failures) && r.failures.length)) failures.push('result.ok is false');
-      } else if (t.kind === 'page' && !run.failures.length) {
-        failures.push('window.__testResult is not an object');
-      }
-      for (const c of bucket.console) {
-        if (c.verdict === 'fail') failures.push(`console ${c.type}: ${c.text}${c.url ? ` (${c.url})` : ''}`);
-      }
-      for (const pe of bucket.pageErrors) failures.push(`uncaught: ${pe}`);
-      if (bucket.crashes) failures.push(`page crashed (${bucket.crashes})`);
-      const ok = failures.length === 0;
-      if (ok) passed++;
-      else failed++;
-      const record = {
-        test: t.id,
-        kind: t.kind,
-        file: t.rel,
-        ok,
-        ms,
-        failures,
-        metrics: (r && r.metrics) || {},
-        logs: [...((r && Array.isArray(r.logs)) ? r.logs : []), ...(run.logs ?? [])],
-        tests: (r && r.tests) || undefined,
-        console: bucket.console,
-        partial: run.partial,
-        timeoutS: run.timeoutS,
-        url: run.url,
-        browser: { mode, headless: !headed, ...browser },
-        profile: profileDir,
-        server: server.url,
-        finishedAt: new Date().toISOString(),
+    for (const g of groups) {
+      const groupDir = g.name === 'desktop' ? profileDir : `${profileDir}-${g.name}`;
+      context = await launch({ mode, headed, device: g.device, profileDir: groupDir, contextOptions: { baseURL: server.url } });
+      const blank = context.pages()[0] ?? await context.newPage();
+      const exe = executableFor(mode);
+      browser = {
+        executable: exe,
+        version: appVersion(exe),
+        userAgent: await blank.evaluate(() => navigator.userAgent).catch(() => null),
       };
-      const file = writeResult(resultsDir, t.id, record);
-      process.stdout.write(`${JSON.stringify({
-        test: t.id, kind: t.kind, ok, ms, failures, metrics: record.metrics,
-        consoleIgnored: bucket.console.filter((c) => c.verdict === 'ignored').length, result: file,
-      })}\n`);
+      info(`${g.name} browser: ${browser.version ?? '?'} (${browser.userAgent})`);
+      await prepare(context, g.fakes);
+      sink.attach(context);
+
+      for (const t of g.runs) {
+        info(`${t.kind} ${t.id} …`);
+        const bucket = sink.begin();
+        const started = Date.now();
+        const run = t.kind === 'page'
+          ? await runPage(t, { context, baseURL: server.url, withFull: opts.withFull })
+          : await runSpec(t, {
+            context, baseURL: server.url, withFull: opts.withFull, mode, headed, profileDir: groupDir, mounts, sink, prepare, device: g.device, root,
+          });
+        sink.end();
+        const ms = Date.now() - started;
+        const r = run.result;
+        const failures = [...run.failures];
+        if (r && typeof r === 'object') {
+          if (Array.isArray(r.failures)) failures.push(...r.failures.map(String));
+          if (r.ok === false && !(Array.isArray(r.failures) && r.failures.length)) failures.push('result.ok is false');
+        } else if (t.kind === 'page' && !run.failures.length) {
+          failures.push('window.__testResult is not an object');
+        }
+        for (const c of bucket.console) {
+          if (c.verdict === 'fail') failures.push(`console ${c.type}: ${c.text}${c.url ? ` (${c.url})` : ''}`);
+        }
+        for (const pe of bucket.pageErrors) failures.push(`uncaught: ${pe}`);
+        if (bucket.crashes) failures.push(`page crashed (${bucket.crashes})`);
+        const ok = failures.length === 0;
+        if (ok) passed++;
+        else failed++;
+        const record = {
+          test: t.id,
+          kind: t.kind,
+          file: t.rel,
+          ok,
+          ms,
+          failures,
+          metrics: (r && r.metrics) || {},
+          logs: [...((r && Array.isArray(r.logs)) ? r.logs : []), ...(run.logs ?? [])],
+          tests: (r && r.tests) || undefined,
+          console: bucket.console,
+          partial: run.partial,
+          timeoutS: run.timeoutS,
+          url: run.url,
+          browser: { mode, headless: !headed, ...browser },
+          device: g.device,
+          profile: groupDir,
+          server: server.url,
+          finishedAt: new Date().toISOString(),
+        };
+        const file = writeResult(resultsDir, t.id, record);
+        process.stdout.write(`${JSON.stringify({
+          test: t.id, kind: t.kind, ok, ms, failures, skippedTests: skippedTests(record.tests), metrics: record.metrics,
+          consoleIgnored: bucket.console.filter((c) => c.verdict === 'ignored').length, result: file,
+        })}\n`);
+      }
+      await context.close();
+      context = null;
     }
   } catch (e) {
     process.stderr.write(`error: ${e?.stack ?? e}\n`);
@@ -528,14 +610,14 @@ export async function main(argv) {
       const tail = server.stderr().split('\n').slice(-20).join('\n');
       if (tail.trim()) process.stderr.write(`serve.py stderr (tail):\n${tail}\n`);
     }
-    failed += tests.length - passed - failed;
+    failed += total - passed - failed;
   } finally {
     await cleanup();
     process.removeListener('SIGINT', onSignal);
     process.removeListener('SIGTERM', onSignal);
   }
   process.stdout.write(`${JSON.stringify({
-    summary: true, total: tests.length, passed, failed, ms: Date.now() - t0, mode, headless: !headed,
+    summary: true, total, passed, failed, ms: Date.now() - t0, mode, headless: !headed,
     ...(stepFilter().length ? { steps: stepFilter() } : {}),
     profile: profileDir, results: resultsDir,
     // error-level messages that arrived outside any test (informational, not counted as failures)

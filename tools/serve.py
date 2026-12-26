@@ -18,9 +18,14 @@ Every request path is percent-decoded first; a '.' or '..' segment, a backslash 
 anywhere in it is answered with 400. Range requests are ignored on purpose: every file is sent
 whole with 200 (the model cache's 200-restart path relies on that).
 
+For tests in browsers that cannot be driven from outside (tools/run-engine-tests.mjs):
+  --inject FILE  puts the script FILE into every HTML answer, before the page's own scripts
+  --report FILE  accepts POST /_report with a JSON body and appends it to FILE as one line
+Without them only GET and HEAD are answered, and every file is sent as it is.
+
 Usage: python3 tools/serve.py [--port 8642] [--bind 127.0.0.1] [--root DIR]
          [--coep credentialless|require-corp|none] [--models-dir DIR] [--testsongs-dir DIR]
-         [--refdata-dir DIR] [--quiet] [--exit-on-stdin-eof]
+         [--refdata-dir DIR] [--inject FILE] [--report FILE] [--quiet] [--exit-on-stdin-eof]
 The first line on stdout is always `PORT <n>` (useful with --port 0, which picks a free port).
 
 Based on the dev server in docs/research/runtime-libs.md §5 (this project's own code).
@@ -29,7 +34,10 @@ import argparse
 import email.utils
 import functools
 import http.server
+import io
+import json
 import os
+import re
 import sys
 import threading
 import urllib.parse
@@ -63,6 +71,7 @@ MIME_TYPES = {
 }
 
 MOUNT_NAMES = ("_models", "_testsongs", "_refdata")
+MAX_REPORT_BYTES = 4 << 20
 
 
 class BadPath(Exception):
@@ -112,6 +121,9 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **MIME_TYPES}
     coep = "credentialless"
     mounts = {name: None for name in MOUNT_NAMES}
+    inject = None       # the script element as bytes
+    report = None       # the open report file
+    report_lock = threading.Lock()
     quiet = False
 
     def end_headers(self):
@@ -150,7 +162,48 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_error(404, "File not found")
                 return None
             return self.send_file(real)
+        if self.inject and os.path.isfile(page := self.page_file()):
+            return self.send_injected(page)
         return super().send_head()
+
+    def page_file(self):
+        """The .html file that this request names, or '' (a directory names its index.html)."""
+        path = self.translate_path(self.path)
+        if os.path.isdir(path) and self.path.split("?", 1)[0].endswith("/"):
+            path = os.path.join(path, "index.html")
+        return path if path.endswith(".html") else ""
+
+    def send_injected(self, page):
+        """200 with the script as the first element of <head>; never 304, since the script may have changed."""
+        with open(page, "rb") as f:
+            body = re.sub(rb"<head(?:\s[^>]*)?>", lambda m: m.group() + self.inject, f.read(), count=1)
+        self.send_response(200)
+        self.send_header("Content-type", self.guess_type(page))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        return io.BytesIO(body)
+
+    def do_POST(self):
+        if self.report is None:
+            self.send_error(501, "Unsupported method ('POST')")
+            return
+        self.close_connection = True    # an answer may leave a body unread
+        length = self.headers.get("Content-Length", "")
+        if self.path != "/_report":
+            self.send_error(404, "File not found")
+        elif not length.isdecimal() or int(length) > MAX_REPORT_BYTES:
+            self.send_error(413, "Report too large or without a length")
+        else:
+            try:
+                line = json.dumps(json.loads(self.rfile.read(int(length))))
+            except ValueError:
+                self.send_error(400, "Not JSON")
+                return
+            with self.report_lock:
+                self.report.write(line + "\n")
+                self.report.flush()
+            self.send_response(204)
+            self.end_headers()
 
     def send_file(self, real):
         """200 (or 304) for one regular file; mirrors SimpleHTTPRequestHandler.send_head."""
@@ -197,6 +250,18 @@ def existing_dir(value):
     return path
 
 
+def script_element(value):
+    """The file as an inline script element."""
+    try:
+        with open(value, "rb") as f:
+            code = f.read()
+    except OSError as e:
+        raise argparse.ArgumentTypeError(f"cannot read {value}: {e.strerror}") from e
+    if b"</script" in code.lower():
+        raise argparse.ArgumentTypeError(f"{value} contains </script")
+    return b"<script>" + code + b"</script>"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="0 picks a free port (default %(default)s)")
@@ -207,6 +272,9 @@ def main(argv=None):
     parser.add_argument("--models-dir", type=existing_dir, help="mount DIR read-only at /_models/")
     parser.add_argument("--testsongs-dir", type=existing_dir, help="mount DIR read-only at /_testsongs/")
     parser.add_argument("--refdata-dir", type=existing_dir, help="mount DIR read-only at /_refdata/")
+    parser.add_argument("--inject", type=script_element, metavar="FILE", help="put the script FILE into every HTML answer")
+    parser.add_argument("--report", type=argparse.FileType("a", encoding="utf-8"), metavar="FILE",
+                        help="append the JSON of every POST /_report to FILE")
     parser.add_argument("--quiet", action="store_true", help="do not log every request (errors still go to stderr)")
     parser.add_argument("--exit-on-stdin-eof", action="store_true",
                         help="stop when stdin closes (so a test runner's server never outlives it)")
@@ -214,6 +282,8 @@ def main(argv=None):
 
     IsolatedHandler.coep = args.coep
     IsolatedHandler.quiet = args.quiet
+    IsolatedHandler.inject = args.inject
+    IsolatedHandler.report = args.report
     IsolatedHandler.mounts = {"_models": args.models_dir, "_testsongs": args.testsongs_dir, "_refdata": args.refdata_dir}
     handler = functools.partial(IsolatedHandler, directory=args.root)
 
