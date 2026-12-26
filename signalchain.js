@@ -4,7 +4,7 @@
 import {
   EFFECTS, chainTail, delayFeedback, makeImpulseResponse, makeDistortionCurve, packChain, signedDb, unpackChain,
 } from './effects.js';
-import { onRoute } from './tabs.js';
+import { activeTab, onRoute } from './tabs.js';
 import { audioAccept, splitAccepted } from './shared/accept.js';
 import { ensureRunning, suspendOwn, usePlayback } from './shared/audio-session.js';
 import { getDevice, isCoarse, onCoarseChange } from './shared/device.js';
@@ -258,10 +258,11 @@ function onPlay() {
   say(null);
   if (getDevice().handheld) releaseScreen ??= holdAwake('signal-chain');
   wake();
+  if (stale) jump();
 }
 
 function onStop() {
-  if (jumping) return;
+  if (jumpTo !== null) return;
   releaseScreen?.();
   releaseScreen = null;
   if (audioCtx) sleepLater();
@@ -269,12 +270,16 @@ function onStop() {
 
 // --- Seeking while playing ---
 
-// After a seek WebKit plays on at the old place for a second and then lags behind (bug 328316). Where that is so, the
-// player pauses for the seek and stays silent until the sound is at the new place.
+// After a seek WebKit plays on at the old place for up to two seconds and then often stays more than a second late (bug
+// 328316). A pause around the seek does not help, only a fresh load does. Where the fault is, the player loads its file
+// again for a seek and stays silent until the sound is at the new place.
 
 /** Whether this browser has the fault; null until it has been tried. */
 let seekLags = null;
-let jumping = false;
+/** Whether there was a seek during a pause, which the next Play has to make good. */
+let stale = false;
+/** Where the file goes on once it has loaded again, or null. */
+let jumpTo = null;
 let jumpTimer;
 
 /** Seeks from a tone into silence on a player that nobody hears. Resolves to whether the tone goes on, or null. */
@@ -307,7 +312,7 @@ async function trySeek() {
     const seeked = new Promise((resolve) => { probe.addEventListener('seeked', resolve, { once: true }); });
     probe.currentTime = seconds - 1;
     await Promise.race([seeked, pause(1000)]);
-    await pause(400);
+    await pause(250);
     return sounds();
   } finally {
     probe.pause();
@@ -321,18 +326,25 @@ function openSource() {
   sourceNode.gain.value = player.muted ? 0 : 1;
 }
 
-function onSeeking() {
-  if (!seekLags || player.paused) return;
+/** Loads the file again and goes on where the player stands. */
+function jump() {
   clearTimeout(jumpTimer);
-  jumping = true;
+  stale = false;
+  jumpTo = player.currentTime;
   sourceNode.gain.value = 0;
-  player.pause();
+  player.load();
+}
+
+function onSeeking() {
+  if (!seekLags || jumpTo !== null) return;
+  if (player.paused) stale = true;
+  else jump();
 }
 
 function onSeeked() {
-  if (!jumping) return;
-  jumping = false;
-  if (player.ended) onStop();
+  if (jumpTo === null) return;
+  jumpTo = null;
+  if (player.ended || activeTab() !== 'signal-chain') onStop();
   else player.play().catch(onStop);
   jumpTimer = setTimeout(openSource, 300);
 }
@@ -392,6 +404,8 @@ function createSourceCard() {
     fileInput.removeAttribute('hint');
     if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
     const file = fileInput.files[0];
+    stale = false;
+    jumpTo = null;
     player.hidden = !file;
     if (!file) {
       player.pause();
@@ -399,6 +413,7 @@ function createSourceCard() {
       return;
     }
     initAudio();
+    openSource();
     player.src = URL.createObjectURL(file);
     player.volume = 1;
   });
@@ -416,6 +431,7 @@ function createSourceCard() {
 
   player.addEventListener('error', () => {
     if (!player.hasAttribute('src')) return;
+    jumpTo = null;
     player.hidden = true;
     say('This browser cannot play this file’s format.');
   });
@@ -423,6 +439,7 @@ function createSourceCard() {
   player.addEventListener('play', onPlay);
   // A new file stops the last one without a `pause`.
   for (const type of ['pause', 'ended', 'emptied', 'error']) player.addEventListener(type, onStop);
+  player.addEventListener('loadedmetadata', () => { if (jumpTo !== null) player.currentTime = jumpTo; });
   player.addEventListener('seeking', onSeeking);
   player.addEventListener('seeked', onSeeked);
 
@@ -729,6 +746,5 @@ container.addEventListener('click', (e) => {
 
 onRoute((route) => {
   if (route.tab === 'signal-chain') return;
-  jumping = false;
   player.pause();
 });

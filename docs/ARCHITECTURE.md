@@ -2062,7 +2062,7 @@ It shares the memory of the page with Session Musician, so its loads and splits 
 
 It decodes nothing into memory, so it needs no lock. The `<audio>` element plays into the graph, so a call can stop the context while the element runs on; `wake()` pauses it then, and only the user's Play starts it again. The context is suspended after a stop, once the tail of the chain has faded, so that other apps get their sound back.
 
-After a seek during play WebKit goes on at the old place for about a second and then stays late (bug 328316). The page looks for the fault itself and asks no version: at the first play a silent second player seeks from a tone into silence, and an analyser hears whether the tone goes on. Where it does, `seeking` mutes and pauses, and `seeked` plays and raises the gain after 0.3 s.
+After a seek during play WebKit goes on at the old place for 0.4 to 1.7 s and then often stays 1.2 s late (bug 328316). The page looks for the fault itself and asks no version: at the first play a silent second player seeks from a tone into silence, and an analyser hears whether the tone goes on. Where it does, `jump()` mutes and calls `player.load()`, goes back to the place at `loadedmetadata`, plays at `seeked` and raises the gain after 0.3 s. A seek during a pause gets the same at the next Play. On macOS 27.3 a pause, a wait of 0.6 s or a second seek left the sound late in 14 of 24 tries, a new load in none of 24.
 
 The chain is stored as `localStorage['equalization.chain'] = {v: 1, chain: [{type, params}], outputVolume}`. Stored text is not trusted: values are clamped to `EFFECTS[type].ranges`, because a reverb of 1e9 s would end the page at every start.
 

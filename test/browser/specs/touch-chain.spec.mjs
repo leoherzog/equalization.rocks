@@ -231,13 +231,22 @@ export default async ({ page, baseURL, log }) => {
       await pick('tone.wav', toneWav(20));
       await page.waitForFunction(() => document.querySelector('.source-player').readyState > 0);
       await player((p) => p.play());
-      await page.waitForTimeout(3000); // the check at the first play takes up to 2.9 s
+      await page.waitForTimeout(2800); // the check at the first play takes up to 2.75 s
       await player((p) => { window.__events.length = 0; p.currentTime = 10; });
       await page.waitForTimeout(600);
-      return player((p) => [window.__events, p.paused, p.currentTime > 10]);
+      return player((p) => [window.__events.splice(0), p.paused, p.currentTime > 10 && p.currentTime < 12]);
+    };
+    const resumes = async () => {
+      await player((p) => { p.pause(); p.currentTime = 4; });
+      await page.waitForTimeout(300);
+      await player((p) => p.play().catch(() => {})); // the new load ends this promise
+      await page.waitForTimeout(600);
+      return player((p) => [window.__events, p.paused, p.currentTime > 4 && p.currentTime < 6]);
     };
     same(await seeks(false), [['seeking', 'seeked'], false, true], 'a seek in a browser without the fault');
-    same(await seeks(true), [['seeking', 'pause', 'seeked', 'play'], false, true], 'a seek in a browser with the fault');
+    same(await resumes(), [['pause', 'seeking', 'seeked', 'play'], false, true], 'a seek during a pause without the fault');
+    same(await seeks(true), [['seeking', 'seeking', 'seeked', 'play'], false, true], 'a seek in a browser with the fault');
+    same(await resumes(), [['pause', 'seeking', 'seeked', 'play', 'seeking', 'seeked', 'play'], false, true], 'a seek during a pause with the fault');
   });
 
   return { ok: failures.length === 0, failures, metrics };
