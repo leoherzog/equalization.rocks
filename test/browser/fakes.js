@@ -10,9 +10,11 @@
  *
  * @typedef {object} Fakes globalThis.__fakes, in the page
  * @property {string[]} missed what could not be taken away, in the page or in a worker
- * @property {(state: 'interrupted'|'suspended'|'running') => Promise<void>} setAudioState the system stops or starts every
- *   running AudioContext. While 'interrupted' (a call, another app) resume() and suspend() do not settle, as in WebKit
- * @property {() => Promise<void>} settleResume the interruption is over: the calls it held up are done now, in their order
+ * @property {(state: 'interrupted'|'suspended'|'running') => Promise<void>} setAudioState the system stops every running
+ *   AudioContext, or starts again those that it stopped. While 'interrupted' (a call, another app) every open context has that
+ *   state, new ones too, and resume() and suspend() do not settle, as in WebKit
+ * @property {() => Promise<void>} settleResume the interruption is over and no context starts by itself: all are 'suspended',
+ *   then the calls it held up are done, in their order
  * @property {() => void} hide the user goes to another app: 'hidden', and the system drops the wake locks. Scripts and sound go on
  * @property {() => void} show the user comes back
  * @property {() => void} failDirectory getDirectory() rejects from now on, as in a private window of Safari
@@ -153,24 +155,33 @@ for (const e of early) dispatchEvent(new MessageEvent('message', { data: e.data,
 
   // ---- audio that the system stops ----
   const contexts = new Set();
-  const interrupted = new Set();
+  const stopped = new Set(); // the contexts that the system may start again
+  let interrupted = false;
   let held = [];
   const { resume, suspend } = g.AudioContext.prototype;
   const realState = Object.getOwnPropertyDescriptor(g.BaseAudioContext.prototype, 'state').get;
   Object.defineProperty(g.BaseAudioContext.prototype, 'state', {
-    get() { return interrupted.has(this) && realState.call(this) !== 'closed' ? 'interrupted' : realState.call(this); },
+    get() { return interrupted && contexts.has(this) && realState.call(this) !== 'closed' ? 'interrupted' : realState.call(this); },
     configurable: true, enumerable: true,
   });
   for (const [name, real] of Object.entries({ resume, suspend })) {
     g.AudioContext.prototype[name] = function () {
-      if (!interrupted.has(this)) return real.call(this);
+      const wait = this.state === 'interrupted';
+      if (wait && name === 'resume') stopped.add(this);
+      else stopped.delete(this);
+      if (!wait) return real.call(this);
       return new Promise((resolve, reject) => { held.push(() => real.call(this).then(resolve, reject)); });
     };
   }
+  const stop = (c) => {
+    stopped.add(c);
+    return suspend.call(c);
+  };
   g.AudioContext = new Proxy(g.AudioContext, {
     construct(T, args, target) {
       const c = Reflect.construct(T, args, target);
       contexts.add(c);
+      if (interrupted) stop(c).catch(() => {}); // the page may close it at once
       return c;
     },
   });
@@ -203,18 +214,19 @@ for (const e of early) dispatchEvent(new MessageEvent('message', { data: e.data,
   g.__fakes = {
     missed,
     async setAudioState(state) {
+      const turned = interrupted !== (state === 'interrupted');
+      interrupted = state === 'interrupted';
       for (const c of contexts) {
-        if (state === 'running') {
-          interrupted.delete(c);
-          if (realState.call(c) === 'suspended') await resume.call(c);
-        } else if (realState.call(c) === 'running') {
-          if (state === 'interrupted') interrupted.add(c);
-          await suspend.call(c);
-        }
+        const real = realState.call(c);
+        if (real === 'closed') continue;
+        if (state === 'running' && stopped.delete(c)) await resume.call(c);
+        else if (state !== 'running' && real === 'running') await stop(c);
+        else if (turned) c.dispatchEvent(new Event('statechange')); // for Chromium it was suspended before and still is
       }
+      if (state === 'running') await g.__fakes.settleResume();
     },
     async settleResume() {
-      interrupted.clear();
+      if (interrupted) await g.__fakes.setAudioState('suspended');
       const calls = held;
       held = [];
       for (const call of calls) await call();
@@ -225,10 +237,11 @@ for (const e of early) dispatchEvent(new MessageEvent('message', { data: e.data,
     },
     show() { setHidden(false); },
     failDirectory() {
-      g.StorageManager.prototype.getDirectory = async () => { throw new DOMException('The operation failed.', 'UnknownError'); };
+      // An init script also runs in about:blank, which is no secure context and has no storage.
+      if (g.StorageManager) g.StorageManager.prototype.getDirectory = async () => { throw new DOMException('The operation failed.', 'UnknownError'); };
     },
     refuseWakeLock() { refuse = true; },
-    loseLock() { void navigator.locks.request('session-app', { steal: true }, () => new Promise(() => {})); },
+    loseLock() { void navigator.locks?.request('session-app', { steal: true }, () => new Promise(() => {})); },
   };
 }
 

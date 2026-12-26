@@ -129,26 +129,44 @@ export default async ({ page, baseURL, launch, log }) => {
       const name = async (fn) => { try { await fn(); return 'none'; } catch (e) { return e.name; } };
 
       const ac = new AudioContext();
+      const idle = new AudioContext(); // the page suspends this one itself
       await ac.resume();
+      await idle.resume();
+      await idle.suspend();
       await pause();
-      const states = [];
-      ac.onstatechange = () => states.push(ac.state);
+      const events = [[], []];
+      [ac, idle].forEach((c, i) => { c.onstatechange = () => events[i].push(c.state); });
       await F.setAudioState('interrupted');
+      const made = new AudioContext(); // during the call
       await pause();
-      let settled = false;
-      const resumed = ac.resume().then(() => { settled = true; });
+      const states = () => [ac, idle, made].map((c) => c.state);
+      const settled = [];
+      const calls = [ac.resume().then(() => settled.push('ac')), made.resume().then(() => settled.push('made')), idle.suspend().then(() => settled.push('idle'))];
       const t = ac.currentTime;
       await pause();
-      out.interrupted = [ac.state, settled, ac.currentTime === t];
+      out.interrupted = [...states(), ac.currentTime === t, ...settled];
       await F.settleResume();
-      await resumed;
+      await Promise.all(calls);
       await pause();
-      out.resumed = [ac.state, ac.currentTime > t];
+      out.settled = [...states(), ac.currentTime > t, ...settled];
+      // A call that nobody touched the page in: first without, then with a start by the system.
+      await F.setAudioState('interrupted');
+      await pause();
+      await F.settleResume();
+      out.over = states();
+      await F.setAudioState('running');
+      await pause();
+      out.again = states();
       await F.setAudioState('suspended');
+      await pause();
+      out.stopped = states();
+      await F.setAudioState('running');
+      await pause();
+      await F.setAudioState('interrupted');
       await pause();
       await F.setAudioState('running');
       await pause();
-      out.states = states;
+      out.events = events;
 
       let changes = 0;
       document.addEventListener('visibilitychange', () => { changes++; });
@@ -173,11 +191,34 @@ export default async ({ page, baseURL, launch, log }) => {
       return out;
     });
     same(r, {
-      interrupted: ['interrupted', false, true], resumed: ['running', true],
-      states: ['interrupted', 'running', 'suspended', 'running'],
+      interrupted: ['interrupted', 'interrupted', 'interrupted', true],
+      settled: ['running', 'suspended', 'running', true, 'ac', 'made', 'idle'],
+      over: ['suspended', 'suspended', 'suspended'],
+      again: ['running', 'suspended', 'running'],
+      stopped: ['suspended', 'suspended', 'suspended'],
+      events: [
+        ['interrupted', 'suspended', 'running', 'interrupted', 'suspended', 'running', 'suspended', 'running', 'interrupted', 'running'],
+        ['interrupted', 'suspended', 'interrupted', 'suspended', 'interrupted', 'suspended'],
+      ],
       hidden: [true, 'hidden', true, 'NotAllowedError'], shown: ['visible', 2, 'NotAllowedError', 'none'],
       microphone: 'InvalidStateError', lost: ['AbortError', ['session-app']], directory: 'UnknownError',
     }, 'the events of a phone');
+  });
+
+  await step('fakes: a private window and a taken lock from the start', async () => {
+    const context = await launch();
+    await context.addInitScript(() => {
+      window.__fakes.failDirectory();
+      window.__fakes.loseLock();
+    });
+    const p = await context.newPage();
+    await p.goto(new URL('robots.txt', baseURL).href);
+    const r = await p.evaluate(async () => [
+      await navigator.storage.getDirectory().then(() => 'none', (e) => e.name),
+      await navigator.locks.request('session-app', { ifAvailable: true }, (lock) => (lock ? 'free' : 'taken')),
+    ]);
+    same(r, ['UnknownError', 'taken'], 'when the page starts');
+    await context.close();
   });
 
   await step('fakes: the browsers of Android', async () => {
