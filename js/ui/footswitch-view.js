@@ -2,7 +2,8 @@
 // monitor), Pedal mapping (ARCHITECTURE.md §2.12, §9.3, §11.2, [IN §7]).
 //
 // - Set up a pedal: shown while a finger is the main pointer. Its line names the last press and the cue on it, or
-//   says after 10 s without one what to try.
+//   says after 10 s without one what to try. It starts anew each time the view shows or the user comes back to the page
+//   (pedals are paired in the system's settings), so a pedal that has stopped working does not look fine.
 // - Connect buttons: each click handler makes its request call (requestMIDIAccess, bluetooth/hid/usb
 //   requestDevice) as its FIRST statement, then hands the pending promise to the service. A source that
 //   cannot be used here has its button disabled, and its `#<kind>-why` line says why; an available
@@ -89,7 +90,7 @@ function bindSetup(svc, section) {
   const card = $('pedal-setup');
   const line = card?.querySelector('output');
   if (!card || !line) return;
-  /** @type {import('../input/footswitch-manager.js').SwitchEvent|null} the last press of a key or a pedal */
+  /** @type {import('../input/footswitch-manager.js').SwitchEvent|null} the last press of a key or a pedal since the line started */
   let input = null;
   let late = false;
   /** @type {any} */ let timer = null;
@@ -100,8 +101,9 @@ function bindSetup(svc, section) {
   const show = () => {
     card.hidden = !isCoarse();
     clearTimeout(timer);
+    input = null;
     late = false;
-    if (!input && !card.hidden && !section.hidden) timer = setTimeout(() => { late = true; render(); }, SETUP_WAIT_MS);
+    if (!card.hidden && !section.hidden) timer = setTimeout(() => { late = true; render(); }, SETUP_WAIT_MS);
     render();
   };
   svc.manager.addEventListener('raw', (/** @type {Event} */ e) => {
@@ -113,6 +115,7 @@ function bindSetup(svc, section) {
   });
   svc.manager.addEventListener('change', render);
   onCoarseChange(show);
+  document.addEventListener('visibilitychange', show);
   new MutationObserver(show).observe(section, { attributes: true, attributeFilter: ['hidden'] });
   show();
 }
