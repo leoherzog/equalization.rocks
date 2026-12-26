@@ -2057,7 +2057,7 @@ On `mid`, `low` and `mini` the models run on the processor, one after the other 
 | an open song of more than 64 MB, not on `'pause'` tiers | the same; the card offers "Continue the import", which closes the song |
 | the page is hidden (`limits.hiddenPauseMs`) | waits |
 
-Then it goes on by itself; after playing, 10 s of quiet come first, unless the tier only pauses. A decode cannot stop in the middle. An analysis waits between two runs of a model; where it has to give the model up, it starts again. A new import closes the open song first, except on `'pause'` tiers. The screen stays on from the tap on the file input, because WebKit wants a fresh tap for a wake lock and the picker uses it up.
+Then it goes on by itself; after playing, 10 s of quiet come first, unless the tier only pauses. A decode cannot stop in the middle. An analysis waits between two runs of a model; where it has to give the model up, it starts again. A step that is done while it is told to stop keeps its result and still makes room. The worker keeps a pause until it is taken back, so every step begins with `{paused: false}`. A new import closes the open song first, except on `'pause'` tiers. The screen stays on from the tap on the file input, because WebKit wants a fresh tap for a wake lock and the picker uses it up.
 
 **Question.** Before the first download the card offers "Six stems" and "Four stems" with the sum of the missing files' `bytes`, and Cancel. The answer stays in `LS.rung`. Before it, the missing models and all stems must fit into the free space; not in WebKit, whose quota is an estimate.
 

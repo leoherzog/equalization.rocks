@@ -965,7 +965,6 @@ export class ImportPipeline extends EventTarget {
     const worker = this.#importWorker;
     await worker?.call(OP.SEP_RELEASE, {});
     if (how === 'end') this.#endImportWorker();
-    else await Promise.all([OP.SEP_THROTTLE, OP.AN_THROTTLE].map((op) => worker?.call(op, { paused: false })));
   }
 
   /** Mark the job's song busy (delete and clearAll refuse while it is). @param {Job} job */
@@ -1609,6 +1608,7 @@ export class ImportPipeline extends EventTarget {
             rung,
             start: async (signal) => {
               const worker = this.#lightWorker(limits.threads);
+              await worker.call(OP.SEP_THROTTLE, { paused: false }); // a step that ended in a pause leaves it to the worker
               await worker.call(OP.SEP_INIT, {
                 profile: 'light', rung, modelSource: modelSource(), numThreads: limits.threads, maxPages: limits.maxPages,
               }, { signal, onEvent });
@@ -1668,6 +1668,7 @@ export class ImportPipeline extends EventTarget {
         const careful = lastKill('import')?.step === 'analysis';
         const numThreads = careful ? 1 : limits.threads;
         const worker = this.#lightWorker(numThreads);
+        await worker.call(OP.AN_THROTTLE, { paused: false }); // as in the separation
         await worker.call(OP.AN_INIT, {
           modelSource: modelSource(), numThreads, profile: 'light', maxPages: limits.maxPages, beatFrames: limits.beatFrames,
           linkseg: careful ? NO_LINKSEG : limits.linkseg,

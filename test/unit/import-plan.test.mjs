@@ -144,6 +144,7 @@ describe('importPlan and downloadQuestion', () => {
 // ------------------------------------------------------------------------------------------------
 
 const SEGMENTS = 6;
+const RUNS = 3;
 const pause = (ms = 0) => new Promise((go) => { setTimeout(go, ms); });
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 const until = async (what, ok) => {
@@ -196,7 +197,7 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
   (await import(`../../shared/attempts.js?page=${Math.random()}`)).lastKill('import');
 
   /** ops: what the workers were asked; segments: those that ran; made: workers so far; alive: workers now */
-  const w = { ops: [], segments: [], made: 0, alive: 0, inits: [], hooks: {}, writes: [], mayWrite: true, closed: 0, alerts: [], done: [] };
+  const w = { ops: [], segments: [], runs: 0, made: 0, alive: 0, inits: [], hooks: {}, writes: [], mayWrite: true, closed: 0, alerts: [], done: [] };
   const opfs = { ...memoryOpfs(files), usage: async () => ({ usage: 0, quota }) };
   const songs = new SongStore({ opfs });
   const put = (p, size) => files.set(p.join('/'), new Blob([new Uint8Array(size)]));
@@ -204,15 +205,29 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
   const makeWorker = () => {
     w.made += 1;
     w.alive += 1;
-    let paused = Promise.withResolvers();
-    paused.resolve();
-    let held = false;
+    /** Who has to wait, as in the real worker until a throttle or the end of the worker takes it back. */
+    const held = { sep: false, an: false };
+    let changed = Promise.withResolvers();
+    const throttle = (who, on) => {
+      held[who] = on;
+      changed.resolve();
+      changed = Promise.withResolvers();
+    };
     let models = 0;
     const gone = new AbortController();
-    const wait = async (signal, onEvent, segment) => {
-      if (held) onEvent?.({ phase: 'paused', segment, segments: SEGMENTS });
-      while (held) await Promise.race([paused.promise, new Promise((go) => { signal.addEventListener('abort', go, { once: true }); })]).then(() => signal.throwIfAborted());
+    const wait = async (who, signal) => {
+      while (held[who] && !signal.aborted) await Promise.race([changed.promise, new Promise((go) => { signal.addEventListener('abort', go, { once: true }); })]);
       signal.throwIfAborted();
+      if (gone.signal.aborted) await new Promise(() => {});
+    };
+    /** An analysis runs its models one after the other. After the last run nothing stops it. */
+    const analyse = async (hook, signal) => {
+      for (let run = 0; run < RUNS; run++) {
+        await pause(2);
+        await wait('an', signal);
+        w.runs += 1;
+        await hook?.(signal, run);
+      }
     };
     const run = {
       async [OP.SEP_INIT](args) { models = 1; w.inits.push(args); return {}; },
@@ -222,32 +237,31 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
         assert.equal((await opfs.fileSize(mixPath)), frames * 4);
         assert.equal(models, 1, 'the model is loaded');
         for (let k = (await opfs.readJson(paths.progress))?.done ?? 0; k < SEGMENTS; k++) {
-          await wait(signal, onEvent, k);
           await pause(4);
           if (gone.signal.aborted) return new Promise(() => {});
+          signal.throwIfAborted();
           await w.hooks.segment?.(k, modelId);
           w.segments.push(k);
           await opfs.writeJson(paths.progress, { done: k + 1 });
           onEvent({ phase: 'separate', segment: k + 1, segments: SEGMENTS });
+          if (k + 1 === SEGMENTS) break; // no pause after the last one
+          if (held.sep) onEvent({ phase: 'paused', segment: k + 1, segments: SEGMENTS });
+          await wait('sep', signal);
         }
         for (const name of stemsForModel(modelId)) put(paths.stems[name], frames * 4);
         return { modelId, backend: 'wasm', segments: SEGMENTS, rtf: 1, seconds: 1 };
       },
-      async [OP.SEP_THROTTLE]({ paused: on }) {
-        held = on;
-        if (on) paused = Promise.withResolvers();
-        else paused.resolve();
-      },
+      async [OP.SEP_THROTTLE]({ paused }) { throttle('sep', paused); },
       async [OP.SEP_RELEASE]() { models = 0; return {}; },
-      async [OP.AN_THROTTLE]() {},
+      async [OP.AN_THROTTLE]({ paused }) { throttle('an', paused); },
       async [OP.AN_STAGE_A]({ songId, dir, mixPath, frames }, { signal }) {
         assert.equal((await opfs.fileSize(mixPath)), frames * 4);
-        await w.hooks.stageA?.(signal);
+        await analyse(w.hooks.stageA, signal);
         await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'pending'));
         return { tempo: { songBpm: 120 }, sections: [] };
       },
       async [OP.AN_STAGE_B]({ songId, dir, modelId }, { signal }) {
-        await w.hooks.stageB?.(signal);
+        await analyse(w.hooks.stageB, signal);
         await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'done', modelId));
         return { followerRef: null };
       },
@@ -324,7 +338,8 @@ describe('an import on a phone', { concurrency: false }, () => {
     p.w.hooks.write = async (path) => { if (path.at(-1) === 'mix.s16') kept = inbox(p.files).length; };
     await finish(p);
     assert.deepEqual(p.w.alerts, []);
-    assert.deepEqual(p.w.ops, ['sep/fetch', 'an/init', 'an/stage-a', 'sep/init', 'sep/separate', 'an/init', 'an/stage-b', 'end']);
+    assert.deepEqual(p.w.ops, ['sep/fetch', 'an/throttle', 'an/init', 'an/stage-a', 'sep/throttle', 'sep/init', 'sep/separate',
+      'an/throttle', 'an/init', 'an/stage-b', 'end']);
     assert.equal(p.w.made, 1);
     assert.deepEqual([kept, inbox(p.files).length], [2, 0], 'the file and its JSON, then neither');
     assert.deepEqual(p.w.writes.map((f) => f.split('/').at(0)), ['inbox', 'songs']);
@@ -421,6 +436,83 @@ describe('an import on a phone', { concurrency: false }, () => {
     }
     assert.deepEqual([p.w.made, p.w.alive, p.store.get('library').map((r) => r.status)], [1, 1, ['ready', 'ready']]);
     assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5]);
+  });
+
+  test('a hidden page also stops the analysis, between two runs of a model', async () => {
+    const p = await page();
+    p.w.hooks.stageA = (_, run) => { if (run === 0) p.show('hidden'); };
+    p.importer.importFile(song());
+    await until('the pause', () => p.label() === 'Paused in the background');
+    await pause(30);
+    assert.deepEqual([p.w.runs, p.w.segments.length, await p.locked()], [1, 0, false]);
+    p.show('visible');
+    await p.importer.whenIdle();
+    assert.deepEqual([p.w.runs, p.w.made, p.row().status], [2 * RUNS, 1, 'ready'], 'no run twice');
+  });
+
+  for (const [name, over] of [['', {}], [', Safari before 27.3', { beforeSafari273: true, limits: { ...LIMITS.low, hiddenPauseMs: 0, whilePlaying: 'release' } }]]) {
+    test(`Play in the last moment of stage A${name}: its result counts, the worker makes room, and stage B runs later`, async () => {
+      const p = await page({ over });
+      p.w.hooks.stageA = async (_, run) => {
+        if (run < RUNS - 1) return;
+        p.store.set('transport', { state: 'playing' });
+        await pause(10);
+      };
+      p.importer.importFile(song());
+      await until('the pause', () => p.label() === 'Paused while you play');
+      assert.deepEqual([p.w.alive, p.w.ops.at(-1), p.w.runs], over.beforeSafari273 ? [1, 'sep/release', RUNS] : [0, 'end', RUNS]);
+      p.store.set('transport', { state: 'stopped' });
+      await p.importer.whenIdle();
+      assert.deepEqual([p.w.runs, p.row().status], [2 * RUNS, 'ready']);
+    });
+  }
+
+  test('Play in the last segment: the worker does not stay while the song plays', async () => {
+    const p = await page();
+    p.w.hooks.segment = async (k) => {
+      if (k < SEGMENTS - 1) return;
+      p.store.set('transport', { state: 'playing' });
+      await pause(10);
+    };
+    p.importer.importFile(song());
+    await until('the pause', () => p.job()?.stage === 'analyze-b' && p.label() === 'Paused while you play');
+    assert.equal(p.w.alive, 0);
+    p.store.set('transport', { state: 'stopped' });
+    await p.importer.whenIdle();
+    assert.deepEqual([p.w.segments, p.row().status], [[0, 1, 2, 3, 4, 5], 'ready']);
+  });
+
+  test('Safari before 27.3: a pause of one import does not stay for the next', async (t) => {
+    const over = { beforeSafari273: true, phone: false, limits: { ...LIMITS.mid, hiddenPauseMs: 0 } };
+    const other = async (p) => {
+      t.after(() => p.importer.cancelAll());
+      p.importer.importFile(song('b.wav', 2));
+      await until('the second song', () => p.store.get('library').some((r) => r.title === 'b' && r.status === 'ready'));
+      assert.equal(p.w.made, 1);
+    };
+    /** Cancel while a song plays, and import another one after it. */
+    const cancelled = async (hooks) => {
+      const p = await page({ tier: 'mid', over });
+      const play = () => p.store.set('transport', { state: 'playing' });
+      Object.assign(p.w.hooks, hooks(play));
+      p.importer.importFile(song());
+      await until('the pause', () => p.label() === 'Paused while you play');
+      await p.importer.cancel(p.job().jobId);
+      p.w.hooks = {};
+      p.store.set('transport', { state: 'stopped' });
+      await other(p);
+    };
+    await cancelled((play) => ({ stageA: (_, run) => { if (run === 0) play(); } }));
+    await cancelled((play) => ({ segment: (k) => { if (k === 1) play(); } }));
+    // Hidden during the last segment, after which the worker waits for nothing.
+    const p = await page({ tier: 'mid', over });
+    p.w.hooks.segment = async (k) => { if (k === SEGMENTS - 1) p.show('hidden'); };
+    p.importer.importFile(song());
+    await until('the pause', () => p.label() === 'Paused in the background');
+    p.w.hooks = {};
+    p.show('visible');
+    await p.importer.whenIdle();
+    await other(p);
   });
 
   test('a large tablet only waits while a song plays, and may keep that song open', async () => {

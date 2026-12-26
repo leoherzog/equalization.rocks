@@ -27,7 +27,11 @@ import * as opfs from '${base}js/storage/opfs.js';
 const ran = new BroadcastChannel('touch-import');
 const basic = await (await fetch('${base}test/fixtures/analysis-basic.json')).json();
 const sleep = (ms) => new Promise((go) => { setTimeout(go, ms); });
-let held = false;
+const held = { sep: false, an: false };
+const turn = async (who, signal) => {
+  while (held[who] && !signal.aborted) await sleep(10);
+  signal.throwIfAborted();
+};
 let loaded = false;
 const analysis = (songId, stageB, modelId) => ({ ...basic, songId, stageB, inputs: { ...basic.inputs, stemsModelId: modelId },
   ...(stageB === 'pending' && { chords: null, key: null, jump: null, intensity: null }) });
@@ -35,8 +39,8 @@ serveRpc(self, {
   'sep/fetch': async ({ rung }) => { ran.postMessage({ fetch: rung }); return {}; },
   'sep/init': async () => { loaded = true; return {}; },
   'sep/release': async () => { loaded = false; return {}; },
-  'sep/throttle': async ({ paused }) => { held = paused; return {}; },
-  'an/throttle': async () => ({}),
+  'sep/throttle': async ({ paused }) => { held.sep = paused; return {}; },
+  'an/throttle': async ({ paused }) => { held.an = paused; return {}; },
   'an/init': async () => ({}),
   'sep/separate': async ({ modelId, mixPath, paths, frames }, { signal, emit }) => {
     if (!loaded) throw new Error('no model');
@@ -45,8 +49,6 @@ serveRpc(self, {
     try {
       for (const f of files) f.truncate(frames * 4);
       for (let k = (await opfs.readJson(paths.progress))?.done ?? 0; k < ${SEGMENTS}; k++) {
-        if (held) emit('sep/progress', { phase: 'paused', segment: k, segments: ${SEGMENTS} });
-        while (held && !signal.aborted) await sleep(10);
         signal.throwIfAborted();
         ran.postMessage({ begun: k });
         await sleep(${SEGMENT_MS});
@@ -54,19 +56,27 @@ serveRpc(self, {
         await opfs.writeJson(paths.progress, { done: k + 1 });
         ran.postMessage({ segment: k });
         emit('sep/progress', { phase: 'separate', segment: k + 1, segments: ${SEGMENTS} });
+        if (k + 1 === ${SEGMENTS}) break;
+        if (held.sep) emit('sep/progress', { phase: 'paused', segment: k + 1, segments: ${SEGMENTS} });
+        await turn('sep', signal);
       }
     } finally {
       for (const f of files) f.close();
     }
     return { modelId, backend: 'wasm', segments: ${SEGMENTS}, rtf: 1, seconds: 1 };
   },
-  'an/stage-a': async ({ songId, dir, mixPath, frames }) => {
+  'an/stage-a': async ({ songId, dir, mixPath, frames }, { signal }) => {
     if (await opfs.fileSize(mixPath) !== frames * 4) throw new Error('no mix');
-    await sleep(${SEGMENT_MS});
+    for (const run of [0, 1]) {
+      await turn('an', signal);
+      ran.postMessage({ run });
+      await sleep(${SEGMENT_MS});
+    }
     await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'pending', null));
     return { tempo: basic.tempo, sections: basic.sections };
   },
-  'an/stage-b': async ({ songId, dir, modelId }) => {
+  'an/stage-b': async ({ songId, dir, modelId }, { signal }) => {
+    await turn('an', signal);
     await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'done', modelId));
     return { followerRef: null };
   },
@@ -232,6 +242,12 @@ export default async ({ page, baseURL, launch, log }) => {
     await clear();
     await page.evaluate(() => { window.__ran.length = 0; });
     await pick(wav('hidden.wav', 120));
+    await page.waitForFunction(() => window.__ran.some((r) => r.run === 0), null, { timeout: 30000 });
+    await page.evaluate(() => window.__fakes.hide());
+    await label('Paused in the background');
+    await page.waitForTimeout(4 * SEGMENT_MS);
+    same(await page.evaluate(() => window.__ran.filter((r) => 'run' in r).map((r) => r.run)), [0], 'runs of the analysis while hidden');
+    await page.evaluate(() => window.__fakes.show());
     await segment(1);
     await page.evaluate(() => window.__fakes.hide());
     await label('Paused in the background');
@@ -367,6 +383,16 @@ export default async ({ page, baseURL, launch, log }) => {
         segments: window.__ran.filter((x) => 'segment' in x).map((x) => x.segment),
       }));
       same(r, { library: ['ready', 'ready', 'ready'], made: 1, most: 1, segments: [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7] }, 'two imports with playing in between');
+      // Hidden in the last segment, after which the worker waits for nothing. The next import does not inherit that pause.
+      await pick(wav('three.wav', 220), p);
+      await p.waitForFunction(() => window.__ran.filter((x) => x.begun === 7).length === 3, null, { timeout: 30000 });
+      await p.evaluate(() => window.__fakes.hide());
+      await label('Paused in the background', p);
+      await p.evaluate(() => window.__fakes.show());
+      await idle(p);
+      await pick(wav('four.wav', 230), p);
+      await p.waitForFunction(() => window.__session.store.get('library').some((s) => s.title === 'four' && s.status === 'ready'), null, { timeout: 30000 });
+      same(await p.evaluate(() => window.__workers.made.import), 1, 'import workers');
     } finally {
       await context.close();
     }

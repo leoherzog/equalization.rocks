@@ -151,10 +151,10 @@ export class Lifecycle {
     const drop = async (how) => {
       stop.abort();
       const last = await running;
-      if (last?.ok || signal.aborted || (last && last.error?.name !== 'AbortError')) return last;
+      if (signal.aborted || !(last?.ok || last?.error?.name === 'AbortError')) return last;
       running = null;
       await step.drop?.(how);
-      return null;
+      return last.ok ? last : null;
     };
     const turn = async () => {
       await null; // withHeavyLock tells of others that wait only after it has called this
@@ -176,7 +176,7 @@ export class Lifecycle {
       note('import stops', why);
       const done = await Promise.race([running, settled(step.hold(true, why === 'hidden' ? 'hidden' : 'playing')).then(() => null)]);
       const how = this.#how(why);
-      const last = done ?? (how === 'pause' ? null : await drop(how));
+      const last = how === 'pause' ? done : await drop(how);
       this.#attempt?.end();
       this.#attempt = null;
       return last;
