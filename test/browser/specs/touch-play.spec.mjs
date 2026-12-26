@@ -103,17 +103,27 @@ export default async ({ page, baseURL, log, device: on }) => {
     const { session } = ctx.services;
     const seek = session.seek.bind(session);
     session.seek = (x, o) => { window.__seeks.push(x); return seek(x, o); };
+    session.addEventListener('loading', () => requestAnimationFrame(() => {
+      const status = document.getElementById('play-status');
+      const box = status.getBoundingClientRect();
+      window.__loading = { text: status.textContent, seen: document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === status };
+    }));
     return ids;
   });
 
-  await step('a song that opens brings the transport to the top', async () => {
+  /** What `#play-status` said while the last song loaded, and whether nothing hid it. */
+  const loading = () => page.evaluate(() => window.__loading);
+
+  await step('a song that opens brings its status and the transport to the top', async () => {
     const top = () => page.evaluate(() => Math.round(document.getElementById('transport').getBoundingClientRect().top));
     await openSong(page, first);
     check(await inViewport(page, '#chord-strip') && (await top()) < 200, `the first song: the transport is at ${await top()}`);
+    check((await loading()).seen && (await loading()).text === 'Loading “On the Stand”…', `while the first song loads: ${JSON.stringify(await loading())}`);
     await scrollTo(9999);
     check((await top()) < 0, 'the page did not scroll');
     await page.evaluate((id) => window.__session.services.session.open(id), second);
     check(await inViewport(page, '#chord-strip') && (await top()) >= 0, `the second song: the transport is at ${await top()}`);
+    check((await loading()).seen && (await loading()).text === 'Loading “The Next One”…', `while the second song loads: ${JSON.stringify(await loading())}`);
   });
   await page.evaluate((id) => window.__session.services.session.open(id), first);
   await page.waitForFunction(() => window.__session.services.session.loaded && window.__session.services.session.peaks, null, { timeout: 30000 });
@@ -526,6 +536,14 @@ export default async ({ page, baseURL, log, device: on }) => {
     const said = [await life({ state: 'interrupted' }), await life({ state: 'blocked' }), await life({ state: 'running' })];
     metrics.audioLife = said;
     check(said[0].includes('Press Play') && said[1].includes('End the call') && said[2] === '', `the status went ${JSON.stringify(said)}`);
+    // A song that is opened during the call says that it loads, and only then what Play is for.
+    await life({ state: 'interrupted' });
+    await page.evaluate((id) => window.__session.services.session.open(id), second);
+    check((await loading()).text === 'Loading “The Next One”…' && (await text('#play-status')) === said[0], `a song opened during a call: "${(await loading()).text}", then "${await text('#play-status')}"`);
+    await page.evaluate(() => window.__session.services.session.close());
+    check((await text('#play-status')) === '', `without a song: "${await text('#play-status')}"`);
+    await page.evaluate((id) => window.__session.services.session.open(id), first);
+    await life({ state: 'running' });
 
     await page.evaluate(() => {
       const { session } = window.__session.services;

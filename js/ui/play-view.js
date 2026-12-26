@@ -356,9 +356,11 @@ class PlayView {
     this.renderStatus();
   }
 
+  /** What stopped the sound comes first, but Play cannot help a song that is still loading. */
   renderStatus() {
     const { state } = this.ctx.store.get('audioLife');
-    if (this.statusEl) setText(this.statusEl, AUDIO_TEXT[/** @type {keyof typeof AUDIO_TEXT} */ (state)] || this.status);
+    const stopped = this.session.loaded ? AUDIO_TEXT[/** @type {keyof typeof AUDIO_TEXT} */ (state)] : '';
+    if (this.statusEl) setText(this.statusEl, stopped || this.status);
   }
 
   /** The offer to go on with the song of the last visit. */
@@ -441,8 +443,8 @@ class PlayView {
     this.setDisabled(true);
     this.renderKeys();
     this.renderMini();
-    // On a stand the chords and the sections of a new song should show without a swipe.
-    if (d.songId !== this.songId && isCoarse()) this.cards[0].scrollIntoView({ block: 'start', behavior: 'instant' });
+    // On a stand the chords and the sections of a new song should show without a swipe, and above them what it waits for.
+    if (d.songId !== this.songId && isCoarse()) this.statusEl.scrollIntoView({ block: 'start', behavior: 'instant' });
     this.songId = d.songId;
   }
 
@@ -479,6 +481,7 @@ class PlayView {
     for (const card of this.cards) card.hidden = true;
     if (this.titleEl) this.titleEl.textContent = '';
     this.songId = null;
+    this.renderStatus();
     this.renderEmpty();
     this.renderKeys();
     this.renderMini();

@@ -2050,13 +2050,13 @@ Rules for touch depend on `(pointer: coarse)`, not on the tier. `shared/touch-sl
 
 **Buttons for fingers.** `play-view.js` binds what the keys do elsewhere: `#cue-play` and, while another view shows, `#mini-play` beside Settings; `#bar-back` and `#bar-forward`; `#loop-here`, `#part-mute` (pressed while you hear your part) and `[data-tempo]`. Previous and Tap tempo are cue buttons like the four, and Tap tempo is off in Follow mode. All are off without a song. A step by a bar jumps at the next beat, and until that jump is heard the next step counts from its target. Every tap on a tempo button counts, but the tempo is announced once a second at most.
 
-**Reading from a distance.** The strip shows up to 8 beats ahead (§2.10). The timeline is 14% of the window high, between 4rem and 6rem. A scrub shows in the readout the beat where the seek will land. When another song begins to open, `#transport` scrolls to the top of the window.
+**Reading from a distance.** The strip shows up to 8 beats ahead (§2.10). The timeline is 14% of the window high, between 4rem and 6rem. A scrub shows in the readout the beat where the seek will land. When another song begins to open, `#play-status` scrolls to the top of the window, so that "Loading…" shows above the Transport.
 
 **Narrow or low windows.** Below 40rem, or lower than 30rem, the sections stand in one row that scrolls to the current one by itself; the page stays. Below 30rem the Stems have no Level column and fit a window of 320 px. Mute and Solo take a finger on 44 px.
 
 **Drawing.** An `IntersectionObserver` each stops the timeline with the strip, and the meters, while they are outside the window. With both outside, that took the main thread from 23% to 12% (Chrome on a Mac, 390 px, processor slowed down four times).
 
-**The sound.** `store.audioLife` 'interrupted' and 'blocked' show in `#play-status` in place of the session's own line. `EV.AUDIO_LIFE` with `crackling` brings one offer in `#alerts`, "The sound crackles. Use a larger buffer?", which sets `audioBuffer` to 'steady' and calls `session.restartAudio()`. While `services.restore.pending()` names a song, `#play-empty` offers "Continue with <title>".
+**The sound.** `store.audioLife` 'interrupted' and 'blocked' show in `#play-status` in place of the session's own line, but not while a song loads. `EV.AUDIO_LIFE` with `crackling` brings one offer in `#alerts`, "The sound crackles. Use a larger buffer?", which sets `audioBuffer` to 'steady' and calls `session.restartAudio()`. While `services.restore.pending()` names a song, `#play-empty` offers "Continue with <title>".
 
 ### 15.8 Cues and pedals
 
