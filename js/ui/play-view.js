@@ -324,7 +324,7 @@ class PlayView {
     if (x === null) return;
     // On the beat: a jump that waits for the bar line would find the next bar already there.
     void this.session.seek(x, { quantize: 'beat' }).then((r) => { if (!r?.edge) this.stepX = null; });
-    if (this.session.playing) this.stepX = x;
+    if (this.session.playing) this.stepX = this.landing(x);
   }
 
   /** Where a seek to x lands: on the nearest beat while the song plays, on x itself while it stands. @param {number} x */
@@ -659,7 +659,8 @@ class PlayView {
   /** @param {any} edge @param {boolean} add */
   onEdge(edge, add) {
     if (!edge?.id) return;
-    if (!add && edge.kind === 'seek') this.stepX = null;
+    // Not at an earlier step, which can be heard while a later one is on its way.
+    if (!add && edge.kind === 'seek' && edge.landX === this.stepX) this.stepX = null;
     if (add && MARKED_EDGES.has(edge.kind)) this.committed.set(edge.id, { x: edge.cutX, kind: edge.kind });
     else if (!this.committed.delete(edge.id)) return;
     this.renderQueued();

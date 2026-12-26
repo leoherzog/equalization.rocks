@@ -333,6 +333,18 @@ export default async ({ page, baseURL, log, device: on }) => {
     await tap(page, '#bar-forward');
     const last = await song();
     check(last.seeks.length === 1 && last.seeks[0] === 2 * Math.floor(last.x / 2) + 2 || last.x >= last.seeks[0], `a step after they were heard: ${JSON.stringify(last)}`);
+    // As fast as a hand taps, the first jumps are heard while the next are on their way.
+    for (const ms of [350, 450]) {
+      await playFrom(4);
+      await page.evaluate(async (gap) => {
+        for (let i = 0; i < 4; i++) {
+          document.getElementById('bar-forward').click();
+          await new Promise((done) => { setTimeout(done, gap); });
+        }
+      }, ms);
+      const { seeks } = await song();
+      check(seeks.join() === '6,8,10,12', `four steps ${ms} ms apart go to ${seeks}`);
+    }
     await pause();
   });
 
