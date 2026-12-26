@@ -21,7 +21,8 @@ export const TRIAD_QUALITIES = Object.freeze(['maj', 'min', 'dim', 'aug', 'sus']
 /** Number of ChordMini classes: 12 roots × 14 qualities, then 168 'X' and 169 'N' [ANA §4.1]. */
 export const CHORD_CLASSES = 170;
 
-const SEPARATION_STATUS = Object.freeze(['none', 'running', 'done', 'failed', 'cancelled']);
+/** 'skipped': the song is played as one full mix. */
+const SEPARATION_STATUS = Object.freeze(['none', 'running', 'done', 'failed', 'cancelled', 'skipped']);
 const ANALYSIS_STATUS = Object.freeze(['none', 'running', 'stage-a', 'done', 'failed']);
 const MANIFEST_STAGE_B = Object.freeze(['pending', 'running', 'done', 'failed']);
 const CALIBRATION_METHODS = Object.freeze(['cable', 'acoustic', 'estimate']);
@@ -186,7 +187,7 @@ export function validateAnalysis(o) {
   const dur = durOk ? a.durationS : NaN;
 
   if (c.obj('inputs', a.inputs)) {
-    c.oneOf('inputs.stemsModelId', a.inputs.stemsModelId, [...SEPARATION_MODEL_IDS, 'truth', null]);
+    c.oneOf('inputs.stemsModelId', a.inputs.stemsModelId, [...SEPARATION_MODEL_IDS, 'mix', 'truth', null]);
     if (c.obj('inputs.models', a.inputs.models)) {
       const m = a.inputs.models;
       c.modelSha('inputs.models.beatthis', m.beatthis, false);
@@ -514,6 +515,12 @@ export function validateManifest(o) {
       if (s.modelSha256 === null) c.add('separation.modelSha256', 'required when status is done');
       if (s.backend === null) c.add('separation.backend', 'required when status is done');
       if (Array.isArray(s.stems) && !s.stems.length) c.add('separation.stems', 'required when status is done');
+    }
+    if (statusOk && s.status === 'skipped') {
+      for (const key of ['modelId', 'modelSha256', 'backend']) {
+        if (s[key] !== null) c.add(`separation.${key}`, 'must be null when status is skipped');
+      }
+      if (Array.isArray(s.stems) && s.stems.length) c.add('separation.stems', 'must be empty when status is skipped');
     }
   }
 

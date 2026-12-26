@@ -842,8 +842,8 @@ describe('stage B', () => {
     assert.equal(mergeFollowerRefResult(null, rb), null, 'no table, nothing to merge');
     const merged = { ...analysisA, chords: g.chords, key: g.key, jump: g.jump, intensity: t2, stageB: 'done' };
     assert.deepEqual(validateAnalysis(JSON.parse(JSON.stringify(merged))), []);
-    // The worker cannot run in Node (it serves `self`); its source shows that followerRef() writes exactly this merge.
-    const src = readFileSync(new URL('../../workers/analysis-worker.js', import.meta.url), 'utf8');
+    // The handler needs the browser's storage; its source shows that followerRef() writes exactly this merge.
+    const src = readFileSync(new URL('../../workers/analysis-ops.js', import.meta.url), 'utf8');
     const at = src.indexOf('async function followerRef(');
     assert.ok(at > 0);
     const body = src.slice(at, src.indexOf('\n}\n', at));

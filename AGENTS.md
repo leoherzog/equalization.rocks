@@ -10,7 +10,7 @@ A client-side audio workbench with three tabs, built on the Web Audio API. **Ses
 - **WebGPU and ONNX Runtime Web 1.31.1** -- split a song into stems with the HTDemucs-6s model. The runtime's entry module and wasm glue are vendored in `vendor/`; its 28.7 MB wasm comes from jsDelivr (unpkg as a second mirror) with Subresource Integrity, because Cloudflare Pages caps an asset at 25 MiB. The 216 MB model downloads from Hugging Face at a pinned revision. Session Musician also runs SCNet, Beat This!, LinkSeg and ChordMini through the same runtime
 - **Cross-origin isolation, SharedArrayBuffer, Web Locks** -- `_headers` isolates the page so Session Musician gets shared memory and wasm threads; a Web Lock keeps Session Musician to one browser tab
 - **Web MIDI, Web Bluetooth, WebHID, WebUSB** -- footswitches in Session Musician
-- **Screen Wake Lock** -- keeps the screen on while Session Musician plays, counts in or imports (`js/ui/wake-lock.js`)
+- **Screen Wake Lock** -- keeps the screen on while Session Musician plays, counts in or imports (`shared/wake-lock.js`, `js/ui/wake-lock.js`)
 - **Vanilla JS modules** -- no framework, no bundler, no transformation. The site runs straight from the repository; `tools/build-site.mjs` only copies the published files (see Publishing)
 - Static HTML/CSS/JS served directly
 
@@ -24,7 +24,8 @@ A client-side audio workbench with three tabs, built on the Web Audio API. **Ses
 | `tabs.js` | The one owner of the selected tab, the URL hash and `document.title` for every tab: `route()`, `onRoute()`, `navigate()`, `activeTab()`. No DOM or `location` access at import, so Node can import it |
 | `_headers` | Cloudflare Pages headers for every path: COOP `same-origin` and COEP `require-corp` (see Isolation) |
 | `js/` | Session Musician's code: `js/boot.js` (start and gate), `js/gate.js` (browser check), `js/lock.js` (one-tab lock), `js/app.js` (composition root), feature modules and views. `docs/ARCHITECTURE.md` §1 lists every file |
-| `workers/`, `worklets/` | Session Musician's Web Workers (separation, analysis, file I/O, follower) and AudioWorklet processors (capture, loopback recorder) |
+| `shared/` | Modules for all three tabs: device tiers and limits, audio session, wake lock, the lock for heavy work, crash record, event log, file picker lists (see Phones and Tablets). They import nothing from `js/` |
+| `workers/`, `worklets/` | Session Musician's Web Workers (separation, analysis, both in one for phones and tablets, file I/O, follower) and AudioWorklet processors (capture, loopback recorder) |
 | `signalchain.js` | Signal Chain tab: chain state, render loop, add/delete/move/reset logic, and Web Audio graph |
 | `effects.js` | `EFFECTS` metadata, the `signedDb` decibel format (true minus sign, U+2212), and the `makeImpulseResponse` and `makeDistortionCurve` DSP helpers, shared by Signal Chain and the Mixer |
 | `mixer.js` | Mixer tab: panel UI, AudioContext, strip and bus graph, transport, meters, teaching tooltips, and the split flow (song decode, status, errors) |
@@ -274,7 +275,7 @@ Session Musician is the former standalone Session app, moved into this repositor
 - **Views**: Songs, Play, Footswitch and Test bench are the four panels of the nested `#session-views` tab group. Each holds `<section id="library|play|footswitch|bench">`. The adapter rule: `js/ui/router.js` sets `section.hidden` to true unless the Session Musician tab is selected and the section is the showing view, so every reader of `section.hidden` (animation-frame loops, the footswitch service, the learn-cancelling observer) also stops on the host tabs. Views use `viewVisible(id)` and `onViewChange(fn)` from the router, and `sessionActive()` and `onSessionTab(fn)` from `js/ui/host-tab.js`. Session Musician never reads `#tabs`, the hash or the title, and never writes `document.title`.
 - **Leaving the tab** (`js/ui/leave.js`): leaving pauses playback with the position kept, switches Follow mode off (the microphone is released), cancels a footswitch learn, a latency calibration and a take, closes Settings and Confirm (the error dialog stays), releases held cue keys, and suspends Session Musician's AudioContext 2 seconds later. It also cancels a playback or take that is still starting. Returning only resumes the context; nothing restarts by itself. Imports and analysis keep running, footswitch devices stay connected, and the lock is kept.
 - **Keys**: shortcuts and cue keys act only while the Session Musician tab is selected; on the other tabs they do nothing and prevent nothing, so Space on the Signal Chain player stays the player's. Cue keys also need an open song or the Footswitch view showing; otherwise PageUp, PageDown and End scroll the page. The `letterShortcuts` setting switches off `L`, `C`, `M`, `F`, `[` and `]`. Hardware cues (MIDI, HID, USB, Bluetooth) are dropped while the tab is not selected. The key tests look at the element that really has focus (`js/ui/key-target.js` `innerTarget()`), ignore keys inside an open popup (the header theme menu, any `wa-select`) and treat an open `wa-dialog` as a dialog.
-- **Wake lock** (`js/ui/wake-lock.js`): the screen stays on while the transport counts in or plays, or an import is queued or running, and the page is visible.
+- **Wake lock** (`js/ui/wake-lock.js`): the screen stays on while the transport counts in or plays, or an import is queued or running, and the page is visible. On phones and tablets it also stays on for 5 minutes after a stop. The lock itself is `holdAwake()` in `shared/wake-lock.js`, one for the whole page: it asks again when the page is visible again, when the system drops the lock, and at the next tap or key after a refusal.
 - **Errors**: `js/app.js` turns an uncaught error into an alert in `#alerts` only when its file or a stack frame lies under Session Musician's own folders (`js/`, `workers/`, `worklets/`, `vendor/signalsmith-stretch/`). Host and kit errors stay in the console.
 - **Web Awesome conversion rules**: no `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `DOMParser` or `setHTML` under `js/`; markup comes from templates, `createElement`, `textContent` and component properties. Delegated selectors name the tag (`closest('wa-button[data-action]')`). `js/ui/wa.js` is the one module that knows how the components differ from native controls (`readControl`, `writeControl`, `setOptions`, `setInnerAria`, `setProgress`); `tools/check-converted.mjs` and `test/unit/dom-rules.test.mjs` enforce these rules.
 - **Storage**: Session Musician keeps OPFS data under `session/v1/` and localStorage keys under `session.*`. Nothing of Session Musician may be named `mixer-*` at the OPFS root or live in the root `models/`, because the Mixer deletes the first and owns the second. The two features do not share the 216 MB HTDemucs model, so a user of both stores it twice. The color theme is the header menu's only: Session Musician follows `wa-dark` on `<html>` and stores no theme of its own.
@@ -291,6 +292,54 @@ A cross-origin resource loads only when it is fetched with CORS (`crossorigin="a
 - On `load`: a sweep that links any import the list lacks, so that a kit update cannot lose styles. Today it adds only `color/variants.css`, which holds nothing but imports that the list has.
 
 Inter comes from the seven `@font-face` rules at the top of `styles.css`, from jsDelivr: the kit's font host, fonts.bunny.net, sends no `Cross-Origin-Resource-Policy`. One request to that host is left, an `@import` in the kit's theme that the browser tries and blocks.
+
+## Phones and Tablets
+
+`shared/` holds one owner for each thing that the three tabs share on a phone or tablet. `docs/ARCHITECTURE.md` §15 has the details. Its localStorage keys start with `equalization.`.
+
+### Tiers and Limits
+
+`shared/device.js` is the one place with platform checks, because no API tells the memory limit of a tab or whether the system stops a hidden page. `getDevice()` gives the tier: `mid` (iPads with 8 cores, Android with 8 GB of memory), `low` (iPhones, other iPads, Android with 4 GB or an unknown size), `mini` (Android with less) and `desktop` for all others, Windows and ChromeOS computers with touch included. `LIMITS` has one row per tier; correct a number there and nowhere else. Memory depends on the tier, layout and input on `(pointer: coarse)`. On phones and tablets only one heavy thing runs at a time: decode, analyse and separate inside `withHeavyLock()`, and announce playing with `holdPlaying()`.
+
+### Gate and Isolation
+
+The gate asks for features, storage and isolation, never for a brand, so WebKit and Firefox get in too. iOS ignores the COEP value `credentialless`, so the page needs `require-corp`.
+
+### Light Models
+
+Where `limits.light` is true, the models run on the processor: HTDemucs-6s with a rewritten graph and six stems (`cpu6`), or SCNet with four (`cpu4`). WebGPU is not used there, because it can fail silently on a phone. `shared/onnx-rewrite.js` makes the light graph in memory from the checked model file; the output is the same to at least 100 dB.
+
+### Import
+
+The system may stop or end the page at any time, so each finished step of an import belongs on the disk, and `beginAttempt()` names the step that runs: only a death of the page while it is visible counts against that step. `workers/import-worker.js` serves the separation and the analysis ops in one worker, with one heap.
+
+### Audio Life
+
+Wake a context with `ensureRunning()`, never with a bare `resume()`, which may stay pending for as long as a call lasts. Suspend with `suspendOwn()`, so that `watchContext()` can tell a stop by the system from one of the app. After an interruption the player stays paused; only the user's Play starts sound.
+
+### Touch Layout and Sliders
+
+Layout rules for touch sit inside `(pointer: coarse)` in `styles.css`. `shared/touch-sliders.js` guards every `wa-slider`: a finger that scrolls the page changes no value, two fingers move two sliders, and a tap sets the value only on `[data-tap="set"]`.
+
+### Cues and Pedals
+
+No browser on iOS has Web MIDI, Web Bluetooth, WebHID or WebUSB, so a pedal has to send keys there.
+
+### Microphone
+
+Call `holdMic()` before `getUserMedia()` and release it with the microphone: WebKit refuses the microphone while the audio session is set to `playback`.
+
+### Mixer and Signal Chain
+
+Both also run in browsers that Session Musician refuses, so every file of `shared/` must load in Chrome 103, Firefox 114 and Safari 16.4, and does nothing where an API is missing. `test/unit/shared.test.mjs` checks both.
+
+### Song Files
+
+Not built yet: a song saved as one ZIP with 16-bit WAV stems and `song.json`, to open on another device.
+
+### What Phones Cannot Do
+
+Android devices with less than 4 GB of memory split a song only when the user asks for it, and then into four stems. On iOS no text promises control from the lock screen: the silent `<audio>` that it needs is off there (`ANCHOR` in `shared/audio-session.js`).
 
 ## Web Awesome Utilities Used
 
@@ -357,7 +406,7 @@ node tools/run-engine-tests.mjs --engine webkit flow smoke             # parts i
 
 ## Publishing
 
-Cloudflare Pages serves the site. `tools/build-site.mjs` copies only the published files into `dist/`, byte for byte: the `SITE` list (`index.html`, `404.html`, `styles.css`, the root modules, `js/`, `workers/`, `worklets/`, `vendor/`, `assets/`, `robots.txt`, `sitemap.xml`) and `_headers`. It fails on a file over 25 MiB, Cloudflare's limit. `test/unit/deploy.test.mjs` fails when a root entry is in none of `SITE`, `PAGES_CONFIG` or `NOT_SITE`, so a new root file must be added to one of them.
+Cloudflare Pages serves the site. `tools/build-site.mjs` copies only the published files into `dist/`, byte for byte: the `SITE` list (`index.html`, `404.html`, `styles.css`, the root modules, `js/`, `shared/`, `workers/`, `worklets/`, `vendor/`, `assets/`, `robots.txt`, `sitemap.xml`) and `_headers`. It fails on a file over 25 MiB, Cloudflare's limit. `test/unit/deploy.test.mjs` fails when a root entry is in none of `SITE`, `PAGES_CONFIG` or `NOT_SITE`, so a new root file must be added to one of them.
 
 The Pages project still publishes the repository root as it is, so every tracked file is a public URL, `AGENTS.md`, `docs/`, `test/` and `tools/` included. They hold no secret, but `test/browser/capture.html` and `test/browser/latency-offline.html` remove saved `session.*` settings, such as a visitor's latency calibration, when they run on the production origin.
 

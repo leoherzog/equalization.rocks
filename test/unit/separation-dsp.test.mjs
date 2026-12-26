@@ -256,7 +256,7 @@ describe('module purity', () => {
   });
 
   test('no console.log in shipped separation code', () => {
-    for (const m of [...MODULES, 'js/separation/backend.js', 'workers/separation-worker.js']) {
+    for (const m of [...MODULES, 'js/separation/backend.js', 'workers/separation-ops.js']) {
       assert.doesNotMatch(readFileSync(path.join(ROOT, m), 'utf8'), /console\.log/, m);
     }
   });

@@ -15,7 +15,7 @@
 /** @typedef {'separation'|'beats'|'sections'|'chords'|'cqt-plan'} ModelKind */
 /** @typedef {'webgpu'|'wasm'} Backend */
 /** @typedef {'hf'|'local'} ModelSource */
-/** @typedef {'separation'|'analysis'|'io'|'follower'} WorkerName */
+/** @typedef {'separation'|'analysis'|'io'|'follower'|'import'} WorkerName */
 
 /**
  * One registry row (js/contracts/models.json, §2.2), with `id` added by models.js.
@@ -67,7 +67,7 @@
  * The persisted settings values (§4.6); `DEFAULT_SETTINGS` has this shape. §4.6 calls the stored
  * object "Settings"; in code `Settings` is the service below and this is its `snapshot()`.
  * @typedef {{ modelPolicy: 'auto'|'htdemucs6s'|'scnet4', instrument: Instrument, sinkId: string,
- *             clickVolume: number, renderSize: 'default'|64|'64',
+ *             clickVolume: number, renderSize: 'default'|64|'64', audioBuffer: 'fast'|'steady',
  *             countIn: boolean, countInBars: 1|2, followKnob: number, feelOffsetMs: number,
  *             headphones: boolean, vampBars: 1|2|4, nextQuantize: 'bar'|'phrase', defaultXfadeMs: number,
  *             improvise: boolean, intensityFollow: boolean, pauseSeparationWhilePlaying: boolean,
@@ -100,6 +100,12 @@
 /** @typedef {{ mute: boolean, solo: boolean, volDb: number }} StemMix */
 /** @typedef {Partial<Record<StemName, StemMix>>} MixState  `store.mix` */
 /** @typedef {{ enabled: boolean, fromSection: number, toSection: number }} LoopState  `store.loop` */
+/**
+ * What the system does to the sound: `store.audioLife` and the detail of `EV.AUDIO_LIFE`. 'interrupted': a call or another
+ * app stopped it; 'blocked': the last Play could not start it. restarted: a new audio context, so a measured round trip
+ * does not count any more; crackling: too many gaps with the setting `audioBuffer: 'fast'`.
+ * @typedef {{ state: 'running'|'interrupted'|'blocked', restarted?: true, crackling?: true }} AudioLife
+ */
 /** @typedef {{ enabled: boolean, bars: 1|2 }} CountIn  `store.countIn` and `manifest.user.countIn` */
 /** @typedef {{ granted: boolean, deviceId: string, label: string, channel: 0|1|'sum', channels: number }} InputState  `store.input` */
 /** @typedef {{ enabled: boolean, available: boolean, reason: string, state: FollowerState, lostCause: LostCause|null, conf: number, bpm: number|null, kappa: number, levelDb: number }} FollowStoreState  `store.follow` */
@@ -157,7 +163,7 @@
  *  parts (D29) holds the rates of every stem whose follower reference was built (absent when none was).
  */
 
-/** @typedef {{ stemsModelId: SeparationModelId|'truth'|null, models: { beatthis: string, linkseg: string|null, chordmini: string|null } }} AnalysisInputs  model SHA-256s, or 'truth' in synthetic fixtures */
+/** @typedef {{ stemsModelId: SeparationModelId|'mix'|'truth'|null, models: { beatthis: string, linkseg: string|null, chordmini: string|null } }} AnalysisInputs  model SHA-256s, or 'truth' in synthetic fixtures; stemsModelId 'mix' = chords and jump points from the full mix */
 
 /**
  * `analysis.json` (§4.5), validated by `validateAnalysis`.
@@ -182,7 +188,7 @@
 // ============================================================================================
 
 /**
- * @typedef {{ status: 'none'|'running'|'done'|'failed'|'cancelled', modelId: SeparationModelId|null,
+ * @typedef {{ status: 'none'|'running'|'done'|'failed'|'cancelled'|'skipped', modelId: SeparationModelId|null,
  *             modelSha256: string|null, backend: Backend|null, stems: { name: StemName, file: string }[],
  *             segmentsDone: number, segments: number, seconds: number|null, rtf: number|null, error?: string }} SeparationState
  */
@@ -367,14 +373,21 @@
 /** @typedef {{ emit(evtOp: string, data?: any, transfer?: Transferable[]): void, signal: AbortSignal, id: number, op: string }} RpcHandlerContext */
 /** @typedef {(args: any, ctx: RpcHandlerContext) => any} RpcHandler */
 
-// ---- separation-worker ----
-/** @typedef {{ policy: 'auto'|'htdemucs6s'|'scnet4', modelSource: ModelSource, numThreads?: number }} SepInitArgs */
+// ---- separation-worker, import-worker ----
+/** @typedef {'cpu6'|'cpu4'} SepRung  a way to separate on the processor: htdemucs6s (six stems) or scnet4 (four stems) */
+/**
+ * profile 'light' = the rewritten model on the plain runtime, separated as `rung` says; without a profile as 'desktop'.
+ * maxPages = hard maximum of the WebAssembly heap in pages of 64 KiB.
+ * @typedef {{ policy: 'auto'|'htdemucs6s'|'scnet4', modelSource: ModelSource, numThreads?: number,
+ *             profile?: 'desktop'|'light', rung?: SepRung, maxPages?: number|null }} SepInitArgs
+ */
+/** @typedef {{ rung: SepRung, modelSource: ModelSource }} SepFetchArgs  only downloads and checks the model file */
 /** @typedef {{ vendor: string, architecture: string, description: string }} AdapterInfo */
-/** @typedef {{ backend: Backend, modelId: SeparationModelId, adapter: AdapterInfo|null, parity: { ok: boolean, snrDb: number, cached: true }|null, reason: string }} SepInitResult */
-/** @typedef {{ songId: string, modelId: SeparationModelId, frames: number, pcm: Pcm, paths: { stems: Partial<Record<StemName, string[]>>, progress: string[] }, resume: boolean }} SepSeparateArgs */
+/** @typedef {{ backend: Backend, modelId: SeparationModelId, adapter: AdapterInfo|null, parity: { ok: boolean, snrDb: number, cached: true }|null, reason: string, rung?: SepRung }} SepInitResult */
+/** @typedef {{ songId: string, modelId: SeparationModelId, frames: number, pcm?: Pcm, mixPath?: string[], paths: { stems: Partial<Record<StemName, string[]>>, progress: string[] }, resume: boolean }} SepSeparateArgs  the song as `pcm`, or as the file `mixPath` that is read by segment */
 /** @typedef {{ modelId: SeparationModelId, backend: Backend, segments: number, seconds: number, rtf: number, parity: object|null, spotCheckDb: number|null }} SepSeparateResult */
 /** @typedef {{ phase: 'download'|'prepare'|'parity'|'separate'|'spot-check'|'finalize'|'paused', loaded?: number, total?: number, segment?: number, segments?: number, rtf?: number, etaS?: number }} SepProgress */
-/** @typedef {{ paused: boolean }} SepThrottleArgs */
+/** @typedef {{ paused: boolean, reason?: 'playing'|'hidden' }} SepThrottleArgs */
 /** @typedef {{ tests: ('istft'|'gpu-vs-cpu'|'full-parity')[], pcm: Pcm }} SepSelftestArgs */
 /** @typedef {{ results: { name: string, ok: boolean, metric: number, unit: string, detail: string }[] }} SepSelftestResult */
 /** @typedef {{ models: ModelId[], backends: Backend[], segments: number, pcm?: Pcm }} SepBenchmarkArgs */
@@ -383,11 +396,19 @@
 // ---- io-worker ----
 /** @typedef {{ paths: Partial<Record<StemName, string[]>>, frames: number, targets: Partial<Record<StemName, Pcm>> }} IoLoadStemsArgs */
 /** @typedef {{ ms: number }} IoLoadStemsResult */
+/** @typedef {{ path: string[], buffer: ArrayBuffer } | { path: string[], file: Blob }} IoWriteArgs  through `<name>.tmp`, then moved; one write per path at a time */
+/** @typedef {{ bytes: number }} IoWriteResult  a short count or an `InvalidStateError` from a write fails as `disk-full` */
 
-// ---- analysis-worker ----
-/** @typedef {{ modelSource: ModelSource, numThreads: number }} AnInitArgs */
-/** @typedef {{ songId: string, pcm: Pcm, frames: number, dir: string[], user: GridUser }} AnStageAArgs */
-/** @typedef {{ songId: string, modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, dir: string[], stem: StemName }} AnStageBArgs  stem = the player's stem for the reference and rates */
+// ---- analysis-worker, import-worker ----
+/**
+ * profile and maxPages as in SepInitArgs. beatFrames = window of the beat model; linkseg: songs up to `whole` beats go
+ * through the section model in one run, longer ones in windows. Both are limits of the device (shared/device.js).
+ * @typedef {{ modelSource: ModelSource, numThreads: number, profile?: 'desktop'|'light', maxPages?: number|null,
+ *             beatFrames?: number, linkseg?: { whole: number, window: number, hop: number } }} AnInitArgs
+ */
+/** @typedef {{ songId: string, pcm?: Pcm, mixPath?: string[], frames: number, dir: string[], user: GridUser }} AnStageAArgs  the song as `pcm`, or as the file `mixPath` that is read in blocks */
+/** @typedef {{ songId: string, modelId: SeparationModelId|'mix', stemPaths: Partial<Record<StemName|'mix', string[]>>, frames: number, dir: string[], stem: StemName }} AnStageBArgs  stem = the player's stem for the reference and rates; modelId 'mix' = from the full mix, `stemPaths: {mix}` */
+/** @typedef {{ paused: boolean }} AnThrottleArgs  the worker waits between windows and runs */
 /** @typedef {AnalysisB & { followerRef: FollowerRef|null }} AnStageBResult */
 /** @typedef {{ songId: string, dir: string[], modelId: SeparationModelId, stemPaths: Partial<Record<StemName, string[]>>, frames: number, mixPath: string[], user: GridUser, stem: StemName }} AnRegridArgs  stem as in AnStageBArgs */
 /** @typedef {Analysis & { followerRef: FollowerRef|null }} AnRegridResult */

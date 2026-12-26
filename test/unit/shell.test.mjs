@@ -234,7 +234,8 @@ describe('router on the host tab owner', () => {
 
 // =============================================================================================
 describe('FEATURES', () => {
-  const SPEC = [
+  // The core modules; others may stand between them.
+  const CORE = [
     './storage/song-store.js', './import/pipeline.js', './play/session.js', './input/footswitch-service.js',
     './nav/cue-router.js', './audio/input-service.js', './follow/follow-service.js', './nav/improviser.js',
     './bench/calibration-flow.js', './bench/takes.js', './ui/library-view.js', './ui/play-view.js',
@@ -242,13 +243,12 @@ describe('FEATURES', () => {
     './ui/footswitch-view.js', './ui/bench-view.js',
   ];
 
-  test('has 18 entries and no duplicates', () => {
-    assert.equal(FEATURES.length, 18);
-    assert.equal(new Set(FEATURES).size, 18);
+  test('has no duplicates', () => {
+    assert.equal(new Set(FEATURES).size, FEATURES.length);
   });
 
-  test('is exactly the §2.1 list, in order, relative to js/', () => {
-    assert.deepEqual([...FEATURES], SPEC);
+  test('holds the 18 core modules of §2.1 in this order, relative to js/', () => {
+    assert.deepEqual(FEATURES.filter((f) => CORE.includes(f)), CORE);
     for (const f of FEATURES) assert.match(f, /^\.\/[a-z]+\/[a-z-]+\.js$/);
     assert.ok(Object.isFrozen(FEATURES));
   });
@@ -513,6 +513,8 @@ describe('settings', () => {
     assert.equal(normalizeSetting('renderSize', '64'), 64);
     assert.equal(normalizeSetting('renderSize', 'default'), 'default');
     assert.equal(normalizeSetting('renderSize', 128), undefined);
+    assert.equal(normalizeSetting('audioBuffer', 'steady'), 'steady');
+    assert.equal(normalizeSetting('audioBuffer', 'slow'), undefined);
   });
 
   test('instrument: stored values are validated, set() throws on an unknown instrument', () => {
