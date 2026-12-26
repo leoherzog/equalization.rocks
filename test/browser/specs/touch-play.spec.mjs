@@ -3,6 +3,8 @@
 //
 //  - The dock: Play and the four cues are in the window at every scroll position of five window sizes, at least 48 px
 //    large. Nothing but the row of sections scrolls sideways, and no control that takes the focus lies under the dock.
+//  - Messages at the top leave the dock in the window and hide no control that takes the focus. In a window that the dock
+//    would fill, as at twice the text size, it scrolls with the page.
 //  - The buttons for fingers: Play three times, loop here, my part, Previous, Tap tempo, steps by a bar and of the tempo.
 //  - A scrub names the beat where the seek will land. One that the browser cancels leaves nothing behind.
 //  - F♯m7 and C♯m7, two beats each, both show in the chord strip of a phone.
@@ -14,7 +16,7 @@
 // No models: two short songs are seeded straight into storage.
 
 import { innerAttr, openSession, openSong, selectView, wantStep } from '../wa.mjs';
-import { drag, inViewport, noPageScroll, noSidewaysScroll, pointOf, tap } from '../touch.mjs';
+import { drag, inViewport, noPageScroll, noSidewaysScroll, pointOf, swipe, tap } from '../touch.mjs';
 
 export const device = ['phone', 'tablet'];
 export const timeout = 300;
@@ -198,6 +200,71 @@ export default async ({ page, baseURL, log, device: on }) => {
       check(!bad.length, `${name}: controls with the focus under the dock or outside the window: ${JSON.stringify(bad)}`);
     });
   }
+
+  await step('two messages: the dock stays in the window, and the focus comes out from under them', async () => {
+    const send = (type, detail) => page.evaluate(([t, d]) => window.__session.bus.dispatchEvent(new CustomEvent(t, { detail: d })), [type, detail]);
+    for (const thing of ['place in the song', 'second message']) await send('error', { message: `The spec lost its ${thing}.`, detail: 'more', fatal: false });
+    for (const window_ of SIZES[on]) {
+      const name = window_.join('x');
+      await size(window_);
+      await scrollTo(0);
+      const out = await page.evaluate((dock) => [...document.querySelectorAll(dock)].map((b) => b.getBoundingClientRect())
+        .filter((b) => b.top < 0 || b.bottom > innerHeight).map((b) => [Math.round(b.top), Math.round(b.bottom)]), DOCK);
+      check(!out.length, `${name}: dock buttons outside the window at the top of the page: ${JSON.stringify(out)}`);
+      for (const [key, from] of [['Tab', '#play-title'], ['Shift+Tab', '#follow-toggle']]) {
+        await page.keyboard.press('Shift');
+        await page.locator(from).evaluate((el) => { el.scrollIntoView({ block: 'center', behavior: 'instant' }); el.focus({ preventScroll: true }); });
+        const covered = [];
+        let walked = 0;
+        for (; walked < 100; walked++) {
+          await page.keyboard.press(key);
+          await page.waitForTimeout(30);
+          const at = await page.evaluate(() => {
+            const host = document.activeElement;
+            if (!host?.closest('#play')) return null;
+            let el = host;
+            while (el.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+            const box = el.getBoundingClientRect();
+            return { id: host.id || host.textContent.trim().slice(0, 20), top: Math.round(box.top), under: box.top + box.height / 2 < document.getElementById('alerts').getBoundingClientRect().bottom };
+          });
+          if (!at) break;
+          if (at.under) covered.push(at);
+        }
+        check(walked > 20 && !covered.length, `${name}, ${key}: ${walked} controls, under the messages ${JSON.stringify(covered)}`);
+      }
+    }
+    await page.evaluate(() => document.getElementById('alerts').replaceChildren());
+  });
+
+  await step('a window that the dock would fill', async () => {
+    if (!phone) return;
+    // What these phones have left at 200, 175 and 175 % zoom.
+    for (const window_ of [[195, 332], [183, 325], [482, 194]]) {
+      const name = window_.join('x');
+      await size(window_);
+      const hidden = await page.evaluate(async () => {
+        const wanted = new Set(['#position', '#play-pause', '#section-list wa-button', '#tempo', '#loop', '#mix-mute-guitar', '#follow-toggle', '#cue-play', '[data-cue="next"]']);
+        const end = document.documentElement.scrollHeight - innerHeight;
+        for (let y = 0; wanted.size; y = Math.min(end, y + 12)) {
+          scrollTo({ top: y, behavior: 'instant' });
+          for (const s of wanted) {
+            const el = document.querySelector(s);
+            const box = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(Math.min(box.x + box.width / 2, innerWidth - 1), box.y + box.height / 2);
+            if (hit && (el === hit || el.contains(hit))) wanted.delete(s);
+          }
+          if (y === end) break;
+        }
+        return [...wanted];
+      });
+      check(!hidden.length, `${name}: never in reach of a finger: ${hidden}`);
+      const from = await pointOf(page, cueButton('next'));
+      const y = await scrollY();
+      await swipe(page, from, { x: from.x, y: from.y - 100 });
+      check((await scrollY()) > y, `${name}: a swipe from a cue does not move the page`);
+    }
+    await size(upright);
+  });
 
   // focus() without its scroll stands for WebKit, which leaves a wa-select where it is.
   await step('a select that takes the focus behind the dock comes out', async () => {

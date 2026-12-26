@@ -220,6 +220,19 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
       check((await value(`1-${key}`)) !== before, `a drag on ${key} changed nothing`);
     }
     same(await outside(['start', 'stop', 'seek']), [], 'out of view at the last control');
+    // Back up with the keyboard: no slider stops under the toolbar.
+    await page.locator('#mx-1-reverb').evaluate((el) => el.focus());
+    const under = [];
+    for (let i = 0; i < KNOBS.length - 1; i++) {
+      await page.keyboard.press('Shift+Tab');
+      await page.waitForTimeout(50);
+      const [id, room] = await page.evaluate(() => {
+        const el = document.activeElement;
+        return [el.id, Math.round(el.getBoundingClientRect().top - document.getElementById('mx-toolbar').getBoundingClientRect().bottom)];
+      });
+      if (room < 0) under.push([id, room]);
+    }
+    same([under, await page.evaluate(() => document.activeElement.id)], [[], 'mx-1-gate'], 'sliders under the toolbar, and the last one');
     await tap(page, '#mx-0-open');
     same([await shown('#mx-panel'), await innerAttr(page, '#mx-1-open', 'aria-expanded')], [KNOBS.map((key) => `mx-0-${key}`), 'false'], 'another name');
     await tap(page, '#mx-master-open');
@@ -357,6 +370,22 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     const { x, width, top, bottom } = c.getBoundingClientRect();
     return ![top + 4, bottom - 4].every((y) => c.contains(document.elementFromPoint(x + width / 2, y)));
   }).map((c) => c.textContent.trim()));
+
+  await step('large text', async () => {
+    if (on === 'tablet') return;
+    await need();
+    // A phone of 390 px at 150 and 200 %.
+    for (const [width, height] of [[260, 442], [195, 332]]) {
+      await sizeTo(width, height);
+      const r = await page.evaluate(() => {
+        const box = (id) => document.getElementById(id).getBoundingClientRect();
+        const clock = document.getElementById('mx-clock');
+        return { seek: Math.round(box('mx-seek').width), lines: Math.round(clock.getBoundingClientRect().height / parseFloat(getComputedStyle(clock).lineHeight)), buttons: ['mx-start', 'mx-stop', 'mx-reload', 'mx-resplit'].every((id) => box(id).bottom <= box('mx-position').top + 1) };
+      });
+      check(r.seek > width / 2 && r.lines === 1 && r.buttons, `the position at ${width} px: ${JSON.stringify(r)}`);
+    }
+    await sizeTo(...SIZES.phone[0]);
+  });
 
   await step('messages in view', async () => {
     await open();

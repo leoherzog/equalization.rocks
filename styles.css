@@ -343,6 +343,11 @@ meter.level-row {
   outline-offset: calc(-1 * var(--wa-space-xs));
 }
 
+/* The 40 digits of a model's revision are wider than a phone. */
+#about code {
+  overflow-wrap: anywhere;
+}
+
 /* A slider in an auto-width table cell shrinks to its thumb's reach; 6rem keeps the Stems volume usable in the narrow right column. */
 #mixer-rows wa-slider {
   min-inline-size: 6rem;
@@ -397,9 +402,41 @@ td wa-button-group::part(button-group) {
     inset: -0.75rem 0;
   }
 
+  /* A row of 20 to 24 px is too low for a finger. */
+  wa-switch::part(switch) {
+    min-block-size: 2.75rem;
+  }
+
+  wa-radio {
+    min-block-size: 2.75rem;
+    align-items: center;
+    margin-block: 0;
+  }
+
   /* A tap also counts as hover and focus, and the teaching text would lie over the controls until the next tap. */
   html[data-by-touch] #mx-root wa-tooltip {
     display: none;
+  }
+}
+
+/* A phone with large text: long words on a button wrap, and a number gets the room of its two buttons. */
+@media (pointer: coarse) and (width < 20rem) {
+  wa-button::part(button) {
+    block-size: auto;
+    min-block-size: var(--wa-form-control-height);
+    white-space: normal;
+  }
+
+  wa-number-input::part(stepper) {
+    display: none;
+  }
+
+  #mapping-rows wa-select {
+    min-inline-size: 0;
+  }
+
+  #mapping-rows wa-button-group::part(button-group) {
+    flex-wrap: wrap;
   }
 }
 
@@ -447,6 +484,11 @@ td wa-button-group::part(button-group) {
     z-index: 3;
     max-block-size: 40svh;
     overflow-y: auto;
+  }
+
+  /* A control that takes the focus comes to rest below it. */
+  :root:not([data-by-touch]):has(wa-tab-panel[active] #alerts:not(:empty)) {
+    scroll-padding-block-start: 40svh;
   }
 }
 
@@ -517,14 +559,36 @@ td wa-button-group::part(button-group) {
 
 /* === Touch: Play === */
 
-@media (pointer: coarse) {
-  /* The dock: Play and the four cues stay at the bottom of the window while the page scrolls behind them. */
+/* The dock: Play and the four cues stay at the bottom of the window while the page scrolls behind them. */
+@media (pointer: coarse) and (width >= 17rem) and (height >= 15rem) {
   #cues {
-    --spacing: var(--wa-space-s);
     order: 1;
     position: sticky;
     inset-block-end: env(safe-area-inset-bottom, 0px);
     z-index: 2;
+  }
+
+  /* A control that takes the focus comes to rest above the dock, which has two rows on a phone held upright. Not after a
+     touch: when the page moves under the finger, the tap misses. */
+  :root:not([data-by-touch]):has(#play:not([hidden])) {
+    scroll-padding-block-end: 9rem;
+
+    @media (width < 40rem) {
+      scroll-padding-block-end: 14rem;
+    }
+  }
+}
+
+/* A smaller window, as a phone's is at large text, would be full of it: there the cues scroll with the page. */
+@media (pointer: coarse) and ((width < 17rem) or (height < 15rem)) {
+  #cue-buttons wa-button {
+    touch-action: pan-y;
+  }
+}
+
+@media (pointer: coarse) {
+  #cues {
+    --spacing: var(--wa-space-s);
   }
 
   #cues::part(header) {
@@ -561,14 +625,20 @@ td wa-button-group::part(button-group) {
     --min-column-size: 4rem;
   }
 
-  /* A control that takes the focus comes to rest above the dock, which has two rows on a phone held upright. Not after a
-     touch: when the page moves under the finger, the tap misses. */
-  :root:not([data-by-touch]):has(#play:not([hidden])) {
-    scroll-padding-block-end: 9rem;
+  /* The box around the dock begins two windows above its cards, so that the dock is in the window at the top of the page
+     too, also while messages push the cards down. In one column that box is #play-main, below. What stands there keeps
+     its touches. */
+  #play-left:has(#transport:not([hidden])) {
+    margin-block-start: -200svh;
+    pointer-events: none;
+  }
 
-    @media (width < 40rem) {
-      scroll-padding-block-end: 14rem;
-    }
+  #transport {
+    margin-block-start: 200svh;
+  }
+
+  #play-main wa-card {
+    pointer-events: auto;
   }
 
   #timeline {
@@ -606,19 +676,9 @@ td wa-button-group::part(button-group) {
     --spacing: var(--wa-space-m);
   }
 
-  /* The box around the cards begins a window above them, so that the dock is in the window at the top of the page too.
-     What stands there keeps its touches. */
   #play-main:has(#transport:not([hidden])) {
-    margin-block-start: -100svh;
+    margin-block-start: -200svh;
     pointer-events: none;
-  }
-
-  #transport {
-    margin-block-start: 100svh;
-  }
-
-  #play-main wa-card {
-    pointer-events: auto;
   }
 }
 
@@ -752,6 +812,8 @@ td wa-button-group::part(button-group) {
 
   #effects-container [slot="header-actions"] {
     --wa-form-control-height: 2.75rem;
+    flex-wrap: wrap;
+    justify-content: end;
     margin-inline-start: auto;
   }
 
@@ -898,6 +960,19 @@ td wa-button-group::part(button-group) {
   /* An opened panel leaves the faders in view on an upright phone, and starts right below the toolbar on one held sideways. */
   #mx-panel {
     scroll-margin-block-start: max(4rem, 100vh - 24rem);
+  }
+
+  /* A slider that takes the focus comes to rest below the toolbar with its label. */
+  #mx-panel wa-slider::part(slider) {
+    scroll-margin-block-start: 6rem;
+  }
+
+  /* The seek bar would be too short beside the buttons, at large text. */
+  @media (width < 20rem) {
+    #mx-toolbar #mx-position {
+      order: 1;
+      flex: 1 1 100%;
+    }
   }
 
   #mx-panel .wa-grid {

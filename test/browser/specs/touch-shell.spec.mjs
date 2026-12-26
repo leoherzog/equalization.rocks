@@ -5,10 +5,11 @@
 //  - The header scrolls away; an alert stays in view and leaves room.
 //  - Back goes through views and tabs, closes a dialog first, and then leaves the site.
 //  - Settings shows Save at once, fills a small screen, and offers what the browser can do.
+//  - At twice the text size and in "About and credits" nothing is wider than the window. Switches and radios take a finger.
 //  - "This device": the tier, a restart of the audio, a report without song names.
 
 import { inViewport, noSidewaysScroll, swipe, tap } from '../touch.mjs';
-import { choose, chooseOption, dialogHidden, dialogShown, openSession, toggleDetails, wantStep } from '../wa.mjs';
+import { choose, chooseOption, dialogHidden, dialogShown, openSession, selectTab, selectView, toggleDetails, wantStep } from '../wa.mjs';
 
 export const device = ['phone', 'tablet'];
 export const fakes = 'android';
@@ -41,6 +42,12 @@ export default async ({ page, baseURL, launch, log }) => {
     await p.click('#open-settings');
     await dialogShown(p, 'settings');
   };
+  /** What Settings says about the storage, whether it draws the meter, and whether it has the switch for computers. */
+  const phoneSettings = (p = page) => p.evaluate(async () => {
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    return [document.getElementById('settings-storage-text').textContent.replace(/^[\d.,]+ \w+/, 'n'), document.getElementById('settings-storage').hidden,
+      document.querySelector('#settings-form [name="pauseSeparationWhilePlaying"]') === null];
+  });
   const SAVE = '#settings wa-button[data-choice="save"]';
 
   await openSession(page, baseURL);
@@ -125,6 +132,32 @@ export default async ({ page, baseURL, launch, log }) => {
     await page.evaluate(() => document.querySelector('#alerts wa-button[data-action="dismiss-alert"]').click());
   });
 
+  await step('large text', async () => {
+    if (!phone) return;
+    /** The buttons and texts that end outside the window, in the part of the page that shows. */
+    const cut = (root) => page.evaluate((s) => [...document.querySelectorAll(`${s} :is(wa-button, h2, code)`)].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return e.checkVisibility() && !e.closest('wa-scroller') && (r.left < 0 || r.right > document.documentElement.clientWidth || e.shadowRoot?.querySelector('button')?.scrollWidth > r.width + 1);
+    }).map((e) => e.id || e.textContent.trim() || e.dataset.action), root);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await toggleDetails(page, '#about', true);
+    same([await cut('#about'), await noSidewaysScroll(page)], [[], true], '"About and credits" at 320 px: outside the window, and whether the page fits');
+    await toggleDetails(page, '#about', false);
+    // A phone of 390 px at 200 %.
+    await page.setViewportSize({ width: 195, height: 332 });
+    for (const view of ['footswitch', 'bench']) {
+      await selectView(page, view);
+      same([await cut(`#${view}`), await noSidewaysScroll(page)], [[], true], `${view} at 195 px: outside the window, and whether the page fits`);
+    }
+    await selectTab(page, 'signal-chain');
+    await page.evaluate(() => [...document.querySelectorAll('#add-dropdown wa-dropdown-item')].find((i) => i.textContent.includes('Equalization')).click());
+    await page.waitForSelector('#effects-container wa-card');
+    same([await cut('#chain'), await noSidewaysScroll(page)], [[], true], 'Signal Chain at 195 px: outside the window, and whether the page fits');
+    await page.click('#effects-container wa-button[data-action="delete"]');
+    await page.setViewportSize(size);
+    await openSession(page, baseURL);
+  });
+
   await step('Back', async () => {
     const at = () => page.evaluate(() => [location.hash, ['library', 'play', 'footswitch', 'bench'].find((id) => !document.getElementById(id).hidden) ?? null,
       document.getElementById('tabs').active, window.__session.services.session.loaded]);
@@ -197,6 +230,10 @@ export default async ({ page, baseURL, launch, log }) => {
     same(await page.evaluate(() => [window.__session.settings.get('audioBuffer'), window.__restarts, document.getElementById('confirm-dialog').open]), ['steady', 1, false], 'steadier sound');
     await openSettings();
     same(await page.$eval('#steady-audio', (s) => s.checked), true, 'the switch the next time');
+    same(await phoneSettings(), ['n used.', true, true], 'Storage and Performance on Android');
+    const rows = await page.evaluate(() => [...document.querySelectorAll('#settings-form :is(wa-switch, wa-radio)')].filter((e) => e.checkVisibility())
+      .map((e) => [e.textContent.trim(), Math.round((e.shadowRoot.querySelector('[part~="switch"]') ?? e).getBoundingClientRect().height)]));
+    check(rows.length > 6 && rows.every(([, height]) => height >= 44), `rows lower than a finger: ${JSON.stringify(rows)}`);
     await tap(page, '#steady-audio [part~="control"]');
     await choose(page, 'settings', 'save');
     same(await page.evaluate(() => [window.__session.settings.get('audioBuffer'), window.__restarts]), ['fast', 2], 'back to the short delay');
@@ -263,6 +300,7 @@ export default async ({ page, baseURL, launch, log }) => {
       steady: document.getElementById('steady-audio').checkVisibility(),
     })), { output: true, block: true, steady: false }, 'what an iPhone cannot set');
     check(await noSidewaysScroll(p), 'the page is wider than the window');
+    same(await phoneSettings(p), ['n used.', true, true], 'Storage and Performance on an iPhone');
     await choose(p, 'settings', 'save');
     same(await p.evaluate(() => window.__session.settings.get('sinkId')), '', 'the output after Save');
     await context.close();
