@@ -1828,7 +1828,7 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Dev server, runners, browser lock | `runner`, `pw-lock` | `smoke` |
 | Seeded songs, fakes | `seed` | `ios-paths` |
 | Deployment | `deploy` (§1 Deployment) | — |
-| Host page and shell | `shell`, `index-contract`, `dom-rules`, `tabs`, `wa-adapter`, `wake-lock`, `kit-recipe` | `shell`, `host`, `kit-style` |
+| Host page and shell | `shell`, `index-contract`, `dom-rules`, `tabs`, `chain-store`, `wa-adapter`, `wake-lock`, `kit-recipe` | `shell`, `host`, `kit-style`, `touch-shell`, `touch-chain` |
 | Browser check and one-tab lock | `gate` | `gate` |
 | Storage | `model-cache` | `storage` |
 | DSP | `dsp` | — |
