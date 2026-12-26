@@ -23,7 +23,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { LS } from '../js/contracts/constants.js';
-import { BRAND_UNTIL_GATE } from '../test/browser/flow.js';
 import { REPO_ROOT, acquireBrowserLock, startServer } from './pw.mjs';
 import { pageTimeoutS, scratchRoot, skippedTests, testMounts, writeResult } from './run-browser-tests.mjs';
 
@@ -63,19 +62,14 @@ export function parseArgs(argv) {
 }
 
 /** Runs in every page before its own scripts, as text. `?part=` names the part; pages without it are left alone. */
-function inject({ modelSourceKey, brand }) {
+function inject(modelSourceKey) {
   const part = new URLSearchParams(location.search).get('part');
   if (!part) return;
   const post = (msg) => fetch('/_report', { method: 'POST', body: JSON.stringify({ part, ...msg }) }).catch(() => {});
   const errors = [];
   localStorage.setItem(modelSourceKey, 'local');
   globalThis.__SESSION_TEST_ENV__ = Object.freeze({ withFull: false, modelSource: 'local' });
-  const nav = Object.getPrototypeOf(navigator);
-  Object.defineProperty(nav, 'webdriver', { get: () => true, configurable: true });
-  if (brand) {
-    const brands = [{ brand: 'Google Chrome', version: '160' }];
-    Object.defineProperty(nav, 'userAgentData', { get: () => ({ brands, platform: 'macOS' }), configurable: true });
-  }
+  Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', { get: () => true, configurable: true });
   // The same rule as in tools/run-browser-tests.mjs: a message of level error, and an uncaught error, is a failure.
   const { error } = console;
   console.error = (...args) => {
@@ -281,7 +275,7 @@ export async function main(argv) {
       ready = true;
       fs.mkdirSync(dir, { recursive: true });
       fs.rmSync(reportFile, { force: true }); // of a run that was killed
-      fs.writeFileSync(injectFile, `(${inject})(${JSON.stringify({ modelSourceKey: LS.modelSource, brand: BRAND_UNTIL_GATE })});`);
+      fs.writeFileSync(injectFile, `(${inject})(${JSON.stringify(LS.modelSource)});`);
       server = await startServer({ ...testMounts(scratch), coep: 'require-corp', inject: injectFile, report: reportFile });
     }
     let read = 0;

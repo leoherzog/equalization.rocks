@@ -3,7 +3,6 @@
 //
 //   node tools/run-browser-tests.mjs ios-paths
 
-import { BRAND_UNTIL_GATE } from '../flow.js';
 import { openSession, selectTab, wantStep } from '../wa.mjs';
 
 export const device = 'phone';
@@ -107,7 +106,7 @@ export default async ({ page, baseURL, launch, log }) => {
           for (const fn of [() => file.createSyncAccessHandle({ mode: 'read-only' }), () => file.createWritable(), () => root.removeEntry('fakes.bin')]) busy.push(await name(fn));
           first.close();
           const free = [await name(async () => (await file.createSyncAccessHandle()).close()), await name(() => root.removeEntry('fakes.bin'))];
-          postMessage({ early, busy, free, apis: ['hid', 'usb', 'userAgentData', 'deviceMemory'].filter((n) => n in navigator && navigator[n]?.platform !== 'iOS') });
+          postMessage({ early, busy, free, apis: ['hid', 'usb', 'userAgentData', 'deviceMemory'].filter((n) => n in navigator) });
         });`;
       const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), { type: 'module' });
       worker.postMessage('first');
@@ -226,7 +225,7 @@ export default async ({ page, baseURL, launch, log }) => {
     const want = {
       android: { ...chrome, memory: 8 },
       'android-small': { ...chrome, memory: 2 },
-      'firefox-android': { missed: [], apis: BRAND_UNTIL_GATE ? ['userAgentData'] : [], scheduler: true, platform: BRAND_UNTIL_GATE ? 'Android' : null, memory: null },
+      'firefox-android': { missed: [], apis: [], scheduler: true, platform: null, memory: null },
     };
     for (const [profile, expected] of Object.entries(want)) {
       const context = await launch({ fakes: profile });

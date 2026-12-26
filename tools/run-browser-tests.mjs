@@ -38,7 +38,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { FAKE_PROFILES, fakesScript } from '../test/browser/fakes.js';
-import { BRAND_UNTIL_GATE } from '../test/browser/flow.js';
 import { stepFilter, stepTally } from '../test/browser/wa.mjs';
 import { LS } from '../js/contracts/constants.js';
 import { MODELS, localModelPath } from '../js/contracts/models.js';
@@ -518,7 +517,7 @@ export async function main(argv) {
   const env = { withFull: opts.withFull, modelSource: 'local' };
   const prepare = async (c, fakes) => {
     await c.addInitScript(initScriptFn, { key: LS.modelSource, env });
-    if (fakes) await c.addInitScript({ content: fakesScript(fakes, { brand: BRAND_UNTIL_GATE }) });
+    if (fakes) await c.addInitScript({ content: fakesScript(fakes) });
   };
   const sink = new Sink();
   let release = () => {};

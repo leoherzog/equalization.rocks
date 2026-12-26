@@ -29,13 +29,12 @@ export const FAKE_PROFILES = ['ios', 'android', 'android-small', 'firefox-androi
  * Put a profile in place, before any other script of the page. Self-contained: it is also run as text, in the page
  * (`fakesScript`) and in every worker that the page starts.
  * @param {FakeProfile} profile
- * @param {{ brand?: boolean }} [opts] brand: keep a `userAgentData` with the brand "Google Chrome"
  */
-export function installFakes(profile, { brand = false } = {}) {
+export function installFakes(profile) {
   const g = globalThis;
   const inPage = typeof document === 'object';
   const chromeOnAndroid = (memory) => ({
-    remove: [], values: { deviceMemory: memory, platform: 'Linux armv81' }, system: 'Android', chrome: true,
+    remove: [], values: { deviceMemory: memory, platform: 'Linux armv81' }, chrome: true,
     ua: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Mobile Safari/537.36',
   });
   const p = {
@@ -45,7 +44,6 @@ export function installFakes(profile, { brand = false } = {}) {
         'AudioContext.playbackStats', 'BaseAudioContext.renderQuantumSize', 'requestIdleCallback', 'cancelIdleCallback', 'scheduler',
         'BeforeInstallPromptEvent'],
       values: { platform: 'iPhone' },
-      system: 'iOS',
       busyFile: 'InvalidStateError',
       safari: true,
       ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1',
@@ -57,7 +55,6 @@ export function installFakes(profile, { brand = false } = {}) {
         'Navigator.userAgentData', 'Navigator.deviceMemory', 'Navigator.connection', 'AudioContext.setSinkId', 'AudioContext.sinkId',
         'AudioContext.playbackStats', 'BaseAudioContext.renderQuantumSize'],
       values: { platform: 'Linux armv81' },
-      system: 'Android',
       busyFile: 'NoModificationAllowedError',
       ua: 'Mozilla/5.0 (Android 16; Mobile; rv:163.0) Gecko/163.0 Firefox/163.0',
     },
@@ -77,8 +74,8 @@ export function installFakes(profile, { brand = false } = {}) {
   const nav = Object.getPrototypeOf(g.navigator);
   const answer = (name, value) => Object.defineProperty(nav, name, { get: () => value, configurable: true, enumerable: true });
   for (const [name, value] of Object.entries({ ...p.values, userAgent: p.ua, appVersion: p.ua.slice('Mozilla/'.length) })) answer(name, value);
-  if (brand || p.chrome) {
-    const low = { brands: [{ brand: 'Google Chrome', version: '160' }, { brand: 'Chromium', version: '160' }], mobile: true, platform: p.system };
+  if (p.chrome) {
+    const low = { brands: [{ brand: 'Google Chrome', version: '160' }, { brand: 'Chromium', version: '160' }], mobile: true, platform: 'Android' };
     answer('userAgentData', {
       ...low,
       toJSON: () => low,
@@ -110,7 +107,7 @@ export function installFakes(profile, { brand = false } = {}) {
 
   // ---- workers get the same: init scripts do not reach them ----
   const RealWorker = g.Worker;
-  const script = `(${installFakes})(${JSON.stringify(profile)}, ${JSON.stringify({ brand })});`;
+  const script = `(${installFakes})(${JSON.stringify(profile)});`;
   let fromWorkers = null;
   g.Worker = class Worker extends RealWorker {
     constructor(url, opts = {}) {
@@ -248,8 +245,7 @@ for (const e of early) dispatchEvent(new MessageEvent('message', { data: e.data,
 /**
  * The fakes as a classic script, for `addInitScript({ content })`.
  * @param {FakeProfile} profile
- * @param {{ brand?: boolean }} [opts]
  */
-export function fakesScript(profile, opts = {}) {
-  return `(${installFakes})(${JSON.stringify(profile)}, ${JSON.stringify(opts)});`;
+export function fakesScript(profile) {
+  return `(${installFakes})(${JSON.stringify(profile)});`;
 }

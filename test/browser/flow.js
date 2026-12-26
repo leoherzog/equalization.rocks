@@ -2,9 +2,6 @@
 // library, open it, play, Next, pause. tools/run-engine-tests.mjs imports it into /#session. The page needs the test hooks
 // of js/boot.js (localhost and navigator.webdriver).
 
-/** Today's gate asks for the brand of Chrome: the engine runs and the fakes of a spec send it while this is true. */
-export const BRAND_UNTIL_GATE = true;
-
 /** The value of `fn` as soon as it is true, or an error after `ms`. */
 async function until(what, ms, fn) {
   const end = performance.now() + ms;
