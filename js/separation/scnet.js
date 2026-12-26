@@ -39,9 +39,10 @@ export const SC_IO = Object.freeze({ input: 'mix_spec', output: 'stems_spec' });
  * @param {{mu: number, sigma: number}} [norm]
  * @param {Float32Array[]} [out] two arrays of L samples
  * @param {number} [N] track length (defaults to x[0].length)
+ * @param {number} [from] when `x` is only a part of the track: its first frame
  * @returns {Float32Array[]}
  */
-export function segmentInputScnet(x, start, sched, norm = { mu: 0, sigma: 1 }, out, N = x[0].length) {
+export function segmentInputScnet(x, start, sched, norm = { mu: 0, sigma: 1 }, out, N = x[0].length, from = 0) {
   const { L, M, border, padded } = sched;
   const res = out ?? [new Float32Array(L), new Float32Array(L)];
   const len = Math.max(0, Math.min(L, M - start));
@@ -50,7 +51,7 @@ export function segmentInputScnet(x, start, sched, norm = { mu: 0, sigma: 1 }, o
   for (let c = 0; c < 2; c++) {
     const src = x[c];
     const dst = res[c];
-    const at = padded ? (p) => src[reflectIndex(p - border, N)] : (p) => src[p];
+    const at = padded ? (p) => src[reflectIndex(p - border, N) - from] : (p) => src[p - from];
     for (let i = 0; i < L; i++) {
       if (i < len) dst[i] = (at(start + i) - mu) / sigma;
       else if (reflectTail) dst[i] = (at(start + reflectIndex(i, len)) - mu) / sigma;
@@ -125,6 +126,12 @@ function istftState() {
     };
   }
   return istftScratch;
+}
+
+/** Let go of the work arrays, which stay from one segment to the next. */
+export function releaseScratch() {
+  stftScratch = null;
+  istftScratch = null;
 }
 
 /** @param {Float32Array} Y @param {Float32Array[][]|undefined} out @param {number} sources */
