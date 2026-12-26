@@ -12,7 +12,8 @@
 //   the running test and the result to /_report. Always with the header `require-corp`: only Chromium knows `credentialless`.
 // - A page that is killed, that reports nothing for a minute or that needs longer than its test-timeout fails, with the
 //   name of the test that was running.
-// - Without swiftc, a private WebKit call or Firefox it reports a skip with the reason and exits 0.
+// - Without swiftc, a private WebKit call or Firefox it reports a skip with the reason and exits 0. An engine-host.swift
+//   that does not compile is a failure.
 // - When it is stopped, also with SIGKILL, the browser and the server end: both watch a pipe from this process.
 // - Prints one JSON line per part and a summary line on stdout, writes $S/results/<part>.<engine>.json, exits 1 on a failure.
 // It is a Mac's web view, not an iPhone: no memory limit of a phone, no Safari around it.
@@ -102,13 +103,18 @@ function inject({ modelSourceKey, brand }) {
 /** Starts the pages of one engine. `open` gives a child process whose browser lives as long as its stdin is open. */
 const engines = {
   webkit: {
-    /** @returns {string|null} why this engine cannot run here */
+    /** @returns {string|null} why this engine cannot run here; throws when our own program does not compile */
     prepare(scratch) {
       this.host = path.join(scratch, 'engine-host', 'session-engine-host');
       fs.mkdirSync(path.dirname(this.host), { recursive: true });
-      const r = spawnSync('swiftc', ['-swift-version', '5', '-O', path.join(REPO_ROOT, 'tools', 'engine-host.swift'), '-o', this.host], { encoding: 'utf8' });
-      if (r.error) return `swiftc: ${r.error.message}`;
-      if (r.status !== 0) return `swiftc cannot build tools/engine-host.swift: ${r.stderr.trim().split('\n').slice(0, 5).join(' ')}`;
+      const swiftc = (...args) => spawnSync('swiftc', args, { encoding: 'utf8' });
+      const start = (r) => r.stderr.trim().split('\n').slice(0, 5).join(' ');
+      // macOS has a /usr/bin/swiftc without Xcode too; it only says that the tools are missing.
+      const version = swiftc('--version');
+      if (version.error) return `swiftc: ${version.error.message}`;
+      if (version.status !== 0) return `swiftc: ${start(version)}`;
+      const r = swiftc('-swift-version', '5', '-O', path.join(REPO_ROOT, 'tools', 'engine-host.swift'), '-o', this.host);
+      if (r.status !== 0) throw new Error(`swiftc cannot build tools/engine-host.swift: ${start(r)}`);
       return null;
     },
     open(url) {
@@ -309,7 +315,7 @@ export async function main(argv) {
     }
   } catch (e) {
     process.stderr.write(`error: ${e?.stack ?? e}\n`);
-    failed++;
+    failed += opts.parts.length - passed - failed - skipped;
   } finally {
     process.removeListener('SIGINT', onSignal);
     process.removeListener('SIGTERM', onSignal);

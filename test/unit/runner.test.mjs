@@ -17,7 +17,7 @@ import {
   DEFAULT_TIMEOUT_S, classifyConsole, discoverTests, groupRuns,
   pageTimeoutS, parseArgs, profileName, readSpec, skippedTests,
 } from '../../tools/run-browser-tests.mjs';
-import { PARTS, main as runEngines, parseArgs as parseEngineArgs } from '../../tools/run-engine-tests.mjs';
+import { PARTS, parseArgs as parseEngineArgs } from '../../tools/run-engine-tests.mjs';
 import { DEVICES, REPO_ROOT, isInsideRepo, launch, startServer } from '../../tools/pw.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -434,25 +434,50 @@ describe('tools/run-engine-tests.mjs (no browser is started)', () => {
     for (const part of PARTS) parseEngineArgs(['--engine', 'webkit', part]);
   });
 
-  test('without swiftc the parts are skipped with the reason, and that is no failure', async () => {
+  /**
+   * Run the parts flow and smoke in WebKit where the shell script `swiftc` is the only one, or where there is none.
+   * @param {string|null} swiftc
+   */
+  function runWithSwiftc(swiftc) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'f3-engine-'));
-    const saved = { PATH: process.env.PATH, S: process.env.S, SESSION_BROWSER_LOCK: process.env.SESSION_BROWSER_LOCK };
-    const { write } = process.stdout;
-    const lines = [];
     try {
-      Object.assign(process.env, { PATH: tmp, S: tmp, SESSION_BROWSER_LOCK: path.join(tmp, 'browser.lock') });
-      process.stdout.write = (/** @type {any} */ text) => { lines.push(JSON.parse(text)); return true; };
-      assert.equal(await runEngines(['--engine', 'webkit', 'flow', 'smoke']), 0);
+      const python = spawnSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).stdout.trim();
+      fs.symlinkSync(python, path.join(tmp, 'python3'));
+      if (swiftc) fs.writeFileSync(path.join(tmp, 'swiftc'), `#!/bin/sh\n${swiftc}\n`, { mode: 0o755 });
+      const r = spawnSync(process.execPath, [path.join(REPO_ROOT, 'tools', 'run-engine-tests.mjs'), '--engine', 'webkit', 'flow', 'smoke'], {
+        cwd: tmp, encoding: 'utf8', env: { ...process.env, PATH: tmp, S: tmp, SESSION_BROWSER_LOCK: path.join(tmp, 'browser.lock') },
+      });
+      const lines = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
+      return { status: r.status, stderr: r.stderr, parts: lines.slice(0, -1), summary: lines.at(-1) };
     } finally {
-      process.stdout.write = write;
-      for (const [k, v] of Object.entries(saved)) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-    assert.deepEqual(lines.map((l) => l.test ?? l.skipped), ['flow', 'smoke', 2]);
-    assert.match(lines[0].skipped, /swiftc: .*ENOENT/);
+  }
+
+  test('without a swiftc that runs, the parts are skipped with the reason, and that is no failure', () => {
+    // /usr/bin/swiftc is there without Xcode too, and then every call of it fails.
+    for (const [swiftc, reason] of [[null, /swiftc: .*ENOENT/], ['echo "no developer tools" >&2; exit 1', /no developer tools/]]) {
+      const r = runWithSwiftc(swiftc);
+      assert.equal(r.status, 0);
+      assert.deepEqual(r.parts.map((l) => [l.test, l.ok]), [['flow', true], ['smoke', true]]);
+      for (const l of r.parts) assert.match(l.skipped, reason);
+      assert.equal(r.summary.skipped, 2);
+    }
+  });
+
+  test('an engine-host.swift that does not compile is a failure', () => {
+    const r = runWithSwiftc('[ "$1" = --version ] && exit 0\necho "error: cannot convert value" >&2; exit 1');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /cannot build tools\/engine-host\.swift: error: cannot convert value/);
+    assert.deepEqual([r.summary.passed, r.summary.failed, r.summary.skipped], [0, 2, 0]);
+  });
+
+  test('a private WebKit call that is gone skips the parts', () => {
+    const host = '#!/bin/sh\\n[ "$1" = --forget ] && exit 0\\necho "FAILED WKWebView has no _x:"; exit 3\\n';
+    const r = runWithSwiftc(`[ "$1" = --version ] && exit 0\nfor out; do :; done\nprintf '${host}' > "$out"; /bin/chmod +x "$out"`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.parts.map((l) => [l.test, l.ok, l.skipped]), [['flow', true, 'WKWebView has no _x:'], ['smoke', true, 'WKWebView has no _x:']]);
+    assert.deepEqual([r.summary.passed, r.summary.failed, r.summary.skipped], [0, 0, 2]);
   });
 });
 
