@@ -8,7 +8,7 @@ import { testHooksEnabled } from './contracts/constants.js';
 import { EV, emit } from './contracts/events.js';
 import { WORKER } from './contracts/messages.js';
 import { FEATURES } from './features.js';
-import { onLockLost } from './lock.js';
+import { holdsLock, onLockLost } from './lock.js';
 import { createStore } from './state/store.js';
 import { createSettings } from './state/settings.js';
 import { createAnnouncer } from './ui/announcer.js';
@@ -96,6 +96,21 @@ async function loadFeature(path) {
 }
 
 /**
+ * Let the song store write only while this page holds the lock. A page that was stopped for a while still has the old
+ * manifests in memory and would write them over what another page has saved since.
+ * @param {any} songs ctx.services.songs
+ */
+function guardSongs(songs) {
+  for (const name of ['create', 'patch', 'delete', 'clearAll']) {
+    const write = songs[name].bind(songs);
+    songs[name] = async (/** @type {unknown[]} */ ...args) => {
+      if (!holdsLock()) throw new DOMException('Another page runs Session Musician now', 'AbortError');
+      return write(...args);
+    };
+  }
+}
+
+/**
  * How long the jobs may take to end, once the lock is lost, before their workers go: less than the second that
  * js/lock.js gives this page before the lock is stolen.
  */
@@ -108,6 +123,9 @@ const STOP_MS = 700;
  */
 async function stopFeatures(ctx) {
   await ctx.ready;
+  const endWorkers = () => { for (const name of Object.values(WORKER)) terminateWorker(name); };
+  // Without the lock the other page uses the files already, so no worker may finish what it was writing.
+  if (!holdsLock()) endWorkers();
   const s = /** @type {any} */ (ctx.services);
   const steps = [
     () => s.session?.pause(),
@@ -117,7 +135,8 @@ async function stopFeatures(ctx) {
     () => s.footswitch?.stop(),
     () => s.importer?.cancelAll(),
     async () => {
-      await s.session?.close(); // saves the position
+      await s.session?.close();
+      await s.session?.flush(); // the position is on the disk
       await s.session?.engine?.dispose();
     },
     ...[...document.querySelectorAll('#session-dialogs > wa-dialog')].map((dialog) => () => closeModal(dialog)),
@@ -130,7 +149,7 @@ async function stopFeatures(ctx) {
     }
   }));
   await Promise.race([stopped, new Promise((r) => setTimeout(r, STOP_MS))]);
-  for (const name of Object.values(WORKER)) terminateWorker(name);
+  endWorkers();
   await peekSharedContext()?.close();
 }
 
@@ -217,6 +236,7 @@ function start() {
         reportBroken(ctx, path, 'install', err);
       }
     }
+    if (ctx.services.songs) guardSongs(ctx.services.songs);
     for (const { path, mod } of installed) {
       try {
         await mod.mount?.(ctx);

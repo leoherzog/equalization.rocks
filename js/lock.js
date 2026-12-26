@@ -36,14 +36,13 @@ function request(options) {
     navigator.locks.request(NAME, options, (lock) => {
       resolve(lock !== null);
       return lock && new Promise((release) => { letGo = () => release(undefined); });
-    }).catch(async () => {
-      if (!letGo) {
-        resolve(false);
-        return;
-      }
-      // The held lock is gone: another page stole it, or the back/forward cache dropped it, and then it may be free.
+    }).catch(() => {
+      resolve(false);
+      if (!letGo) return;
+      // The held lock is gone: another page stole it, or the back/forward cache dropped it. Even when it is free again,
+      // another page may have changed the files that this one has in memory.
       letGo = null;
-      if (lost || !(await request({ ifAvailable: true }))) await lose();
+      void lose();
     });
   });
 }
@@ -51,10 +50,12 @@ function request(options) {
 /** Another page asks for the lock. */
 async function onMessage(/** @type {MessageEvent} */ { data }) {
   if (data?.type !== 'take-over' || !letGo) return;
-  // A page that was stopped reads the message late. The other page has stolen the lock by then and uses the files.
+  const release = letGo;
   if (Date.now() - data.at < ANSWER_MS) await runAll(askedFns);
+  // A page that was stopped reads the message late. The other page has stolen the lock by then and uses the files.
+  else letGo = null;
   await lose();
-  letGo?.();
+  release();
   letGo = null;
 }
 
@@ -80,6 +81,12 @@ export async function takeLock({ steal = false } = {}) {
 }
 
 /**
+ * Whether this page holds the lock. Without it nothing here may write a song's files: another page may use them.
+ * @returns {boolean}
+ */
+export const holdsLock = () => letGo !== null;
+
+/**
  * fn() when another page asks for the lock, while this one still holds it: the moment to save. The lock goes when every
  * fn has settled, or is stolen after a second.
  * @param {() => unknown} fn
@@ -91,8 +98,9 @@ export function onLockAsked(fn) {
 }
 
 /**
- * fn() once when this page must stop because another one runs Session Musician: after the onLockAsked functions, or at
- * once when the lock was stolen. A function that comes later than that is called at once.
+ * fn() once when this page must stop because another one runs Session Musician: after the onLockAsked functions and still
+ * with the lock, or, when the lock is gone already, at once and without it (holdsLock). A function that comes later than
+ * that is called at once.
  * @param {() => unknown} fn
  * @returns {() => void} off
  */

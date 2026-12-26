@@ -193,10 +193,15 @@ describe('componentsReady', () => {
 });
 
 describe('the one-tab lock', () => {
-  /** The part of LockManager that js/lock.js uses, with one lock. `drop()` is what the back/forward cache does. */
+  /**
+   * The part of LockManager that js/lock.js uses, with one lock. `drop()` is what the back/forward cache does. While
+   * `stopped` is a list, a holder that loses the lock learns it only when the test calls the functions in it.
+   */
   function fakeLocks() {
     /** @type {{ reject: (e: unknown) => void }|null} */
     let held = null;
+    /** @type {(() => void)[]|null} */
+    let stopped = null;
     /** @type {(() => void)[]} */
     const queue = [];
     const next = () => { if (!held) queue.shift()?.(); };
@@ -209,7 +214,9 @@ describe('the one-tab lock', () => {
     return {
       drop,
       get held() { return held !== null; },
-      request(/** @type {string} */ name, /** @type {any} */ { signal, steal, ifAvailable }, /** @type {Function} */ fn) {
+      get stopped() { return stopped; },
+      set stopped(list) { stopped = list; },
+      request(/** @type {string} */ name, /** @type {any} */ { signal, steal }, /** @type {Function} */ fn) {
         assert.equal(name, 'session-app');
         return new Promise((resolve, reject) => {
           const grant = () => {
@@ -224,10 +231,11 @@ describe('the one-tab lock', () => {
           if (steal) {
             const was = held;
             held = null;
-            was?.reject(new DOMException('stolen', 'AbortError'));
+            const tell = () => was?.reject(new DOMException('stolen', 'AbortError'));
+            if (stopped) stopped.push(tell);
+            else tell();
             grant();
           } else if (!held) grant();
-          else if (ifAvailable) Promise.resolve(fn(null)).then(resolve);
           else {
             queue.push(grant);
             signal.addEventListener('abort', () => {
@@ -241,13 +249,14 @@ describe('the one-tab lock', () => {
     };
   }
 
-  /** A page: its own copy of js/lock.js, and what its functions were told. */
+  /** A page: its own copy of js/lock.js, and which functions it ran, with or without the lock. */
   async function page() {
     const lock = await import(`../../js/lock.js?page=${Math.random()}`);
     /** @type {string[]} */
     const log = [];
-    lock.onLockAsked(() => { log.push('asked'); });
-    lock.onLockLost(() => { log.push('lost'); });
+    const note = (/** @type {string} */ what) => { log.push(`${what} ${lock.holdsLock() ? 'with' : 'without'} the lock`); };
+    lock.onLockAsked(() => note('save'));
+    lock.onLockLost(() => note('stop'));
     return { ...lock, log };
   }
 
@@ -288,9 +297,11 @@ describe('the one-tab lock', () => {
 
   test('a second page gets no lock, and gets it when the first lets go within the grace time', async () => {
     const [a, b] = [await page(), await page()];
+    assert.equal(a.holdsLock(), false);
     assert.equal(await a.takeLock(), true);
     const t0 = Date.now();
     assert.equal(await b.takeLock(), false);
+    assert.deepEqual([a.holdsLock(), b.holdsLock()], [true, false]);
     assert.ok(Date.now() - t0 >= 1400, 'waits for a reloading tab');
     assert.deepEqual(a.log, [], 'the first page is not disturbed');
     const again = b.takeLock();
@@ -313,44 +324,60 @@ describe('the one-tab lock', () => {
     assert.equal(await b.takeLock({ steal: true }), true);
     assert.ok(Date.now() - t0 < 900, 'no steal was needed');
     error.mock.restore();
-    assert.deepEqual(a.log, ['asked', 'lost']);
+    assert.deepEqual(a.log, ['save with the lock', 'stop with the lock']);
     assert.deepEqual(heldWhile, [true]);
     assert.deepEqual(b.log, []);
+    assert.deepEqual([a.holdsLock(), b.holdsLock()], [false, true]);
     let late = false;
     a.onLockLost(() => { late = true; });
     assert.equal(late, true, 'a function that comes too late runs at once');
     // Back again.
     const c = await page();
     assert.equal(await c.takeLock({ steal: true }), true);
-    assert.deepEqual(b.log, ['asked', 'lost']);
+    assert.deepEqual(b.log, ['save with the lock', 'stop with the lock']);
   });
 
-  test('a holder that does not answer loses the lock after a second, and saves nothing when it wakes up', async () => {
+  for (const first of ['message', 'loss of the lock']) {
+    test(`a holder that does not answer loses the lock after a second, and stops without it when it wakes up to the ${first}`, async () => {
+      const [a, b] = [await page(), await page()];
+      await a.takeLock();
+      const [channel] = channels;
+      channel.frozen = true;
+      locks.stopped = [];
+      const t0 = Date.now();
+      assert.equal(await b.takeLock({ steal: true }), true);
+      assert.ok(Date.now() - t0 >= 900);
+      const events = [channel.last, ...locks.stopped];
+      if (first !== 'message') events.reverse();
+      for (const event of events) {
+        event();
+        await settle();
+      }
+      assert.deepEqual(a.log, ['stop without the lock']);
+      assert.equal(a.holdsLock(), false);
+      assert.deepEqual([locks.held, b.holdsLock()], [true, true], 'the second page keeps the lock');
+    });
+  }
+
+  test('a holder that needs more than a second to save stops without the lock', async () => {
     const [a, b] = [await page(), await page()];
     await a.takeLock();
-    const [channel] = channels;
-    channel.frozen = true;
-    const t0 = Date.now();
+    a.onLockAsked(() => new Promise((r) => setTimeout(r, 1200)));
     assert.equal(await b.takeLock({ steal: true }), true);
-    assert.ok(Date.now() - t0 >= 900);
-    channel.last();
     await settle();
-    assert.deepEqual(a.log, ['lost']);
-    assert.equal(locks.held, true, 'the second page keeps the lock');
+    assert.deepEqual(a.log, ['save with the lock', 'stop without the lock']);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual([a.log.length, locks.held, b.holdsLock()], [2, true, true]);
   });
 
-  test('a lock that the back/forward cache dropped is taken again, or lost when another page has it', async () => {
-    const [a, b] = [await page(), await page()];
+  test('a page that lost the lock does not take it again by itself, even when it is free', async () => {
+    const a = await page();
     await a.takeLock();
     locks.drop();
     await settle();
-    assert.equal(locks.held, true);
-    assert.deepEqual(a.log, []);
-    const waiting = b.takeLock();
-    locks.drop();
-    assert.equal(await waiting, true);
-    await settle();
-    assert.deepEqual(a.log, ['lost']);
+    // Another page may have had the lock, and changed the files, in between.
+    assert.deepEqual(a.log, ['stop without the lock']);
+    assert.deepEqual([locks.held, a.holdsLock()], [false, false]);
   });
 
   test('take-over with no other page needs no wait', async () => {
