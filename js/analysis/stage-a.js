@@ -12,6 +12,7 @@ import { buildGrid, gridFlags, refineBeats } from './grid-build.js';
 import { linksegInputs, runLinkSegSong, decodeSegments, psame, LS_MIN_BEATS, LS_LIMITS } from './linkseg.js';
 import { toSections } from './structure.js';
 import { footeSections } from './foote.js';
+import { LIMITS } from '../../shared/device.js';
 
 /** @typedef {import('../contracts/types.js').AnalysisA} AnalysisA */
 /** @typedef {import('../contracts/types.js').GridUser} GridUser */
@@ -212,7 +213,7 @@ export async function analyseFromLogits(p) {
  *   `logits` = interleaved `[beat, down] × T` for `beat-logits.f32` (the worker writes both files)
  */
 export async function runStageA(p) {
-  const { ort, getSession, pcm, frames, beatFrames, onProgress, signal, waitIfPaused } = p;
+  const { ort, getSession, pcm, frames, beatFrames = LIMITS.desktop.beatFrames, onProgress, signal, waitIfPaused } = p;
   const ms = {};
   let t0 = performance.now();
   const duration = frames / (pcm?.sampleRate || SAMPLE_RATE);

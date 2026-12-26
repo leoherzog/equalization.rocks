@@ -19,6 +19,7 @@ import { decodeRef } from '../../js/follow/reference.js';
 import { OP } from '../../js/contracts/messages.js';
 import { encodeS16, decodeS16 } from '../../js/storage/pcm-file.js';
 import { importOrt } from '../../js/util/ort.js';
+import { LIMITS } from '../../shared/device.js';
 
 const MEL = 64 * 64;
 const ort = { Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } } };
@@ -120,7 +121,7 @@ describe('LinkSeg in windows of beats', () => {
       const failed = await go(90, 64);
       assert.deepEqual([failed.windows, failed.runs[0], Math.max(...failed.runs.slice(1))], [true, 90, 64]);
       await assert.rejects(go(60, 50), /bad_alloc/, 'windows are no help for a song that fits in one');
-      assert.deepEqual(LS_LIMITS, { whole: Infinity, window: 384, hop: 192 });
+      assert.equal(LS_LIMITS, LIMITS.desktop.linkseg);
       assert.deepEqual(await go(500, Infinity, undefined), { windows: false, runs: [500] });
     } finally {
       console.warn = warn;

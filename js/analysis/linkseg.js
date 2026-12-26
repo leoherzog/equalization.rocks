@@ -13,6 +13,7 @@
 import { getRealFFT } from '../dsp/fft.js';
 import { hann } from '../dsp/window.js';
 import { melFilterbank } from '../dsp/mel.js';
+import { LIMITS } from '../../shared/device.js';
 
 export const LS_SR = 22050;
 export const LS_N_FFT = 1024;
@@ -29,7 +30,7 @@ export const LS_MIN_BEATS = 4;
  * @typedef {{ whole: number, window: number, hop: number }} LinksegLimits
  * @type {Readonly<LinksegLimits>}
  */
-export const LS_LIMITS = Object.freeze({ whole: Infinity, window: 384, hop: 192 });
+export const LS_LIMITS = LIMITS.desktop.linkseg;
 const PAD = (LS_HOP * 64 - 2) / 2; // 8191
 const AMIN = 1e-10;
 /** Label class order [ANA §3.3]. */
