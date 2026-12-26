@@ -355,6 +355,23 @@ export default async ({ page, baseURL, log, device: on }) => {
       const { seeks } = await song();
       check(seeks.join() === '6,8,10,12', `four steps ${ms} ms apart go to ${seeks}`);
     }
+    // Bluetooth plays a jump later than the app makes it: a step in between counts from its target too.
+    await page.evaluate(() => {
+      const { engine } = window.__session.services.session;
+      const heard = engine.audibleTime.bind(engine);
+      engine.audibleTime = () => heard() - 0.3;
+    });
+    await playFrom(4);
+    await page.evaluate(async () => {
+      const forward = document.getElementById('bar-forward');
+      const passed = new Promise((done) => { window.__session.bus.addEventListener('edge-passed', done, { once: true }); });
+      forward.click();
+      await passed;
+      forward.click();
+      delete window.__session.services.session.engine.audibleTime;
+    });
+    const { seeks } = await song();
+    check(seeks.join() === '6,8', `a step after a jump that is not heard yet: ${seeks}`);
     await pause();
   });
 

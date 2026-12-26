@@ -113,7 +113,7 @@ class PlayView {
   /** A drag on the scrubber; `dragging`: on the timeline. */
   scrubbing = false;
   dragging = false;
-  /** Where the bar step that has not been heard yet goes: the next one counts from there. @type {number|null} */ stepX = null;
+  /** Where the last bar step lands, and when that is heard (Infinity: not known yet). @type {{ x: number, t: number }|null} */ step = null;
   /** The song that last began to load. @type {string|null} */ songId = null;
   /** Whether the timeline and the chord strip are in the window. */ inWindow = true;
   /** What `setPressed` last wrote. @type {Map<object, boolean>} */ pressed = new Map();
@@ -320,11 +320,12 @@ class PlayView {
     const grid = this.session.grid;
     const st = this.session.position();
     if (!grid || !st) return;
-    const x = barStep(grid, this.stepX ?? st.x, dir);
+    // Quick presses count from where the last one goes, until that jump is heard.
+    const x = barStep(grid, this.step && st.t < this.step.t ? this.step.x : st.x, dir);
     if (x === null) return;
     // On the beat: a jump that waits for the bar line would find the next bar already there.
-    void this.session.seek(x, { quantize: 'beat' }).then((r) => { if (!r?.edge) this.stepX = null; });
-    if (this.session.playing) this.stepX = this.landing(x);
+    void this.session.seek(x, { quantize: 'beat' }).then((r) => { if (!r?.edge) this.step = null; });
+    if (this.session.playing) this.step = { x: this.landing(x), t: Infinity };
   }
 
   /** Where a seek to x lands: on the nearest beat while the song plays, on x itself while it stands. @param {number} x */
@@ -570,7 +571,7 @@ class PlayView {
   onTransport(t) {
     if (!t || !this.session.loaded) return;
     const playing = t.state === 'playing' || t.state === 'count-in';
-    if (!playing) this.stepX = null;
+    if (!playing) this.step = null;
     for (const btn of this.playBtns) setText(btn, playing ? 'Pause' : 'Play');
     if (this.tempo && Number(this.tempo.value) !== t.tempoPct) this.tempo.value = Number(t.tempoPct);
     this.renderTempo(t.tempoPct);
@@ -663,8 +664,8 @@ class PlayView {
   /** @param {any} edge @param {boolean} add */
   onEdge(edge, add) {
     if (!edge?.id) return;
-    // Not at an earlier step, which can be heard while a later one is on its way.
-    if (!add && edge.kind === 'seek' && edge.landX === this.stepX) this.stepX = null;
+    // The jump of the last bar step, not of an earlier one, which can be heard while the last is on its way.
+    if (edge.kind === 'seek' && edge.landX === this.step?.x) this.step = edge.status === 'cancelled' ? null : { x: edge.landX, t: edge.tOut };
     if (add && MARKED_EDGES.has(edge.kind)) this.committed.set(edge.id, { x: edge.cutX, kind: edge.kind });
     else if (!this.committed.delete(edge.id)) return;
     this.renderQueued();
