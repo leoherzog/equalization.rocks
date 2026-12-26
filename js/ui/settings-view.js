@@ -1,24 +1,29 @@
 // The Settings dialog (ARCHITECTURE.md §2.4, §11.2).
 // - Loads #settings-form from ctx.settings every time the dialog opens; saves only when it closes with the
-//   choice 'save' (Esc, Cancel, the close button and a backdrop press discard edits). Save first validates the
-//   form's controls and keeps the dialog open when one is out of range.
+//   choice 'save' (Esc, Cancel and the close button discard edits; a press beside the dialog does nothing). Save first
+//   validates the form's controls and keeps the dialog open when one is out of range.
 // - "Clear the stem cache…" closes Settings, asks for confirmation, then cancels running imports
 //   (ctx.services.importer?.cancelAll()) and clears songs (ctx.services.songs.clearAll()).
 // - Fills the output-device select from enumerateDevices() and the storage meter from
 //   navigator.storage.estimate().
 // - renderSize is read once when the AudioContext is created, so a change applies after a reload: the
 //   field's help text says so, the "Reload now" button shows while a reload is pending, and saving such a
-//   change offers to reload. The whole page reloads, so the other tabs start empty again.
+//   change offers to reload. The whole page reloads, so the other tabs close their files. The choice under "This
+//   device" is read once as well and works the same way.
+// - The output device and the block size are taken out where the browser cannot set them. Android alone offers the
+//   larger buffer; it needs a new AudioContext (`session.restartAudio()`), not a reload.
 // - A new output device (`settings.sinkId`, from this dialog or anywhere else) is applied to the
 //   running AudioContext (`setSink`, which emits EV.SINK_CHANGED: follow mode switches off and the latency
 //   calibration is looked up for the new output, §8.6).
 //   A device that cannot be opened is reported and the setting goes back.
 // No DOM access at import time.
 
+import { getDevice, setDeviceOverride } from '../../shared/device.js';
 import { DEFAULT_SETTINGS } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 import { closeModal, confirmDialog, enhanceModal } from './modal.js';
 import { peekSharedContext, setSink } from '../audio/context.js';
+import { deviceChoice, reportText } from './device-report.js';
 import { fmtBytes, fmtPct } from './format.js';
 import { innerTarget } from './key-target.js';
 import { readControl, setOptions, writeControl } from './wa.js';
@@ -48,6 +53,7 @@ function readField(form, key) {
   if (raw === null) return undefined;
   const def = /** @type {any} */ (DEFAULT_SETTINGS)[key];
   if (key === 'renderSize') return raw === 'default' ? 'default' : Number(raw);
+  if (key === 'audioBuffer') return raw ? 'steady' : 'fast';
   if (typeof def === 'number') return Number(raw);
   if (typeof def === 'boolean') return raw === true || raw === 'true' || raw === 'on';
   return raw;
@@ -60,7 +66,7 @@ function readField(form, key) {
  */
 function writeField(form, key, value) {
   const el = fieldOf(form, key);
-  if (el) writeControl(el, value);
+  if (el) writeControl(el, key === 'audioBuffer' ? value === 'steady' : value);
 }
 
 /**
@@ -100,11 +106,26 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
   const dialog = /** @type {any} */ (document.getElementById('settings'));
   const form = /** @type {HTMLFormElement|null} */ (document.getElementById('settings-form'));
   if (!dialog || !form) return;
-  const keys = Object.keys(DEFAULT_SETTINGS).filter((k) => fieldOf(form, k));
+  const $ = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
   const reloadBtn = /** @type {any} */ (form.querySelector('wa-button[data-action="reload"]'));
+  const audio = globalThis.AudioContext?.prototype ?? {};
+  if (!('setSinkId' in audio)) {
+    const p = document.createElement('p');
+    p.className = 'wa-caption-m';
+    p.textContent = 'The device chooses the output.';
+    $('output-device')?.replaceWith(p);
+  }
+  if (!('renderQuantumSize' in audio)) {
+    fieldOf(form, 'renderSize')?.remove();
+    reloadBtn?.remove();
+  }
+  if (getDevice().android) $('steady-audio').hidden = false;
+  const keys = Object.keys(DEFAULT_SETTINGS).filter((k) => fieldOf(form, k));
   const clearBtn = form.querySelector('wa-button[data-action="clear-cache"]');
   const saveBtn = /** @type {any} */ (dialog.querySelector('wa-button[data-choice="save"]'));
-  const outputSelect = /** @type {any} */ (document.getElementById('output-device'));
+  const outputSelect = $('output-device');
+  const deviceSelect = $('this-device');
+  const bootDevice = deviceChoice();
   const clickVolume = fieldOf(form, 'clickVolume');
   let devicesEdited = false;
   if (clickVolume) clickVolume.valueFormatter = fmtPct;
@@ -151,6 +172,8 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
   function load() {
     const values = ctx.settings.snapshot();
     for (const key of keys) writeField(form, key, /** @type {any} */ (values)[key]);
+    writeControl(deviceSelect, deviceChoice());
+    for (const [output, text] of answers) output.textContent = text;
     devicesEdited = false;
     updateReload();
     fillOutputDevices();
@@ -158,6 +181,28 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
   }
 
   outputSelect?.addEventListener('change', () => { devicesEdited = true; });
+
+  /** The lines beside the two buttons, which also tell how a press went. @type {Map<HTMLOutputElement, string>} */
+  const answers = new Map();
+  const onPress = (/** @type {string} */ id, /** @type {() => Promise<string>} */ act) => {
+    const button = $(id);
+    const output = button.parentElement.querySelector('output');
+    answers.set(output, output.textContent);
+    button.addEventListener('click', async () => {
+      button.loading = true;
+      try {
+        output.textContent = await act();
+      } finally {
+        button.loading = false;
+      }
+    });
+  };
+  const restartAudio = async () => Boolean(await /** @type {any} */ (ctx.services).session?.restartAudio());
+  onPress('restart-audio', async () => (await restartAudio()
+    ? 'The audio was restarted. If the sound is still late, close this tab and open the page in a new one.'
+    : 'The audio could not be restarted.'));
+  onPress('copy-report', () => navigator.clipboard.writeText(reportText())
+    .then(() => 'Copied. Paste it where you describe the fault.', () => 'This browser did not allow the copy.'));
 
   // Enter in a text-like field saves. The dialog has no submit button, so nothing happens by itself; the click
   // runs the same validation as a press on Save. Switches, radios and the slider keep Enter for themselves.
@@ -184,12 +229,17 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
         emit(ctx.bus, EV.ERROR, { message: 'A setting could not be saved.', detail: err, fatal: false });
       }
     }
+    const device = readControl(deviceSelect);
+    const deviceChanged = device !== deviceChoice();
+    if (deviceChanged) setDeviceOverride(/** @type {any} */ (device));
     updateReload();
-    ctx.announce(changed.length ? 'Settings saved.' : 'No settings changed.');
-    if (changed.some((k) => RELOAD_KEYS.includes(k)) && ctx.settings.get('renderSize') !== bootRenderSize) {
+    ctx.announce(changed.length || deviceChanged ? 'Settings saved.' : 'No settings changed.');
+    if (changed.includes('audioBuffer')) void restartAudio();
+    if ((changed.some((k) => RELOAD_KEYS.includes(k)) && ctx.settings.get('renderSize') !== bootRenderSize)
+      || (deviceChanged && device !== bootDevice)) {
       const ok = await confirmDialog({
         title: 'Reload the page now?',
-        body: 'The new audio block size applies after a reload. Playback stops, and the Signal Chain and Mixer tabs start empty again.',
+        body: 'The change applies after a reload. Playback stops, and the Signal Chain and Mixer tabs close their files.',
         confirmLabel: 'Reload now',
         cancelLabel: 'Later',
       });
@@ -209,7 +259,7 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
     await closeModal(dialog, '');
     const ok = await confirmDialog({
       title: 'Clear the stem cache?',
-      body: 'This removes every song’s stems and analysis from this computer. Downloaded models stay. '
+      body: 'This removes every song’s stems and analysis from this device. Downloaded models stay. '
         + 'The next import of a song separates it again.',
       confirmLabel: 'Clear the stem cache',
       danger: true,

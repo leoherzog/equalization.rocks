@@ -1,5 +1,5 @@
 // Unit tests for tabs.js, the host's tab, hash and title owner: node --test test/unit/tabs.test.mjs
-import { test, describe } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -106,7 +106,7 @@ describe('tabs.js purity', () => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: ROOT, encoding: 'utf8', timeout: 30000 });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout),
-      ['LABELS', 'SESSION_VIEWS', 'TABS', 'activeTab', 'formatHash', 'initTabs', 'navigate', 'onRoute', 'parseHash', 'route', 'setSubLabel']);
+      ['LABELS', 'SESSION_VIEWS', 'TABS', 'activeTab', 'formatHash', 'initTabs', 'keepActiveTabInView', 'navigate', 'onRoute', 'parseHash', 'route', 'setSubLabel']);
   });
 });
 
@@ -284,5 +284,120 @@ describe('tabs.js route changes', () => {
     off();
     early.pick('mixer');
     assert.deepEqual(later, [['signal-chain', 'url']], 'unsubscribed');
+  });
+});
+
+describe('tabs.js history on a touch screen', () => {
+  let coarse = true;
+  before(() => { globalThis.matchMedia = (query) => ({ matches: query === '(pointer: coarse)' && coarse }); });
+  after(() => { delete globalThis.matchMedia; });
+
+  /** A page with a session history of its own; the first entry is the site before this one. */
+  async function visit(hash) {
+    const listeners = {};
+    const entries = [null, hash];
+    let at = 1;
+    const location = { get hash() { return entries[at]; } };
+    const history = {
+      state: null,
+      replaceState(_state, _unused, url) { entries[at] = url; },
+      pushState(_state, _unused, url) { entries.splice(at += 1, Infinity, url); },
+      forward() {
+        if (at === entries.length - 1) return;
+        at += 1;
+        listeners.hashchange({});
+      },
+    };
+    const win = { location, history, addEventListener: (type, fn) => { listeners[type] = fn; } };
+    const tabsEl = { active: '', setAttribute() {}, addEventListener(type, fn) { listeners[type] = fn; } };
+    const dialog = { open: false, shown: false }; // it still shows for a moment after open = false
+    const doc = {
+      title: STATIC_TITLE, getElementById: () => tabsEl,
+      querySelector: (selector) => (selector === 'wa-dialog[open]' && dialog.shown ? dialog : null),
+    };
+    const mod = await import(`../../tabs.js?case=${Math.random()}`);
+    // What the router of Session Musician does: a route without a view shows Songs, or Play while a song is open.
+    let song = false;
+    const show = () => {
+      const r = mod.route();
+      if (r.tab === 'session') mod.setSubLabel('View', r.sub ?? (song ? 'play' : 'library'));
+    };
+    mod.initTabs(doc, win);
+    mod.onRoute(show);
+    return {
+      mod, dialog,
+      entries: () => entries.slice(1),
+      hash: () => location.hash,
+      openSong() { song = true; show(); },
+      pick(name) { tabsEl.active = name; listeners['wa-tab-show']({ target: tabsEl, detail: { name } }); },
+      /** False when that leaves the site. */
+      back() {
+        const from = location.hash;
+        at -= 1;
+        if (at < 1) return false;
+        if (location.hash !== from) listeners.hashchange({});
+        return true;
+      },
+    };
+  }
+
+  for (const start of ['', '#session', '#session/library']) {
+    test(`started on "/${start}": Back from Play shows Songs, and Back again leaves the site`, async () => {
+      const t = await visit(start);
+      t.mod.navigate('session', 'play');
+      t.openSong();
+      assert.deepEqual(t.entries(), ['#session/library', '#session/play']);
+      assert.ok(t.back());
+      assert.deepEqual(t.mod.route(), { tab: 'session', sub: 'library' }, 'Songs, although a song is open');
+      assert.equal(t.back(), false);
+    });
+
+    test(`started on "/${start}": the first entry gets the view that showed when it was left`, async () => {
+      const t = await visit(start);
+      t.openSong();
+      t.pick('mixer');
+      assert.deepEqual(t.entries(), [start === '#session/library' ? start : '#session/play', '#mixer']);
+    });
+  }
+
+  test('a tab that is picked is an entry too, and the same view adds none', async () => {
+    const t = await visit('#mixer');
+    t.pick('session');
+    t.mod.navigate('session', 'library');
+    assert.deepEqual(t.entries(), ['#mixer', '#session/library']);
+    t.mod.navigate('session', 'library');
+    t.pick('session');
+    assert.deepEqual(t.entries(), ['#mixer', '#session/library']);
+    t.back();
+    assert.deepEqual(t.mod.route(), { tab: 'mixer', sub: null });
+  });
+
+  test('Back closes an open dialog first and leaves the entries as they are', async () => {
+    const t = await visit('');
+    t.mod.navigate('session', 'play');
+    t.pick('mixer');
+    t.back();
+    t.dialog.open = t.dialog.shown = true;
+    assert.ok(t.back());
+    assert.equal(t.dialog.open, false);
+    t.dialog.shown = false;
+    assert.deepEqual(t.mod.route(), { tab: 'session', sub: 'play' });
+    assert.equal(t.hash(), '#session/play');
+    assert.deepEqual(t.entries(), ['#session/library', '#session/play', '#mixer']);
+    t.back();
+    assert.deepEqual(t.mod.route(), { tab: 'session', sub: 'library' });
+  });
+
+  test('with a mouse the history does not grow', async () => {
+    coarse = false;
+    try {
+      const t = await visit('');
+      t.mod.navigate('session', 'play');
+      t.pick('mixer');
+      assert.deepEqual(t.entries(), ['#mixer']);
+      assert.equal(t.back(), false);
+    } finally {
+      coarse = true;
+    }
   });
 });

@@ -14,7 +14,9 @@ import { fmtTime, fmtIsoDuration, fmtDb, fmtBytes, fmtBpm, fmtPct, barBeat } fro
 import { createAnnouncer } from '../../js/ui/announcer.js';
 import { commandForKey, installShortcuts, isEditableTarget, usesKeyNatively, shouldIgnore } from '../../js/ui/shortcuts.js';
 import { dialogOpen, inPopup, innerTarget } from '../../js/ui/key-target.js';
+import { deviceChoice, noteError, reportText } from '../../js/ui/device-report.js';
 import { normalizeError } from '../../js/ui/errors.js';
+import { readDevice, setDevice, setDeviceOverride } from '../../shared/device.js';
 import { VIEWS, currentView, onViewChange, route as routeTo, startRouter, viewVisible } from '../../js/ui/router.js';
 import { onSessionTab, sessionActive } from '../../js/ui/host-tab.js';
 import { SESSION_VIEWS, initTabs, route as hostRoute } from '../../tabs.js';
@@ -39,7 +41,7 @@ describe('module purity', () => {
   test('shell modules import in Node with DOM globals trapped (no window/document/navigator at import)', () => {
     const modules = [
       'js/features.js', 'js/state/store.js', 'js/state/settings.js', 'js/ui/format.js', 'js/ui/announcer.js',
-      'js/ui/shortcuts.js', 'js/ui/router.js', 'js/ui/modal.js', 'js/ui/errors.js', 'js/ui/settings-view.js',
+      'js/ui/shortcuts.js', 'js/ui/router.js', 'js/ui/modal.js', 'js/ui/errors.js', 'js/ui/device-report.js', 'js/ui/settings-view.js',
       'js/ui/token-color.js', 'js/ui/host-tab.js', 'js/ui/key-target.js', 'js/ui/leave.js', 'js/ui/wa.js', 'js/ui/wake-lock.js',
     ];
     const trapped = ['window', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'self',
@@ -80,7 +82,7 @@ describe('router on the host tab owner', () => {
     };
     const sessionTab = { localName: 'wa-tab' };
     const tabsEl = { active: '', setAttribute() {}, addEventListener: add(listeners.tabs) };
-    const sessionViews = { active: '', updateComplete: Promise.resolve(true), addEventListener: add(listeners.views) };
+    const sessionViews = { active: '', updateComplete: Promise.resolve(true), addEventListener: add(listeners.views), querySelectorAll: () => [] };
     const els = { tabs: tabsEl, 'session-views': sessionViews };
     for (const id of SESSION_VIEWS) {
       els[id] = { id, hidden: id !== 'library' };
@@ -110,9 +112,10 @@ describe('router on the host tab owner', () => {
 
   test('views follow the route; only the showing view of the selected tab is un-hidden', async () => {
     const page = fakePage('');
-    const saved = ['document', 'requestAnimationFrame'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    const saved = ['document', 'requestAnimationFrame', 'ResizeObserver'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
     Object.defineProperty(globalThis, 'document', { configurable: true, value: page.doc });
     Object.defineProperty(globalThis, 'requestAnimationFrame', { configurable: true, value: (fn) => setTimeout(fn, 0) });
+    Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class { observe() {} } });
     try {
       assert.equal(currentView(), null);
       assert.equal(viewVisible('library'), false);
@@ -774,4 +777,50 @@ describe('announcer and error normalisation', () => {
     assert.equal(normalizeError({ message: 'x', detail: { a: 1 } }).detail, '{\n  "a": 1\n}');
     assert.equal(normalizeError({ message: 'x' }).fatal, false);
   });
+});
+
+// =============================================================================================
+describe('the report under "This device"', () => {
+  const NAME = 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)';
+  const fake = {
+    localStorage: memoryStorage(), navigator: { userAgent: NAME, hardwareConcurrency: 6 }, crossOriginIsolated: true,
+    innerWidth: 390, innerHeight: 664, screen: { width: 390, height: 844 }, devicePixelRatio: 3, matchMedia: () => ({ matches: false }),
+  };
+  /** Run `fn` with the globals of a phone. */
+  function onPhone(fn) {
+    const saved = Object.keys(fake).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    for (const [k, value] of Object.entries(fake)) Object.defineProperty(globalThis, k, { configurable: true, value });
+    setDevice(readDevice({ ...fake, CSS: { supports: () => true } }));
+    try {
+      return fn();
+    } finally {
+      setDevice(null);
+      for (const [k, d] of saved) {
+        if (d) Object.defineProperty(globalThis, k, d);
+        else delete globalThis[k];
+      }
+    }
+  }
+
+  test('names the browser, the tier with its limits, the choice and the errors of this and earlier visits', () => onPhone(() => {
+    assert.equal(deviceChoice(), 'auto');
+    setDeviceOverride('tablet');
+    assert.equal(deviceChoice(), 'tablet');
+    noteError(normalizeError({ message: 'Audio engine stopped; reload', detail: new Error('worklet gone') }));
+    const text = reportText();
+    assert.ok(text.includes(`Browser: ${NAME}\n`));
+    assert.match(text, /"tier":"low".*"choice":"tablet"/);
+    assert.match(text, /^Limits: \{.*"threads":2/m);
+    assert.match(text, /^Window: 390x664 of 390x844 at 3$/m);
+    assert.match(text, /^\S+ error \{"message":"Audio engine stopped; reload","detail":"Error: worklet gone/m);
+  }));
+
+  test('holds no song names', () => onPhone(() => {
+    const err = new Error('“My “live” Song” cannot be decoded');
+    noteError(normalizeError({ message: `Could not import “My “live” Song”: ${err.message}`, detail: err }));
+    const text = reportText();
+    assert.match(text, /Could not import “…”/);
+    assert.match(text, /“…” cannot be decoded/);
+    assert.doesNotMatch(text, /Song|live/);
+  }));
 });

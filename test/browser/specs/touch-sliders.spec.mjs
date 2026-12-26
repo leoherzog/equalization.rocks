@@ -193,12 +193,14 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     const row = await rowAt();
     const side = await during(BAND, () => drag(page, thumb(BAND), { dx: -140, dy: 6 }));
     check(side.to === side.from && (await rowAt()) - row > 60, `a swipe sideways from a band: ${JSON.stringify(side)}, row ${row} to ${await rowAt()}`);
+    await pointOf(page, thumb(BAND)); // brings it into view before the page's place is noted
     const up = await during(BAND, () => drag(page, thumb(BAND), { dy: -50 }));
     check(up.to === 6 && up.scrolled === 0, `50 px up on a band of 200 px and 24 dB: ${JSON.stringify(up)}`);
     await page.evaluate(() => { document.querySelector('#chain wa-scroller').shadowRoot.querySelector('[part~="content"]').scrollLeft = 0; });
     const turned = await during(BAND, () => trace(page, thumb(BAND), ARC.map(([x, y]) => [y, x])));
     check(turned.to === 6 && turned.events[0] === 'slider-drag-start' && !turned.events.includes('change') && (await rowAt()) > 60, `a swipe sideways that starts along a band: ${JSON.stringify(turned)}, row at ${await rowAt()}`);
 
+    await pointOf(page, thumb(KNOB));
     const along = await during(KNOB, () => drag(page, thumb(KNOB), { dx: -60 }));
     check(along.to < along.from && along.scrolled === 0, `a drag along a knob: ${JSON.stringify(along)}`);
     check(along.events[0] === 'slider-drag-start' && along.events.slice(-2).join() === 'change,slider-drag-end'

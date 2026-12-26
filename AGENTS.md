@@ -27,7 +27,7 @@ A client-side audio workbench with three tabs, built on the Web Audio API. **Ses
 | `shared/` | Modules for all three tabs: device tiers and limits, audio session, wake lock, the lock for heavy work, crash record, event log, file picker lists, the slider guard, the last input, and the rewrite that makes a model light (see Phones and Tablets). They import nothing from `js/` |
 | `workers/`, `worklets/` | Session Musician's Web Workers (separation, analysis, both in one for phones and tablets, file I/O, follower) and AudioWorklet processors (capture, loopback recorder) |
 | `signalchain.js` | Signal Chain tab: chain state, render loop, add/delete/move/reset logic, and Web Audio graph |
-| `effects.js` | `EFFECTS` metadata, the `signedDb` decibel format (true minus sign, U+2212), and the `makeImpulseResponse` and `makeDistortionCurve` DSP helpers, shared by Signal Chain and the Mixer |
+| `effects.js` | `EFFECTS` metadata with the range of every parameter, `packChain()` and `unpackChain()` for the stored chain, the `signedDb` decibel format (true minus sign, U+2212), and the `makeImpulseResponse` and `makeDistortionCurve` DSP helpers, shared by Signal Chain and the Mixer |
 | `mixer.js` | Mixer tab: panel UI with the whole and the compact desk, AudioContext, strip and bus graph, transport, meters, teaching tooltips, the desk of the last mix, and the split flow (song decode, status, errors) |
 | `mixer-worker.js` | Module Worker, one per session, and a short one that clears old files when the Mixer first shows: zip, WAV, and AIFF reading, unpacking, 16-bit storage of tracks or split stems, opening the last session again, and chunk serving |
 | `mixer-worklet.js` | AudioWorklet processor `track-player`: plays one track from streamed chunks at absolute context frames, with a built-in gate and compressor |
@@ -55,7 +55,7 @@ A client-side audio workbench with three tabs, built on the Web Audio API. **Ses
 
 The inline script in `<head>` defines `applyColorScheme(mode)` and runs it on the `colorScheme` key of localStorage, so the theme is set before the first paint. It must stay classic, inline and before the kit script, and after the `color-scheme` and `theme-color` metas that it writes. `app.js` calls the same function on every change; nothing else toggles `wa-dark`.
 
-When the kit is blocked or offline, no component is defined and `#kit-failed` explains it in plain text.
+When the kit is blocked or offline, no component is defined and `#kit-failed` explains it in plain text, with a native button for a reload.
 
 ## Tabs and the URL
 
@@ -63,7 +63,8 @@ When the kit is blocked or offline, no component is defined and `#kit-failed` ex
 - **Owner**: `tabs.js` owns the selected tab, the URL hash and `document.title`. Code that needs the selected tab reads `route()` or `activeTab()` and subscribes with `onRoute(fn(route, previous, cause))`; nothing reads `tabs.active`, `location.hash` or writes the title. A subscriber is called once when it joins, with the cause of the latest route change (`'init'`, `'user'`, `'url'` or `'code'`). `app.js` calls `initTabs()` once, after the host modules are imported.
 - **Activation**: `#tabs` (and Session Musician's nested `#session-views`) have `activation="manual"`: arrow keys move focus along the strip, and Enter, Space or a click selects. Selecting a tab rewrites the URL, can start Session Musician, and stops the Mixer's transport, so arrows must not select.
 - **Hashes**: `#session`, `#session/<view>` (`library`, `play`, `footswitch`, `bench`), `#signal-chain`, `#mixer`. Every other hash, `#main-content` included, is foreign: it is ignored and never rewritten. An empty hash at load is the default route, and nothing is written. An empty hash reached by Back (`hashchange`) is also the default route, and the static title comes back.
-- **History**: tab and view picks use `history.replaceState`, so they add no history entry. Only real fragment links add entries, such as `<a href="#session/library">` inside Session Musician.
+- **History**: with a mouse, tab and view picks use `history.replaceState`, so they add no history entry. Only real fragment links add entries, such as `<a href="#session/library">` inside Session Musician. On `(pointer: coarse)` every pick is an entry (`writeUrl()`), because phones go back with the system's Back. Before the first push the current entry gets the hash of the view that shows, since `#session` alone can mean another view later. Picking the view that shows adds nothing, and Back closes an open dialog first.
+- **Rows that do not fit**: `keepActiveTabInView()` moves the inner `nav` of `#tabs` and `#session-views` when the row or its tabs change their width. Never call `scrollIntoView()` on a tab: it moves the page too.
 - **Title**: written only while the hash names a route: `Play · Session Musician · Equalization Rocks!`, `Mixer · Equalization Rocks!`. While the hash names none, the static `<title>` stays.
 - **Reload**: every pick is in the URL, so a reload returns to the same tab and view. One exception: after the skip link the hash is `#main-content`, which names no route, so a reload before the next pick opens the default tab.
 - **Restoring at load**: when the hash names another tab, `initTabs()` sets the `active` attribute on `#tabs`. That works before and after the group's first update; the first selection may fire no `wa-tab-show`, so code that must know the tab at load reads `activeTab()`.
@@ -71,21 +72,24 @@ When the kit is blocked or offline, no component is defined and `#kit-failed` ex
 ## Signal Chain
 
 - **State**: `chain` array of `{ id, type, params }` objects in `signalchain.js`; `outputVolume` scalar; Web Audio refs (`audioCtx`, `sourceNode`, `outputGainNode`, `activeNodes`)
+- **Storage**: every `render()` and every slider `change` writes the chain and the volume to `localStorage['equalization.chain']`. `unpackChain()` clamps each value to its range and drops unknown effect types. The song is not kept, so the file picker's hint asks for it again.
 - **Rendering**: the Add effect dropdown is static markup in `#chain`. At init `signalchain.js` prepends the Source card, `#effects-container` and a connector, and appends a connector and the Output card. `#effects-container` is rebuilt on every state change; the rest persists. A connector is a vertical `wa-divider` above an arrow icon. Slider `input` events update `params` and `AudioParam` values in-place without re-render.
-- **Audio graph**: `initAudio()` creates AudioContext and MediaElementSourceNode lazily on first file selection. `buildAudioGraph()` reconnects the full chain (source → effects → outputGain → destination) at the end of every `render()` call. Each effect stores its audio nodes on `effect._audioNodes` for real-time parameter updates from sliders.
+- **Audio graph**: `initAudio()` creates AudioContext and MediaElementSourceNode lazily on first file selection; `sourceNode` is a gain after the MediaElementSourceNode, which also mutes. `buildAudioGraph()` reconnects the full chain (source → effects → outputGain → destination) at the end of every `render()` call. Each effect stores its audio nodes on `effect._audioNodes` for real-time parameter updates from sliders.
 - **Events**: `wa-select` on the Add dropdown, which sits in the flow above Output; click delegation on `#chain` for action buttons (`data-action` / `data-id` attributes). `render()` replaces the clicked button, so `focusAction()` then focuses the matching button of the rebuilt cards. `addEffect()` scrolls the new card into view.
+- **Playing**: `wake()` runs `ensureRunning()` on `play` and on every `statechange`, and pauses the player with a message when the context cannot run. After a stop `sleepLater()` suspends the context once the longest tail (`chainTail()`) has faded.
+- **Seeking**: after a seek WebKit plays on at the old place (bug 328316). `trySeek()` looks for the fault once, at the first play; where it is, `jump()` loads the file again for a seek and stays silent until the sound is at the new place. A pause around the seek is not enough.
 - **Tabs**: an `onRoute()` subscriber pauses the player when the route's tab is not `signal-chain`.
-- **Effect types** defined in the `EFFECTS` map in `effects.js` with label, icon, description, and `defaults` for initial parameter values. The Mixer reuses the descriptions in its tooltips.
+- **Effect types** defined in the `EFFECTS` map in `effects.js` with label, icon, description, `defaults` for initial parameter values and `ranges` for the limits of the sliders. The Mixer reuses the descriptions in its tooltips.
   - **Equalization**: 9-band graphic EQ (32 Hz–16 kHz) using peaking BiquadFilterNodes. Vertical sliders inside a `<wa-scroller>` for mobile support. Has a reset button.
   - **Compressor**: DynamicsCompressorNode with threshold, ratio, attack, release
   - **Delay**: DelayNode with feedback loop (capped at 0.95) and dry/wet mix
-  - **Reverb**: ConvolverNode with an impulse response from `makeImpulseResponse` (stereo noise under a `(1 − t/decay)^decay` envelope that reaches silence at `decay` seconds). Decay (0.1–5s) and dry/wet mix. IR buffer regenerated on slider input.
+  - **Reverb**: ConvolverNode with an impulse response from `makeImpulseResponse` (stereo noise under a `(1 − t/decay)^decay` envelope that reaches silence at `decay` seconds). Decay (0.1–5s) and dry/wet mix. IR buffer regenerated on slider input, with a finger on `change`.
   - **Distortion**: WaveShaperNode with the soft-clip curve from `makeDistortionCurve` and 4x oversampling. Drive (0–100) and dry/wet mix.
   - **Noise Gate**: AnalyserNode + GainNode with 20ms polling loop computing RMS→dB. Gate opens/closes via `setTargetAtTime` ramps. Threshold, attack, release. Polling interval cleaned up via `group.cleanup()` in `disconnectNodeGroup`.
   - **Stereo Panner**: StereoPannerNode. `params.pan` is stored as -100 to 100, like the slider, and divided by 100 for the node.
-- **Controls**: `createEqControls()` builds the EQ's nine vertical `<wa-slider>` elements in a `<wa-scroller>`. `createControls()` builds every other effect from the `CONTROLS` table, whose rows hold the key, label, range, `formatter`, `hint` and an optional `apply(nodes, v)`. The gate's rows have no `apply`, because the gate reads `effect.params` on every poll. Output card has a volume slider controlling a GainNode.
-- **Source card**: Uses `<wa-file-input>` for audio file selection with drag-and-drop support. It stays visible after a pick, so the song can be replaced or removed. Native `<audio>` element for playback with volume slider hidden via CSS (volume controlled by output GainNode). A file the browser cannot read hides the player and shows a danger `wa-callout`.
-- **Shared helper**: `makeSlider(opts)` builds configured `<wa-slider>` elements with formatter, input binding, and optional `hint` text. The EQ bands hide theirs with `wa-visually-hidden-hint`, so only screen readers get it
+- **Controls**: `createEqControls()` builds the EQ's nine vertical `<wa-slider>` elements in a `<wa-scroller>`. `createControls()` builds every other effect from the `CONTROLS` table, whose rows hold the key, label, step, `formatter`, `hint` and an optional `apply(nodes, v)`. The gate's rows have no `apply`, because the gate reads `effect.params` on every poll. Output card has a volume slider controlling a GainNode.
+- **Source card**: Uses `<wa-file-input>` for audio file selection with drag-and-drop support. It stays visible after a pick, so the song can be replaced or removed. Native `<audio>` element for playback with volume slider hidden via CSS (volume controlled by output GainNode). A file the browser cannot read hides the player and shows a danger `wa-callout`. So does a file that `accept` does not name: the component drops it without a word, but its inner `input` event and `drop` still carry it.
+- **Shared helper**: `makeSlider(opts)` builds configured `<wa-slider>` elements with formatter, input binding, the value beside the label (`aria-hidden`, as the slider announces it itself), and optional `hint` text. The EQ bands hide theirs with `wa-visually-hidden-hint`, so only screen readers get it
 - **Tooltips**: each effect card has a `<wa-tooltip>` anchored to its focusable `h2` title, describing what the effect does. EQ band sliders use `<wa-tooltip for="...">` as siblings in the light DOM, since slotted content inside the `wa-slider` shadow DOM isn't reachable by tooltip `for`. Sliders on the other effects show their `hint` instead. `wa-tooltip` requires a `for` attribute pointing to the target element's `id`; it does not wrap its target or take a `content` attribute.
 - **Accessibility**: Signal Chain and Mixer card titles are `h2` in the card's `header` slot. Effect cards and Mixer strips are `role="group"`, named by their title. Action buttons are named by their icon's `label`.
 
@@ -360,9 +364,15 @@ A track can stop giving sound while its stream is open, for example during a cal
 
 No text may tell a player to use the speaker of a phone or tablet with Follow mode: the microphone hears the band and the follower loses the player.
 
+### Header, Settings and the Report
+
+On `(pointer: coarse)` the header scrolls away, `#alerts` sticks to the top, and Settings fills a small screen. Settings has no `light-dismiss`, because a finger beside it would throw the changes away. "This device" sets the tier by hand (`setDeviceOverride()`), restarts the audio, and copies `reportText()` from `js/ui/device-report.js`: browser, tier, limits and the event log with the last errors. Put titles and file names in an error message between “…”, since `noteError()` takes out what stands there. An alert whose message says "reload" gets a button for it.
+
 ### Mixer and Signal Chain
 
 On a phone, and on a tablet held sideways, the Mixer has a compact desk (Layout, above). It keeps the last session with its desk for a tab that the system ended, waits for an import before it unpacks, and has an import wait while it plays. Both tabs also run in browsers that Session Musician refuses, so every file of `shared/` must load in Chrome 103, Firefox 114 and Safari 16.4, and does nothing where an API is missing. `test/unit/shared.test.mjs` checks both.
+
+With a finger there is no hover, so the Signal Chain's `render()` asks `isCoarse()`: effect cards show their description as a line, one line below the EQ bands explains the band last touched, and the player sits outside its card and sticks to the top. While a file plays, `holdAwake('signal-chain')` keeps the screen on.
 
 ### Song Files
 
@@ -378,7 +388,7 @@ Android devices with less than 4 GB of memory split a song only when the user as
 - `wa-flex-nowrap` -- keeps Mixer strips and fader rows, the EQ bands and the effect card headers on one line
 - `wa-gap-*` -- spacing between items
 - `wa-align-items-center`, `wa-align-items-start`, `wa-justify-content-center`, `wa-justify-content-end` -- alignment
-- `wa-heading-xl`, `wa-heading-l`, `wa-heading-m`, `wa-heading-s`, `wa-caption-l`, `wa-caption-m`, `wa-caption-s`, `wa-form-control-label`, `wa-form-control-hint`, `wa-font-size-2xs`, `wa-font-size-xs`, `wa-font-size-s`, `wa-font-size-2xl`, `wa-font-weight-semibold` -- typography
+- `wa-heading-xl`, `wa-heading-l`, `wa-heading-m`, `wa-heading-s`, `wa-caption-l`, `wa-caption-m`, `wa-caption-s`, `wa-form-control-label`, `wa-form-control-hint`, `wa-font-size-2xs`, `wa-font-size-xs`, `wa-font-size-s`, `wa-font-size-2xl`, `wa-font-weight-semibold`, `wa-font-weight-normal` -- typography
 - `wa-zebra-rows`, `wa-hover-rows`, `wa-tabular-nums`, `wa-list-plain` -- Session Musician's tables and lists
 - `wa-text-truncate` -- clips long track names in strip headers and the toolbar status text; it needs a block element
 - `wa-visually-hidden` -- the page's live region `#announcer`, which screen readers hear and the page does not show; also the slot labels of Session Musician's Mute and Solo checkboxes, the spoken chord name in `#position-readout` and the purpose text of the Mixer's file pickers

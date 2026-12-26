@@ -113,7 +113,8 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <p id="kit-failed" hidden>The interface could not load. Check your connection or content blocker, then reload the page.</p>
+  <p id="kit-failed" hidden>The interface could not load. Check your connection or content blocker, then reload the page.
+    <button type="button">Reload the page</button></p>
   <wa-page>
     <header slot="header" class="wa-split">
       <h1 class="wa-heading-xl"><wa-icon name="message-music"></wa-icon> Equalization Rocks!</h1>
@@ -874,7 +875,7 @@
 
         <wa-details id="about" summary="About and credits" appearance="plain">
           <div class="wa-stack wa-gap-s">
-          <p class="wa-caption-s">Session Musician separates a song into stems on this computer and plays the band back
+          <p class="wa-caption-s">Session Musician separates a song into stems on this device and plays the band back
             without your part. Stems are separated with HTDemucs (Meta&rsquo;s <cite>demucs</cite>, MIT code; ONNX conversions by
             yanivbl and kramp, MIT; the licence of the HTDemucs weights is not stated upstream) or SCNet (audiojs, MIT). Beats
             come from Beat This! (JKU Linz, ONNX export by openmirlab, MIT) and chords from ChordMini (musetric, MIT). The models
@@ -898,7 +899,7 @@
 
     <!-- ============================== Dialogs ============================== -->
     <div id="session-dialogs">
-      <wa-dialog id="settings" label="Settings" light-dismiss>
+      <wa-dialog id="settings" label="Settings">
         <form id="settings-form" class="wa-stack wa-gap-l">
           <wa-select id="instrument" name="instrument" label="Your instrument" value="guitar"
             hint="Changing it reopens the current song.">
@@ -914,6 +915,7 @@
           <wa-select id="output-device" name="sinkId" label="Output device" value="">
             <wa-option value="">System default</wa-option>
           </wa-select>
+          <wa-switch id="steady-audio" name="audioBuffer" hint="For sound that crackles. Playback stops for a moment when you save." hidden>Steadier sound, a little later</wa-switch>
           <wa-slider id="click-volume" name="clickVolume" label="Click volume" min="0" max="1" step="0.05" value="0.6" with-tooltip></wa-slider>
 
           <wa-divider></wa-divider>
@@ -941,6 +943,24 @@
           <wa-switch name="pauseSeparationWhilePlaying">Pause stem separation while a song plays</wa-switch>
 
           <wa-divider></wa-divider>
+          <h3 class="wa-heading-s">This device</h3>
+          <wa-select id="this-device" label="Treat it as" value="auto"
+            hint="Decides how much memory and work the tools use. Applies after a reload.">
+            <wa-option value="auto">Automatic</wa-option>
+            <wa-option value="phone">Phone</wa-option>
+            <wa-option value="tablet">Tablet</wa-option>
+            <wa-option value="desktop">Computer</wa-option>
+          </wa-select>
+          <div class="wa-flank:end">
+            <output for="restart-audio">Sound is late or gone?</output>
+            <wa-button id="restart-audio" appearance="outlined">Restart audio</wa-button>
+          </div>
+          <div class="wa-flank:end">
+            <output for="copy-report">A report names the browser, this device and the last errors, but no songs. Nothing is sent.</output>
+            <wa-button id="copy-report" appearance="outlined">Copy a report</wa-button>
+          </div>
+
+          <wa-divider></wa-divider>
           <h3 class="wa-heading-s">Keyboard</h3>
           <wa-switch name="letterShortcuts" hint="Switch this off if dictation or another tool sends these keys. Space and Home keep working.">Letter shortcuts (L, C, M, F, [&nbsp;and&nbsp;])</wa-switch>
 
@@ -954,7 +974,7 @@
               </wa-radio-group>
               <wa-radio-group name="renderSize" label="Audio block size" orientation="vertical" hint="Applies after a reload." value="default">
                 <wa-radio value="default">Browser default</wa-radio>
-                <wa-radio value="64">64 samples (lower latency, more work for the computer)</wa-radio>
+                <wa-radio value="64">64 samples (lower latency, more work for the device)</wa-radio>
               </wa-radio-group>
               <wa-button appearance="outlined" data-action="reload" hidden>Reload now</wa-button>
               <wa-switch name="debugOverlay">Show the timing overlay</wa-switch>

@@ -9,7 +9,7 @@
 // No DOM access at import time.
 
 import { EV, on } from '../contracts/events.js';
-import { SESSION_VIEWS, navigate, onRoute, setSubLabel } from '../../tabs.js';
+import { SESSION_VIEWS, keepActiveTabInView, navigate, onRoute, setSubLabel } from '../../tabs.js';
 import { sessionActive } from './host-tab.js';
 
 /** The views in tab order. */
@@ -56,7 +56,7 @@ function show(sub, { focus = false } = {}) {
   if (sessionViews && sessionViews.active !== view) sessionViews.active = view;
   syncSections(view);
   const heading = document.getElementById(`${view}-title`);
-  setSubLabel(heading?.textContent?.trim() || null);
+  setSubLabel(heading?.textContent?.trim() || null, view);
   notify();
   if (focus) focusHeading(view);
 }
@@ -85,7 +85,7 @@ export function currentView() {
 }
 
 /**
- * Navigate to a view: writes the hash (no history entry), shows the view and focuses its heading.
+ * Navigate to a view: writes the hash, shows the view and focuses its heading.
  * @param {string} id one of VIEWS
  */
 export function route(id) {
@@ -119,6 +119,7 @@ export function startRouter(ctx) {
   if (started) return;
   started = true;
   sessionViews = document.getElementById('session-views');
+  if (sessionViews) keepActiveTabInView(sessionViews);
   sessionViews?.addEventListener('wa-tab-show', (/** @type {any} */ e) => {
     // The test is "the showing view", not "the route": with no view in the route and a song open, our own
     // `active = 'play'` must not write #session/play.
