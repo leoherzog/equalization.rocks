@@ -22,6 +22,14 @@ export const LS_FRAMES = 64;
 export const LS_WIN = 16382;
 export const LS_MAX_BEATS = 1500;
 export const LS_MIN_BEATS = 4;
+/**
+ * How many beats go into one run: up to `whole` the song at once, more in windows of `window` beats, `hop` beats apart.
+ * The heap grows with the square of a run's beats. These are the desktop's values, where only a failed run gives windows;
+ * `an/init` brings those of a phone or tablet. A `window` below LS_MIN_BEATS switches LinkSeg off above `whole`.
+ * @typedef {{ whole: number, window: number, hop: number }} LinksegLimits
+ * @type {Readonly<LinksegLimits>}
+ */
+export const LS_LIMITS = Object.freeze({ whole: Infinity, window: 384, hop: 192 });
 const PAD = (LS_HOP * 64 - 2) / 2; // 8191
 const AMIN = 1e-10;
 /** Label class order [ANA §3.3]. */
@@ -172,6 +180,129 @@ export async function runLinkSeg(session, { data, N }, ort) {
   for (const k of ['bound', 'label', 'apred']) out[k].dispose?.();
   mel.dispose?.();
   return res;
+}
+
+/**
+ * First beats of the windows over N beats: one every `hop` beats, the last one ending with the song.
+ * @param {number} N
+ * @param {number} window
+ * @param {number} hop
+ * @returns {number[]}
+ */
+export function linksegWindows(N, window, hop) {
+  /** @type {number[]} */
+  const starts = [];
+  for (let s = 0; s + window < N; s += hop) starts.push(s);
+  starts.push(Math.max(0, N - window));
+  return starts;
+}
+
+/**
+ * @typedef {{ signal?: AbortSignal, onRun?: (done: number, runs: number) => void, waitIfPaused?: () => Promise<void> }} RunHooks
+ *   `waitIfPaused` is awaited before every run; `onRun` is told after it
+ */
+
+/**
+ * LinkSeg in windows of beats, for a song whose single run needs too much memory. Where windows overlap, the
+ * logits are averaged with weights that fall towards a window's edges. A pair of beats that no window holds is asked for
+ * in extra runs over two half windows each, so that a chorus is still found again at the other end of the song.
+ * @param {any} session
+ * @param {{ data: Float32Array, N: number }} inputs
+ * @param {any} ort
+ * @param {{ window: number, hop: number }} limits
+ * @param {RunHooks} [hooks]
+ * @returns {ReturnType<typeof runLinkSeg>}
+ */
+export async function runLinkSegWindows(session, { data, N }, ort, limits, { signal, onRun, waitIfPaused } = {}) {
+  const W = Math.min(limits.window, N);
+  const half = W >> 1;
+  const mels = LS_N_MELS * LS_FRAMES;
+  const starts = linksegWindows(N, W, limits.hop);
+  const blocks = linksegWindows(N, half, half);
+  const far = blocks.flatMap((a, p) => blocks.slice(p + 1).map((b) => [a, b]))
+    .filter(([a, b]) => !starts.some((s) => s <= a && b + half <= s + W));
+  let done = 0;
+  const run = async (/** @type {Float32Array} */ mel, /** @type {number} */ n) => {
+    await waitIfPaused?.();
+    signal?.throwIfAborted();
+    const out = await runLinkSeg(session, { data: mel, N: n }, ort);
+    onRun?.(++done, starts.length + far.length);
+    return out;
+  };
+
+  const bound = new Float32Array(N - 1);
+  const label = new Float32Array(N * LS_CLASSES);
+  const apred = new Float32Array(N * N * 3);
+  const beatW = new Float32Array(N);
+  const boundW = new Float32Array(N - 1);
+  const pairW = new Float32Array(N * N);
+  const weight = Float64Array.from({ length: W }, (_, i) => 1e-3 + Math.min(i, W - 1 - i) / W);
+  for (const s of starts) {
+    const o = await run(data.subarray(s * mels, (s + W) * mels), W);
+    for (let i = 0; i < W; i++) {
+      const w = weight[i];
+      if (i < W - 1) {
+        bound[s + i] += w * o.bound[i];
+        boundW[s + i] += w;
+      }
+      beatW[s + i] += w;
+      for (let c = 0; c < LS_CLASSES; c++) label[(s + i) * LS_CLASSES + c] += w * o.label[i * LS_CLASSES + c];
+      for (let j = 0; j < W; j++) {
+        const d = (s + i) * N + s + j;
+        const ww = w * weight[j];
+        pairW[d] += ww;
+        for (let c = 0; c < 3; c++) apred[3 * d + c] += ww * o.apred[3 * (i * W + j) + c];
+      }
+    }
+  }
+  for (let i = 0; i < N - 1; i++) bound[i] /= boundW[i];
+  for (let i = 0; i < N * LS_CLASSES; i++) label[i] /= beatW[Math.floor(i / LS_CLASSES)];
+  for (let d = 0; d < N * N; d++) if (pairW[d]) for (let c = 0; c < 3; c++) apred[3 * d + c] /= pairW[d];
+
+  const two = new Float32Array(far.length ? 2 * half * mels : 0);
+  for (const [a, b] of far) {
+    two.set(data.subarray(a * mels, (a + half) * mels), 0);
+    two.set(data.subarray(b * mels, (b + half) * mels), half * mels);
+    const o = await run(two, 2 * half);
+    for (let i = 0; i < half; i++) {
+      for (let j = 0; j < half; j++) {
+        const d = (a + i) * N + b + j;
+        if (pairW[d]) continue;
+        for (let c = 0; c < 3; c++) {
+          apred[3 * d + c] = o.apred[3 * (i * 2 * half + half + j) + c];
+          apred[3 * ((b + j) * N + a + i) + c] = o.apred[3 * ((half + j) * 2 * half + i) + c];
+        }
+      }
+    }
+  }
+  return { bound, label, apred, N };
+}
+
+/**
+ * LinkSeg over a song: one run, or windows for a song of more than `limits.whole` beats and when the one run fails
+ * (a long song needs more memory than the heap can have).
+ * @param {any} session
+ * @param {{ data: Float32Array, N: number }} inputs
+ * @param {any} ort
+ * @param {LinksegLimits} [limits]
+ * @param {RunHooks} [hooks]
+ * @returns {Promise<{ out: Awaited<ReturnType<typeof runLinkSeg>>, windows: boolean }>}
+ */
+export async function runLinkSegSong(session, inputs, ort, limits = LS_LIMITS, hooks = {}) {
+  const { N } = inputs;
+  if (N <= limits.whole) {
+    await hooks.waitIfPaused?.();
+    hooks.signal?.throwIfAborted();
+    try {
+      const out = await runLinkSeg(session, inputs, ort);
+      hooks.onRun?.(1, 1);
+      return { out, windows: false };
+    } catch (e) {
+      if (hooks.signal?.aborted || N <= limits.window) throw e;
+      console.warn(`analysis: LinkSeg failed on ${N} beats at once (${/** @type {any} */ (e)?.message ?? e}); using windows of ${limits.window}`);
+    }
+  }
+  return { out: await runLinkSegWindows(session, inputs, ort, limits, hooks), windows: true };
 }
 
 /**
