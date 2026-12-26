@@ -1,6 +1,7 @@
 // The transport of the real PlaybackEngine (js/engine/engine.js): while a start is still waiting, overlapping play()
-// calls and a pause, stop or unload that comes before the start; and halt(), for a context that the system has stopped. The Web Audio nodes and the stretcher bank are
-// stand-ins; the planner, time map and clip budget are the app's own.
+// calls and a pause, stop or unload that comes before the start; halt(), for a context that the system has stopped; and the
+// place that is heard. The Web Audio nodes and the stretcher bank are stand-ins; the planner, time map and clip budget are
+// the app's own.
 // Run: node --test test/unit/engine-transport.test.mjs
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,14 +48,18 @@ const { PlaybackEngine } = await import('../../js/engine/engine.js');
 
 const analysis = JSON.parse(readFileSync(new URL('../fixtures/analysis-basic.json', import.meta.url), 'utf8'));
 
-/** An engine with a loaded song on a virtual clock, whose clip budget one seek short of being spent. */
-async function rig() {
+/**
+ * An engine with a loaded song on a virtual clock, whose clip budget one seek short of being spent.
+ * @param {any} [heard] what tells of the sound that is heard: then the clock is the one of the context
+ */
+async function rig(heard) {
   let t = 1;
   const ctx = /** @type {any} */ ({
-    sampleRate: SAMPLE_RATE, currentTime: 0, destination: new StandInNode(), createGain: () => new StandInNode(),
+    ...heard, sampleRate: SAMPLE_RATE, state: 'running', get currentTime() { return t; },
+    destination: new StandInNode(), createGain: () => new StandInNode(),
     createBuffer: (/** @type {number} */ _c, /** @type {number} */ n) => ({ getChannelData: () => new Float32Array(n) }),
   });
-  const engine = await PlaybackEngine.create(ctx, { stems: ['drums'], instrumentStem: null, autoTick: false, now: () => t });
+  const engine = await PlaybackEngine.create(ctx, { stems: ['drums'], instrumentStem: null, autoTick: false, now: heard ? null : () => t });
   const pcm = { drums: createPcm(Math.round(analysis.durationS * SAMPLE_RATE), 1) };
   await engine.load({ pcm, grid: new Grid(analysis), analysis, durationS: analysis.durationS });
   const bank = /** @type {any} */ (engine.bank);
@@ -206,4 +211,19 @@ describe('PlaybackEngine: halt()', () => {
     engine.halt();
     assert.deepEqual([engine.state, /** @type {any} */ (engine.planner).resumeX, calls], ['paused', x, []]);
   });
+});
+
+test('PlaybackEngine: where the browser names the frame that it renders, the place is put back by the latency', async () => {
+  const { engine, advance } = await rig({
+    outputLatency: 0.2,
+    getOutputTimestamp() { return { contextTime: this.currentTime, performanceTime: performance.now() }; },
+  });
+  await engine.play({ x0: 3, countIn: false });
+  const { tStart } = /** @type {any} */ (engine.planner).run;
+  /** How far the place is behind the frame that is rendered now. */
+  const behind = () => 3 + engine.context.currentTime - tStart - engine.audibleState().x;
+  advance(1);
+  assert.ok(Math.abs(behind()) < 0.01, `${behind()} s before the clock has looked`);
+  for (let i = 0; i < 20; i++) advance(0.025);
+  assert.ok(Math.abs(behind() - 0.2) < 0.01, `${behind()} s behind, not 0.2`);
 });

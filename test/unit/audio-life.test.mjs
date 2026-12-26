@@ -522,6 +522,26 @@ describe('the session and the system', () => {
     assert.equal(rig.ac.suspends, 0, 'the latency was read at this start');
   });
 
+  test('a Play that had not started yet ends with the stop, and the next one works', async (t) => {
+    const rig = await sessionRig(t);
+    await rig.session.open('a');
+    rig.engine.play = () => new Promise(() => {}); // a worklet on a context that stands still never answers
+    void rig.session.play();
+    await settle();
+    rig.ac.become('interrupted');
+    delete rig.engine.play;
+    await rig.session.play();
+    assert.equal(rig.session.playing, true);
+  });
+
+  test('each Play sets the kind of session again', async (t) => {
+    const rig = await sessionRig(t);
+    await rig.session.open('a');
+    audioSession.type = 'auto';
+    await rig.session.play();
+    assert.equal(audioSession.type, 'playback');
+  });
+
   test('leaving the tool suspends the context without a word', async (t) => {
     const rig = await sessionRig(t);
     await rig.playing();
@@ -803,6 +823,21 @@ describe('restartAudio()', () => {
     mock.timers.tick(200);
     assert.equal(await done, true);
     assert.equal(rig.ac.options.latencyHint, 'playback');
+  });
+
+  test('it ends a take, a calibration and Follow mode while the old context is still there', async (t) => {
+    const rig = await sessionRig(t);
+    await rig.playing();
+    /** @type {string[]} */ const ended = [];
+    const end = (/** @type {string} */ what) => async () => { ended.push(`${what}, ${rig.ac?.state}`); };
+    Object.assign(rig.services, {
+      takes: { cancel: end('take') }, calibration: { cancel: end('calibration') }, follow: { enabled: true, disable: end('Follow mode') },
+    });
+    const done = rig.session.restartAudio();
+    await settle();
+    mock.timers.tick(1000);
+    await done;
+    assert.deepEqual(ended, ['take, running', 'calibration, running', 'Follow mode, running']);
   });
 
   test('without a song it only makes room for a new context', async (t) => {

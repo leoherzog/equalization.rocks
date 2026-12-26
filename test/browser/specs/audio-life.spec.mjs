@@ -164,6 +164,12 @@ export default async ({ page, baseURL, log }) => {
     await page.tap('#play-pause');
     await contextIs('suspended');
     same((await now()).life, 'running', 'the app’s own suspend');
+    const follow = (on) => page.evaluate((v) => window.__session.services.follow.setTestEnabled(v), on);
+    await follow(true); // it listens while the song is paused too
+    await contextIs('running');
+    same((await now()).transport, 'paused', 'Follow mode, switched on');
+    await follow(false);
+    await contextIs('suspended');
     await pressPlay();
     await page.tap('#play-pause');
     await playing(false);
@@ -231,6 +237,8 @@ export default async ({ page, baseURL, log }) => {
       same([song, context, pending?.songId, pending?.title], [null, false, songId, 'Pocket Song'], `a start with ${path}`);
       check(Math.abs(pending.x - x) < 5, `${path}: offered at ${pending.x}, left at ${x}`);
     }
+    same(await page.evaluate(async () => [await window.__session.services.restore.open(), location.hash]), [true, '#session/play'],
+      'the song that is offered in Songs opens in Play');
   });
 
   await step('a load that ended the page', async () => {
