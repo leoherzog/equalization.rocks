@@ -148,29 +148,32 @@ export async function beatThisWindow(session, data, frames, ort) {
 }
 
 /**
- * Beat This! inference over a whole song: one window per run (chunk 1500, border 6), border frames
+ * Beat This! inference over a whole song: one window per run (border 6), border frames
  * discarded, chunks written in reverse order so that earlier chunks win where they overlap (keep_first)
  * [ANA §2.3].
  * @param {any} session
  * @param {Float32Array} S  `[t·128 + m]`
  * @param {number} T
  * @param {any} ort
- * @param {{ signal?: AbortSignal, onProgress?: (done: number, total: number) => void }} [opts]
+ * @param {{ chunk?: number, signal?: AbortSignal, onProgress?: (done: number, total: number) => void,
+ *   waitIfPaused?: () => Promise<void> }} [opts] `chunk`: frames per window. The heap grows with it: 750 needs about
+ *   a quarter of what the model's own 1500 needs, with the same F-measure
  * @returns {Promise<{ beatL: Float32Array, downL: Float32Array }>}
  */
-export async function runBeatThis(session, S, T, ort, { signal, onProgress } = {}) {
-  const starts = chunkStarts(T);
+export async function runBeatThis(session, S, T, ort, { chunk = BT_CHUNK, signal, onProgress, waitIfPaused } = {}) {
+  const starts = chunkStarts(T, chunk);
   const beatL = new Float32Array(T).fill(-1000);
   const downL = new Float32Array(T).fill(-1000);
   /** @type {{ s: number, beat: Float32Array, down: Float32Array }[]} */
   const parts = [];
   for (let i = 0; i < starts.length; i++) {
+    await waitIfPaused?.();
     signal?.throwIfAborted();
     const s = starts[i];
     const a = Math.max(s, 0);
-    const b = Math.min(s + BT_CHUNK, T);
+    const b = Math.min(s + chunk, T);
     const left = Math.max(0, -s);
-    const right = Math.max(0, Math.min(BT_BORDER, s + BT_CHUNK - T));
+    const right = Math.max(0, Math.min(BT_BORDER, s + chunk - T));
     const len = left + (b - a) + right;
     const data = new Float32Array(len * BT_N_MELS);
     data.set(S.subarray(a * BT_N_MELS, b * BT_N_MELS), left * BT_N_MELS);

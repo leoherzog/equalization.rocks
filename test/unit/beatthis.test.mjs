@@ -52,7 +52,7 @@ describe('chunking [ANA §2.3]', () => {
     }
   });
 
-  test('runBeatThis: one window per run, borders dropped, earlier chunks win (keep_first)', async () => {
+  for (const chunk of [BT_CHUNK, 750]) test(`runBeatThis with ${chunk} frames: one window per run, borders dropped, earlier chunks win (keep_first)`, async () => {
     const T = 3751;
     const S = new Float32Array(T * 128);
     for (let t = 0; t < T; t++) S[t * 128] = t + 1; // row 0 value = frame + 1 (0 marks padding)
@@ -68,7 +68,7 @@ describe('chunking [ANA §2.3]', () => {
         assert.equal(x.dims[0], 1);
         assert.equal(x.dims[2], 128);
         const len = x.dims[1];
-        assert.ok(len <= BT_CHUNK, `window of ${len} frames`);
+        assert.ok(len <= chunk, `window of ${len} frames`);
         // the first real row tells which chunk this is
         let first = -1;
         for (let i = 0; i < len && first < 0; i++) if (x.data[i * 128] > 0) first = x.data[i * 128] - 1 - i;
@@ -84,13 +84,17 @@ describe('chunking [ANA §2.3]', () => {
       },
     };
     const progress = [];
-    const { beatL, downL } = await runBeatThis(session, S, T, ort, { onProgress: (d, n) => progress.push([d, n]) });
-    const starts = chunkStarts(T);
+    const waited = [];
+    const { beatL, downL } = await runBeatThis(session, S, T, ort, {
+      chunk: chunk === BT_CHUNK ? undefined : chunk, onProgress: (d, n) => progress.push([d, n]), waitIfPaused: async () => { waited.push(calls.length); },
+    });
+    const starts = chunkStarts(T, chunk);
     assert.equal(calls.length, starts.length);
+    assert.deepEqual(waited, starts.map((_, i) => i), 'a pause holds before every window');
     assert.deepEqual(progress, starts.map((_, i) => [i + 1, starts.length]));
     for (let t = 0; t < T; t++) {
       // expected: the first chunk (in order) whose kept region contains t
-      const k = starts.findIndex((s) => t >= s + BT_BORDER && t < s + BT_CHUNK - BT_BORDER);
+      const k = starts.findIndex((s) => t >= s + BT_BORDER && t < s + chunk - BT_BORDER);
       assert.equal(beatL[t], t + 100000 * (k + 1), `frame ${t}`);
       assert.equal(downL[t], -beatL[t]);
     }

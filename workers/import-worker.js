@@ -4,6 +4,7 @@
 
 import { serveRpc } from '../js/util/rpc.js';
 import { SEP_OPS } from './separation-ops.js';
-import { AN_OPS } from './analysis-ops.js';
+import { AN_OPS, watchRuntime } from './analysis-ops.js';
 
+watchRuntime();
 serveRpc(self, { ...SEP_OPS, ...AN_OPS });

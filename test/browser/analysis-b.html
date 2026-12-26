@@ -15,11 +15,13 @@
     <code>js/follow/reference.js</code>; <code>an/follower-ref</code>, for the guitar stem and for the bass stem
     (its own reference file, entry, profile and <code>intensity.parts.bass</code>, with the guitar data untouched); and
     <code>an/regrid</code>, for the guitar stem and for the bass stem (the bass reference and part only, with the
-    guitar run's chords, key and jump graph).
-    Run it with <code>node tools/run-browser-tests.mjs analysis-b</code>.</p>
+    guitar run's chords, key and jump graph). The ops run once more as on a phone: in the import worker, with the profile
+    <code>light</code> and the mix from its file.
+    Run it with <code>node tools/run-browser-tests.mjs analysis-b</code>. For development, <code>?profile=light</code> or
+    <code>?profile=desktop</code> runs one of the two.</p>
   <output id="status">running…</output>
   <script type="module">
-    import { test, assert, metric, log, finish, loadF32, loadWav, fetchBytes, sha256Hex } from './harness.js';
+    import { test, assert, metric, log, finish, params, loadF32, loadWav, fetchBytes, sha256Hex } from './harness.js';
     import { MODELS, modelUrl } from '../../js/contracts/models.js';
     import { FEATURE_VERSION } from '../../js/contracts/constants.js';
     import { importOrt } from '../../js/util/ort.js';
@@ -37,12 +39,22 @@
     import { levelEnvelopeDb } from '../../js/analysis/stage-b.js';
     import { followerRefFile } from '../../js/contracts/instruments.js';
     import { decodeRef } from '../../js/follow/reference.js';
+    import { LIMITS } from '../../shared/device.js';
 
     const REF = '/_refdata/analysis/';
     const PARITY_TOL = 1e-3;
     const MODEL = 'htdemucs6s';
     const USER = { meter: null, tempoScale: 1, downbeatShift: 0 };
     const STEM_FILES = { drums: 'drums', bass: 'bass', other: 'keys', vocals: 'vocals', guitar: 'guitar' }; // piano = silence
+
+    const { threads, maxPages, beatFrames, linkseg } = LIMITS.low;
+    /** Per profile: the worker, the arguments of `an/init`, and the prefix of the metrics. */
+    const PROFILES = [
+      { profile: 'desktop', worker: 'analysis', args: { numThreads: 4 }, tag: '' },
+      { profile: 'light', worker: 'import', args: { profile: 'light', numThreads: threads, maxPages, beatFrames, linkseg }, tag: 'light.' },
+    ].filter(({ profile }) => profile === (params.get('profile') ?? profile));
+    const desktop = PROFILES[0].profile === 'desktop';
+    const HEAP_MIB = 320;
 
     const maxAbsDiff = (x, y) => {
       assert(x.length === y.length, `length ${x.length} != ${y.length}`);
@@ -55,7 +67,7 @@
     let ort = null;
     let chordSession = null;
     let planBytes = null;
-    /** @type {any} */ let song = null; // basic: truth, stems, analysisA, analysis (after stage B)
+    /** @type {Record<string, any>} */ const songs = {}; // basic per profile: truth, stems, analysis (after stage B)
     const songIds = new Set();
 
     async function verifiedBytes(id) {
@@ -66,7 +78,7 @@
       return new Uint8Array(buf);
     }
 
-    test('ORT and ChordMini load on the WASM EP (page)', async () => {
+    if (desktop) test('ORT and ChordMini load on the WASM EP (page)', async () => {
       assert(globalThis.crossOriginIsolated === true, 'not cross-origin isolated');
       ort = await importOrt({ source: 'local' }); // the vendored entry, its binary from /_models
       ort.env.logLevel = 'error';
@@ -80,7 +92,7 @@
       planBytes = await verifiedBytes('cqtplan');
     });
 
-    test('ChordMini reproduces cm_logits.f32 within 1e-3 (WASM EP)', async () => {
+    if (desktop) test('ChordMini reproduces cm_logits.f32 within 1e-3 (WASM EP)', async () => {
       const x = await loadF32(`${REF}cm_in.f32`);
       const want = await loadF32(`${REF}cm_logits.f32`);
       assert(x.length === 16 * 108 * 144 && want.length === 16 * 108 * 170, `fixture sizes ${x.length} / ${want.length}`);
@@ -92,7 +104,7 @@
       assert(d <= PARITY_TOL, `ChordMini: max |diff| ${d} > ${PARITY_TOL}`);
     });
 
-    test('registry CQT plan: a 440 Hz sine peaks at bin 90 (page)', () => {
+    if (desktop) test('registry CQT plan: a 440 Hz sine peaks at bin 90 (page)', () => {
       const plan = loadCqtPlan(planBytes);
       const s = new Float32Array(3 * 22050);
       for (let i = 0; i < s.length; i++) s[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / 22050);
@@ -113,7 +125,7 @@
     /** Index of the analysis bar starting within 0.1 s of time t (−1 if none). */
     const barAtTime = (analysis, t) => analysis.bars.findIndex((b) => Math.abs(b.start - t) < 0.1);
 
-    test('stage A then stage B on basic with the truth stems (worker)', async () => {
+    for (const { profile, worker, args, tag } of PROFILES) test(`stage A then stage B on basic with the truth stems (worker) (${profile})`, async () => {
       const truth = await (await fetch('/_testsongs/basic/truth.json')).json();
       const mix = await loadWav('/_testsongs/basic/mix.wav');
       const frames = mix.channels[0].length;
@@ -124,38 +136,40 @@
         stems[name] = w.channels;
       }
       stems.piano = [new Float32Array(frames), new Float32Array(frames)];
-      const songId = truth.songId;
+      const songId = tag ? `f4${'0'.repeat(62)}` : truth.songId;
       songIds.add(songId);
       const p = songPaths(songId);
       await remove(p.dir, { recursive: true });
       const stemPaths = {};
-      const stemsQ = {}; // what the worker reads back: int16 × PCM_SCALE
+      const stemsQ = {}; // what the worker reads back: int16 × PCM_SCALE (for the diagnostics below)
       for (const [name, ch] of Object.entries(stems)) {
         stemPaths[name] = p.stem(MODEL, name);
         const bytes = encodeS16(ch);
         await writeFile(stemPaths[name], bytes);
-        stemsQ[name] = decodeS16(bytes, frames);
+        if (!tag) stemsQ[name] = decodeS16(bytes, frames);
       }
-      const client = freshWorker('analysis');
-      let analysisA;
+      const client = freshWorker(worker);
       let res;
       let msB;
       const stages = new Set();
       try {
-        const init = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
-        assert(init.numThreads === 4, `an/init numThreads ${init.numThreads}`);
+        const init = await client.call(OP.AN_INIT, { modelSource: 'local', ...args });
+        assert(init.numThreads === args.numThreads, `an/init numThreads ${init.numThreads}`);
+        if (tag) await writeFile(p.mix, encodeS16(mix.channels));
         const tA = performance.now();
-        analysisA = await client.call(OP.AN_STAGE_A, { songId, pcm: pcmFromChannels(mix.channels), frames, dir: p.analysisDir, user: USER });
-        metric('basic.stageAMs', round(performance.now() - tA, 0), 'ms');
+        await client.call(OP.AN_STAGE_A, { songId, ...(tag ? { mixPath: p.mix } : { pcm: pcmFromChannels(mix.channels) }), frames, dir: p.analysisDir, user: USER });
+        metric(`${tag}basic.stageAMs`, round(performance.now() - tA, 0), 'ms');
         const t0 = performance.now();
         res = await client.call(OP.AN_STAGE_B, { songId, modelId: MODEL, stem: 'guitar', stemPaths, frames, dir: p.analysisDir }, {
           onEvent: (d) => stages.add(d.stage),
         });
         msB = performance.now() - t0;
       } finally {
-        terminateWorker('analysis');
+        terminateWorker(worker);
       }
-      metric('basic.stageBMs', round(msB, 0), 'ms');
+      metric(`${tag}basic.stageBMs`, round(msB, 0), 'ms');
+      metric(`${tag}basic.heapMiB`, round(res.heapBytes / 2 ** 20, 0), 'MiB');
+      assert(!tag || res.heapBytes <= HEAP_MIB * 2 ** 20, `a heap of ${res.heapBytes / 2 ** 20} MiB > ${HEAP_MIB}`);
       log('stage B progress stages', [...stages].join(', '));
       for (const s of ['chords', 'jump', 'intensity', 'follower-ref']) assert(stages.has(s), `no an/progress stage ${s}`);
 
@@ -166,10 +180,10 @@
       assert(analysis.inputs.stemsModelId === MODEL, `stemsModelId ${analysis.inputs.stemsModelId}`);
       assert(analysis.inputs.models.chordmini === MODELS.chordmini.sha256, 'chordmini SHA recorded');
       assert(JSON.stringify(analysis.chords) === JSON.stringify(res.chords) && JSON.stringify(analysis.jump) === JSON.stringify(res.jump), 'analysis.json holds the RPC result');
-      song = { truth, stems: stemsQ, frames, analysisA, analysis, res, p, stemPaths, songId };
+      const song = songs[profile] = { truth, stems: stemsQ, frames, analysis, p, stemPaths, songId };
       const nBars = analysis.bars.length;
-      metric('basic.nBars', nBars);
-      metric('basic.nBeats', analysis.beats.length);
+      metric(`${tag}basic.nBars`, nBars);
+      metric(`${tag}basic.nBeats`, analysis.beats.length);
       log('sections', analysis.sections.map((s) => `${s.name}[${s.label}] ${s.startBar}-${s.endBar}`).join(', '));
 
       // Chords: per-beat maj/min accuracy against the truth chord of the bar holding the beat's middle.
@@ -187,15 +201,15 @@
         else if (wrong.length < 12) wrong.push(`${round(beats[j], 2)}s ${want.label}→${CHORD_LABELS[analysis.chords.beatChord[j]]}`);
       }
       const acc = ok / n;
-      metric('basic.chordAccuracy', round(acc), 'maj/min per beat');
-      metric('basic.chordBeats', n);
-      metric('basic.chordSegments', analysis.chords.segments.length);
+      metric(`${tag}basic.chordAccuracy`, round(acc), 'maj/min per beat');
+      metric(`${tag}basic.chordBeats`, n);
+      metric(`${tag}basic.chordSegments`, analysis.chords.segments.length);
       log('wrong beats (first 12)', wrong.join(', '));
       assert(acc >= 0.8, `per-beat maj/min chord accuracy ${acc} < 0.8`);
 
       // Key.
-      metric('basic.key', `${analysis.key.tonic}:${analysis.key.mode}`);
-      metric('basic.keyConf', round(analysis.key.conf));
+      metric(`${tag}basic.key`, `${analysis.key.tonic}:${analysis.key.mode}`);
+      metric(`${tag}basic.keyConf`, round(analysis.key.conf));
       assert(analysis.key.tonic === 0 && analysis.key.mode === 'major', `key ${JSON.stringify(analysis.key)}`);
 
       // Jump graph: chorus → chorus-start edges with q ≤ 1, againQ finite for every chorus.
@@ -209,27 +223,27 @@
       assert(choruses.every((c) => c.startBar >= 0 && c.endBar >= 0), 'every truth chorus maps to analysis bars');
       const starts = new Set(choruses.map((c) => c.startBar));
       const chorusEdges = analysis.jump.edges.filter((e) => starts.has(e.to) && choruses.some((c) => e.from >= c.startBar && e.from <= c.endBar) && e.q <= 1);
-      metric('basic.jump.tau', analysis.jump.tau);
-      metric('basic.jump.edges', analysis.jump.edges.length);
-      metric('basic.jump.cutsWithEdges', new Set(analysis.jump.edges.map((e) => e.from)).size);
-      metric('basic.jump.chorusEdges', chorusEdges.map((e) => `${e.from}→${e.to} q${e.q}`).join(', '));
+      metric(`${tag}basic.jump.tau`, analysis.jump.tau);
+      metric(`${tag}basic.jump.edges`, analysis.jump.edges.length);
+      metric(`${tag}basic.jump.cutsWithEdges`, new Set(analysis.jump.edges.map((e) => e.from)).size);
+      metric(`${tag}basic.jump.chorusEdges`, chorusEdges.map((e) => `${e.from}→${e.to} q${e.q}`).join(', '));
       assert(chorusEdges.length > 0, 'no chorus → chorus-start edge with q ≤ 1');
       const againChorus = choruses.map((c) => (c.section >= 0 ? analysis.jump.againQ[c.section] : null));
-      metric('basic.jump.againQ.choruses', JSON.stringify(againChorus));
-      metric('basic.jump.againQ', JSON.stringify(analysis.jump.againQ));
+      metric(`${tag}basic.jump.againQ.choruses`, JSON.stringify(againChorus));
+      metric(`${tag}basic.jump.againQ`, JSON.stringify(analysis.jump.againQ));
       assert(choruses.every((c) => c.section >= 0), 'every truth chorus is one analysis section');
       assert(againChorus.every((q) => q !== null && Number.isFinite(q)), `againQ for choruses ${JSON.stringify(againChorus)}`);
 
       // Intensity.
       const t = analysis.intensity;
-      metric('basic.intensity.barDb.shape', `${t.barDb.length}x${t.barDb[0]?.length}`);
+      metric(`${tag}basic.intensity.barDb.shape`, `${t.barDb.length}x${t.barDb[0]?.length}`);
       assert(t.stems.length === 6 && t.barDb.length === 6 && t.barDb.every((row) => row.length === nBars), `barDb ${t.barDb.length} rows`);
       assert(JSON.stringify(t.stems) === JSON.stringify(['drums', 'bass', 'other', 'vocals', 'guitar', 'piano']), `stems ${t.stems}`);
       assert(t.barDb[5].every((v) => v === -100), 'silent piano stem floors at −100 dB');
       const vocals = t.barDb[3];
-      metric('basic.intensity.vocalsBarDb.introVsVerse', `${vocals[0]} / ${vocals[5]}`);
+      metric(`${tag}basic.intensity.vocalsBarDb.introVsVerse`, `${vocals[0]} / ${vocals[5]}`);
       assert(vocals[0] < -90 && vocals[5] > -40, 'vocals silent in the intro, present in the verse');
-      metric('basic.intensity.drumOnsetsPerBeat.mean', round(t.drumOnsetsPerBeat.reduce((s, v) => s + v, 0) / t.drumOnsetsPerBeat.length, 3));
+      metric(`${tag}basic.intensity.drumOnsetsPerBeat.mean`, round(t.drumOnsetsPerBeat.reduce((s, v) => s + v, 0) / t.drumOnsetsPerBeat.length, 3));
 
       // Follower reference.
       const name = followerRefFile(44100, MODEL, 'guitar');
@@ -237,7 +251,7 @@
       assert(JSON.stringify(p.file(res.followerRef.file)) === JSON.stringify(p.followerRef(44100, MODEL, 'guitar')), 'the file is songs.paths().followerRef()');
       const bin = await readFile(p.followerRef(44100, MODEL, 'guitar'));
       const ref = decodeRef(bin);
-      metric('basic.followerRef.bytes', bin.byteLength);
+      metric(`${tag}basic.followerRef.bytes`, bin.byteLength);
       assert(ref.nRef === Math.ceil(frames / 882) && ref.meta.modelId === MODEL && ref.meta.stem === 'guitar' && ref.meta.songId === songId, `ref header ${JSON.stringify(ref.meta)}`);
       assert(JSON.stringify(Object.keys(t.parts)) === '["guitar"]', `parts ${JSON.stringify(Object.keys(t.parts))}`);
       const { onsetRate, activeFrac } = t.parts.guitar;
@@ -245,35 +259,37 @@
       assert(JSON.stringify(ref.instrumentOnsetRate) === JSON.stringify(onsetRate), 'merged rates equal the .bin header');
       const intro = activeFrac.slice(0, 4);
       const verse = activeFrac.slice(4, 12);
-      metric('basic.activeFrac.intro', JSON.stringify(intro));
-      metric('basic.activeFrac.verseMean', round(verse.reduce((s, v) => s + v, 0) / verse.length));
-      metric('basic.onsetRate.verseMean', round(onsetRate.slice(4, 12).reduce((s, v) => s + v, 0) / 8));
+      metric(`${tag}basic.activeFrac.intro`, JSON.stringify(intro));
+      metric(`${tag}basic.activeFrac.verseMean`, round(verse.reduce((s, v) => s + v, 0) / verse.length));
+      metric(`${tag}basic.onsetRate.verseMean`, round(onsetRate.slice(4, 12).reduce((s, v) => s + v, 0) / 8));
       assert(intro.every((v) => v < 0.1), 'guitar tacet in the intro');
       assert(verse.every((v) => v > 0.5), 'guitar active in the verse');
       assert(msB <= 15000, `stage B took ${msB} ms > 15 s`);
     });
 
-    test('an/follower-ref recomputes the reference and its per-bar values', async () => {
+    for (const { profile, worker, args, tag } of PROFILES) test(`an/follower-ref recomputes the reference and its per-bar values (${profile})`, async () => {
+      const song = songs[profile];
       assert(song, 'stage B did not run');
       const { songId, p, stemPaths, frames, analysis } = song;
       await remove(p.followerRef(44100, MODEL, 'guitar'));
-      const client = freshWorker('analysis');
+      const client = freshWorker(worker);
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
+        await client.call(OP.AN_INIT, { modelSource: 'local', ...args });
         const t0 = performance.now();
         const r = await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stem: 'guitar', stemPaths, frames, sr: 44100, dir: p.analysisDir });
-        metric('followerRefOp.ms', round(performance.now() - t0, 0), 'ms');
+        metric(`${tag}followerRefOp.ms`, round(performance.now() - t0, 0), 'ms');
         assert(r.followerRef && r.followerRef.file === `analysis/a1/${followerRefFile(44100, MODEL, 'guitar')}`, `result ${JSON.stringify(r.followerRef)}`);
         assert(JSON.stringify(r.instrumentOnsetRate) === JSON.stringify(analysis.intensity.parts.guitar.onsetRate), 'same per-bar onset rate as stage B');
         assert(await exists(p.followerRef(44100, MODEL, 'guitar')), '.bin written');
         const after = await readJson([...p.analysisDir, 'analysis.json']);
         assert(validateAnalysis(after).length === 0 && JSON.stringify(after.intensity) === JSON.stringify(analysis.intensity), 'analysis.json intensity unchanged');
       } finally {
-        terminateWorker('analysis');
+        terminateWorker(worker);
       }
     });
 
-    test('an/follower-ref with stem bass: the -bass reference, entry and profile, intensity.parts.bass; guitar untouched', async () => {
+    for (const { profile, worker, args, tag } of PROFILES) test(`an/follower-ref with stem bass: the -bass reference, entry and profile, intensity.parts.bass; guitar untouched (${profile})`, async () => {
+      const song = songs[profile];
       assert(song, 'stage B did not run');
       const { songId, p, stemPaths, frames } = song;
       const name = followerRefFile(44100, MODEL, 'bass');
@@ -282,21 +298,21 @@
       const guitarSha = await sha256Hex(await readFile(p.followerRef(44100, MODEL, 'guitar')));
       const before = await readJson([...p.analysisDir, 'analysis.json']);
       assert(JSON.stringify(Object.keys(before.intensity.parts)) === '["guitar"]', 'only the guitar part before');
-      const client = freshWorker('analysis');
+      const client = freshWorker(worker);
       let r;
       let again;
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
+        await client.call(OP.AN_INIT, { modelSource: 'local', ...args });
         const t0 = performance.now();
         r = await client.call(OP.AN_FOLLOWER_REF, { songId, modelId: MODEL, stem: 'bass', stemPaths, frames, sr: 44100, dir: p.analysisDir });
-        metric('followerRefOp.bass.ms', round(performance.now() - t0, 0), 'ms');
+        metric(`${tag}followerRefOp.bass.ms`, round(performance.now() - t0, 0), 'ms');
         // The reference, its entry and its header.
         assert(r.stem === 'bass', `result stem ${r.stem}`);
         assert(JSON.stringify(r.followerRef) === JSON.stringify({ sr: 44100, featureVersion: FEATURE_VERSION, modelId: MODEL, stem: 'bass', file: `analysis/a1/${name}` }), `followerRef ${JSON.stringify(r.followerRef)}`);
         assert(JSON.stringify(p.file(r.followerRef.file)) === JSON.stringify(p.followerRef(44100, MODEL, 'bass')), 'the file is songs.paths().followerRef(…, bass)');
         const bin = await readFile(p.followerRef(44100, MODEL, 'bass'));
         const ref = decodeRef(bin);
-        metric('bass.followerRef.bytes', bin.byteLength);
+        metric(`${tag}bass.followerRef.bytes`, bin.byteLength);
         assert(ref.nRef === Math.ceil(frames / 882) && ref.meta.modelId === MODEL && ref.meta.stem === 'bass' && ref.meta.songId === songId, `ref header ${JSON.stringify({ nRef: ref.nRef, modelId: ref.meta.modelId, stem: ref.meta.stem })}`);
         assert(ref.meta.profile.id === 'bass' && ref.meta.onsetRawF === true && ref.onsetRawF?.length === ref.nRef, `profile ${JSON.stringify(ref.meta.profile)}, onsetRawF ${ref.onsetRawF?.length}`);
         // analysis.json: parts.bass per bar; parts.guitar and the rest of the table unchanged (same JSON).
@@ -308,8 +324,8 @@
         assert(parts.bass.onsetRate.length === nBars && parts.bass.activeFrac.length === nBars, 'parts.bass per bar');
         assert(JSON.stringify(parts.bass.onsetRate) === JSON.stringify(r.instrumentOnsetRate) && JSON.stringify(parts.bass.onsetRate) === JSON.stringify(ref.instrumentOnsetRate), 'parts.bass = the result = the .bin header');
         const intro = parts.bass.activeFrac.slice(0, 4);
-        metric('bass.activeFrac.intro', JSON.stringify(intro.map((v) => round(v, 3))));
-        metric('bass.onsetRate.introMean', round(parts.bass.onsetRate.slice(0, 4).reduce((sum, v) => sum + v, 0) / 4));
+        metric(`${tag}bass.activeFrac.intro`, JSON.stringify(intro.map((v) => round(v, 3))));
+        metric(`${tag}bass.onsetRate.introMean`, round(parts.bass.onsetRate.slice(0, 4).reduce((sum, v) => sum + v, 0) / 4));
         assert(intro.every((v) => v > 0.5), 'the bass plays the intro');
         song.bassParts = parts.bass; // compared with an/regrid's on the same grid below
         assert(JSON.stringify({ ...after.intensity, parts: { guitar: parts.guitar } }) === JSON.stringify(before.intensity), 'the guitar part and the rest of the intensity table are unchanged');
@@ -322,24 +338,25 @@
         again = await readJson([...p.analysisDir, 'analysis.json']);
         assert(JSON.stringify(again.intensity.parts) === JSON.stringify(parts), 'an/follower-ref for guitar keeps intensity.parts.bass and gives the same guitar rates');
       } finally {
-        terminateWorker('analysis');
+        terminateWorker(worker);
       }
     });
 
-    test('an/regrid with stems re-runs stage B and the reference on the rebuilt grid', async () => {
+    for (const { profile, worker, args, tag } of PROFILES) test(`an/regrid with stems re-runs stage B and the reference on the rebuilt grid (${profile})`, async () => {
+      const song = songs[profile];
       assert(song, 'stage B did not run');
       const { songId, p, stemPaths, frames, analysis } = song;
       const mix = await loadWav('/_testsongs/basic/mix.wav');
       await writeFile(p.mix, encodeS16(mix.channels));
-      const client = freshWorker('analysis');
+      const client = freshWorker(worker);
       let r;
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
+        await client.call(OP.AN_INIT, { modelSource: 'local', ...args });
         const t0 = performance.now();
         r = await client.call(OP.AN_REGRID, { songId, dir: p.analysisDir, modelId: MODEL, stem: 'guitar', stemPaths, frames, mixPath: p.mix, user: USER });
-        metric('regrid.withStageBMs', round(performance.now() - t0, 0), 'ms');
+        metric(`${tag}regrid.withStageBMs`, round(performance.now() - t0, 0), 'ms');
       } finally {
-        terminateWorker('analysis');
+        terminateWorker(worker);
       }
       const { followerRef, ...a } = r;
       assert(validateAnalysis(a).length === 0, `regrid: ${validateAnalysis(a).slice(0, 3).join('; ')}`);
@@ -351,22 +368,23 @@
       assert(JSON.stringify(Object.keys(a.intensity.parts)) === '["guitar"]', `parts after regrid ${JSON.stringify(Object.keys(a.intensity.parts ?? {}))}`);
     });
 
-    test('an/regrid with stem bass: stage B on the rebuilt grid builds only the bass reference and part; chords, key and jump as the guitar run', async () => {
+    for (const { profile, worker, args, tag } of PROFILES) test(`an/regrid with stem bass: stage B on the rebuilt grid builds only the bass reference and part; chords, key and jump as the guitar run (${profile})`, async () => {
+      const song = songs[profile];
       assert(song, 'stage B did not run');
       const { songId, p, stemPaths, frames, analysis } = song;
       const name = followerRefFile(44100, MODEL, 'bass');
       await remove(p.followerRef(44100, MODEL, 'bass'));
       assert(!(await exists(p.followerRef(44100, MODEL, 'bass'))), 'no bass reference before');
       const guitarSha = await sha256Hex(await readFile(p.followerRef(44100, MODEL, 'guitar')));
-      const client = freshWorker('analysis');
+      const client = freshWorker(worker);
       let r;
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
+        await client.call(OP.AN_INIT, { modelSource: 'local', ...args });
         const t0 = performance.now();
         r = await client.call(OP.AN_REGRID, { songId, dir: p.analysisDir, modelId: MODEL, stem: 'bass', stemPaths, frames, mixPath: p.mix, user: USER });
-        metric('regrid.bassMs', round(performance.now() - t0, 0), 'ms');
+        metric(`${tag}regrid.bassMs`, round(performance.now() - t0, 0), 'ms');
       } finally {
-        terminateWorker('analysis');
+        terminateWorker(worker);
       }
       const { followerRef, ...a } = r;
       assert(validateAnalysis(a).length === 0, `regrid bass: ${validateAnalysis(a).slice(0, 3).join('; ')}`);
@@ -397,7 +415,8 @@
       assert(JSON.stringify(parts.bass) === JSON.stringify(song.bassParts), 'parts.bass = an/follower-ref\'s on the same grid');
     });
 
-    test('jump diagnostics in the page: block reasons and the strict §A5.3 reading', async () => {
+    if (desktop) test('jump diagnostics in the page: block reasons and the strict §A5.3 reading', async () => {
+      const song = songs.desktop;
       assert(song, 'stage B did not run');
       const { stems, analysis, frames, truth } = song;
       const plan = loadCqtPlan(planBytes);
