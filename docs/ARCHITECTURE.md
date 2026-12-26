@@ -295,7 +295,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 
 | Path | Shape | Writer |
 |---|---|---|
-| `library` | `SongSummary[]` (`{songId, title, durationS, bpm, modelId, bytes, status, fileName}`; the filter matches title or file name) | `song-store.js`, `import/pipeline.js` |
+| `library` | `SongSummary[]` (`{songId, title, durationS, bpm, modelId, bytes, status, fileName, stage, error?}`; the filter matches title or file name; `stage` is what an unfinished import does next) | `song-store.js`, `import/pipeline.js` |
 | `imports` | `Record<jobId, {jobId, kind, status, fileName, title, songId, stage, value, max, label, stages, error?}>`: `kind` import/resume/repair/regrid; `status` queued/running/paused/cancelling/failed; `stages[id] = {state, value, max, label}` with `state` waiting/running/paused/done/skipped/failed/cancelled and `value: null` = indeterminate (separation and stage A run in parallel, so one `stage` cannot describe a card); on phones and tablets also `question`, `note`, `keepOpen`, `songOpen` and `reload` for the card (§15.5) | `import/pipeline.js` |
 | `song` | `{songId, title, modelId, instrument, instrumentStem, stems: StemName[], stageB: string, durationS} \| null`; `instrument` is the normalized setting the song was opened with, and `instrumentStem` its stem | `play/session.js` |
 | `transport` | `{state: 'stopped'|'count-in'|'playing'|'paused', x, a, bar, beat, section, rate, tempoPct}` (updated ≤ 10 Hz; views read precise position from `session.position()` in rAF). While paused or stopped, `x`, `a`, `bar`, `beat` and `section` are the **resume** position (`planner.resumeX`), not the audible tail, because a pause or seek lands `L_sched` ahead | `play/session.js` |
@@ -713,7 +713,7 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 | `an/stage-a` | `mixPath` instead of `pcm` | reads the song in blocks |
 | `an/stage-b` | `modelId: 'mix'`, `stemPaths: {mix}` | chords and jump points from the full mix |
 | `an/throttle` | `{paused}` → `{}` | the worker waits between windows and runs |
-| `io/write` | `{path, buffer}` or `{path, file}` → `{bytes}` | writes a large file through `<name>.tmp`; one write per path at a time; a short count or an `InvalidStateError` from a write fails as `disk-full` |
+| `io/write` | `{path, buffer}` or `{path, file}` → `{bytes}` | writes a large file through `<name>.tmp`; one write per path at a time; a short count or an `InvalidStateError` from a write fails with a `QuotaExceededError` |
 
 The analysis worker is the only writer of `analysis.json`; the main thread's SongStore is the only writer of `manifest.json` and patches `followerRefs` and `analysis.stageB` from these results.
 
