@@ -328,7 +328,11 @@ No browser on iOS has Web MIDI, Web Bluetooth, WebHID or WebUSB, so a pedal has 
 
 ### Microphone
 
-Call `holdMic()` before `getUserMedia()` and release it with the microphone: WebKit refuses the microphone while the audio session is set to `playback`.
+`openInstrumentInput()` in `js/audio/input.js` is the only place that calls `getUserMedia()`. It calls `holdMic()` first, because WebKit refuses the microphone while the audio session is set to `playback`; call the input's `release()` after its tracks have stopped.
+
+A track can stop giving sound while its stream is open, for example during a call. `store.input.silent` says so: hold the follower, end a take or a measurement, and never score what came in meanwhile.
+
+No text may tell a player to use the speaker of a phone or tablet with Follow mode: the microphone hears the band and the follower loses the player.
 
 ### Mixer and Signal Chain
 
