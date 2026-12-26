@@ -291,6 +291,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 | `cues` | `{pending: {cue, edgeId, label, atBar, section, landBar, status}[], vamping: boolean, status: string}` (`section` = the target section index, for a vamp the current one; the sections strip marks it with `data-queued`, falling back to `label`, then `atBar`, when it is absent). `atBar` is the 0-based cut bar line; entries stay until the edge **passes**; a `requested` entry has `edgeId: ''` while the engine request resolves; entry `status` is `requested`/`ready`/`committed`; the top-level `status` is the `#cue-status` text | `nav/cue-router.js` |
 | `improv` | `{enabled, intensity: number, lastDecision: string, level, intensityFollow}` (`level` is low, mid or high) | `nav/improviser.js` |
 | `footswitch` | `{devices: {key, name, source, status, last}[], learning: Cue \| null}` | `input/footswitch-service.js` |
+| `audioLife` | `{state: 'running'}`: what the system does to the sound | none yet: only the starting value of `js/app.js` |
 
 ### 2.4 Shell
 
@@ -1652,7 +1653,7 @@ Also in the host section: `wa-card > :is(h2, h3)[slot="header"] { margin: 0; }`,
 - It starts `serve.py --port 0` with `$S/models`, `$S/testsongs` and `$S/refdata`, and uses the persistent profile `$S/pw-profiles/<NAME>` (default NAME = the filter, or `all`; Chrome Beta uses `beta-<NAME>`).
 - A page test is `test/browser/*.html`; the runner waits for `window.__testResult`, for at most the seconds in `<meta name="test-timeout" content="…">` (default 120). A spec is `test/browser/specs/*.spec.mjs` with `export default async ({page, context, baseURL, startServer, launch, log, withFull}) => result` and an optional `export const timeout`.
 - Every page gets `localStorage['session.dev.modelSource'] = 'local'` and `__SESSION_TEST_ENV__ = {withFull, modelSource}` through an init script.
-- Any `error`-level console message, uncaught page error or crash fails the test. The exceptions are a 404 for `/favicon.ico` and, on a page whose host is not `localhost`, a failed request to the kit's icon host (`classifyConsole`).
+- Any `error`-level console message, uncaught page error or crash fails the test. The exceptions (`classifyConsole`) are a 404 for `/favicon.ico`, the imports inside the kit's stylesheets that isolation blocks (AGENTS.md "Isolation") and, on a page whose host is not `localhost`, a failed request to the kit's icon host.
 - It prints one JSON line per test and a summary, writes `$S/results/<test>.json` and exits 1 on any failure. `SESSION_STEPS` runs only the matching steps of a spec, and a spec none of whose steps match fails.
 
 **Page harness** (`test/browser/harness.js`): `test`, `assert`, `approx`, `metric`, `log`, `finish()` (sets `window.__testResult = {ok, failures, metrics, logs, tests}`), `loadWav(url)` and `loadF32(url)`.

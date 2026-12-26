@@ -536,7 +536,7 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
     check(m.tooltip, 'wa-tooltip is not defined after the mount (data-wa-preload on the late-added #app was not honoured)');
     check(m.preload === 12 && m.undefinedTags.length === 0, `preload tags not defined: ${JSON.stringify(m)}`);
     check(m.notDefined === 0, `${m.notDefined} undefined elements after the mount`);
-    // mountSession() gives up waiting after 2 s; a warm mount near that means a tag never became defined.
+    // mountSession() waits 2 s more after the last tag that came; a warm mount near that means that one never came.
     check(m.mountMs !== null && m.mountMs < 1500, `warm mountSession() took ${m.mountMs} ms`);
   });
 
