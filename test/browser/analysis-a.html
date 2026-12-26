@@ -11,11 +11,14 @@
   <p>ONNX parity of Beat This! and LinkSeg against the scout's onnxruntime-CPU fixtures
     (<code>/_refdata/analysis/</code>), stage A in the analysis worker on the synthetic songs
     <code>basic</code>, <code>drift</code> and <code>waltz</code> (<code>/_testsongs/</code>) against their
-    truth, <code>an/regrid</code> with a tempo scale, and <code>an/init</code> thread counts.
-    Run it with <code>node tools/run-browser-tests.mjs analysis-a</code>.</p>
+    truth, <code>an/regrid</code> with a tempo scale, and <code>an/init</code> thread counts. All of it once more as a
+    phone does it: in the import worker, with the profile <code>light</code> and the mix from its file, and also on a
+    medley of more than five minutes.
+    Run it with <code>node tools/run-browser-tests.mjs analysis-a</code>. For development, <code>?profile=light</code> or
+    <code>?profile=desktop</code> runs one of the two.</p>
   <output id="status">running…</output>
   <script type="module">
-    import { test, assert, metric, log, finish, loadF32, loadWav, fetchBytes, sha256Hex } from './harness.js';
+    import { test, assert, metric, log, finish, params, loadF32, loadWav, fetchBytes, sha256Hex } from './harness.js';
     import { MODELS, modelUrl } from '../../js/contracts/models.js';
     import { importOrt } from '../../js/util/ort.js';
     import { OP, EVT } from '../../js/contracts/messages.js';
@@ -28,9 +31,21 @@
     import { beatThisWindow } from '../../js/analysis/beatthis.js';
     import { runLinkSeg } from '../../js/analysis/linkseg.js';
     import { beatFMeasure } from '../../js/analysis/grid-build.js';
+    import { LIMITS } from '../../shared/device.js';
 
     const REF = '/_refdata/analysis/';
     const SONGS = ['basic', 'drift', 'waltz'];
+    const { threads, maxPages, beatFrames, linkseg } = LIMITS.low;
+    /** Per profile: the worker, the arguments of `an/init`, the songs, and the prefix of the metrics. */
+    const PROFILES = [
+      { profile: 'desktop', worker: 'analysis', args: { numThreads: 4 }, songs: SONGS, tag: '' },
+      {
+        profile: 'light', worker: 'import', args: { profile: 'light', numThreads: threads, maxPages, beatFrames, linkseg },
+        songs: [...SONGS, 'basic+drift+basic'], tag: 'light.',
+      },
+    ].filter(({ profile }) => profile === (params.get('profile') ?? profile));
+    const desktop = PROFILES[0].profile === 'desktop';
+    const HEAP_MIB = 320;
     const PARITY_TOL = 1e-3;
     const USER = { meter: null, tempoScale: 1, downbeatShift: 0 };
 
@@ -44,7 +59,7 @@
 
     let ort = null;
     const sessions = {};
-    /** @type {Record<string, {analysis: any, ms: number, info: any, frames: number, truth: any, channels: Float32Array[]}>} */
+    /** @type {Record<string, {analysis: any, songId: string, frames: number, channels: Float32Array[]}>} */
     const stageA = {};
     const songIds = new Set();
 
@@ -58,7 +73,7 @@
       });
     }
 
-    test('ORT and the models load on the WASM EP (page)', async () => {
+    if (desktop) test('ORT and the models load on the WASM EP (page)', async () => {
       assert(globalThis.crossOriginIsolated === true, 'not cross-origin isolated');
       ort = await importOrt({ source: 'local' }); // the vendored entry, its binary from /_models
       ort.env.logLevel = 'error';
@@ -69,7 +84,7 @@
       metric('page.wasmThreads', ort.env.wasm.numThreads ?? null);
     });
 
-    test('Beat This! reproduces bt_beat / bt_down / bt_beat2 (WASM EP)', async () => {
+    if (desktop) test('Beat This! reproduces bt_beat / bt_down / bt_beat2 (WASM EP)', async () => {
       const x1 = await loadF32(`${REF}bt_in.f32`);
       const x2 = await loadF32(`${REF}bt_in2.f32`);
       const [b1, d1, b2] = await Promise.all(['bt_beat', 'bt_down', 'bt_beat2'].map((n) => loadF32(`${REF}${n}.f32`)));
@@ -84,7 +99,7 @@
       }
     });
 
-    test('LinkSeg reproduces ls_bound / ls_label / ls_bound2 / ls_apred2 (WASM EP)', async () => {
+    if (desktop) test('LinkSeg reproduces ls_bound / ls_label / ls_bound2 / ls_apred2 (WASM EP)', async () => {
       const m1 = await loadF32(`${REF}ls_in.f32`);
       const m2 = await loadF32(`${REF}ls_in2.f32`);
       const [bo, la, bo2, ap2] = await Promise.all(['ls_bound', 'ls_label', 'ls_bound2', 'ls_apred2'].map((n) => loadF32(`${REF}${n}.f32`)));
@@ -134,29 +149,57 @@
       return { truthSong, song: Math.abs(analysis.tempo.songBpm / truthSong - 1), worstLocal: worst };
     }
 
-    for (const song of SONGS) {
-      test(`stage A on ${song}`, async () => {
+    /** A test song, or several of them one after the other ('basic+drift'), each up to the end of its last bar. */
+    async function loadSong(name) {
+      const parts = await Promise.all(name.split('+').map(async (song) => {
         const truth = await (await fetch(`/_testsongs/${song}/truth.json`)).json();
-        const wav = await loadWav(`/_testsongs/${song}/mix.wav`);
-        assert(wav.sampleRate === 44100, `sampleRate ${wav.sampleRate}`);
-        const frames = wav.channels[0].length;
-        const pcm = pcmFromChannels(wav.channels);
-        const songId = truth.songId;
+        const { channels, sampleRate } = await loadWav(`/_testsongs/${song}/mix.wav`);
+        assert(sampleRate === 44100, `sampleRate ${sampleRate}`);
+        return { truth, channels };
+      }));
+      if (parts.length === 1) return parts[0];
+      const truth = { ...parts[0].truth, beats: [], downbeats: [], bars: [], sections: [], tempoCurve: { bpm: [] } };
+      const cuts = parts.map((p) => Math.min(p.channels[0].length, Math.round(p.truth.bars.at(-1).end * 44100)));
+      const channels = [0, 1].map(() => new Float32Array(cuts.reduce((a, b) => a + b)));
+      let at = 0;
+      parts.forEach((p, i) => {
+        const t0 = at / 44100;
+        const later = (rows) => rows.map((x) => ({ ...x, start: x.start + t0, end: x.end + t0 }));
+        const n = p.truth.beats.filter((t) => t < cuts[i] / 44100 - 0.05).length;
+        truth.beats.push(...p.truth.beats.slice(0, n).map((t) => t + t0));
+        truth.tempoCurve.bpm.push(...p.truth.tempoCurve.bpm.slice(0, n));
+        truth.downbeats.push(...p.truth.bars.map((b) => b.start + t0));
+        truth.sections.push(...later(p.truth.sections.map((x) => ({ ...x, startBar: x.startBar + truth.bars.length }))));
+        truth.bars.push(...later(p.truth.bars));
+        channels.forEach((x, c) => x.set(p.channels[c].subarray(0, cuts[i]), at));
+        at += cuts[i];
+      });
+      return { truth, channels };
+    }
+
+    for (const { profile, worker, args, songs, tag } of PROFILES) for (const [i, name] of songs.entries()) {
+      const song = tag + name;
+      test(`stage A on ${name} (${profile})`, async () => {
+        const { truth, channels } = await loadSong(name);
+        const frames = channels[0].length;
+        const songId = tag === '' ? truth.songId : `f4${'0'.repeat(61)}${i}`;
         songIds.add(songId);
-        const dir = songPaths(songId).analysisDir;
-        const client = freshWorker('analysis');
+        const p = songPaths(songId);
+        const dir = p.analysisDir;
+        if (tag) await writeFile(p.mix, encodeS16(channels));
+        const client = freshWorker(worker);
         try {
           const tInit = performance.now();
-          const init = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
+          const init = await client.call(OP.AN_INIT, { modelSource: 'local', ...args });
           metric(`${song}.initMs`, round(performance.now() - tInit, 1), 'ms');
           let info = null;
           const stages = new Set();
           const t0 = performance.now();
-          const analysis = await client.call(OP.AN_STAGE_A, { songId, pcm, frames, dir, user: USER }, {
+          const { heapBytes, ...analysis } = await client.call(OP.AN_STAGE_A, { songId, ...(tag ? { mixPath: p.mix } : { pcm: pcmFromChannels(channels) }), frames, dir, user: USER }, {
             onEvent: (d) => { stages.add(d.stage); if (d.info) info = d.info; },
           });
           const ms = performance.now() - t0;
-          stageA[song] = { analysis, ms, info, frames, truth, channels: wav.channels };
+          stageA[song] = { analysis, songId, frames, channels };
           log(song, 'info', info);
           log(song, 'sections', analysis.sections.map((s) => `${s.name}[${s.group}] ${s.startBar}-${s.endBar}`).join(', '));
           const problems = validateAnalysis(analysis);
@@ -182,43 +225,48 @@
           metric(`${song}.gridFlags`, JSON.stringify({ uncertain: analysis.gridFlags.uncertain, fMeasure: analysis.gridFlags.fMeasure, nearBound: analysis.gridFlags.nearBound }));
           if (info?.ms) for (const [k, v] of Object.entries(info.ms)) metric(`${song}.ms.${k}`, round(v, 1), 'ms');
           metric(`${song}.workerThreads`, info?.threads ?? null);
-          assert(init.numThreads === 4, `an/init numThreads ${init.numThreads}`);
+          metric(`${song}.heapMiB`, round(heapBytes / 2 ** 20, 0), 'MiB');
+          assert(init.numThreads === args.numThreads && info.threads === args.numThreads, `threads ${init.numThreads}, ${info.threads}`);
+          assert(!tag || heapBytes <= HEAP_MIB * 2 ** 20, `${song}: a heap of ${heapBytes / 2 ** 20} MiB > ${HEAP_MIB}`);
+          const how = analysis.beats.length > (args.linkseg?.whole ?? Infinity) ? 'linkseg-windows' : undefined;
+          assert(analysis.info?.sections === how, `${song}: sections by ${JSON.stringify(analysis.info)}, expected ${how}`);
           assert(beatF >= 0.9, `${song}: beat F ${beatF} < 0.90`);
           assert(downF >= 0.8, `${song}: downbeat F ${downF} < 0.80`);
           assert(analysis.meter === truth.meter, `${song}: meter ${analysis.meter} != ${truth.meter}`);
           assert(analysis.sectionsSource === 'linkseg', `${song}: sections from ${analysis.sectionsSource} (${info?.linksegError})`);
           if (recall < 0.6) log(`${song}: section recall ${recall} is below the expected 0.6`);
-          if (song === 'basic') assert(ms <= 20000, `stage A of basic took ${ms} ms > 20 s`);
-          // songBpm and every localBpm within 0.5 % of the truth tempo curve.
+          if (name === 'basic') assert(ms <= 20000, `stage A of basic took ${ms} ms > 20 s`);
+          // songBpm and every localBpm within 0.5 % of the truth tempo curve, which jumps where the songs of a medley meet.
+          // The shorter windows of the light profile move single beats a little, so there a localBpm may be 1 % off.
           const te = tempoVsTruth(analysis, truth);
           metric(`${song}.truthSongBpm`, round(te.truthSong, 4));
           metric(`${song}.songBpmErrPct`, round(100 * te.song, 3), '%');
           metric(`${song}.localBpmWorstErrPct`, round(100 * te.worstLocal, 3), '%');
           assert(te.song <= 0.005, `${song}: songBpm ${analysis.tempo.songBpm} is ${round(100 * te.song, 3)} % off the truth ${round(te.truthSong, 4)}`);
-          assert(te.worstLocal <= 0.005, `${song}: a localBpm is ${round(100 * te.worstLocal, 3)} % off the truth tempo curve`);
+          if (!name.includes('+')) assert(te.worstLocal <= (tag ? 0.01 : 0.005), `${song}: a localBpm is ${round(100 * te.worstLocal, 3)} % off the truth tempo curve`);
         } finally {
-          terminateWorker('analysis');
+          terminateWorker(worker);
         }
       });
     }
 
-    test('an/regrid: tempoScale 2 doubles the beats, tempoScale 1 restores the grid', async () => {
-      const a = stageA.basic;
+    for (const { profile, worker, args: init, tag } of PROFILES) test(`an/regrid: tempoScale 2 doubles the beats, tempoScale 1 restores the grid (${profile})`, async () => {
+      const a = stageA[`${tag}basic`];
       assert(a, 'stage A of basic did not run');
-      const songId = a.truth.songId;
+      const { songId } = a;
       const p = songPaths(songId);
       await writeFile(p.mix, encodeS16(a.channels));
-      const client = freshWorker('analysis');
+      const client = freshWorker(worker);
       try {
-        await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: 4 });
+        await client.call(OP.AN_INIT, { modelSource: 'local', ...init });
         const args = { songId, dir: p.analysisDir, modelId: null, stemPaths: null, frames: a.frames, mixPath: p.mix };
         const t0 = performance.now();
         const x2 = await client.call(OP.AN_REGRID, { ...args, user: { meter: null, tempoScale: 2, downbeatShift: 0 } });
-        metric('regrid.x2Ms', round(performance.now() - t0, 0), 'ms');
+        metric(`${tag}regrid.x2Ms`, round(performance.now() - t0, 0), 'ms');
         const n1 = a.analysis.beats.length;
         const n2 = x2.beats.length;
-        metric('regrid.beatsBefore', n1);
-        metric('regrid.beatsX2', n2);
+        metric(`${tag}regrid.beatsBefore`, n1);
+        metric(`${tag}regrid.beatsX2`, n2);
         assert(Math.abs(n2 - 2 * n1) <= 1, `tempoScale 2: ${n2} beats, expected 2 × ${n1} ± 1`);
         assert(validateAnalysis(x2).length === 0, `regrid ×2: ${validateAnalysis(x2).slice(0, 3).join('; ')}`);
         assert(x2.gridFlags.user.tempoScale === 2, 'gridFlags.user.tempoScale');
@@ -229,28 +277,28 @@
         assert(JSON.stringify(x1.beats) === JSON.stringify(a.analysis.beats), 'tempoScale 1 does not restore the stage-A beats');
         assert(JSON.stringify(x1.beatInBar) === JSON.stringify(a.analysis.beatInBar), 'tempoScale 1 does not restore beatInBar');
         const m3 = await client.call(OP.AN_REGRID, { ...args, user: { meter: 3, tempoScale: 1, downbeatShift: 1 } });
-        metric('regrid.meter3.meter', m3.meter);
+        metric(`${tag}regrid.meter3.meter`, m3.meter);
         assert(m3.meter === 3 && validateAnalysis(m3).length === 0, 'meter override 3 with a downbeat shift');
       } finally {
-        terminateWorker('analysis');
+        terminateWorker(worker);
       }
     });
 
-    test('an/init honours numThreads', async () => {
+    for (const { profile, worker, args, tag } of PROFILES) test(`an/init honours numThreads (${profile})`, async () => {
       const rows = {};
       for (const n of [2, 4]) {
-        const client = freshWorker('analysis');
+        const client = freshWorker(worker);
         try {
-          const r = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: n, warmup: true });
-          const again = await client.call(OP.AN_INIT, { modelSource: 'local', numThreads: n + 1 });
+          const r = await client.call(OP.AN_INIT, { modelSource: 'local', ...args, numThreads: n, warmup: true });
+          const again = await client.call(OP.AN_INIT, { modelSource: 'local', ...args, numThreads: n + 1 });
           rows[n] = r;
-          metric(`threads.${n}.reported`, r.numThreads);
-          metric(`threads.${n}.pthreadWorkers`, r.pthreads);
+          metric(`${tag}threads.${n}.reported`, r.numThreads);
+          metric(`${tag}threads.${n}.pthreadWorkers`, r.pthreads);
           assert(r.honoured === true && r.numThreads === n, `an/init ${n}: ${JSON.stringify(r)}`);
           assert(again.honoured === false && again.numThreads === n, `second an/init changed the thread count: ${JSON.stringify(again)}`);
           assert(r.crossOriginIsolated === true, 'worker not isolated');
         } finally {
-          terminateWorker('analysis');
+          terminateWorker(worker);
         }
       }
       assert(rows[4].pthreads - rows[2].pthreads === 2, `pthread workers ${rows[2].pthreads} (2 threads) vs ${rows[4].pthreads} (4 threads)`);
