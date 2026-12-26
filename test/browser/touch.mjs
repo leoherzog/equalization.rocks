@@ -1,7 +1,6 @@
 // Finger gestures for the browser specs, sent through CDP (Playwright's own touchscreen can only tap), and three
-// checks of what a gesture or a layout did to the page. The page needs a context with `hasTouch`:
-//
-//   launch({ contextOptions: { baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } })
+// checks of what a gesture or a layout did to the page. The page needs a touch screen: `export const device = 'phone'`
+// or 'tablet' in the spec, or `launch({ device: 'phone' })`.
 //
 // A target is a point { x, y } in the window or a Playwright selector, which stands for the middle of its element
 // ('#tempo [part~="thumb"]': CSS selectors pierce open shadow roots).

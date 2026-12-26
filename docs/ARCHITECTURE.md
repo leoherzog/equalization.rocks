@@ -1822,7 +1822,7 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Area | Unit (`node --test …`) | Browser (`run-browser-tests.mjs …`) |
 |---|---|---|
 | Contracts | `contracts` (the `instruments.js` rules included) | — |
-| Modules of all tabs (`shared/`) | `shared`, `wake-lock` | — |
+| Modules of all tabs (`shared/`) | `shared`, `wake-lock`, `touch-sliders` | `touch-sliders` |
 | Vendored files | `vendor` | — |
 | Dev server, runners, browser lock | `runner`, `pw-lock` | `smoke` |
 | Seeded songs, fakes | `seed` | `ios-paths` |

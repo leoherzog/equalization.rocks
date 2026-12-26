@@ -55,7 +55,7 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     log(`${name}: ${Date.now() - t0} ms`);
   };
 
-  const phone = await launch({ contextOptions: { baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } });
+  const phone = await launch({ device: 'phone', contextOptions: { baseURL } });
   const page = phone.pages()[0] ?? await phone.newPage();
   const value = (slider) => page.evaluate((s) => document.querySelector(s).value, slider);
   const scrollY = () => page.evaluate(() => Math.round(window.scrollY));
