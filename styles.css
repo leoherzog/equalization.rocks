@@ -116,14 +116,16 @@ wa-card > :is(h2, h3)[slot="header"] {
 
 /* The Master card wraps below the strips rather than leave room for fewer than two of them. */
 #mx-desk {
-  --content-percentage: calc(2 * 10rem + var(--wa-space-s));
+  --strip-width: 10rem;
+  --fader-length: 7rem;
+  --content-percentage: min(100%, 2 * var(--strip-width) + var(--wa-space-s));
 }
 
 /* Condensed control labels and the 7rem faders below let whole strips fit in a 900px-tall window, and the narrow button
    padding fits Mute and Solo side by side. */
 .strip {
   flex: none;
-  width: 10rem;
+  width: var(--strip-width);
   --spacing: var(--wa-space-s);
   --wa-form-control-label-line-height: var(--wa-line-height-condensed);
   --wa-form-control-padding-inline: var(--wa-space-s);
@@ -136,7 +138,7 @@ wa-card > :is(h2, h3)[slot="header"] {
 
 /* A vertical wa-slider's track is a fixed length in its shadow styles; the host height does not change it. */
 .fader::part(track) {
-  height: 7rem;
+  height: var(--fader-length);
 }
 
 /* Matches the wa-gap-xs between each master meter and its L or R, so the labels share a baseline with Volume. */
@@ -147,7 +149,7 @@ wa-card > :is(h2, h3)[slot="header"] {
 meter.level {
   writing-mode: vertical-lr;
   direction: rtl;
-  inline-size: 7rem;
+  inline-size: var(--fader-length);
   block-size: 0.5rem;
   border: 0;
   border-radius: var(--wa-border-radius-pill);
@@ -401,3 +403,132 @@ td wa-button-group::part(button-group) {
 /* === Touch: Signal Chain === */
 
 /* === Touch: Mixer === */
+
+@media (pointer: coarse) {
+  #mx-reload::part(dropzone),
+  #mx-resplit::part(dropzone) {
+    min-block-size: 2.75rem;
+  }
+
+  /* The finger's area around a thumb reaches the button above or below its slider, which would lose taps to it. */
+  .strip wa-button {
+    position: relative;
+    z-index: 1;
+  }
+}
+
+/* The compact desk, for a touch screen without room for whole strips. mixer.js draws it under the same condition. */
+@media (pointer: coarse) and ((width < 48rem) or (height < 50rem)) {
+  #mx-desk {
+    --strip-width: 5.5rem;
+    --fader-length: clamp(7rem, 100vh - 22rem, 16rem);
+  }
+
+  .strip {
+    --spacing: var(--wa-space-2xs);
+  }
+
+  /* Without its label the fader is as narrow as its track. */
+  .fader {
+    margin-inline: var(--wa-space-xs);
+  }
+
+  .fader::part(slider) {
+    margin-block-end: 0;
+  }
+
+  /* The name is as wide as the strip. */
+  .strip h2 {
+    inline-size: 100%;
+  }
+
+  .strip wa-button {
+    display: block;
+    --wa-form-control-height: 2.75rem;
+    --wa-form-control-padding-inline: var(--wa-space-2xs);
+  }
+
+  .strip wa-button::part(label) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* The strips scroll below the toolbar, which is one row: its groups dissolve into it, and only the status takes a
+     second one. */
+  #mx-toolbar {
+    position: sticky;
+    inset-block-start: var(--header-top, 0px);
+    z-index: 2;
+    gap: var(--wa-space-2xs);
+    padding-block: var(--wa-space-2xs);
+    background: var(--wa-color-surface-default);
+  }
+
+  #mx-toolbar :is([class*="wa-cluster"], [class*="wa-flank"]):not([slot]) {
+    display: contents;
+  }
+
+  #mx-toolbar :is(wa-button, wa-file-input) {
+    flex: none;
+  }
+
+  /* The timecode stands over the seek bar, which then gets the whole width between the buttons. */
+  #mx-toolbar #mx-position {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: var(--wa-space-2xs);
+    min-inline-size: 0;
+    margin-inline: var(--wa-space-xs);
+  }
+
+  #mx-position > * {
+    flex: none;
+    min-inline-size: 0;
+    text-align: center;
+  }
+
+  #mx-clock {
+    font-size: var(--wa-font-size-s);
+  }
+
+  #mx-unpack {
+    order: 1;
+    flex: 0 0 100%;
+  }
+
+  :is(#mx-start, #mx-stop)::part(button) {
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    padding: 0;
+  }
+
+  :is(#mx-start, #mx-stop) wa-icon {
+    margin-inline-end: 0;
+  }
+
+  :is(#mx-reload, #mx-resplit)::part(dropzone) {
+    inline-size: 2.75rem;
+    padding: 0;
+  }
+
+  /* The icons, and the place of a fader, stand for these words, which screen readers still say. */
+  :is(#mx-start, #mx-stop, .fader)::part(label),
+  #mx-toolbar [slot="dropzone"] > span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* An opened panel leaves the faders in view on a phone that stands, and lies right below the toolbar on one that lies. */
+  #mx-panel {
+    scroll-margin-block-start: max(4rem, 100vh - 24rem);
+  }
+
+  #mx-panel .wa-grid {
+    --min-column-size: 18rem;
+  }
+}
