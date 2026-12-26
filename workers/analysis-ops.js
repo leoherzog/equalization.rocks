@@ -140,6 +140,8 @@ async function throttle(/** @type {{ paused?: boolean }} */ { paused } = {}) {
 
 /** Settles when an/throttle lets go; rejects with the signal's reason when the job is cancelled meanwhile. */
 async function waitIfPaused(/** @type {AbortSignal|undefined} */ signal) {
+  // A run of the plain build is one synchronous call, so without this turn no message arrives before the last run.
+  await new Promise((go) => setTimeout(go));
   while (st.hold && !signal?.aborted) {
     const { promise } = st.hold;
     await new Promise((go) => {
@@ -292,7 +294,7 @@ async function stageA(args, ctx) {
     await writeFile(inDir(dir, 'beat-logits.f32'), res.logits.buffer);
     await writeJson(inDir(dir, 'analysis.json'), res.analysis);
   }
-  const info = { ...res.info, totalMs: performance.now() - t0, threads: st.threads, pthreads: spawned };
+  const info = { ...res.info, totalMs: performance.now() - t0, threads: st.ort.env.wasm.numThreads, pthreads: spawned };
   ctx.emit(EVT.AN_PROGRESS, { stage: AN_STAGE.SECTIONS, value: 1, max: 1, info });
   console.debug('analysis: stage A done', info);
   return { ...res.analysis, heapBytes: heapBytes() };

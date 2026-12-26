@@ -14,10 +14,11 @@ import { runChordMini, CHORDMINI } from '../../js/analysis/chords.js';
 import { ModelFetchError } from '../../js/storage/model-cache.js';
 import { validateAnalysis } from '../../js/contracts/schema.js';
 import { followerRefFile } from '../../js/contracts/instruments.js';
-import { MODELS } from '../../js/contracts/models.js';
+import { MODELS, modelOpfsPath } from '../../js/contracts/models.js';
 import { decodeRef } from '../../js/follow/reference.js';
 import { OP } from '../../js/contracts/messages.js';
 import { encodeS16, decodeS16 } from '../../js/storage/pcm-file.js';
+import { importOrt } from '../../js/util/ort.js';
 
 const MEL = 64 * 64;
 const ort = { Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } } };
@@ -239,7 +240,7 @@ test('runChordMini waits before every run', async () => {
   assert.deepEqual(waited, [0, 1, 2]);
 });
 
-describe('an/follower-ref and an/throttle (workers/analysis-ops.js)', () => {
+describe('the ops (workers/analysis-ops.js)', () => {
   /** @type {Map<string, Uint8Array>} */
   const files = new Map();
   const saved = ['navigator', 'fetch'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
@@ -315,5 +316,85 @@ describe('an/follower-ref and an/throttle (workers/analysis-ops.js)', () => {
 
     files.set('/session/v1/songs/x/guitar.s16', new Uint8Array(stem).subarray(0, 1000));
     await assert.rejects(ops[OP.AN_FOLLOWER_REF](args, ctx), /has 1000 bytes/);
+  });
+
+  test('a pause and a cancel reach an analysis while its models run', async () => {
+    const seconds = 16;
+    const mixPath = ['songs', 'x', 'mix.s16'];
+    files.set(`/session/v1/${mixPath.join('/')}`, new Uint8Array(encodeS16([0, 1].map(() => new Float32Array(seconds * 44100)))));
+    for (const { bytes, sha256, id } of [MODELS.beatthis, MODELS.linkseg]) {
+      const path = `/session/v1/${modelOpfsPath(id).join('/')}`;
+      files.set(path, new Uint8Array(bytes));
+      files.set(`${path}.json`, new TextEncoder().encode(JSON.stringify({ sha256, bytes })));
+    }
+    // Models that answer at once, as a run of the plain build does: only microtasks lie between two runs. `after` tells
+    // the event loop about a run, so what it starts arrives like a message to the worker.
+    /** @type {string[]} */ let runs = [];
+    let after = (/** @type {string} */ _) => {};
+    const ran = (/** @type {string} */ id) => {
+      runs.push(id);
+      setImmediate(after, id);
+    };
+    const linkseg = fakeLinkSeg();
+    const sessions = {
+      beatthis: {
+        async run(/** @type {any} */ { spect }) {
+          ran('beatthis');
+          const beat = Float32Array.from({ length: spect.dims[1] }, (_, i) => (i % 25 === 5 ? 6 : -8)); // 120 BPM
+          return { beat: { data: beat }, downbeat: { data: Float32Array.from(beat, (v, i) => (i % 100 === 5 ? v : -8)) } };
+        },
+      },
+      linkseg: { run: (/** @type {any} */ feeds) => { ran('linkseg'); return linkseg.run(feeds); } },
+    };
+    const { fetch } = globalThis;
+    globalThis.fetch = /** @type {any} */ (async () => new Response('x'));
+    const real = await importOrt({ build: 'wasm' });
+    globalThis.fetch = fetch;
+    const { create } = real.InferenceSession;
+    real.InferenceSession.create = async (/** @type {Uint8Array} */ { length }) => {
+      real.env.wasm.numThreads = 1; // what ORT does where threads do not work
+      return length === MODELS.beatthis.bytes ? sessions.beatthis : sessions.linkseg;
+    };
+    const { debug } = console;
+    console.debug = () => {};
+    const quiet = () => new Promise((go) => setTimeout(go, 50));
+    try {
+      // windows of 112 frames, 100 apart, so that the beats of all windows agree
+      await ops[OP.AN_INIT]({ profile: 'light', beatFrames: 112, linkseg: { whole: 8, window: 8, hop: 4 } }, ctx);
+      const args = { songId: 'a'.repeat(64), mixPath, frames: seconds * 44100, dir: ['songs', 'x', 'analysis', 'a1'] };
+      /** @type {any} */ let info = null;
+      const stageA = (/** @type {AbortSignal} */ signal) => ops[OP.AN_STAGE_A](args, { emit(/** @type {string} */ _, /** @type {any} */ d) { info = d.info; }, signal });
+
+      for (const id of ['beatthis', 'linkseg']) {
+        runs = [];
+        /** @type {(v?: any) => void} */ let paused = () => {};
+        const held = new Promise((go) => { paused = go; });
+        after = (last) => {
+          if (last !== id) return;
+          after = () => {};
+          ops[OP.AN_THROTTLE]({ paused: true }, ctx).then(paused);
+        };
+        const job = stageA(ctx.signal);
+        await held;
+        await quiet();
+        const n = runs.length;
+        assert.ok(runs.filter((x) => x === id).length <= 2, `${id}: held after ${runs}`);
+        await quiet();
+        assert.equal(runs.length, n, `${id}: a run during the pause`);
+        await ops[OP.AN_THROTTLE]({ paused: false }, ctx);
+        await job;
+        assert.ok(runs.length > n + 2, `${id}: it goes on afterwards`);
+        assert.equal(info.threads, 1, 'the threads that ORT runs, not those that were asked for');
+
+        runs = [];
+        const ctrl = new AbortController();
+        after = (last) => { if (last === id) ctrl.abort(); };
+        await assert.rejects(stageA(ctrl.signal), { name: 'AbortError' });
+        assert.ok(runs.filter((x) => x === id).length <= 2, `${id}: cancelled after ${runs}`);
+      }
+    } finally {
+      real.InferenceSession.create = create;
+      console.debug = debug;
+    }
   });
 });

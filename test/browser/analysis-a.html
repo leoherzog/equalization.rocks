@@ -13,7 +13,7 @@
     <code>basic</code>, <code>drift</code> and <code>waltz</code> (<code>/_testsongs/</code>) against their
     truth, <code>an/regrid</code> with a tempo scale, and <code>an/init</code> thread counts. All of it once more as a
     phone does it: in the import worker, with the profile <code>light</code> and the mix from its file, and also on a
-    medley of more than five minutes.
+    medley of more than five minutes, which is then paused and cancelled.
     Run it with <code>node tools/run-browser-tests.mjs analysis-a</code>. For development, <code>?profile=light</code> or
     <code>?profile=desktop</code> runs one of the two.</p>
   <output id="status">running…</output>
@@ -249,6 +249,38 @@
         }
       });
     }
+
+    for (const { worker, args, songs, tag } of PROFILES.filter((p) => p.tag)) test('a pause and a cancel reach a running analysis (light)', async () => {
+      const { songId, frames } = stageA[tag + songs.at(-1)] ?? {};
+      assert(songId, 'stage A of the medley did not run');
+      const p = songPaths(songId);
+      const client = freshWorker(worker);
+      try {
+        await client.call(OP.AN_INIT, { modelSource: 'local', ...args });
+        const ctrl = new AbortController();
+        const answer = Promise.withResolvers();
+        const runs = [];
+        const job = client.call(OP.AN_STAGE_A, { songId, mixPath: p.mix, frames, dir: p.analysisDir, user: USER }, {
+          signal: ctrl.signal,
+          onEvent: ({ stage, value }) => {
+            if (value > 0) runs.push(`${stage} ${value}`);
+            if (runs.at(-1) === 'sections 1') ctrl.abort();
+            else if (runs.length === 1) answer.resolve(client.call(OP.AN_THROTTLE, { paused: true }));
+          },
+        });
+        await Promise.race([answer.promise, job]);
+        const n = runs.length;
+        assert(n <= 2, `the pause was answered after ${runs.join(', ')}`);
+        await new Promise((go) => setTimeout(go, 1500));
+        assert(runs.length === n, `runs during the pause: ${runs.slice(n).join(', ')}`);
+        await client.call(OP.AN_THROTTLE, { paused: false });
+        const end = await job.then(() => 'finished', (e) => e.name);
+        metric(`${tag}pause.runs`, runs.join(', '));
+        assert(end === 'AbortError' && !runs.includes('sections 3'), `cancelled in the sections: ${end} after ${runs.join(', ')}`);
+      } finally {
+        terminateWorker(worker);
+      }
+    });
 
     for (const { profile, worker, args: init, tag } of PROFILES) test(`an/regrid: tempoScale 2 doubles the beats, tempoScale 1 restores the grid (${profile})`, async () => {
       const a = stageA[`${tag}basic`];
