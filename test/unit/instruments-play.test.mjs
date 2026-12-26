@@ -23,7 +23,7 @@ import { validateAnalysis } from '../../js/contracts/schema.js';
 import { mergeDeep } from '../../js/storage/song-store.js';
 import { KIND, OP } from '../../js/contracts/messages.js';
 import { ENGINE_EV, EV, on } from '../../js/contracts/events.js';
-import { SAMPLE_RATE } from '../../js/contracts/constants.js';
+import { PCM_SCALE, SAMPLE_RATE } from '../../js/contracts/constants.js';
 import { pcmViews } from '../../js/contracts/sab-layouts.js';
 import { setWorkerFactory } from '../../js/util/worker-pool.js';
 import { createStore } from '../../js/state/store.js';
@@ -322,10 +322,12 @@ registerHooks({
 });
 const { SongSession } = await import(HARNESS_SESSION);
 
-/** Each stem's samples are one constant (powers of two, exact in float32), so an overview tells whose stems it sums. */
+/** Each stem's samples are one constant, about a power of two on the int16 grid, so an overview tells whose stems it sums. */
 const LEVEL = { drums: 1 / 64, bass: 1 / 32, other: 1 / 16, vocals: 1 / 8, guitar: 1 / 4, piano: 1 / 2 };
-/** The overview's value without `part`: the sum of the other stems of the song. */
-const backing = (part, stems = STEMS_6) => stems.filter((s) => s !== part).reduce((sum, s) => sum + LEVEL[s], 0);
+/** The int16 value of a stem's samples. */
+const level16 = (/** @type {string} */ stem) => Math.round(LEVEL[stem] / PCM_SCALE);
+/** The overview's value without `part`: the sum of the other stems of the song, as the float32 that the session stores. */
+const backing = (part, stems = STEMS_6) => Math.fround(stems.filter((s) => s !== part).reduce((sum, s) => sum + level16(s), 0) * PCM_SCALE);
 /** The io worker: io/load-stems fills each stem with its LEVEL; `hold` can keep a song's load waiting. */
 const io = { /** @type {string[]} */ loads: [], /** @type {((songId: string) => Promise<void>|undefined)|null} */ hold: null };
 class StandInIo extends EventTarget {
@@ -337,7 +339,7 @@ class StandInIo extends EventTarget {
         const songId = Object.values(msg.args.paths)[0][0];
         io.loads.push(songId);
         await io.hold?.(songId);
-        for (const [stem, pcm] of Object.entries(msg.args.targets)) for (const v of pcmViews(pcm)) v.fill(LEVEL[stem]);
+        for (const [stem, pcm] of Object.entries(msg.args.targets)) for (const v of pcmViews(pcm)) v.fill(level16(stem));
       }
       this.dispatchEvent(new MessageEvent('message', { data: { kind: KIND.RES, id: msg.id, ok: true, result: {} } }));
     })();

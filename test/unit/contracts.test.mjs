@@ -971,6 +971,12 @@ describe('Pcm helpers', () => {
     assert.ok(v[0] instanceof Float32Array && v[0].length === 1000 && v[0].buffer === pcm.channels[0]);
     assert.throws(() => createPcm(-1), RangeError);
     assert.throws(() => createPcm(10, 0), RangeError);
+    assert.equal(pcm.format, 'f32');
+    const s16 = createPcm(1000, 2, undefined, { format: 's16' });
+    assert.deepEqual([s16.format, s16.sampleRate], ['s16', 44100]);
+    assert.deepEqual(s16.channels.map((b) => b.byteLength), [2000, 2000], 'half the memory');
+    assert.ok(pcmViews(s16).every((x) => x instanceof Int16Array && x.length === 1000));
+    assert.throws(() => createPcm(10, 2, undefined, { format: /** @type {any} */ ('s24') }), TypeError);
   });
 
   test('pcmFromChannels / fillAudioBuffer round trip with a fake AudioBuffer', () => {

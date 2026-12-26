@@ -30,7 +30,7 @@
 // 'peaks' {songId}, 'closed' {songId}.
 // The pure helpers at the top are exported for tests; nothing touches browser globals at import time.
 
-import { SAMPLE_RATE } from '../contracts/constants.js';
+import { PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 import { ENGINE_EV, EV, TRANSPORT_CUES, emit, on } from '../contracts/events.js';
 import { Grid } from '../contracts/grid.js';
 import {
@@ -184,7 +184,7 @@ export function repairNeeds(manifest, analysis, stem) {
 /**
  * Min/max overview of the mono sum of `views` (§2.10 `peaks`). Yields to the event loop between slices when
  * `yieldFn` is given, so a long song does not block the page.
- * @param {Float32Array[][]} views per stem, planar channels
+ * @param {Int16Array[][]} views per stem, planar channels of int16 × PCM_SCALE
  * @param {number} frames
  * @param {{ bins?: number, yieldFn?: (() => Promise<void>) | null, isStale?: () => boolean }} [o]
  * @returns {Promise<Peaks|null>} null when `isStale()` became true
@@ -194,8 +194,8 @@ async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = null, i
   const max = new Float32Array(bins);
   let peak = 0;
   const chans = views.flat();
-  // Σ over stems of the channel mean: (L + R) / 2 per stem.
-  const scale = chans.length ? views.length / chans.length : 1;
+  // Σ over stems of the channel mean, (L + R) / 2 per stem, from the int16 sum that the loop makes.
+  const scale = PCM_SCALE * (chans.length ? views.length / chans.length : 1);
   const sliceFrames = 1 << 18;
   let done = 0;
   for (let b = 0; b < bins; b++) {
@@ -206,11 +206,12 @@ async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = null, i
     for (let f = f0; f < f1 && f < frames; f++) {
       let s = 0;
       for (let c = 0; c < chans.length; c++) s += chans[c][f];
-      s *= scale;
       if (s < lo) lo = s;
       if (s > hi) hi = s;
     }
     if (lo === Infinity) { lo = 0; hi = 0; }
+    lo *= scale;
+    hi *= scale;
     min[b] = lo;
     max[b] = hi;
     peak = Math.max(peak, -lo, hi);
@@ -600,7 +601,7 @@ export class SongSession extends EventTarget {
         if (stale()) return;
         /** @type {Partial<Record<StemName, Pcm>>} */
         const targets = {};
-        for (const s of stems) targets[s] = createPcm(manifest.frames, 2);
+        for (const s of stems) targets[s] = createPcm(manifest.frames, 2, undefined, { format: 's16' });
         const allPaths = songs.paths(songId).stems(modelId);
         /** @type {Record<string, string[]>} */
         const paths = {};

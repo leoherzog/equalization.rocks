@@ -11,36 +11,41 @@
 export const PCM_SAMPLE_RATE = 44100;
 
 /**
- * @typedef {{ frames: number, sampleRate: number, channels: SharedArrayBuffer[] }} Pcm
- *   planar float32, one SharedArrayBuffer of `frames × 4` bytes per channel
+ * @typedef {'f32'|'s16'} PcmFormat
+ *   's16' holds the int16 values of a `.s16` file: sample = value × PCM_SCALE (constants.js), at half the memory
+ * @typedef {{ frames: number, sampleRate: number, format: PcmFormat, channels: SharedArrayBuffer[] }} Pcm
+ *   planar, one SharedArrayBuffer of `frames × 4` bytes ('f32') or `frames × 2` bytes ('s16') per channel
  */
 
 /**
- * Allocate a zero-filled planar float32 Pcm in SharedArrayBuffers.
+ * Allocate a zero-filled planar Pcm in SharedArrayBuffers.
  * @param {number} frames
  * @param {number} [channels]
  * @param {number} [sampleRate]
+ * @param {{ format?: PcmFormat }} [opts]
  * @returns {Pcm}
  */
-export function createPcm(frames, channels = 2, sampleRate = PCM_SAMPLE_RATE) {
+export function createPcm(frames, channels = 2, sampleRate = PCM_SAMPLE_RATE, { format = 'f32' } = {}) {
   if (!Number.isInteger(frames) || frames < 0) throw new RangeError(`createPcm: frames must be a non-negative integer, got ${frames}`);
   if (!Number.isInteger(channels) || channels < 1) throw new RangeError(`createPcm: channels must be a positive integer, got ${channels}`);
+  if (format !== 'f32' && format !== 's16') throw new TypeError(`createPcm: unknown format ${String(format)}`);
   const bufs = [];
-  for (let c = 0; c < channels; c++) bufs.push(new SharedArrayBuffer(frames * 4));
-  return { frames, sampleRate, channels: bufs };
+  for (let c = 0; c < channels; c++) bufs.push(new SharedArrayBuffer(frames * (format === 's16' ? 2 : 4)));
+  return { frames, sampleRate, format, channels: bufs };
 }
 
 /**
- * Float32Array views (shared) on every channel of a Pcm.
+ * Views (shared) on every channel of a Pcm: Int16Array for 's16', Float32Array for 'f32'.
  * @param {Pcm} pcm
- * @returns {Float32Array[]}
+ * @returns {(Float32Array|Int16Array)[]}
  */
 export function pcmViews(pcm) {
-  return pcm.channels.map((b) => new Float32Array(b, 0, pcm.frames));
+  const View = pcm.format === 's16' ? Int16Array : Float32Array;
+  return pcm.channels.map((b) => new View(b, 0, pcm.frames));
 }
 
 /**
- * Copy plain channel arrays into a new Pcm (all channels must have the same length).
+ * Copy plain channel arrays into a new float32 Pcm (all channels must have the same length).
  * @param {ArrayLike<number>[]} arrays
  * @param {number} [sampleRate]
  * @returns {Pcm}
@@ -56,7 +61,7 @@ export function pcmFromChannels(arrays, sampleRate = PCM_SAMPLE_RATE) {
 }
 
 /**
- * Fill an AudioBuffer from a Pcm, starting at Pcm frame `from`. Writes through `getChannelData(c).set`,
+ * Fill an AudioBuffer from a float32 Pcm, starting at Pcm frame `from`. Writes through `getChannelData(c).set`,
  * never `copyToChannel` (§0.2). Frames past the end of the Pcm are zero-filled. A buffer with more
  * channels than the Pcm repeats the Pcm's last channel (mono → stereo).
  * @param {{ length: number, numberOfChannels: number, getChannelData(c: number): Float32Array }} audioBuffer

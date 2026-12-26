@@ -8,7 +8,8 @@
 //   makes the inactive branch throw) and configured explicitly with splitComputation.
 // - Song loads reuse the nodes: inactive, `dropBuffers()` (patched: replies {start: 0, end: 0} for
 //   SharedArrayBuffer chunks), then the song views (zero copy) and one 0.5 s zero guard chunk, so the
-//   song is at v ∈ [0, D) and clips start at D + 0.5 on every node.
+//   song is at v ∈ [0, D) and clips start at D + 0.5 on every node. The patched processor takes int16
+//   chunks too (Pcm format 's16'); the guard chunk and the clips are float32.
 
 import { SAMPLE_RATE, STRETCH_URL, appUrl } from '../contracts/constants.js';
 import { pcmViews } from '../contracts/sab-layouts.js';
