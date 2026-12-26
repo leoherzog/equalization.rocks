@@ -594,7 +594,7 @@
           const realTrack = dest.stream.getAudioTracks()[0];
           const track = Object.assign(new EventTarget(), { label: d.label });
           opened.push({ deviceId: id, realTrack, track });
-          return { stream: dest.stream, track, settings: { deviceId: id, channelCount: 2 } };
+          return { stream: dest.stream, track, settings: { deviceId: id, channelCount: 2 }, release() {} };
         },
         async list() {
           if (this.hidden) return [];
@@ -720,6 +720,30 @@
       let name = '';
       try { await denied.allow(); } catch (e) { name = e.name; }
       assert(name === 'NotAllowedError' && store2.get('input').granted === false, `denied: ${name}, ${JSON.stringify(store2.get('input'))}`);
+      localStorage.removeItem(INPUT_STORAGE_KEY);
+    });
+
+    test('input-service: without a channelCount (Safari) a silent second channel ends on input 1, a real one keeps the choice', async () => {
+      const ac = await realtime();
+      for (const [second, channels, channel] of [[[1000, 0], 1, 0], [[1000, 0.0001], 2, 1]]) {
+        localStorage.setItem(INPUT_STORAGE_KEY, JSON.stringify({ deviceId: 'mic', label: 'Microphone', channel: 1 }));
+        const store = miniStore();
+        const tones = twoTones(ac, [440, 0.5], second);
+        tones.start();
+        const openInput = async () => {
+          const { stream } = tones.merger.connect(new MediaStreamAudioDestinationNode(ac, { channelCount: 2 }));
+          return { stream, track: Object.assign(new EventTarget(), { label: 'Microphone' }), settings: { deviceId: 'mic' }, release() {} };
+        };
+        const svc = createInputService({ store, services: {} }, { testHooks: false, openInput, listInputs: async () => [] });
+        await svc.ready;
+        const t0 = performance.now();
+        const chain = await svc.openChain(ac);
+        metric(`probe.${channels}`, Math.round(performance.now() - t0), 'ms');
+        const st = store.get('input');
+        assert(st.channels === channels && st.channel === channel, `${second}: ${JSON.stringify(st)}`);
+        chain.close();
+        tones.stop();
+      }
       localStorage.removeItem(INPUT_STORAGE_KEY);
     });
 
