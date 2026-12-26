@@ -178,6 +178,7 @@ const STAND_INS = {
   '/js/storage/opfs.js': `
     const w = globalThis.__SPLIT_WORLD__, text = new TextDecoder(), bytes = new TextEncoder();
     export const openSync = async (path) => w.handle(path);
+    export const onDisk = (fn) => fn();
     export const withSync = async (path, o, fn) => { const h = w.handle(path); try { return await fn(h); } finally { h.close(); } };
     export const readJson = async (path) => { const b = w.files.get(path.join('/')); return b ? JSON.parse(text.decode(b)) : null; };
     export const writeJson = async (path, v) => { w.files.set(path.join('/'), bytes.encode(JSON.stringify(v))); };`,
