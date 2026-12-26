@@ -1,0 +1,96 @@
+// One heavy thing at a time on a phone or tablet (ARCHITECTURE.md §15.1): decoding, analysing, separating and playing share
+// the memory, in Session Musician and in the Mixer. On other computers nothing waits. Pure at import time.
+
+import { getDevice } from './device.js';
+import { note } from './flight-log.js';
+
+const LOCK_NAME = 'equalization-heavy-work';
+
+/** @typedef {'import'|'mixer-load'|'mixer-split'} HeavyName */
+
+/** The holder in this page. @type {{ onAsked?: (name: HeavyName) => void }|null} */
+let holder = null;
+/** Who waits in this page. @type {Set<{ name: HeavyName }>} */
+const waiting = new Set();
+
+/**
+ * Run `fn` while nobody else on this device does heavy work. Never nested: a long job takes the lock for one step at a
+ * time. Runs `fn` at once on a device that is not a phone or tablet.
+ * @template T
+ * @param {HeavyName} name
+ * @param {() => T|Promise<T>} fn
+ * @param {{ onWait?: () => void, onAsked?: (name: HeavyName) => void, signal?: AbortSignal }} [o] onWait: somebody else
+ *  holds the lock; onAsked: another caller of this page waits for ours; signal: ends the waiting, not `fn`
+ * @returns {Promise<T>}
+ */
+export async function withHeavyLock(name, fn, { onWait, onAsked, signal } = {}) {
+  const locks = globalThis.navigator?.locks;
+  if (!locks || !getDevice().handheld) return fn();
+
+  const run = async () => {
+    holder = { onAsked };
+    try {
+      const result = fn();
+      for (const other of [...waiting]) onAsked?.(other.name);
+      return await result;
+    } finally {
+      holder = null;
+    }
+  };
+
+  let free = true;
+  const result = await locks.request(LOCK_NAME, { ifAvailable: true }, (lock) => {
+    free = lock !== null;
+    return free ? run() : undefined;
+  });
+  if (free) return /** @type {T} */ (result);
+
+  const me = { name };
+  waiting.add(me);
+  note('heavy-lock', `${name} waits`);
+  onWait?.();
+  holder?.onAsked?.(name);
+  try {
+    return await locks.request(LOCK_NAME, { signal }, () => {
+      waiting.delete(me);
+      return run();
+    });
+  } finally {
+    waiting.delete(me);
+  }
+}
+
+/** @typedef {{ who: 'session'|'mixer', bytes: number }} Playing */
+/** @type {Set<Playing>} */
+const playing = new Set();
+/** @type {Set<(list: Playing[]) => void>} */
+const listeners = new Set();
+
+const announce = () => { for (const fn of [...listeners]) fn([...playing]); };
+
+/**
+ * Say that a tool plays and how much memory it needs. Playing takes no lock; an import that hears of it pauses by
+ * `limits.whilePlaying`. Records nothing on a device that is not a phone or tablet.
+ * @param {'session'|'mixer'} who
+ * @param {number} bytes
+ * @returns {() => void} release, safe to call twice
+ */
+export function holdPlaying(who, bytes) {
+  if (!getDevice().handheld) return () => {};
+  const entry = { who, bytes };
+  playing.add(entry);
+  announce();
+  return () => {
+    if (playing.delete(entry)) announce();
+  };
+}
+
+/**
+ * @param {(list: Playing[]) => void} fn called now and at every change
+ * @returns {() => void} off
+ */
+export function onPlaying(fn) {
+  listeners.add(fn);
+  fn([...playing]);
+  return () => { listeners.delete(fn); };
+}
