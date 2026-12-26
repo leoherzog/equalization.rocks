@@ -8,7 +8,7 @@
 // separation reads exactly what a fresh one read). A phone or tablet gets the int16 planes only.
 //
 // A song that is too long is refused before the decode, which needs about 75 MB of memory for a minute: by the length
-// that a WAV or AIFF header states, or by an estimate of the browser when that is above twice the limit.
+// that a WAV or AIFF header states, or on a phone or tablet by what the browser says when that is above twice the limit.
 //
 // Web Audio exists only on the main thread, so decodeFile() runs there. The other exports are pure and
 // import nothing from the browser at module scope.
@@ -27,7 +27,7 @@ export const AUDIO_EXTENSIONS = Object.freeze(['mp3', 'm4a', 'aac', 'wav', 'flac
 const METADATA_TIMEOUT_MS = 5000;
 
 /** Seconds as in "12:40". @param {number} s */
-export const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
@@ -209,13 +209,16 @@ function sniffMp4(b, v) {
   return out;
 }
 
+/** Where the frames of an MP3 or AAC file begin: after its ID3 tag. @param {Uint8Array} b */
+function framesAt(b) {
+  if (!hasAscii(b, 0, 'ID3') || b.length < 10) return 0;
+  const size = ((b[6] & 0x7f) << 21) | ((b[7] & 0x7f) << 14) | ((b[8] & 0x7f) << 7) | (b[9] & 0x7f);
+  return 10 + size + (b[5] & 0x10 ? 10 : 0);
+}
+
 /** @param {Uint8Array} b */
 function sniffMpegAudio(b) {
-  let at = 0;
-  if (hasAscii(b, 0, 'ID3') && b.length >= 10) {
-    const size = ((b[6] & 0x7f) << 21) | ((b[7] & 0x7f) << 14) | ((b[8] & 0x7f) << 7) | (b[9] & 0x7f);
-    at = 10 + size + (b[5] & 0x10 ? 10 : 0);
-  }
+  const at = framesAt(b);
   const end = Math.min(b.length - 4, at + 64 * 1024);
   for (let i = at; i < end; i++) {
     if (b[i] !== 0xff) continue;
@@ -330,6 +333,17 @@ async function downmixToStereo(buf) {
   return off.startRendering();
 }
 
+/**
+ * Whether the browser can know the length of a file. For an MP3 or AAC file without a tag about it the browser guesses from
+ * the bit rate of the first frame, which gives several times too much when a variable bit rate begins in silence.
+ * @param {Blob} file @param {Uint8Array} head its first bytes @param {string|null} container
+ */
+async function statesLength(file, head, container) {
+  if (container !== 'mp3' && container !== 'adts' && !hasAscii(head, 0, 'ID3')) return true;
+  const at = framesAt(head);
+  return /Xing|Info|VBRI/.test(new TextDecoder('latin1').decode(await file.slice(at, at + 2048).arrayBuffer()));
+}
+
 /** An <audio> element's estimate of a file's length, or null when it cannot read the format or does not say in time. @param {Blob} file */
 function mediaSeconds(file) {
   if (typeof Audio === 'undefined') return Promise.resolve(null);
@@ -353,15 +367,17 @@ function mediaSeconds(file) {
 }
 
 /**
- * Refuse a song that is too long before it is read as a whole. The exact check comes after the decode.
+ * Refuse a song that is too long before it is read as a whole. The exact check comes after the decode, and a desktop has
+ * the memory to wait for it.
  * @param {Blob & { name?: string }} file
  * @param {(file: Blob) => Promise<number|null>} [estimate]
  * @returns {Promise<number|null>} the length in seconds as far as it can be told
  */
 export async function checkLength(file, estimate = mediaSeconds) {
-  const { container, seconds } = sniffSource(await file.slice(0, 1 << 16).arrayBuffer(), file.size);
+  const head = new Uint8Array(await file.slice(0, 1 << 16).arrayBuffer());
+  const { container, seconds } = sniffSource(head, file.size);
   const exact = (container === 'wav' || container === 'aiff') && seconds !== undefined;
-  // The browser guesses some lengths from the first frames, such as that of an MP3 with a variable bit rate.
+  if (!exact && (getDevice().tier === 'desktop' || !(await statesLength(file, head, container)))) return null;
   const length = exact ? seconds : await estimate(file);
   if (length !== null && length > (exact ? 1 : 2) * MAX_SONG_SECONDS) throw new SongTooLongError(length, file.name);
   return length;

@@ -21,7 +21,6 @@ import { EV, emit } from '../contracts/events.js';
 import { INSTRUMENT_LABELS } from '../contracts/instruments.js';
 import { stemsForModel } from '../contracts/stems.js';
 import { getDevice } from '../../shared/device.js';
-import { clock } from '../import/decode.js';
 import { MODEL_NAMES, NO_ANALYSIS, wasReported } from '../import/pipeline.js';
 import { setInnerAria, setProgress, setText } from './wa.js';
 
@@ -119,7 +118,7 @@ class LibraryView {
       const act = () => this.importer.continueJob(id);
       const discard = () => this.importer.discard(id);
       if (r.killed === 'decode') {
-        items.push({ id, text: `“${r.title}”: This file is too long for this device${r.seconds ? ` (${clock(r.seconds)})` : ''}. Try a shorter song.`, discard });
+        items.push({ id, text: `“${r.title}”: This file is too long for this device${r.seconds ? ` (${fmtTime(r.seconds, 0)})` : ''}. Try a shorter song.`, discard });
       } else if (r.inboxId) items.push({ id, text: `“${r.title}” is not imported yet.`, act, discard });
       else if (r.killed === 'separation') {
         items.push(r.lighter

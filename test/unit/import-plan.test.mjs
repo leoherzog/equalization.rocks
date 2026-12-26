@@ -60,14 +60,24 @@ describe('what a file must be', () => {
     assert.deepEqual([sniffSource(m4a(63)).sampleRate, sniffSource(m4a(63)).seconds], [48000, 63]);
   });
 
-  test('too long: exactly from a WAV header, from an estimate only above twice the limit', async () => {
+  test('too long: exactly from a WAV header, on a phone from an estimate above twice the limit', async (t) => {
+    t.after(() => setDevice(null));
+    setDevice(device('low'));
     const long = (s) => fileOf(wavHeader(s), { size: s * 176400 + 44 });
     assert.equal(await checkLength(long(MAX_SONG_SECONDS)), MAX_SONG_SECONDS);
     await assert.rejects(checkLength(long(MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
-    const mp3 = fileOf(bytes('ID3'), { name: 'a.mp3' });
-    assert.equal(await checkLength(mp3, async () => 2 * MAX_SONG_SECONDS), 2 * MAX_SONG_SECONDS);
-    assert.equal(await checkLength(mp3, async () => null), null);
-    await assert.rejects(checkLength(mp3, async () => 2 * MAX_SONG_SECONDS + 1), { name: 'SongTooLongError' });
+    /** An MP3 whose first frame has 32 kbit/s, as a variable bit rate that begins in silence. */
+    const mp3 = (tag, id3 = []) => fileOf(bytes(id3, [0xff, 0xfb, 0x10, 0x64], Array(32).fill(0), tag, Array(400).fill(0)), { name: 'a.mp3' });
+    const estimate = (seconds) => async () => seconds;
+    for (const file of [mp3('Xing'), mp3('Info'), mp3('VBRI'), mp3('Xing', ['ID3', [4, 0, 0, 0, 0, 0x02, 0], Array(256).fill(0xff)].flat()), fileOf(m4a(10))]) {
+      assert.equal(await checkLength(file, estimate(2 * MAX_SONG_SECONDS)), 2 * MAX_SONG_SECONDS);
+      assert.equal(await checkLength(file, estimate(null)), null);
+      await assert.rejects(checkLength(file, estimate(2 * MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
+    }
+    assert.equal(await checkLength(mp3('LAME'), estimate(3 * MAX_SONG_SECONDS)), null, 'a guess from the first frame');
+    setDevice(device('desktop'));
+    assert.equal(await checkLength(mp3('Xing'), estimate(3 * MAX_SONG_SECONDS)), null, 'a desktop decodes it to know');
+    await assert.rejects(checkLength(long(MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
   });
 
   test('files that Safari cannot read', async (t) => {
