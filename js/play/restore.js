@@ -59,7 +59,7 @@ export function install(ctx) {
   const session = /** @type {any} */ (ctx.services).session;
   const { handheld } = getDevice();
   const at = route();
-  /** The page opens the song by itself. */
+  /** The page is about to open the song by itself. From 'loading' on, `session.songId` says so. */
   let starting = handheld && at.tab === 'session' && at.sub === 'play' && !read(LS.opening);
   let loading = false;
 
@@ -103,6 +103,7 @@ export function install(ctx) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   session.addEventListener('loading', (/** @type {CustomEvent} */ e) => {
+    starting = false;
     loading = true;
     write(LS.opening, { songId: e.detail.songId, at: Date.now() });
   });
@@ -115,5 +116,10 @@ export function install(ctx) {
   addEventListener('pagehide', loaded); // left by the player: the load did not end the page
 
   // After every feature is there, so that each hears of the song. A user who has gone to another view by then is left there.
-  if (starting) void /** @type {any} */ (ctx).ready.then(() => route().sub === 'play' && open()).finally(() => { starting = false; });
+  if (!starting) return;
+  void /** @type {any} */ (ctx).ready.then(() => route().sub === 'play' && open()).finally(() => {
+    starting = false;
+    // No song came: the views that wait for one ask pending() again.
+    if (!session.songId) store.update('song', (song) => song);
+  });
 }

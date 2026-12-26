@@ -298,7 +298,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 |---|---|---|
 | `library` | `SongSummary[]` (`{songId, title, durationS, bpm, modelId, bytes, status, fileName}`; the filter matches title or file name) | `song-store.js`, `import/pipeline.js` |
 | `imports` | `Record<jobId, {jobId, kind, status, fileName, title, songId, stage, value, max, label, stages, error?}>`: `kind` import/resume/repair/regrid; `status` queued/running/cancelling/failed; `stages[id] = {state, value, max, label}` with `state` waiting/running/paused/done/skipped/failed/cancelled and `value: null` = indeterminate (separation and stage A run in parallel, so one `stage` cannot describe a card) | `import/pipeline.js` |
-| `song` | `{songId, title, modelId, instrument, instrumentStem, stems: StemName[], stageB: string, durationS} \| null`; `instrument` is the normalized setting the song was opened with, and `instrumentStem` its stem | `play/session.js` |
+| `song` | `{songId, title, modelId, instrument, instrumentStem, stems: StemName[], stageB: string, durationS} \| null`; `instrument` is the normalized setting the song was opened with, and `instrumentStem` its stem | `play/session.js` (`play/restore.js` only calls its subscribers again, §15.6) |
 | `transport` | `{state: 'stopped'|'count-in'|'playing'|'paused', x, a, bar, beat, section, rate, tempoPct}` (updated ≤ 10 Hz; views read precise position from `session.position()` in rAF). While paused or stopped, `x`, `a`, `bar`, `beat` and `section` are the **resume** position (`planner.resumeX`), not the audible tail, because a pause or seek lands `L_sched` ahead | `play/session.js` |
 | `mix` | `Record<StemName, {mute, solo, volDb}>` | `play/session.js` |
 | `loop` | `{enabled, fromSection, toSection}` | `play/session.js` |
@@ -2076,7 +2076,7 @@ On `mid`, `low` and `mini` the models run on the processor, one after the other 
 | `#session/play`, and is still there when the page is ready | opens the song, paused at its place | offers it |
 | anything else | offers it | offers it |
 
-"Offers" means `restore.pending()`: null while a song is open or opening, and when the song is not ready in the library. On a computer nothing is written, opened or offered.
+"Offers" means `restore.pending()`: null while a song is open or opening, and when the song is not ready in the library. When the page does not open the song by itself after all, subscribers of `store.song` are called, so that their views ask again. On a computer nothing is written, opened or offered.
 
 Needs a real device: the wake-up after a real call and after Siri, the media controls and the audio focus on Android, the corrected place with Bluetooth headphones, the new `outputLatency` after a change of headphones, whether `restartAudio()` brings back a late or lost sound, and the crackle count.
 

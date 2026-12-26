@@ -967,6 +967,21 @@ describe('js/play/restore.js', () => {
     await second;
   });
 
+  test('a song that the page cannot open by itself: no mark is left, and the views may offer it at once', async (t) => {
+    left({ songId: 'a', x: 5.5 });
+    /** @type {any} */ (globalThis).location.hash = '#session/play';
+    const rig = await sessionRig(t);
+    rig.services.songs.loadAnalysis = async () => { throw new Error('damaged'); };
+    installRestore(rig.ctx);
+    /** @type {any[]} */ const seen = [];
+    for (const type of ['loading', 'closed']) {
+      rig.session.addEventListener(type, () => seen.push([type, record(LS.opening)?.songId, rig.services.restore.pending()?.songId]));
+    }
+    await settle();
+    assert.deepEqual(seen, [['loading', 'a', undefined], ['closed', undefined, 'a']]);
+    assert.equal(rig.errors.length, 1);
+  });
+
   test('#session/play brings the song back, paused at its place', async (t) => {
     left({ songId: 'a', x: 5.5 });
     const rig = await start(t, '#session/play');
@@ -993,10 +1008,12 @@ describe('js/play/restore.js', () => {
     const rig = await sessionRig(t);
     installRestore(rig.ctx);
     assert.equal(rig.services.restore.pending(), null, 'about to open');
+    /** @type {any[]} */ const told = [];
+    rig.store.subscribe('song', () => told.push(rig.services.restore.pending()?.songId));
     /** @type {any} */ (globalThis).location.hash = '#session/library';
     await settle();
     assert.equal(rig.session.songId, null);
-    assert.equal(rig.services.restore.pending().songId, 'a');
+    assert.deepEqual(told, ['a'], 'the views are told once');
   });
 
   test('a leftover mark: the last load ended the page, so the song is only offered', async (t) => {
