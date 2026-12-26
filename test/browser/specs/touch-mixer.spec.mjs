@@ -7,6 +7,7 @@
 //  - A reload brings the last mix back with its desk and place, and a second tab leaves it alone.
 //  - A call stops the mix, keeps the place, says so in view and never leaves Start waiting. The system's Play button
 //    starts it.
+//  - A full disk leaves what is unpacked, and audio that is gone ends the session. Both say so.
 //  - An import and the Mixer take turns, tried with a stand-in for the import.
 //
 // Chromium that looks like Safari on an iPhone (test/browser/fakes.js). No models.
@@ -349,14 +350,15 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     await selectTab(page, 'mixer');
   });
 
+  /** The messages that are cut off or covered. */
+  const hidden = () => page.evaluate(() => [...document.querySelectorAll('#mx-notices wa-callout')].filter((c) => {
+    const { x, width, top, bottom } = c.getBoundingClientRect();
+    return ![top + 4, bottom - 4].every((y) => c.contains(document.elementFromPoint(x + width / 2, y)));
+  }).map((c) => c.textContent.trim()));
+
   await step('messages in view', async () => {
     await open();
     await load();
-    /** The messages that are cut off or covered. */
-    const hidden = () => page.evaluate(() => [...document.querySelectorAll('#mx-notices wa-callout')].filter((c) => {
-      const { x, width, top, bottom } = c.getBoundingClientRect();
-      return ![top + 4, bottom - 4].every((y) => c.contains(document.elementFromPoint(x + width / 2, y)));
-    }).map((c) => c.textContent.trim()));
     for (const [width, height, panel, status] of on === 'tablet' ? [[768, 1024], [1024, 768, true]] : [[844, 340], [844, 340, true], [390, 664, true, true]]) {
       const at = `${width}x${height}${panel ? ' with a panel' : ''}${status ? ' and the status' : ''}`;
       await sizeTo(width, height);
@@ -379,6 +381,53 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
       await page.evaluate(() => document.querySelectorAll('#mx-notices wa-callout').forEach((c) => c.remove()));
     }
     await sizeTo(...SIZES[on][0]);
+  });
+
+  await step('a full disk, and audio that is gone', async () => {
+    // The worker's disk takes `writes` pieces, and gives nothing back after a word on the channel.
+    let writes;
+    const faults = (left) => {
+      const { write, read } = FileSystemSyncAccessHandle.prototype;
+      let gone = false;
+      new BroadcastChannel('mixer-disk').onmessage = () => { gone = true; };
+      FileSystemSyncAccessHandle.prototype.write = function (...args) {
+        if (!left--) throw new DOMException('full', 'QuotaExceededError');
+        return write.apply(this, args);
+      };
+      FileSystemSyncAccessHandle.prototype.read = function (...args) {
+        if (gone) throw new DOMException('gone', 'InvalidStateError');
+        return read.apply(this, args);
+      };
+    };
+    await page.route('**/mixer-worker.js', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `(${faults})(${writes});\n${await response.text()}` });
+    });
+    try {
+      writes = 12;
+      await open();
+      await load();
+      await page.waitForSelector('#mx-notices wa-callout', { timeout: 5000 });
+      check(/ran out of storage space/.test((await notices()).join()), `a full disk: ${JSON.stringify(await notices())}`);
+      await tap(page, '#mx-start');
+      await playing();
+      await moves('0:00 / 0:30');
+      await tap(page, '#mx-stop');
+      await stopped();
+
+      writes = 1000;
+      await open();
+      await load();
+      await tap(page, '#mx-start');
+      await playing();
+      await page.evaluate(() => new BroadcastChannel('mixer-disk').postMessage('gone'));
+      await page.waitForSelector('#mx-notices wa-callout', { timeout: 5000 });
+      await page.waitForTimeout(300);
+      same([await notices(), await hidden()], [['The mixer lost its audio. Load the session again.'], []], 'messages, and those out of view, after the audio is gone');
+      same(await page.evaluate(() => ['mx-start', 'mx-stop'].map((id) => document.getElementById(id).disabled)), [true, true], 'Start and Stop are off');
+    } finally {
+      await page.unroute('**/mixer-worker.js');
+    }
   });
 
   await step('an import beside it', async () => {
