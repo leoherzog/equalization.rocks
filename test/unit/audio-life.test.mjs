@@ -71,7 +71,16 @@ class FakeContext extends EventTarget {
   }
 }
 
+/** The media controls: what the system shows, and its buttons. */
+const media = {
+  /** @type {{ title: string }|null} */ metadata: null, playbackState: 'none',
+  /** @type {Record<string, (() => void)|null>} */ buttons: {},
+  setActionHandler(/** @type {string} */ action, /** @type {(() => void)|null} */ fn) { this.buttons[action] = fn; },
+};
+
 for (const [name, value] of Object.entries({
+  MediaMetadata: class { constructor(/** @type {any} */ o) { Object.assign(this, o); } },
+  Audio: class extends EventTarget { async play() {} pause() {} },
   addEventListener: page.addEventListener.bind(page),
   // Node takes a boolean third argument here for no capture.
   removeEventListener: (/** @type {string} */ type, /** @type {any} */ fn, /** @type {any} */ capture) => page.removeEventListener(type, fn, { capture }),
@@ -84,6 +93,7 @@ for (const [name, value] of Object.entries({
   },
 })) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 Object.defineProperty(navigator, 'audioSession', { value: audioSession, configurable: true });
+Object.defineProperty(navigator, 'mediaSession', { value: media, configurable: true });
 Object.defineProperty(navigator, 'mediaDevices', { value: new EventTarget(), configurable: true });
 
 const DEVICES = {
@@ -616,6 +626,58 @@ describe('the latency of another output', () => {
     await settle();
     await rig.session.play();
     assert.equal(rig.ac.suspends, 0);
+  });
+});
+
+describe('the media controls of Android', () => {
+  test('the title, Play, Pause, Next and Previous, from the first Play until the song or its context goes', async (t) => {
+    setDevice(DEVICES.android);
+    const rig = await sessionRig(t);
+    /** @type {string[]} */ const cues = [];
+    on(rig.bus, EV.CUE, (d) => cues.push(/** @type {any} */ (d).cue));
+    await rig.session.open('a');
+    assert.equal(media.metadata, null, 'nothing before the first Play');
+    await rig.session.play();
+    assert.deepEqual([media.metadata?.title, media.playbackState], ['Song a', 'playing']);
+    media.buttons.nexttrack?.();
+    media.buttons.previoustrack?.();
+    assert.deepEqual(cues, ['next', 'previous']);
+    media.buttons.pause?.();
+    assert.deepEqual([rig.session.playing, media.playbackState], [false, 'paused']);
+    media.buttons.play?.();
+    await settle();
+    assert.deepEqual([rig.session.playing, media.playbackState], [true, 'playing']);
+    const done = rig.session.restartAudio();
+    await settle();
+    mock.timers.tick(1000);
+    await done;
+    assert.equal(media.metadata, null, 'released with the context');
+    await rig.session.play();
+    await rig.session.open('b');
+    assert.equal(media.metadata, null, 'released with the song');
+    await rig.session.play();
+    assert.equal(media.metadata?.title, 'Song b');
+    await rig.session.close();
+    assert.deepEqual([media.metadata, media.playbackState], [null, 'none']);
+  });
+
+  test('a Play that is blocked shows paused', async (t) => {
+    setDevice(DEVICES.android);
+    const rig = await sessionRig(t);
+    await rig.session.open('a');
+    rig.ac.stuck = true;
+    const pressed = rig.session.play();
+    await settle();
+    assert.equal(media.playbackState, 'playing', 'claimed with the tap');
+    mock.timers.tick(3000);
+    await pressed;
+    assert.equal(media.playbackState, 'paused');
+  });
+
+  test('an iPhone shows nothing', async (t) => {
+    const rig = await sessionRig(t);
+    await rig.playing();
+    assert.equal(media.metadata, null);
   });
 });
 
