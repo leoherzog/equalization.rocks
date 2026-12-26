@@ -629,20 +629,19 @@ async function onDecode(m, id, blob) {
   }
 }
 
+/** Files that the picker leaves out of the pick that it reports next. */
+let unread = [];
+
 /** Shows why a pick is refused, in place of the last such message. */
 function refuse(message) {
   refusal?.remove();
+  unread = [];
   refusal = notice('danger', message);
   reveal(refusal);
 }
 
-/** Files that the picker leaves out of the pick that it reports next. */
-let unread = [];
-
 function refuseUnread() {
-  if (!unread.length) return;
-  refuse(unread.length === 1 ? `${unread[0].name} is not an audio file.` : `${unread.length} files are not audio files.`);
-  unread = [];
+  if (unread.length) refuse(unread.length === 1 ? `${unread[0].name} is not an audio file.` : `${unread.length} files are not audio files.`);
 }
 
 // wa-file-input drops a file that `accept` does not name without a word, and says nothing when no file is left. The
@@ -659,7 +658,7 @@ for (const input of root.querySelectorAll('wa-file-input')) {
   });
   input.addEventListener('drop', ({ dataTransfer }) => {
     const items = [...dataTransfer?.items ?? []].filter((item) => item.webkitGetAsEntry?.()?.isFile);
-    if (!input.disabled && items.length) check(items.map((item) => item.getAsFile()));
+    if (!input.disabled) check(items.map((item) => item.getAsFile()));
   }, true);
 }
 
@@ -852,6 +851,7 @@ async function canSplit(file) {
 async function split(file) {
   if (!await canSplit(file)) return;
   const m = startSession(baseName(file));
+  refuseUnread();
   const separator = new Worker('separation-worker.js', { type: 'module' });
   m.separator = separator;
   separator.onmessage = (e) => {
