@@ -322,6 +322,10 @@ Wake a context with `ensureRunning()`, never with a bare `resume()`, which may s
 
 Layout rules for touch sit inside `(pointer: coarse)` in `styles.css`. `shared/touch-sliders.js` guards every `wa-slider`: a finger that scrolls the page changes no value, two fingers move two sliders, and a tap sets the value only on `[data-tap="set"]`.
 
+- **The dock** (Session Musician's Play view, docs/ARCHITECTURE.md 15.7): the Cues card with Play and the four cues sticks to the bottom of the window. No ancestor may get an `overflow` other than `visible`, or the dock stops or is cut off. When its height changes, change `scroll-padding-block-end` with it.
+- **Hidden from a mouse**: `#cue-play`, `#quick-keys`, `#bar-steps` and `#tempo-steps` show on coarse pointers only.
+- `test/browser/specs/touch-play.spec.mjs` checks the view in five window sizes: the dock at every scroll position, sideways scrolling, and every control that takes the focus.
+
 ### Cues and Pedals
 
 No browser on iOS has Web MIDI, Web Bluetooth, WebHID or WebUSB, so a pedal has to send keys there.
