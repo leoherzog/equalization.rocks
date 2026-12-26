@@ -38,27 +38,34 @@ const DEFAULT_THREADS = 4;
 let spawned = 0;
 /** @type {WebAssembly.Memory|null} */
 let heap = null;
+let watched = false;
 
-// Diagnostics of ORT's Emscripten runtime, which tells neither. Set before it loads, and in the import worker before
-// the separation loads it.
-// - The only workers of this scope are its pthreads, so their count shows the thread pool ORT really built.
-// - The only large shared memory is its heap.
-if (typeof globalThis.Worker === 'function') {
-  globalThis.Worker = class CountingWorker extends globalThis.Worker {
-    /** @param {ConstructorParameters<typeof Worker>} args */
-    constructor(...args) {
-      super(...args);
-      spawned += 1;
-    }
-  };
+/**
+ * Diagnostics of ORT's Emscripten runtime, which tells neither its thread pool nor its heap: count the workers of this
+ * scope, which are its pthreads only, and keep its heap, the only large shared memory. Called before ORT loads: by
+ * an/init, and by the import worker, where the separation can load it first.
+ */
+export function watchRuntime() {
+  if (watched) return;
+  watched = true;
+  const NativeWorker = globalThis.Worker;
+  if (typeof NativeWorker === 'function') {
+    globalThis.Worker = class CountingWorker extends NativeWorker {
+      /** @param {ConstructorParameters<typeof Worker>} args */
+      constructor(...args) {
+        super(...args);
+        spawned += 1;
+      }
+    };
+  }
+  WebAssembly.Memory = new Proxy(WebAssembly.Memory, {
+    construct(Memory, [d]) {
+      const memory = new Memory(d);
+      if (d.shared && d.maximum > 1) heap = memory;
+      return memory;
+    },
+  });
 }
-WebAssembly.Memory = new Proxy(WebAssembly.Memory, {
-  construct(Memory, [d]) {
-    const memory = new Memory(d);
-    if (d.shared && d.maximum > 1) heap = memory;
-    return memory;
-  },
-});
 /** Bytes of ORT's heap, which never shrinks: the most that all runs in this worker needed so far. */
 const heapBytes = () => heap?.buffer.byteLength ?? 0;
 
@@ -91,6 +98,7 @@ async function init(args = {}, ctx = {}) {
   const requested = Number.isInteger(numThreads) && /** @type {number} */ (numThreads) > 0 ? /** @type {number} */ (numThreads) : DEFAULT_THREADS;
   let honoured = false;
   if (!st.ort) {
+    watchRuntime();
     const light = profile === 'light';
     const ort = await importOrt({ source: st.modelSource, ...(light && { build: 'wasm', maxPages }) });
     // ORT's native warnings arrive as console.error; keep errors only.
