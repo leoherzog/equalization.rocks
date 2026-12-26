@@ -132,7 +132,7 @@ export default async ({ page, baseURL, log }) => {
       await S.services.importer.repair(id);
       await S.services.session.open(id);
       const ac = await S.getAudioContext();
-      if (ac.state !== 'running') await ac.resume();
+      await (await import('/shared/audio-session.js')).ensureRunning(ac);
       const w = decodeWav(await (await fetch('/_testsongs/basic/live-guitar-drift.wav')).arrayBuffer());
       const buf = new AudioBuffer({ length: w.channels[0].length, sampleRate: w.sampleRate, numberOfChannels: w.channels.length });
       w.channels.forEach((c, i) => buf.getChannelData(i).set(c));
