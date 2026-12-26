@@ -38,6 +38,16 @@ export const DEFAULT_ARGS = Object.freeze([
   '--use-fake-ui-for-media-stream',
 ]);
 
+/**
+ * Context options of the devices a spec can ask for. The two touch devices answer `(pointer: coarse)` and get touch events.
+ * @type {Readonly<Record<'desktop'|'phone'|'tablet', object>>}
+ */
+export const DEVICES = Object.freeze({
+  desktop: {},
+  phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+  tablet: { viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true },
+});
+
 const SERVE_PY = path.join(REPO_ROOT, 'tools', 'serve.py');
 
 /** @param {string} line */
@@ -269,13 +279,15 @@ function lockedBrowserType(bt) {
  * @param {string} [opts.testsongs] directory mounted at /_testsongs/
  * @param {string} [opts.refdata] directory mounted at /_refdata/
  * @param {string} [opts.root] document root (default: the repository root)
+ * @param {string} [opts.inject] script file to put into every HTML answer
+ * @param {string} [opts.report] file that gets one line for every POST to /_report
  * @param {boolean} [opts.quiet] suppress per-request logging (default true)
  * @param {number} [opts.startTimeoutMs]
  * @returns {Promise<{url: string, port: number, stop: () => Promise<void>, stderr: () => string, pid: number}>}
  *   `url` is `http://localhost:<port>/` (with the trailing slash)
  */
 export function startServer({
-  port = 0, coep, models, testsongs, refdata, root, quiet = true, startTimeoutMs = 15000,
+  port = 0, coep, models, testsongs, refdata, root, inject, report, quiet = true, startTimeoutMs = 15000,
 } = {}) {
   const args = ['-I', SERVE_PY, '--port', String(port), '--exit-on-stdin-eof'];
   if (quiet) args.push('--quiet');
@@ -284,6 +296,8 @@ export function startServer({
   if (models) args.push('--models-dir', models);
   if (testsongs) args.push('--testsongs-dir', testsongs);
   if (refdata) args.push('--refdata-dir', refdata);
+  if (inject) args.push('--inject', inject);
+  if (report) args.push('--report', report);
   const python = process.env.SESSION_PYTHON || 'python3';
   const child = spawn(python, args, { stdio: ['pipe', 'pipe', 'pipe'] });
   const errLines = [];
@@ -384,11 +398,13 @@ export function appVersion(exe) {
  * @param {boolean} [opts.headed]
  * @param {string} opts.profileDir persistent profile directory (outside the repository)
  * @param {string[]} [opts.args] extra launch arguments (appended to DEFAULT_ARGS)
+ * @param {keyof typeof DEVICES} [opts.device]
  * @param {object} [opts.contextOptions] extra options for launchPersistentContext (baseURL, viewport, …)
  * @returns {Promise<any>} Playwright BrowserContext
  */
-export async function launch({ mode = 'cft', headed = false, profileDir, args = [], contextOptions = {} } = {}) {
+export async function launch({ mode = 'cft', headed = false, profileDir, args = [], device = 'desktop', contextOptions = {} } = {}) {
   if (!profileDir) throw new TypeError('launch: profileDir is required');
+  if (!Object.hasOwn(DEVICES, device)) throw new TypeError(`launch: unknown device ${device}`);
   const dir = path.resolve(profileDir);
   if (isInsideRepo(dir)) throw new Error(`launch: profile directory must be outside the repository: ${dir}`);
   const base = path.basename(dir);
@@ -405,7 +421,7 @@ export async function launch({ mode = 'cft', headed = false, profileDir, args = 
     loggedExecutables.add(mode);
     stderrLog(`${mode} executable: ${exe} (${appVersion(exe) ?? 'version unknown'})`);
   }
-  const options = { ...contextOptions, args: [...DEFAULT_ARGS, ...args] };
+  const options = { ...DEVICES[device], ...contextOptions, args: [...DEFAULT_ARGS, ...args] };
   if (mode === 'cft') {
     options.channel = 'chromium';
     options.headless = !headed;
