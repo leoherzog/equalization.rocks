@@ -82,7 +82,7 @@ describe('router on the host tab owner', () => {
     };
     const sessionTab = { localName: 'wa-tab' };
     const tabsEl = { active: '', setAttribute() {}, addEventListener: add(listeners.tabs) };
-    const sessionViews = { active: '', updateComplete: Promise.resolve(true), addEventListener: add(listeners.views) };
+    const sessionViews = { active: '', updateComplete: Promise.resolve(true), addEventListener: add(listeners.views), querySelectorAll: () => [] };
     const els = { tabs: tabsEl, 'session-views': sessionViews };
     for (const id of SESSION_VIEWS) {
       els[id] = { id, hidden: id !== 'library' };

@@ -71,11 +71,14 @@ export default async ({ page, baseURL, launch, log }) => {
     check(await noSidewaysScroll(page), 'the page is wider than the window');
     if (!phone) return;
 
-    // A larger font makes the row too wide: the active tab, the last one, stays in view, also when the width changes.
+    // A narrow window makes the row too wide, and then a larger font its tabs: the active one, the last, stays in view.
     await tap(page, '#tabs > wa-tab[panel="mixer"]');
-    await page.addStyleTag({ content: 'html { font-size: 150% }' });
     await page.setViewportSize({ width: 320, height: 700 });
     await page.waitForFunction(() => document.getElementById('tabs').shadowRoot.querySelector('[part~="scroll-button"]'), null, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    const narrow = await row();
+    check(narrow.activeIn && narrow.scrolled > 0, `the tabs at 320 px: ${JSON.stringify(narrow)}`);
+    await page.addStyleTag({ content: 'html { font-size: 150% }' });
     await page.waitForTimeout(300);
     const large = await row();
     metrics.tabsLarge = large;

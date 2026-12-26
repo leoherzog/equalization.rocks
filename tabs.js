@@ -187,21 +187,25 @@ export function setSubLabel(label, sub = null) {
 
 /**
  * Keep the active tab of a group in view when its row does not fit: the kit does so for a tab that is picked, but not
- * when the row changes its width or was hidden. Its own scroll container moves, never the page.
+ * when the row or its tabs change their width or the row was hidden. Its own scroll container moves, never the page.
  * @param {any} group a wa-tab-group
  */
 export function keepActiveTabInView(group) {
-  let last = 0;
-  new ResizeObserver(([{ contentRect: { width } }]) => {
+  let last = '';
+  const observer = new ResizeObserver(() => {
     const { nav, activeTab } = group;
+    if (!nav || !activeTab) return;
     // The panels below the row change the height of the group all the time.
-    if (width === last || !nav || !activeTab) return;
-    last = width;
+    const widths = `${nav.clientWidth} ${nav.scrollWidth}`;
+    if (widths === last) return;
+    last = widths;
     const row = nav.getBoundingClientRect();
     const tab = activeTab.getBoundingClientRect();
     if (tab.left < row.left) nav.scrollLeft -= row.left - tab.left;
     else if (tab.right > row.right) nav.scrollLeft += tab.right - row.right;
-  }).observe(group);
+  });
+  // The tabs get wider when their font arrives.
+  for (const el of [group, ...group.querySelectorAll(':scope > wa-tab')]) observer.observe(el);
 }
 
 /**
