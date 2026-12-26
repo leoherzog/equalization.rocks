@@ -505,8 +505,10 @@ async function onTracks(m, tracks, saved = null) {
  */
 function unpack(m) {
   const { signal } = m.loading;
+  let begun = false;
   const start = () => {
-    if (signal.aborted) return undefined;
+    if (signal.aborted || begun) return undefined;
+    begun = true;
     setStatus('Unpacking', 'Unpacking', null);
     m.worker.postMessage({ type: 'extract', sampleRate: m.rate });
     return new Promise((resolve) => { m.unpacked = resolve; });
@@ -516,7 +518,8 @@ function unpack(m) {
     setStatus('Unpacking', 'Waiting for the import to pause', null);
     announce('Waiting for the import to pause');
   };
-  // Refused only when the session ended meanwhile, or by a browser that blocks the site's storage.
+  // Refused when the session ended meanwhile or the browser blocks the site's storage. Taken away, once it has begun, by
+  // another tab that runs Session Musician instead of this one.
   withHeavyLock('mixer-load', start, { onWait, signal }).catch(start);
 }
 
