@@ -67,8 +67,6 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     await p.goto(new URL('#mixer', baseURL).href);
     await p.waitForFunction(() => customElements.get('wa-file-input') && document.getElementById('tabs')?.active === 'mixer'
       && !document.documentElement.classList.contains('wa-cloak'), null, { timeout: 30000 });
-    // On a touch screen the header scrolls away with the page.
-    await p.addStyleTag({ content: 'wa-page { --header-top: 0px; } wa-page::part(header) { position: static; }' });
   };
   const ready = (p = page) => p.waitForFunction(() => !document.getElementById('mx-start').disabled
     && [...document.querySelectorAll('#mx-desk wa-slider')].every((s) => s.shadowRoot?.querySelector('[part~="thumb"]')), null, { timeout: 30000 });
