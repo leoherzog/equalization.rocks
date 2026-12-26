@@ -8,6 +8,7 @@ import { EFFECTS, makeImpulseResponse, makeDistortionCurve, signedDb } from './e
 import { activeTab, onRoute } from './tabs.js';
 import { audioAccept, splitAccepted } from './shared/accept.js';
 import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from './shared/audio-session.js';
+import { isCoarse } from './shared/device.js';
 import { holdPlaying, withHeavyLock } from './shared/heavy-lock.js';
 import { lastInput } from './shared/input-mode.js';
 import { isSliderDragging } from './shared/touch-sliders.js';
@@ -37,6 +38,7 @@ const SPLIT_ACCEPT = audioAccept({ extra: ['.wave', '.aifc'] });
 // The last complete session: { v: 1, name, desk }, where `name` is its PCM file.
 const MIX_KEY = 'equalization.mix';
 const DESK_SAVE_MS = 500;
+const PLACE_SAVE_S = 5;
 // Bounds main's copies of the decoded song and the separation worker's copy of the whole song. The length is read
 // before the decode too, since decodeAudioData holds the whole song as floats before it reports one.
 const SPLIT_MAX_SECONDS = 15 * 60;
@@ -268,7 +270,15 @@ seek.valueFormatter = clock;
 function notice(variant, message, icon) {
   const parent = mix ? noticesEl : emptyNoticesEl;
   parent.insertAdjacentHTML('beforeend', calloutHtml(variant, 's', message, icon));
-  return parent.lastElementChild;
+  const callout = parent.lastElementChild;
+  // On a touch screen the strips fill the window, so the place above them is out of it or behind the toolbar.
+  if (isCoarse()) reveal(callout);
+  return callout;
+}
+
+/** Scrolls to a new callout. The kit loads wa-callout on first use, and it has its full height only once it has rendered. */
+function reveal(callout) {
+  customElements.whenDefined('wa-callout').then(() => callout.updateComplete).then(() => callout.scrollIntoView({ block: 'nearest' }));
 }
 
 /**
@@ -460,7 +470,7 @@ async function onTracks(m, tracks, saved = null) {
     onExternalStop: () => stopOutside(m),
     onRemotePlay: () => playRemote(m),
   });
-  m.media = claimMedia({ title: m.title, onPlay: () => playRemote(m), onPause: () => stop(m) });
+  m.media = claimMedia({ title: m.title, onPlay: () => playRemote(m), onPause: () => stopOutside(m) });
   try {
     // Constructing an AudioWorkletNode before this resolves throws.
     await m.ctx.audioWorklet.addModule('mixer-worklet.js');
@@ -622,10 +632,8 @@ async function onDecode(m, id, blob) {
 /** Shows why a pick is refused, in place of the last such message. */
 function refuse(message) {
   refusal?.remove();
-  const callout = notice('danger', message);
-  refusal = callout;
-  // The kit loads wa-callout on first use, and it reaches its full height only once it has rendered.
-  customElements.whenDefined('wa-callout').then(() => callout.updateComplete).then(() => callout.scrollIntoView({ block: 'nearest' }));
+  refusal = notice('danger', message);
+  reveal(refusal);
 }
 
 /** Files that the picker leaves out of the pick that it reports next. */
@@ -1542,6 +1550,21 @@ masterSlot.addEventListener('click', (e) => {
   if (mix && e.target.closest('#mx-master-open')) togglePanel(mix, 'master');
 });
 
+// Browsers make a click only of a touch with one finger. While a finger holds a fader, the tap of another on a button
+// gets its click here.
+let fingers = 0;
+let clicked = false;
+window.addEventListener('touchstart', (e) => { fingers = e.touches.length; }, { capture: true, passive: true });
+root.addEventListener('pointerup', (e) => {
+  const button = e.pointerType === 'touch' && fingers > 1 && e.target.closest('wa-button');
+  clicked = button && document.elementFromPoint(e.clientX, e.clientY)?.closest('wa-button') === button;
+  if (clicked) button.click();
+});
+// One click is enough, should a browser make its own after all.
+root.addEventListener('touchend', (e) => {
+  if (clicked && e.cancelable) e.preventDefault();
+});
+
 // Teaching tooltips are created on first contact: one per control up front would double first paint.
 const tipped = new WeakSet();
 
@@ -1625,6 +1648,8 @@ function updateClock(m, force = false) {
   const second = seconds >= m.duration / rate ? total : Math.floor(seconds);
   if (!force && second === m.shownSecond) return;
   m.shownSecond = second;
+  // A phone can end a tab while it plays, without another event.
+  if (m.state === 'playing' && second % PLACE_SAVE_S === 0) deskChanged(m);
   clockEl.textContent = `${clock(second)} / ${clock(total)}`;
   if (m.seekTimer || isSliderDragging(seek)) return;
   seek.value = Math.min(seek.max, Math.round(seconds * 10) / 10);

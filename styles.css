@@ -523,6 +523,15 @@ td wa-button-group::part(button-group) {
     clip-path: inset(50%);
   }
 
+  /* A message comes in below the toolbar, which has a second row while it shows the status. */
+  #mx-notices > * {
+    scroll-margin-block-start: 4rem;
+  }
+
+  #mx-toolbar:has(#mx-unpack:not([hidden])) ~ #mx-notices > * {
+    scroll-margin-block-start: 6.5rem;
+  }
+
   /* An opened panel leaves the faders in view on an upright phone, and starts right below the toolbar on one held sideways. */
   #mx-panel {
     scroll-margin-block-start: max(4rem, 100vh - 24rem);

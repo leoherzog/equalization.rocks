@@ -2,15 +2,17 @@
 //
 //  - A file that is no audio gets a sentence.
 //  - The compact desk on a phone and on a tablet held sideways: a whole strip and the transport are in view at once, held
-//    either way; two faders move at once; a track's name opens its nine controls. An upright tablet has the whole desk.
+//    either way; two faders move at once; a second finger presses the buttons while one holds a fader; a track's name
+//    opens its nine controls. An upright tablet has the whole desk.
 //  - A reload brings the last mix back with its desk and place, and a second tab leaves it alone.
-//  - A call stops the mix, keeps the place and never leaves Start waiting. The system's Play button starts it.
+//  - A call stops the mix, keeps the place, says so in view and never leaves Start waiting. The system's Play button
+//    starts it.
 //  - An import and the Mixer take turns, tried with a stand-in for the import.
 //
 // Chromium that looks like Safari on an iPhone (test/browser/fakes.js). No models.
 
 import { innerAttr, selectTab, wantStep } from '../wa.mjs';
-import { drag, inViewport, noPageScroll, noSidewaysScroll, tap, twoFingers } from '../touch.mjs';
+import { drag, inViewport, noPageScroll, noSidewaysScroll, pointOf, tap, twoFingers } from '../touch.mjs';
 
 export const device = ['phone', 'tablet'];
 export const fakes = 'ios';
@@ -151,6 +153,42 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     check(still && a < -4 && b < 1.7 * a, `two fingers, 30 and 60 px down: ${a} and ${b} dB, the page ${still ? 'stood still' : 'moved'}`);
   });
 
+  await step('a second finger on the buttons', async () => {
+    await need();
+    const cdp = await context.newCDPSession(page);
+    const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    /** Taps a button while another finger drags the first fader. */
+    const tapBeside = async (id) => {
+      const finger = { ...(await pointOf(page, thumb('0-fader'))), id: 0 };
+      const other = { ...(await pointOf(page, `#mx-${id}`)), id: 1 };
+      await send('touchStart', [finger]);
+      for (let i = 0; i < 4; i++) await send('touchMove', [{ ...finger, y: finger.y += 5 }]);
+      await send('touchStart', [finger, other]);
+      await page.waitForTimeout(60);
+      await send('touchEnd', [other]);
+      await page.waitForTimeout(300);
+      const held = await page.evaluate(() => document.getElementById('mx-0-fader').hasAttribute('data-dragging'));
+      await send('touchEnd', []);
+      check(held, `the fader was let go by a tap on ${id}`);
+    };
+    const muted = () => Promise.all([0, 1, 2].map((i) => innerAttr(page, `#mx-${i}-mute`, 'aria-pressed')));
+    await tapBeside('1-mute');
+    same(await muted(), ['false', 'true', 'false'], 'Mute after a tap beside a held fader');
+    await tapBeside('1-mute');
+    same(await muted(), ['false', 'false', 'false'], 'Mute after the next one');
+    await tapBeside('start');
+    await playing();
+    await tapBeside('stop');
+    await stopped();
+    if (on === 'phone') {
+      const before = await page.locator('#mx-0-mute').boundingBox();
+      await twoFingers(page, { target: '#mx-0-mute', dx: -60 }, { target: '#mx-1-mute', dx: -60 });
+      const moved = Math.round((await page.locator('#mx-0-mute').boundingBox()).x - before.x);
+      metrics.pushed = moved;
+      same(await muted(), ['false', 'false', 'false'], `Mute after two fingers pushed the strips by ${moved} px`);
+    }
+  });
+
   await step('the nine controls of a track', async () => {
     await need();
     const shown = (where) => page.evaluate((s) => [...document.querySelectorAll(`${s} wa-slider:not(.fader)`)].filter((el) => el.checkVisibility()).map((el) => el.id), where);
@@ -257,6 +295,9 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     await moves(from);
     const levels = await page.evaluate(() => [0, 1, 2].map((i) => document.getElementById(`mx-${i}-meter`).value));
     check(levels[0] > -60 && levels[1] === -60 && levels[2] > -60, `the meters of a reopened mix: ${levels}`);
+    // The system can end the tab while it plays.
+    await page.waitForFunction((was) => JSON.parse(localStorage.getItem('equalization.mix')).desk.place > was + 1, before.seek, { timeout: 8000 })
+      .catch(() => check(false, `the place was not saved while it played from ${before.seek} s`));
     await tap(page, '#mx-stop');
     await stopped();
 
@@ -308,6 +349,38 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     await selectTab(page, 'mixer');
   });
 
+  await step('messages in view', async () => {
+    await open();
+    await load();
+    /** The messages that are cut off or covered. */
+    const hidden = () => page.evaluate(() => [...document.querySelectorAll('#mx-notices wa-callout')].filter((c) => {
+      const { x, width, top, bottom } = c.getBoundingClientRect();
+      return ![top + 4, bottom - 4].every((y) => c.contains(document.elementFromPoint(x + width / 2, y)));
+    }).map((c) => c.textContent.trim()));
+    for (const [width, height, panel, status] of on === 'tablet' ? [[768, 1024], [1024, 768, true]] : [[844, 340], [844, 340, true], [390, 664, true, true]]) {
+      const at = `${width}x${height}${panel ? ' with a panel' : ''}${status ? ' and the status' : ''}`;
+      await sizeTo(width, height);
+      await page.evaluate((s) => { document.getElementById('mx-unpack').hidden = !s; }, status);
+      await tap(page, '#mx-start');
+      await playing();
+      if (panel) await tap(page, '#mx-0-open');
+      else await page.evaluate(() => document.getElementById('mx-0-fader').scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.__fakes.setAudioState('interrupted'));
+      await stopped(1000);
+      await page.waitForTimeout(300);
+      same([(await notices()).length, await hidden()], [1, []], `${at}: out of view after a call`);
+      await page.evaluate(() => window.__fakes.setAudioState('running'));
+      if (panel) await page.evaluate(() => document.getElementById('mx-panel').scrollIntoView());
+      await page.setInputFiles('#mx-reload input[type=file]', NOTES);
+      await page.waitForTimeout(300);
+      same([(await notices()).length, (await hidden()).filter((text) => /notes/.test(text))], [2, []], `${at}: out of view after a refused file`);
+      if (panel) await tap(page, '#mx-0-open');
+      await page.evaluate(() => document.querySelectorAll('#mx-notices wa-callout').forEach((c) => c.remove()));
+    }
+    await sizeTo(...SIZES[on][0]);
+  });
+
   await step('an import beside it', async () => {
     await open();
     // As js/import does it: the lock for one segment at a time, and no new segment while something plays.
@@ -354,6 +427,11 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     await step('the media controls of Android', async () => {
       const android = await launch({ device: 'phone', fakes: 'android', contextOptions: { baseURL } });
       const p = android.pages()[0] ?? await android.newPage();
+      // The silent element beside the sound (shared/audio-session.js).
+      await p.addInitScript(() => {
+        const Real = Audio;
+        window.Audio = function (src) { return window.__anchor = new Real(src); };
+      });
       await open(p);
       await load(SONG.slice(0, 1), p);
       const media = () => p.evaluate(() => [navigator.mediaSession.metadata?.title ?? null, navigator.mediaSession.playbackState]);
@@ -363,6 +441,22 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
       same(await media(), ['Bass', 'playing'], 'the media controls while it plays');
       await tap(p, '#mx-stop');
       same(await media(), ['Bass', 'paused'], 'the media controls after the stop');
+
+      // For a call Android pauses the element, not the context, and does so again when it is started during the call.
+      const said = async (what) => {
+        await p.waitForFunction(() => document.getElementById('mx-stop').disabled && !document.getElementById('mx-start').disabled, null, { timeout: 5000 });
+        same(await p.evaluate(() => [...document.querySelectorAll('#mx-notices wa-callout[variant="warning"]')].map((c) => /paused the sound/.test(c.textContent))), [true], what);
+      };
+      await tap(p, '#mx-start');
+      await playing(p);
+      await p.evaluate(() => {
+        window.__anchor.addEventListener('play', () => setTimeout(() => window.__anchor.pause(), 50));
+        window.__anchor.pause();
+      });
+      await said('the message after a call');
+      await tap(p, '#mx-start');
+      await p.waitForTimeout(500);
+      await said('the message after Start during the call');
     });
   }
 
