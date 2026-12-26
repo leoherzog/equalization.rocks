@@ -3,7 +3,7 @@
 
 Serves the repository root (the parent of tools/, or --root) on http://localhost:PORT/ with
   Cross-Origin-Opener-Policy: same-origin
-  Cross-Origin-Embedder-Policy: credentialless   (or require-corp, or none via --coep)
+  Cross-Origin-Embedder-Policy: require-corp     (or credentialless, or none via --coep)
   Cache-Control: no-cache                        (revalidate: Last-Modified -> 304)
 so that self.crossOriginIsolated === true (SharedArrayBuffer, multithreaded WASM, precise timers).
 localhost is a secure context, which WebGPU, OPFS, Web MIDI, WebHID, WebUSB and Web Bluetooth
@@ -19,7 +19,7 @@ anywhere in it is answered with 400. Range requests are ignored on purpose: ever
 whole with 200 (the model cache's 200-restart path relies on that).
 
 Usage: python3 tools/serve.py [--port 8642] [--bind 127.0.0.1] [--root DIR]
-         [--coep credentialless|require-corp|none] [--models-dir DIR] [--testsongs-dir DIR]
+         [--coep require-corp|credentialless|none] [--models-dir DIR] [--testsongs-dir DIR]
          [--refdata-dir DIR] [--quiet] [--exit-on-stdin-eof]
 The first line on stdout is always `PORT <n>` (useful with --port 0, which picks a free port).
 
@@ -110,7 +110,7 @@ def resolve_mount(mount_dir, rel):
 class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # keep-alive: many small ES modules load faster
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **MIME_TYPES}
-    coep = "credentialless"
+    coep = "require-corp"
     mounts = {name: None for name in MOUNT_NAMES}
     quiet = False
 
@@ -202,7 +202,7 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="0 picks a free port (default %(default)s)")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--root", type=existing_dir, default=REPO_ROOT)
-    parser.add_argument("--coep", choices=["credentialless", "require-corp", "none"], default="credentialless",
+    parser.add_argument("--coep", choices=["require-corp", "credentialless", "none"], default="require-corp",
                         help="'none' omits COOP and COEP (for the browser-gate test)")
     parser.add_argument("--models-dir", type=existing_dir, help="mount DIR read-only at /_models/")
     parser.add_argument("--testsongs-dir", type=existing_dir, help="mount DIR read-only at /_testsongs/")

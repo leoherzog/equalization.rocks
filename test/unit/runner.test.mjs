@@ -49,6 +49,23 @@ describe('classifyConsole', () => {
     assert.equal(classifyConsole(pwMsg('error', 'TypeError: x is not a function', url), { pageHost: 'lan.test' }), 'fail');
   });
 
+  test('the imports of the kit sheets that isolation blocks are ignored, the linked sheets are not', () => {
+    const BLOCKED = 'Failed to load resource: net::ERR_BLOCKED_BY_RESPONSE.NotSameOriginAfterDefaultedToSameOriginByCoep';
+    const kit = (/** @type {string} */ sheet) => `https://ka-p.webawesome.com/kit/c091c003930a4b78/webawesome@3.4.0/styles/${sheet}`;
+    const imported = [
+      kit('layers.css'), kit('utilities/align-items.css'), kit('color/variants.css'), kit('color/variants/brand.css'),
+      kit('color/palettes/base.css'), kit('color/palettes/bright.css'), 'https://fonts.bunny.net/css?family=quicksand:500',
+    ];
+    for (const url of imported) {
+      assert.equal(classifyConsole(pwMsg('error', BLOCKED, url)), 'ignored', url);
+      assert.equal(classifyConsole(pwMsg('error', 'Failed to load resource: net::ERR_FAILED', url)), 'fail', url);
+    }
+    const linked = [kit('native.css'), kit('utilities.css'), kit('themes/awesome.css'), kit('color/palettes/elegant.css')];
+    for (const url of [...linked, 'https://cdn.example/styles/layers.css', '']) {
+      assert.equal(classifyConsole(pwMsg('error', BLOCKED, url)), 'fail', url);
+    }
+  });
+
   test('other 404s fail', () => {
     const urls = [
       `${ORIGIN}/js/dsp/wav.js`,
@@ -227,7 +244,7 @@ describe('tools/serve.py', () => {
     for (const p of ['/js/contracts/constants.js', '/no/such/file.js', `/_models/${modelRel}`, '/_models/../x']) {
       const r = await request(srv.port, p);
       assert.equal(r.headers['cross-origin-opener-policy'], 'same-origin', p);
-      assert.equal(r.headers['cross-origin-embedder-policy'], 'credentialless', p);
+      assert.equal(r.headers['cross-origin-embedder-policy'], 'require-corp', p);
       assert.equal(r.headers['cross-origin-resource-policy'], undefined, p);
       assert.equal(r.headers['cache-control'], 'no-cache', p);
       assert.equal(r.headers['permissions-policy'], undefined, p);

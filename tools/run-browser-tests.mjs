@@ -48,6 +48,12 @@ const FAILED_404 = /^Failed to load resource: the server responded with a status
 const FAILED_LOAD = /^Failed to load resource\b/;
 /** The icon host of the Web Awesome kit. It serves only the hosts on the kit's allowlist, which has `localhost`. */
 const KIT_ICON_HOST = 'ka-p.fontawesome.com';
+/** What Chrome logs for a stylesheet or font that Cross-Origin-Embedder-Policy blocks. */
+const BLOCKED_BY_COEP = /^Failed to load resource: net::ERR_BLOCKED_BY_RESPONSE\.NotSameOriginAfterDefaultedToSameOriginByCoep\b/;
+/** The sheets that the kit's stylesheets import, and the host of the font that one of them imports. */
+const KIT_HOST = 'ka-p.webawesome.com';
+const KIT_IMPORTS = /\/styles\/(?:layers|utilities\/[\w-]+|color\/variants(?:\/[\w-]+)?|color\/palettes\/(?:base|default|bright))\.css$/;
+const KIT_FONT_HOST = 'fonts.bunny.net';
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ERROR_TYPES = new Set(['error', 'assert']);
 
@@ -118,9 +124,10 @@ function field(msg, key) {
  * Classify a console message (a Playwright ConsoleMessage or a plain object
  * `{type, text, url}` / `{type, text, location: {url}}`).
  * - 'ok': not error level (log, info, debug, warning, …)
- * - 'ignored': "Failed to load resource … 404" for /favicon.ico; and a failed request
+ * - 'ignored': "Failed to load resource … 404" for /favicon.ico; a failed request
  *   to the kit's icon host when the page is not on `localhost` (the kit refuses other hosts, so a page opened
- *   on a LAN name to test the gate has no icons)
+ *   on a LAN name to test the gate has no icons); and the imports inside the kit's stylesheets that isolation
+ *   blocks, because index.html links those sheets itself and takes its font from another host
  * - 'fail': every other 'error' or failed 'assert' message
  * @param {any} msg
  * @param {{pageHost?: string|null}} [opts] the host name of the page that logged the message, when known
@@ -138,6 +145,10 @@ export function classifyConsole(msg, { pageHost = null } = {}) {
       host = new URL(url).hostname;
     } catch { /* no usable URL: not whitelisted */ }
     if (host === KIT_ICON_HOST) return 'ignored';
+  }
+  if (type === 'error' && BLOCKED_BY_COEP.test(text)) {
+    const { hostname = '', pathname = '' } = URL.canParse(url) ? new URL(url) : {};
+    if (hostname === KIT_FONT_HOST || (hostname === KIT_HOST && KIT_IMPORTS.test(pathname))) return 'ignored';
   }
   if (type === 'error' && FAILED_404.test(text)) {
     let pathname = null;
