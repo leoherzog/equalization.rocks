@@ -176,9 +176,9 @@ class PlayView {
         this.scrubbing = false;
         this.session.seek(Number(pos.value), { quantize: 'beat' });
       });
-      // A press that did not change the value fires no change event.
+      // A press that did not change the value fires no change event. A second finger that lifts ends no scrub.
       for (const type of ['pointerup', 'pointercancel']) {
-        pos.addEventListener(type, () => queueMicrotask(() => { this.scrubbing = false; }));
+        pos.addEventListener(type, () => queueMicrotask(() => { this.scrubbing = pos.hasAttribute('data-dragging'); }));
       }
       // A finger's pointerdown never arrives here (shared/touch-sliders.js).
       pos.addEventListener('slider-drag-start', () => { this.scrubbing = true; });
