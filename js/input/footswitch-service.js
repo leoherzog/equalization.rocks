@@ -11,6 +11,7 @@
 //   and the on-screen buttons, then every connected pedal; `last` is the last input seen from it.
 // - Connect: the click handler makes the request call itself (user activation) and passes the pending
 //   promise to connect(kind, {request}); connect never throws, it resolves `{ok, cancelled, message}`.
+// - With a finger as the main pointer and nothing saved, the arrows are cue keys too (defaultBindings()).
 // - Learn: learn(cue, {mode}) also starts a byte/bit learn on every open HID/USB decoder, so a HID or USB
 //   pedal can be learned like any other; HID/USB decoders get their controls from the bindings.
 //
@@ -23,10 +24,11 @@
 
 import { LS } from '../contracts/constants.js';
 import { CUES, EV, emit } from '../contracts/events.js';
-import { CUE_LABELS, describeEvent, defaultMode } from './default-bindings.js';
+import { getDevice, isCoarse } from '../../shared/device.js';
+import { CUE_LABELS, PAGE_TURNER_BINDINGS, defaultBindings, defaultMode, describeEvent } from './default-bindings.js';
 import { FootswitchManager, latchEligible } from './footswitch-manager.js';
 import { bleUnavailableReason, connectBleMidi } from './sources/ble-midi.js';
-import { hidUnavailableReason, requestHid, restoreHid, watchHid } from './sources/hid.js';
+import { hidSystemReason, hidUnavailableReason, requestHid, restoreHid, watchHid } from './sources/hid.js';
 import { attachKeyboard } from './sources/keyboard.js';
 import { attachMidi, midiUnavailableReason } from './sources/midi.js';
 import { attachScreenButtons } from './sources/screen.js';
@@ -41,7 +43,7 @@ import { requestUsb, restoreUsb, usbUnavailableReason, watchUsb } from './source
 /** @typedef {'midi'|'ble-midi'|'hid'|'usb'} ConnectKind */
 /** @typedef {{ key: string, name: string, source: string, status: string, last: string }} DeviceRow */
 /** @typedef {{ available: boolean, reason: string|null, hint: string }} Availability */
-/** @typedef {{ cue: Cue, mode: 'tap'|'hold', stage: 'press'|'latch' }} LearnState */
+/** @typedef {{ cue: Cue, mode: 'tap'|'hold', stage: 'press'|'refused'|'latch' }} LearnState `refused`: a volume key came, and the learn still waits */
 
 /** The opt-in sources, in the order of the Connect card. */
 export const CONNECT_KINDS = Object.freeze(/** @type {ConnectKind[]} */ (['midi', 'ble-midi', 'hid', 'usb']));
@@ -53,6 +55,27 @@ export const CONNECT_HINTS = Object.freeze({
   hid: 'HID: for pedals that work as game controllers or media keys. Pedals that type keys need no connecting.',
   usb: 'USB: advanced, for do-it-yourself pedals with WebUSB firmware.',
 });
+
+/** Android lists a Bluetooth MIDI pedal only after another app has opened it; pairing it is not enough. */
+const ANDROID_MIDI_HINT = 'MIDI: for USB-MIDI pedals. For Bluetooth MIDI use the next button.';
+
+/** @param {ConnectKind} kind */
+const hintFor = (kind) => (kind === 'midi' && getDevice().android ? ANDROID_MIDI_HINT : CONNECT_HINTS[kind]);
+
+/** What a volume key gets during a learn. */
+export const REFUSED_KEY = 'This key is not available to web pages.';
+
+const KIND_NAMES = Object.freeze({ midi: 'MIDI', 'ble-midi': 'Bluetooth', hid: 'HID', usb: 'USB' });
+
+/**
+ * The one sentence instead of the Connect buttons whose APIs the browser does not have.
+ * @param {ConnectKind[]} kinds
+ */
+export function missingText(kinds) {
+  const names = kinds.map((kind) => KIND_NAMES[kind]);
+  const last = names.pop();
+  return `This browser cannot connect ${names.length ? `${names.join(', ')} or ` : ''}${last} pedals. Pedals that type keys work.`;
+}
 
 /** Fixed rows of the devices table. */
 export const BUILTIN_DEVICES = Object.freeze([
@@ -107,7 +130,7 @@ export function createFootswitchService(ctx, {
   storage = globalThis.localStorage, nav = globalThis.navigator, win = globalThis.window, doc = globalThis.document, manager,
   active = sessionActive,
 } = {}) {
-  const mgr = manager ?? new FootswitchManager({ storage });
+  const mgr = manager ?? new FootswitchManager({ storage, defaults: defaultBindings({ touch: isCoarse() }) });
   /** @type {Map<string, DeviceInfo & { last: string }>} */
   const devices = new Map();
   /** @type {Map<string, import('./raw-byte-decoder.js').RawByteDecoder>} */
@@ -160,7 +183,7 @@ export function createFootswitchService(ctx, {
       if (info.decoder) {
         decoders.set(info.key, info.decoder);
         info.decoder.setControls(controlsFor(info.key));
-        if (learning?.stage === 'press') info.decoder.learn(0).catch(() => {});
+        if (learning && learning.stage !== 'latch') info.decoder.learn(0).catch(() => {});
       }
       publish();
     },
@@ -219,6 +242,11 @@ export function createFootswitchService(ctx, {
           // With no song there is nothing to cue, so PageUp, PageDown and End keep scrolling the page.
           active: () => active() && (Boolean(ctx.store?.get('song')) || viewVisible()),
           onCancelLearn: () => { if (svc.cancelLearn()) ctx.announce?.('Learning cancelled.'); },
+          onRefused: () => {
+            if (learning) learning.stage = 'refused';
+            publish();
+            ctx.announce?.(REFUSED_KEY);
+          },
         });
         releaseKeyboard = off.releaseKeys;
         detach.push(() => { releaseKeyboard = null; off(); });
@@ -256,11 +284,11 @@ export function createFootswitchService(ctx, {
         hid: hidUnavailableReason,
         usb: usbUnavailableReason,
       }[kind]?.(nav) ?? null;
-      return { available: !reason, reason, hint: CONNECT_HINTS[kind] };
+      return { available: !reason, reason, hint: hintFor(kind) };
     },
 
     /**
-     * Can each opt-in source be used here, and why not? (API presence, Bluetooth adapter, MIDI permission)
+     * Can each opt-in source be used here, and why not? (API presence, Bluetooth adapter, MIDI permission, Android version)
      * @returns {Promise<Record<ConnectKind, Availability>>}
      */
     async availability() {
@@ -272,11 +300,11 @@ export function createFootswitchService(ctx, {
       const reasons = {
         midi: midiReason,
         'ble-midi': await bleUnavailableReason(nav),
-        hid: hidUnavailableReason(nav),
+        hid: hidUnavailableReason(nav) ?? await hidSystemReason(nav),
         usb: usbUnavailableReason(nav),
       };
       return /** @type {Record<ConnectKind, Availability>} */ (Object.fromEntries(CONNECT_KINDS.map((k) => [k, {
-        available: !reasons[k], reason: reasons[k], hint: CONNECT_HINTS[k],
+        available: !reasons[k], reason: reasons[k], hint: hintFor(k),
       }])));
     },
 
@@ -398,6 +426,11 @@ export function createFootswitchService(ctx, {
     /** Remove every pedal and key from `cue` (on-screen buttons stay). @param {Cue} cue */
     clear(cue) {
       return mgr.clear(cue);
+    },
+
+    /** Give the page-turner keys their cues: right, down and PageDown Next, left, up and PageUp Again. The rest stays. */
+    pagePreset() {
+      mgr.bind(PAGE_TURNER_BINDINGS);
     },
 
     /** Set the hold time in ms (200–1000). @param {number} ms */

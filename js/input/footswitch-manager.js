@@ -12,6 +12,8 @@
 //     alone or beside a tap cue, fires `hold-start` when the `holdMs` threshold is reached (a "Long press";
 //     released earlier it fires nothing, or the tap cue). A non-vamp
 //     long press must not fire on the press.
+//     A keyboard pedal that types its key in one go (released within QUICK_PRESS_MS) cannot hold, so its vamp is a
+//     `tap`, which toggles; to tell the two apart its hold starts that much later. `V` is for fingers and holds.
 //  3. Latch detection during learn ("no release within 1.5 s → trigger: true") applies only to MIDI CC/PC
 //     (Web MIDI and BLE-MIDI), HID and USB controls, never to keyboard or screen sources.
 // Further rules made explicit here:
@@ -35,14 +37,17 @@ import { DEFAULT_BINDINGS, SCREEN_BINDINGS, bindingId } from './default-bindings
 
 /** @typedef {import('../contracts/types.js').Cue} Cue */
 /** @typedef {import('../contracts/types.js').RawControl} RawControl */
-/** @typedef {import('../contracts/types.js').RawSwitchEvent & { raw?: RawControl, synthetic?: boolean }} SwitchEvent */
+/**
+ * `settled`: nothing here can chatter (a finger on the screen), so the event is not debounced.
+ * @typedef {import('../contracts/types.js').RawSwitchEvent & { raw?: RawControl, synthetic?: boolean, settled?: boolean }} SwitchEvent
+ */
 /** @typedef {import('../contracts/types.js').Binding & { deviceName?: string }} Binding */
 /** @typedef {'tap'|'hold-start'|'hold-end'} Phase */
 /** @typedef {{ cue: Cue, phase: Phase, time: number, source: string, deviceKey: string, binding: Binding }} ManagerCue */
 /**
  * @typedef {{ key: string, ev: SwitchEvent, raw: boolean, pressed: boolean, lastChange: number,
  *             debounceTimer: any, holdTimer: any, held: boolean, armed: boolean,
- *             binding: { tap: Cue|null, hold: Cue|null } | null }} ControlState
+ *             binding: { tap: Cue|null, hold: Cue|null, time: number } | null }} ControlState
  */
 /** @typedef {{ getItem(key: string): string|null, setItem(key: string, value: string): void }} StorageLike */
 /** @typedef {{ setTimeout: (fn: () => void, ms: number) => any, clearTimeout: (id: any) => void }} Timers */
@@ -51,6 +56,8 @@ import { DEFAULT_BINDINGS, SCREEN_BINDINGS, bindingId } from './default-bindings
 export const STORAGE_KEY = LS.footswitch;
 /** No release within this long after a learned press → the control latches (`trigger: true`) [IN §7]. */
 export const LATCH_WINDOW_MS = 1500;
+/** A key released within this long after its press comes from a pedal that types, not from a foot that holds. */
+export const QUICK_PRESS_MS = 40;
 /** Accepted range of the hold time (matches `#hold-ms`, §11.2). */
 export const HOLD_MS_RANGE = Object.freeze([200, 1000]);
 
@@ -177,6 +184,18 @@ export class FootswitchManager extends EventTarget {
     this.#changed();
   }
 
+  /**
+   * Give keys or pedals these bindings instead of what they had. Saves.
+   * @param {readonly Binding[]} bindings
+   */
+  bind(bindings) {
+    const replaced = (/** @type {Binding} */ b) => bindings.some((n) => n.source === b.source && n.deviceKey === b.deviceKey && n.control === b.control);
+    this.bindings = [...this.bindings.filter((b) => !replaced(b)), .../** @type {Binding[]} */ (bindings.map(normalizeBinding))];
+    this.#ensureFixed();
+    this.save();
+    this.#changed();
+  }
+
   /** Persist `{version: 1, holdMs, bindings}`. @returns {boolean} false if storage refused */
   save() {
     try {
@@ -251,8 +270,12 @@ export class FootswitchManager extends EventTarget {
     return this.bindings.filter((b) => (b.tap === cue || b.hold === cue) && (includeFixed || !this.#isFixed(b)));
   }
 
-  /** @param {SwitchEvent} ev @returns {Binding|undefined} the device's own binding wins over '*' */
-  #find(ev) {
+  /**
+   * The binding that a press uses: the device's own wins over '*'.
+   * @param {{ source: string, deviceKey: string, control: string }} ev
+   * @returns {Binding|undefined}
+   */
+  bindingOf(ev) {
     let any;
     for (const b of this.bindings) {
       if (b.source !== ev.source || b.control !== ev.control) continue;
@@ -465,7 +488,7 @@ export class FootswitchManager extends EventTarget {
       this.#state.set(key, s);
     }
     s.ev = ev;
-    const b = this.#find(ev);
+    const b = this.bindingOf(ev);
     // Edge-only controls (Program Change, latching CC): every message is a tap. While a learn runs, a
     // stored trigger flag is ignored so the control is measured afresh.
     if (ev.trigger || (b?.trigger && this.#busy === 0)) {
@@ -500,7 +523,8 @@ export class FootswitchManager extends EventTarget {
   /**
    * Debounce: apply the latest raw state once `debounceMs` has passed since the last accepted change.
    * A change inside the window is re-checked when the window ends, so chatter collapses to one edge but
-   * a very fast tap is not lost.
+   * a very fast tap is not lost. A `settled` event is applied at once: of two fingers that overlap on one button the
+   * second gives its press after the release of the first, with an earlier time.
    * @param {ControlState} s @param {number} now
    */
   #settle(s, now) {
@@ -508,7 +532,7 @@ export class FootswitchManager extends EventTarget {
     s.debounceTimer = null;
     if (s.raw === s.pressed) return;                     // key repeat, duplicate CC, chatter that settled back
     const wait = s.lastChange + this.debounceMs - now;
-    if (wait > 0) {
+    if (wait > 0 && !s.ev.settled) {
       s.debounceTimer = this.#setTimeout(() => { s.debounceTimer = null; this.#settle(s, s.lastChange + this.debounceMs); }, wait);
       return;
     }
@@ -527,14 +551,16 @@ export class FootswitchManager extends EventTarget {
       s.binding = null;
       const learnable = this.isLearnable(s.ev);
       if (this.#learn && learnable) { s.armed = false; this.#resolveLearn(s.ev); return; }
-      const b = this.#find(s.ev);
+      const b = this.bindingOf(s.ev);
       if ((this.#busy > 0 && learnable) || !b) { s.armed = false; return; }
       s.armed = true;
-      const snap = { tap: b.tap, hold: b.hold };
+      const snap = { tap: b.tap, hold: b.hold, time };
       s.binding = snap;
-      if (snap.hold === 'vamp' && !snap.tap) {           // hold-only vamp: no ambiguity, start the hold now
+      const onlyVamp = snap.hold === 'vamp' && !snap.tap;
+      const quick = onlyVamp && b.source === 'keyboard' && b.control !== 'key:KeyV';
+      if (onlyVamp && !quick) {                          // no ambiguity, start the hold now
         s.held = true;
-        this.#fire(snap.hold, 'hold-start', time, b, s.ev);
+        this.#fire('vamp', 'hold-start', time, b, s.ev);
         return;
       }
       if (!snap.hold) {                                  // tap-only: fire on press (lowest latency)
@@ -543,12 +569,13 @@ export class FootswitchManager extends EventTarget {
       }
       // Both: tap on release before holdMs, else hold. A long press of another cue alone (no tap cue) waits
       // for holdMs too, so "Long press" means a long press; released earlier, it fires nothing.
+      const wait = quick ? QUICK_PRESS_MS : this.holdMs;
       s.holdTimer = this.#setTimeout(() => {
         s.holdTimer = null;
         if (!s.pressed || !s.armed || this.#suppressed(s.ev)) return;
         s.held = true;
-        this.#fire(/** @type {Cue} */ (snap.hold), 'hold-start', time + this.holdMs, b, s.ev);
-      }, this.holdMs);
+        this.#fire(/** @type {Cue} */ (snap.hold), 'hold-start', quick ? time : time + wait, b, s.ev);
+      }, wait);
       return;
     }
     // Release.
@@ -559,12 +586,20 @@ export class FootswitchManager extends EventTarget {
     s.held = false;
     s.binding = null;
     if (!wasArmed || !snap) return;
-    const b = this.#find(s.ev) ?? /** @type {Binding} */ ({ ...s.ev, id: '', tap: snap.tap, hold: snap.hold });
+    const b = this.bindingOf(s.ev) ?? /** @type {Binding} */ ({ ...s.ev, id: '', tap: snap.tap, hold: snap.hold });
     if (wasHeld) {                                       // always end a hold, even during a learn
       this.#fire(/** @type {Cue} */ (snap.hold), 'hold-end', time, b, s.ev);
       return;
     }
-    if (snap.hold && snap.tap && !this.#suppressed(s.ev)) this.#fire(snap.tap, 'tap', time, b, s.ev); // released before holdMs
+    if (!snap.hold || this.#suppressed(s.ev)) return;
+    if (snap.tap) this.#fire(snap.tap, 'tap', time, b, s.ev);                // released before holdMs
+    else if (snap.hold === 'vamp') {
+      if (time - snap.time <= QUICK_PRESS_MS) this.#fire('vamp', 'tap', snap.time, b, s.ev);
+      else {                                             // a busy page: the release came before the timer ran
+        this.#fire('vamp', 'hold-start', snap.time, b, s.ev);
+        this.#fire('vamp', 'hold-end', time, b, s.ev);
+      }
+    }
   }
 
   /** @param {SwitchEvent} ev */

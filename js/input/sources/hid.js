@@ -43,6 +43,18 @@ export function hidUnavailableReason(nav = globalThis.navigator) {
   return nav?.hid && typeof nav.hid.requestDevice === 'function' ? null : 'WebHID is not available in this browser.';
 }
 
+/**
+ * Why the list of HID devices would stay empty, or null. Chrome for Android has `navigator.hid` before the system can
+ * open such devices (Android 17), and only the version tells. A version that stays unknown lets the user try.
+ * @param {any} [nav]
+ * @returns {Promise<string|null>}
+ */
+export async function hidSystemReason(nav = globalThis.navigator) {
+  if (nav?.userAgentData?.platform !== 'Android') return null;
+  const high = await nav.userAgentData.getHighEntropyValues?.(['platformVersion']).catch(() => null);
+  return parseInt(high?.platformVersion, 10) < 17 ? 'Android can use these pedals from version 17 on.' : null;
+}
+
 /** @type {WeakMap<object, { decoder: RawByteDecoder|null, warning: string|null }>} devices already opened */
 const opened = new WeakMap();
 

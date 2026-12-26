@@ -34,9 +34,9 @@ The first import downloads the separation model (about 216 MB) and the analysis 
 | `T` | Tap tempo |
 | `Esc` | Cancel a learn, close a dialog |
 
-The keys work only while the Session Musician tab is selected, and do nothing while a slider, field, checkbox or button that uses them has the focus. The cue keys (`PageUp`, `PageDown`, `End`, `V` and `T`) also need an open song, or the Footswitch view showing. `L`, `C`, `M`, `F`, `[` and `]` can be switched off in Settings under Keyboard. Again, Next, Vamp and Out also have on-screen buttons.
+The keys work only while the Session Musician tab is selected, and do nothing while a slider, field, checkbox or button that uses them has the focus. After a touch only a text field and an open list keep a cue key. The cue keys (`PageUp`, `PageDown`, `End`, `V` and `T`) also need an open song, or the Footswitch view showing. `L`, `C`, `M`, `F`, `[` and `]` can be switched off in Settings under Keyboard. Again, Next, Vamp and Out also have on-screen buttons.
 
-To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style pedals need nothing; MIDI, Bluetooth MIDI, HID and USB pedals use the matching Connect button), click **Learn** beside a cue and press the pedal. Under **Pedal action**, pick **Press** or **Long press**; Vamp offers **Hold to loop** or **Press on, press off**. Bindings are saved in your browser.
+To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style pedals need nothing; MIDI, Bluetooth MIDI, HID and USB pedals use the matching Connect button), click **Learn** beside a cue and press the pedal. **Page turner** sets the arrows, `PageUp` and `PageDown` at once: right and down give Next, left and up Again. On phones and tablets these keys are set from the start. An iPhone or iPad takes only pedals that type keys. Under **Pedal action**, pick **Press** or **Long press**; Vamp offers **Hold to loop** or **Press on, press off**. Bindings are saved in your browser.
 
 ### Signal Chain
 

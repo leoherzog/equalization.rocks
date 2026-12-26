@@ -1,20 +1,24 @@
-// Footswitch view (#footswitch): Connect a pedal, Devices (with the raw input monitor), Pedal mapping
-// (ARCHITECTURE.md §2.12, §9.3, §11.2, [IN §7]).
+// Footswitch view (#footswitch): Set up a pedal (touch devices), Connect a pedal, Devices (with the raw input
+// monitor), Pedal mapping (ARCHITECTURE.md §2.12, §9.3, §11.2, [IN §7]).
 //
+// - Set up a pedal: shown while a finger is the main pointer. Its line names the last press and the cue on it, or
+//   says after 10 s without one what to try. It starts anew each time the view shows or the user comes back to the page
+//   (pedals are paired in the system's settings), so a pedal that has stopped working does not look fine.
 // - Connect buttons: each click handler makes its request call (requestMIDIAccess, bluetooth/hid/usb
 //   requestDevice) as its FIRST statement, then hands the pending promise to the service. A source that
 //   cannot be used here has its button disabled, and its `#<kind>-why` line says why; an available
-//   source's line says what it is for.
+//   source's line says what it is for. The buttons whose API the browser does not have are hidden, and one
+//   sentence names them.
 // - "Reconnect «name»" (#reconnect-ble) shows when a Bluetooth MIDI pedal was used before and none is
 //   connected in this page (Web Bluetooth forgets the grant on reload).
 // - Devices: one row per device from `store.footswitch.devices`, its status as a wa-tag, with a Disconnect
 //   button for pedals.
 // - Mapping: one row per cue (Again … Count-in) with its bindings (`<kbd>` for keys), the pedal action
 //   (a wa-select; vamp: hold to loop / press on, press off; others: press / long press), Learn ("Stop
-//   learning" while learning; Esc cancels) and Clear in a wa-button-group. `#hold-ms` (a wa-number-input)
-//   edits the hold time. A learn belongs to this view: leaving the view or the Session Musician tab (the
-//   router hides #footswitch in both cases) cancels it and announces "Learning cancelled.", so a key
-//   pressed elsewhere is never learned by a forgotten learn.
+//   learning" while learning; Esc cancels) and Clear in a wa-button-group. `#arrow-preset` ("Page turner") sets the
+//   arrows, PageUp and PageDown. `#hold-ms` (a wa-number-input) edits the hold time. A learn belongs to this
+//   view: leaving the view or the Session Musician tab (the router hides #footswitch in both cases) cancels it
+//   and announces "Learning cancelled.", so a key pressed elsewhere is never learned by a forgotten learn.
 //
 // The controls are Web Awesome hosts: ARIA reaches the control inside through setInnerAria, options are
 // wa-option elements built by setOptions, and a busy Connect button shows `loading` (it is disabled while
@@ -24,7 +28,10 @@
 // Browser only (mount runs in the page).
 
 import { CUES, EV, emit } from '../contracts/events.js';
-import { CUE_LABELS, SOURCE_LABELS, actionOptions, describeBinding, describeEvent } from '../input/default-bindings.js';
+import { getDevice, isCoarse, onCoarseChange } from '../../shared/device.js';
+import { lastInput } from '../../shared/input-mode.js';
+import { CUE_LABELS, SOURCE_LABELS, actionOptions, describeBinding, describeEvent, setupLine } from '../input/default-bindings.js';
+import { REFUSED_KEY, missingText } from '../input/footswitch-service.js';
 import { bleRequestOptions } from '../input/sources/ble-midi.js';
 import { USB_FILTERS } from '../input/sources/usb.js';
 import { readControl, setInnerAria, setOptions, setText, writeControl } from './wa.js';
@@ -33,6 +40,9 @@ import { readControl, setInnerAria, setOptions, setText, writeControl } from './
 
 /** How many raw messages the monitor keeps. */
 const RAW_MONITOR_SIZE = 20;
+
+/** "Set up a pedal" waits this long for a press before it says what to try. */
+const SETUP_WAIT_MS = 10_000;
 
 /** The caption under each Connect button that says what it is for, or why it cannot be used (§11.2 ids). */
 const WHY_IDS = Object.freeze({ midi: 'midi-why', 'ble-midi': 'ble-why', hid: 'hid-why', usb: 'usb-why' });
@@ -55,6 +65,7 @@ export function mount(ctx) {
   const announce = (/** @type {string} */ msg) => ctx.announce?.(msg);
   const report = (/** @type {string} */ message, /** @type {unknown} */ detail) => emit(ctx.bus, EV.ERROR, { message, detail, fatal: false });
 
+  bindSetup(svc, section);
   bindConnect(svc, announce, report);
   const renderDevices = bindDevices(ctx, svc, announce);
   const renderMapping = bindMapping(svc, announce, report);
@@ -70,6 +81,43 @@ export function mount(ctx) {
   svc.manager.addEventListener('change', () => { renderMapping(); syncHoldMs(svc); });
   renderDevices();
   renderMapping();
+}
+
+// ---- Set up a pedal ----
+
+/** @param {any} svc @param {HTMLElement} section */
+function bindSetup(svc, section) {
+  const card = $('pedal-setup');
+  const line = card?.querySelector('output');
+  if (!card || !line) return;
+  /** @type {import('../input/footswitch-manager.js').SwitchEvent|null} the last press of a key or a pedal since the line started */
+  let input = null;
+  let late = false;
+  /** @type {any} */ let timer = null;
+  const render = () => {
+    const b = input && svc.manager.bindingOf(input);
+    setText(line, setupLine({ input, cue: b?.tap ?? b?.hold, late, webkit: getDevice().webkit }));
+  };
+  const show = () => {
+    card.hidden = !isCoarse();
+    clearTimeout(timer);
+    input = null;
+    late = false;
+    if (!card.hidden && !section.hidden) timer = setTimeout(() => { late = true; render(); }, SETUP_WAIT_MS);
+    render();
+  };
+  svc.manager.addEventListener('raw', (/** @type {Event} */ e) => {
+    const ev = /** @type {CustomEvent<any>} */ (e).detail;
+    if (ev.source === 'screen' || !ev.pressed) return;
+    clearTimeout(timer);
+    input = ev;
+    render();
+  });
+  svc.manager.addEventListener('change', render);
+  onCoarseChange(show);
+  document.addEventListener('visibilitychange', show);
+  new MutationObserver(show).observe(section, { attributes: true, attributeFilter: ['hidden'] });
+  show();
 }
 
 // ---- Connect a pedal ----
@@ -104,7 +152,20 @@ function bindConnect(svc, announce, report) {
   });
   // Synchronous first pass (API presence) so a missing API never leaves an enabled button, then the
   // asynchronous pass (Bluetooth adapter, MIDI permission).
-  for (const kind of Object.keys(requests)) applyAvailability(kind, svc.syncAvailability(kind));
+  /** @type {any[]} */
+  const missing = [];
+  for (const kind of Object.keys(requests)) {
+    const a = svc.syncAvailability(kind);
+    applyAvailability(kind, a);
+    if (a.available) continue;
+    missing.push(kind);
+    /** @type {HTMLElement} */ (document.querySelector(`#connect .wa-grid > div:has([data-connect="${kind}"])`)).hidden = true;
+  }
+  if (missing.length) {
+    const p = /** @type {HTMLElement} */ (document.querySelector('#connect [data-missing]'));
+    p.textContent = missingText(missing);
+    p.hidden = false;
+  }
   refreshAvailability(svc);
   /** @type {any} */ (navigator).bluetooth?.addEventListener?.('availabilitychanged', () => refreshAvailability(svc));
   /** @type {any} */ (navigator).permissions?.query({ name: 'midi' }).then((/** @type {PermissionStatus} */ p) => {
@@ -329,6 +390,9 @@ function bindMapping(svc, announce, report) {
     learnBtn.dataset.learn = cue;
     learnBtn.addEventListener('click', () => {
       if (svc.learnState?.cue === cue) { svc.cancelLearn(); announce('Learning cancelled.'); return; }
+      // On the button Space and Enter would press it again, so a pedal that types them could not be learned. The
+      // mouse and the keyboard leave the focus there: it is the way back to "Stop learning".
+      if (['touch', 'pen'].includes(lastInput())) learnBtn.blur();
       const mode = readControl(select) === 'hold' ? 'hold' : 'tap';
       svc.learn(cue, { mode }).then((/** @type {any} */ r) => {
         const d = describeBinding(r.binding, cue);
@@ -347,6 +411,10 @@ function bindMapping(svc, announce, report) {
     rows.set(cue, tr);
     tbody.append(tr);
   }
+  $('arrow-preset')?.addEventListener('click', () => {
+    svc.pagePreset();
+    announce('The page-turner keys give Next and Again.');
+  });
 
   return () => {
     const ls = svc.learnState;
@@ -363,7 +431,7 @@ function bindMapping(svc, announce, report) {
         else {
           const kbd = document.createElement('kbd');
           kbd.textContent = 'Esc';
-          cell.replaceChildren('Press a pedal or key… ', kbd, ' cancels');
+          cell.replaceChildren(ls.stage === 'refused' ? `${REFUSED_KEY} Press another one… ` : 'Press a pedal or key… ', kbd, ' cancels');
         }
         setText(learnBtn, 'Stop learning');
       } else {

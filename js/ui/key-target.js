@@ -67,3 +67,35 @@ export function inPopup(e) {
 export function pathElements(e) {
   return pathOf(e).filter(isElement);
 }
+
+const NON_TEXT_INPUTS = new Set(['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'file', 'color', 'image', 'hidden']);
+
+/**
+ * True for elements that take typed text (every key belongs to them): text-like inputs, textarea,
+ * select and contenteditable. Works on any element-like object (pure).
+ * @param {any} el
+ */
+export function isEditable(el) {
+  if (!isElement(el)) return false;
+  if (el.isContentEditable) return true;
+  const tag = String(el.localName ?? '').toLowerCase();
+  if (tag === 'textarea' || tag === 'select') return true;
+  if (tag === 'input') return !NON_TEXT_INPUTS.has(String(el.type ?? 'text').toLowerCase());
+  return false;
+}
+
+/**
+ * Whether the control with the focus keeps the keys that it uses. A slider, a button or a closed select that a
+ * finger or a pen touched last does not: nobody types on it, and a pedal must work right after a touch. A text field
+ * and an open popup always do, and every control after a mouse or the keyboard.
+ * @param {any} e
+ * @param {{ lastInput: import('../../shared/input-mode.js').InputMode }} how what gave the control the focus
+ * @returns {boolean}
+ */
+export function ownsKeys(e, { lastInput }) {
+  if (lastInput !== 'touch' && lastInput !== 'pen') return true;
+  // The text field inside a wa-select only shows the choice.
+  const select = pathElements(e).find((el) => String(el.localName).toLowerCase() === 'wa-select');
+  if (select) return select.open === true;
+  return inPopup(e) || isEditable(innerTarget(e));
+}

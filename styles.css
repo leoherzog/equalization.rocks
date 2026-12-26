@@ -593,6 +593,53 @@ td wa-button-group::part(button-group) {
 
 /* === Touch: Footswitch === */
 
+@media (pointer: coarse) and (width < 40rem) {
+  /* Four and five columns do not fit: a row becomes a block, its name first and its buttons below. The roles in the
+     markup keep it a table for a screen reader. */
+  :is(#devices-card, #mapping) {
+    & table,
+    & tbody {
+      display: block;
+    }
+
+    & thead {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+
+    & tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--wa-space-2xs) var(--wa-space-s);
+      padding-block: var(--wa-space-s);
+    }
+
+    & :is(th, td) {
+      padding: 0;
+      border: 0;
+    }
+
+    & td:empty {
+      display: none;
+    }
+  }
+
+  #devices-rows td[data-field="last"]::before {
+    content: 'Last input: ';
+  }
+
+  /* A second line for the buttons. */
+  #mapping-rows td[data-field="binding"] {
+    flex: 1 1 60%;
+  }
+
+  /* Between its two buttons a 320 px window leaves no room for three digits. */
+  #hold-ms::part(input) {
+    padding-inline: 0;
+  }
+}
+
 /* === Touch: Signal Chain === */
 
 /* === Touch: Mixer === */

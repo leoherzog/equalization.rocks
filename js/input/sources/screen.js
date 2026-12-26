@@ -2,8 +2,12 @@
 //
 // Every `wa-button[data-cue]` under `root` (event delegation, so buttons rendered later work too) feeds the
 // manager as source 'screen', deviceKey 'screen', control `cue:<cue>`; they are pre-bound (taps).
-//  - Pointer activation: `pointerdown` (primary button only) is the press, `pointerup`/`pointercancel`
-//    of the same pointer the release (the pointer is captured, so a release outside the button counts).
+//  - Mouse: `pointerdown` (primary button only) is the press, `pointerup`/`pointercancel` of the same pointer the
+//    release (the pointer is captured, so a release outside the button counts).
+//  - Finger and pen: a swipe that scrolls the page may begin on a button, so press and release go out together on
+//    `pointerup`, and only while the finger is still inside the button; the press keeps the time of the `pointerdown`.
+//    `pointercancel` (the page scrolls) drops it. Every finger counts, also while another one rests on the glass
+//    or on the same button, so these events are `settled` (not debounced).
 //  - Keyboard and assistive-technology activation: `click` ONLY when `event.detail === 0`. A mouse click
 //    has detail ≥ 1 and was already handled by the pointer events, so one mouse click is one cue, and
 //    Enter or Space on a focused button is one cue.
@@ -40,25 +44,36 @@ export function cueButtonOf(target) {
  * @returns {() => void} detach
  */
 export function attachScreenButtons(manager, root = globalThis.document) {
-  /** @type {Map<number, string>} pointerId → control */
+  /**
+   * The pointers on a button, by pointerId; `btn` only for a finger or a pen, whose press has not gone out yet.
+   * @type {Map<number, { control: string, time: number, btn: HTMLElement|null }>}
+   */
   const active = new Map();
   /** @param {string} cue */
   const base = (cue) => ({ source: 'screen', deviceKey: 'screen', deviceName: 'On-screen buttons', control: `cue:${cue}` });
 
   const onPointerDown = (/** @type {PointerEvent} */ e) => {
-    if (e.button !== 0 || e.isPrimary === false) return;
+    if (e.button !== 0) return;
     const btn = cueButtonOf(e.target);
     if (!btn) return;
     const b = base(/** @type {string} */ (btn.dataset.cue));
-    active.set(e.pointerId, b.control);
+    const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    active.set(e.pointerId, { control: b.control, time: e.timeStamp, btn: touch ? btn : null });
     try { btn.setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
-    manager.ingest({ ...b, value: 1, pressed: true, time: e.timeStamp });
+    if (!touch) manager.ingest({ ...b, value: 1, pressed: true, time: e.timeStamp });
   };
   const onPointerEnd = (/** @type {PointerEvent} */ e) => {
-    const control = active.get(e.pointerId);
-    if (!control) return;
+    const p = active.get(e.pointerId);
+    if (!p) return;
     active.delete(e.pointerId);
-    manager.ingest({ ...base(control.slice(4)), value: 0, pressed: false, time: e.timeStamp });
+    const b = base(p.control.slice(4));
+    if (p.btn) {
+      const { left, right, top, bottom } = p.btn.getBoundingClientRect();
+      const inside = e.clientX >= left && e.clientX <= right && e.clientY >= top && e.clientY <= bottom;
+      if (e.type === 'pointercancel' || !inside) return;
+      manager.ingest({ ...b, value: 1, pressed: true, settled: true, time: p.time });
+    }
+    manager.ingest({ ...b, value: 0, pressed: false, settled: Boolean(p.btn), time: e.timeStamp });
   };
   /** True from a repeat keydown on a cue button until the next keyup. */
   let repeating = false;

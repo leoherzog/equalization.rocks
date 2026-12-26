@@ -10,9 +10,10 @@ import { FootswitchManager, HOLD_MS_RANGE, LATCH_WINDOW_MS, STORAGE_KEY, latchEl
 import {
   DEFAULT_BINDINGS, KEYBOARD_DEFAULTS, SCREEN_BINDINGS, actionOptions, describeBinding, describeControl, describeEvent, keyLabel,
 } from '../../js/input/default-bindings.js';
-import { attachKeyboard, controlUsesKey, decideKey, dialogOpen, isEditable } from '../../js/input/sources/keyboard.js';
+import { attachKeyboard, controlUsesKey, decideKey, dialogOpen } from '../../js/input/sources/keyboard.js';
 import { attachScreenButtons, CUE_BUTTON } from '../../js/input/sources/screen.js';
 import { BUILTIN_DEVICES, createFootswitchService, toBusCue } from '../../js/input/footswitch-service.js';
+import { isEditable } from '../../js/ui/key-target.js';
 import { CUES, EV } from '../../js/contracts/events.js';
 import { LS, TIMING } from '../../js/contracts/constants.js';
 

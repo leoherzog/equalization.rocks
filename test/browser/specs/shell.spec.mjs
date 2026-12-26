@@ -235,7 +235,7 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
     check(JSON.stringify(r.mainChildren) === '["play-left","play-right"]', `#play-main children: ${r.mainChildren}`);
     check(r.followFooter?.endsWith('Session Musician never plays your input back.'), `Follow card footer: ${r.followFooter}`);
     check(JSON.stringify(r.cardTitles) === JSON.stringify(['Your songs', 'Transport', 'Cues', 'Tempo, count-in and loop', 'Stems', 'Follow mode',
-      'Connect a pedal', 'Devices', 'Pedal mapping', 'Latency calibration', 'Record a take', 'Results',
+      'Set up a pedal', 'Connect a pedal', 'Devices', 'Pedal mapping', 'Latency calibration', 'Record a take', 'Results',
       'Self-tests']), `card titles: ${r.cardTitles}`);
     check(JSON.stringify(r.leftCards) === '["transport","cues","practice"]', `#play-left cards: ${r.leftCards}`);
     check(JSON.stringify(r.rightCards) === '["mixer-card","follow"]', `#play-right cards: ${r.rightCards}`);

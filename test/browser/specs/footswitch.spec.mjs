@@ -94,6 +94,7 @@ export default async ({ page, context, baseURL, log }) => {
   await step('view mounted', async () => {
     const s = await page.evaluate(() => ({
       hidden: ['connect', 'devices-card', 'mapping-card'].filter((id) => document.getElementById(id).hidden),
+      setup: document.getElementById('pedal-setup').checkVisibility(),
       rows: [...document.querySelectorAll('#mapping-rows tr')].map((tr) => tr.querySelector('[data-field="cue"]').textContent),
       devices: [...document.querySelectorAll('#devices-rows tr [data-field="name"]')].map((th) => th.textContent),
       feature: window.__session.features['./input/footswitch-service.js'],
@@ -111,6 +112,7 @@ export default async ({ page, context, baseURL, log }) => {
     }));
     check(s.feature === 'loaded' && s.view === 'loaded', `features: service ${s.feature}, view ${s.view}`);
     check(s.hidden.length === 0, `cards still hidden: ${s.hidden}`);
+    check(!s.setup, 'Set up a pedal shows beside a mouse');
     check(JSON.stringify(s.rows) === JSON.stringify(['Again', 'Next', 'Previous', 'Vamp', 'Out', 'Play / pause', 'Tap tempo', 'Count-in']), `mapping rows ${s.rows}`);
     check(s.devices[0] === 'Computer keyboard' && s.devices[1] === 'On-screen cue buttons', `devices ${s.devices}`);
     check(s.holdMs === '450', `hold-ms ${s.holdMs}`);

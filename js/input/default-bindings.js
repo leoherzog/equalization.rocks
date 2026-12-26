@@ -2,7 +2,8 @@
 // (ARCHITECTURE.md §2.12, §9.3, §11.4; [IN §6, §7]).
 //
 // Keyboard defaults match common page-turner pedals: PageUp → again, PageDown → next, End → out,
-// V → vamp (hold), T → tap tempo. The on-screen cue buttons are pre-bound (`screen`, control
+// V → vamp (hold), T → tap tempo. A touch device adds the arrows, which most page turners type: right and down
+// → next, left and up → again. The on-screen cue buttons are pre-bound (`screen`, control
 // `cue:<name>` → that cue, always a tap). The keyboard defaults are applied only when no saved bindings
 // exist; the screen bindings are always present (FootswitchManager keeps them as fixed bindings).
 //
@@ -47,6 +48,20 @@ export const SCREEN_BINDINGS = Object.freeze(CUES.map((cue) => Object.freeze({
 
 /** What the app uses when nothing is saved yet: the keyboard defaults plus the screen bindings. */
 export const DEFAULT_BINDINGS = Object.freeze([...KEYBOARD_DEFAULTS, ...SCREEN_BINDINGS]);
+
+/** The arrow modes of page turners. Not a default beside a mouse, where the arrows move the focused slider. */
+const ARROW_BINDINGS = [
+  keyBinding('ArrowLeft', 'again'),
+  keyBinding('ArrowUp', 'again'),
+  keyBinding('ArrowRight', 'next'),
+  keyBinding('ArrowDown', 'next'),
+];
+
+/** Every key of the "Page turner" button: the arrows, PageUp and PageDown. */
+export const PAGE_TURNER_BINDINGS = Object.freeze([...KEYBOARD_DEFAULTS.slice(0, 2), ...ARROW_BINDINGS]);
+
+/** The bindings to start with. @param {{ touch: boolean }} o `touch`: a finger is the main pointer */
+export const defaultBindings = ({ touch }) => (touch ? [...KEYBOARD_DEFAULTS, ...ARROW_BINDINGS, ...SCREEN_BINDINGS] : DEFAULT_BINDINGS);
 
 /** Display names of the cues (mapping table, announcements). */
 export const CUE_LABELS = Object.freeze({
@@ -168,6 +183,23 @@ export function describeEvent(ev) {
     case 'raw': return `${describeControl(ev.source, ev.control).samp} ${state}`;
     default: return `${ev.control} ${state}`;
   }
+}
+
+/**
+ * The live line of "Set up a pedal".
+ * @param {{ input?: RawSwitchEvent|null, cue?: Cue|null, late?: boolean, webkit?: boolean }} s `input`: the last press
+ *   and the `cue` on it; `late`: none came for a while; `webkit`: Safari, or another browser on iPhone and iPad
+ * @returns {string}
+ */
+export function setupLine({ input = null, cue = null, late = false, webkit = false }) {
+  if (input) {
+    const p = parseControl(input.control);
+    const what = p.kind === 'key' ? p.a : describeControl(input.source, input.control).samp;
+    return `Last input: ${what}, ${cue ? CUE_LABELS[cue] : 'no cue. Choose Learn beside a cue under Pedal mapping, then press it again.'}`;
+  }
+  if (!late) return 'Last input: none yet';
+  return `Nothing arrived. Press the pedal's mode switch and try again.${webkit
+    ? ' Since iOS 18.4 a pedal that also sends MIDI may send no keys: turn its MIDI off, or choose its keyboard-only mode.' : ''}`;
 }
 
 /**

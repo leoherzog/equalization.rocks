@@ -50,7 +50,7 @@ export async function bleUnavailableReason(nav = globalThis.navigator) {
   if (!bt || typeof bt.requestDevice !== 'function') return 'Web Bluetooth is not available in this browser.';
   try {
     if (typeof bt.getAvailability === 'function' && !(await bt.getAvailability())) {
-      return 'Bluetooth is off, or this computer has no Bluetooth adapter.';
+      return 'Bluetooth is off, or this device has no Bluetooth adapter.';
     }
   } catch { /* unknown: let the user try */ }
   return null;
