@@ -89,12 +89,12 @@ equalization.rocks/
     import/
       decode.js pipeline.js
     play/
-      session.js
+      session.js restore.js
     audio/
       context.js input.js input-service.js latency-math.js calibrate.js
     engine/
       engine.js planner.js timemap.js splicer.js stretch-bank.js
-      mixer.js click.js scheduler.js tick-worker.js
+      mixer.js click.js heard-clock.js scheduler.js tick-worker.js
     follow/
       capture.js features.js onsets.js gate.js oltw.js coarse.js follower.js reference.js
       profile.js                   follower settings per stem (D30)
@@ -181,6 +181,7 @@ export const FEATURES = [
   './storage/song-store.js',        // install: ctx.services.songs
   './import/pipeline.js',           // install: ctx.services.importer
   './play/session.js',              // install: ctx.services.session (owns the engine)
+  './play/restore.js',              // install: ctx.services.restore (the last song, on phones and tablets)
   './input/footswitch-service.js',  // install: ctx.services.footswitch
   './nav/cue-router.js',            // install: ctx.services.cues
   './audio/input-service.js',       // install: ctx.services.input
@@ -308,7 +309,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 | `cues` | `{pending: {cue, edgeId, label, atBar, section, landBar, status}[], vamping: boolean, status: string}` (`section` = the target section index, for a vamp the current one; the sections strip marks it with `data-queued`, falling back to `label`, then `atBar`, when it is absent). `atBar` is the 0-based cut bar line; entries stay until the edge **passes**; a `requested` entry has `edgeId: ''` while the engine request resolves; entry `status` is `requested`/`ready`/`committed`; the top-level `status` is the `#cue-status` text | `nav/cue-router.js` |
 | `improv` | `{enabled, intensity: number, lastDecision: string, level, intensityFollow}` (`level` is low, mid or high) | `nav/improviser.js` |
 | `footswitch` | `{devices: {key, name, source, status, last}[], learning: Cue \| null}` | `input/footswitch-service.js` |
-| `audioLife` | `{state: 'running'}`: what the system does to the sound | none yet: only the starting value of `js/app.js` |
+| `audioLife` | `{state: 'running'|'interrupted'|'blocked', restarted?, crackling?}` (`AudioLife`): what the system does to the sound (§15.6) | `play/session.js` |
 
 ### 2.4 Shell
 
@@ -433,7 +434,7 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 
 | File | Exports |
 |---|---|
-| `js/audio/context.js` | `getSharedContext({sinkId, renderSize}) → Promise<AudioContext>` (singleton: `new AudioContext({sampleRate: 44100, latencyHint: 'interactive', renderSizeHint, sinkId})` [IN §8.2]; `resume()` on the first user gesture; `renderSize` is read only at construction, a change needs a reload); `setSink(id)` (`ctx.setSinkId`, then emits `EV.SINK_CHANGED`: follow mode turns off and the calibration lookup re-keys, §8.6); `outputLooksBluetooth(ctx) → boolean|null` (`null` until at least 1 s of audio has been output, because `outputLatency` reads 0 before audio flows [IN §8.2]; then `outputLatency > 0.06`) [GF §8]. |
+| `js/audio/context.js` | `getSharedContext({sinkId, renderSize, audioBuffer}) → Promise<AudioContext>` (singleton: `new AudioContext({sampleRate: 44100, latencyHint, renderSizeHint, sinkId})` [IN §8.2]; `latencyHint` is `'interactive'`, on Android `'playback'` with `audioBuffer: 'steady'`; both hints are read only at construction: another `renderSize` needs a reload, another `audioBuffer` a `session.restartAudio()`). `resumeOnGesture(ctx)`: a touch or key wakes a context that has never run, and one that the system has stopped. `sleepSharedContext()` and `wakeSharedContext()` suspend and wake it for the app, and after a sleep no touch wakes it; `closeSharedContext()` closes and forgets it (§15.6). `setSink(id)` (`ctx.setSinkId`, then emits `EV.SINK_CHANGED`: follow mode turns off and the calibration lookup re-keys, §8.6); `outputLooksBluetooth(ctx) → boolean|null` (`null` until at least 1 s of audio has been output, because `outputLatency` reads 0 before audio flows [IN §8.2]; then `outputLatency > 0.06`) [GF §8]. |
 | `js/engine/timemap.js` | `class TimeMap`: `put(seg: TimeSegment)` (replaces segments at or after `seg.output`); `at(t) → {v, x, a, rate, active, seg}`; `segmentsFrom(t)`; `tForA(a) → number|null` (history and planned future); `history(t0, t1)`; `prune(beforeT, keep?)` (keeps 120 s and the clips in `keep`, which the engine must fill with the clips of requested, ready and committed edges: a ready edge's clip has no segment until it commits, and dropping it cancels the edge); `registerClip(clip)` so clip positions map back to song time `x` (§7.3); `toXSegments(t0, t1) → XSegment[]` (the engine's `x(t)` and `a(t)` as linear pieces, for the follower). Pure. |
 | `js/engine/splicer.js` | `class ClipAllocator { constructor({songFrames, sampleRate, maxClips: 64, maxSeekClips: 24}); alloc(lengthFrames, {seek}) → vStartFrames|null` (virtual source timeline, §7.3; `null` when the budget is spent); `reset()`; `buildClip({cutX, landX, xfadeS, guardS, stemPolicy}, read: (stem, x0, n) → Float32Array[2]) → Clip` with `Clip = {id, key, vStart, vXfStart, vXfEnd, vEnd, buffers: Record<StemName, Float32Array[2]>}`; `equalPowerCurves(n) → {gOut, gIn}`; `viewReader(views)`, the `read` for stems in memory, which converts int16 to float32. Pure. |
 | `js/engine/planner.js` | The source-time arrangement logic, pure and deterministic: `class Planner { constructor({grid, timeMap, latencyS, settings}); play({x0, tStart, countIn}); pause(t); requestEdge(edge); cancelEdges(pred); setLoop(range|null); setRateSource(fn|null); setTempo(kappaRef); seekTarget(now, {quantize}) → {tJump, cutX}|null; tick(now) → {segments: TimeSegment[], commits: JumpEdge[], passed: JumpEdge[], cancelled: JumpEdge[], clicks: {t, accent}[], seek: {deltaS, quantize}|null} }` (§7.4). The rate source is called synchronously with a `TickCtx`; a `seek` it returns is passed back out of `tick` for the engine to handle asynchronously. No Web Audio inside. |
@@ -441,8 +442,10 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 | `js/engine/mixer.js` | `class Mixer`: per stem `stretchOut → stemGain (mute/solo/volume) → intensityGain → AnalyserNode` → `master` → `destination`; `master → tap` (mono, `channelCount 1, explicit, speakers`). `setStem(stem, {mute, solo, volDb})` (15 ms ramps); `setIntensity(targetsDb: Partial<Record<StemName, number>>, atT, rampS)`; `duck(stem, t0, t1, db)`; `fadeMaster(t, toGain, s)`; `levels() → Record<StemName, number>` (peak dBFS, for meters); `clickIn: AudioNode`; `backingTap: AudioNode`. |
 | `js/engine/click.js` | `class Click { constructor(ctx, out); schedule(ticks: {t, accent}[]); cancelAfter(t); setGain(g) }` (pre-rendered 25 ms blips: 1,568 Hz accent, 1,046 Hz normal). |
 | `js/engine/scheduler.js`, `tick-worker.js` | `class Scheduler { constructor({ctx, onTick(now), intervalMs = 25}); start(); stop() }`. Ticks come from `tick-worker.js` (a module worker that posts every 25 ms) so background-tab timer throttling cannot starve the planner; falls back to `setInterval`. |
-| `js/engine/engine.js` | `class PlaybackEngine extends EventTarget` (public API in §7.8): wires Planner + TimeMap + StretchBank + Mixer + Click + Scheduler; builds clips when edges are requested; turns a rate source's `seek` into `requestSeek` (one in flight at a time); resets the StretchBank at the next pause/stop once the clip budget is spent; emits `run-start`, `edge-committed`, `edge-passed`, `edge-cancelled`, `timemap`, `transport`, `section`, `bar-ahead`. |
-| `js/play/session.js` | `class SongSession extends EventTarget`: `open(songId)` (manifest + analysis via `songs`, allocates one int16 `Pcm` per stem, `io/load-stems` fills them in the io worker, builds `Grid`, creates the engine once per AudioContext and `engine.load(...)`; the previous song's Pcm references are dropped so they can be collected), `close()`, getters `song`, `grid`, `analysis`, `engine`, `peaks` (waveform overview, 2,000 min/max bins of the backing sum). **Repair on open** as below. Owns the transport cues `start-stop`, `count-in` and `tap-tempo` in every state (§9.1). Handles `EV.COMMAND` (§11.4). Persists `user.tempoPct`, `user.countIn`, mix and last position into the manifest. `install(ctx)` → `ctx.services.session`. Writes store paths `song`, `transport` (10 Hz), `mix`, `loop`, `countIn` (effective value). |
+| `js/engine/heard-clock.js` | `class HeardClock { constructor(ctx); look(); sample(); early; now(); at(perfMs) }`: the context time that is heard (§7.7). |
+| `js/engine/engine.js` | `class PlaybackEngine extends EventTarget` (public API in §7.8): wires Planner + TimeMap + StretchBank + Mixer + Click + HeardClock + Scheduler; builds clips when edges are requested; turns a rate source's `seek` into `requestSeek` (one in flight at a time); resets the StretchBank at the next pause/stop once the clip budget is spent; emits `run-start`, `edge-committed`, `edge-passed`, `edge-cancelled`, `timemap`, `transport`, `section`, `bar-ahead`. |
+| `js/play/session.js` | `class SongSession extends EventTarget`: `open(songId)` (manifest + analysis via `songs`, allocates one int16 `Pcm` per stem, `io/load-stems` fills them in the io worker, builds `Grid`, creates the engine once per AudioContext and `engine.load(...)`; the previous song's Pcm references are dropped so they can be collected), `close()`, getters `song`, `grid`, `analysis`, `engine`, `peaks` (waveform overview, 2,000 min/max bins of the backing sum). **Repair on open** as below. Owns the transport cues `start-stop`, `count-in` and `tap-tempo` in every state (§9.1). Handles `EV.COMMAND` (§11.4). Persists `user.tempoPct`, `user.countIn`, mix and last position into the manifest. `install(ctx)` → `ctx.services.session`. Follows what the system does to the audio context (§15.6). Writes store paths `song`, `transport` (10 Hz), `mix`, `loop`, `countIn` (effective value) and `audioLife`. |
+| `js/play/restore.js` | The last song after a closed page, on phones and tablets (§15.6). `install(ctx)` → `ctx.services.restore`: `pending() → {songId, title, x}|null`, the song to offer while none is open; `open() → Promise<boolean>`, which shows Play and opens it, paused at its place. `savePlace(songId, x)`, `savedPlace(songId)`. |
 | `js/ui/play-view.js` | Transport card: play/pause/stop/to-start, position scrubber and readout (rAF from `engine.audibleState()`), sections strip (`aria-current`, `data-queued` from `store.cues`), tempo slider (50–150%, warning text under 75%), count-in switch and length (per-song override), loop switch and from/to selects, `#play-status`. |
 | `js/ui/timeline-canvas.js` | `class TimelineCanvas { constructor(canvas, {grid, peaks}); draw(state) }`: waveform, section blocks (group colours from Web Awesome tokens, §11.5), bar ticks, loop range, queued edge marker, playhead; click/drag seeks, by one pointer at a time. Decorative (`aria-hidden`). |
 | `js/ui/mixer-view.js` | Mixer table rows from `#tpl-mixer-row` per stem in `STEMS_6`/`STEMS_4` order; instrument stem first in the table, flagged with a "your part" `wa-badge` (`#mix-part-mark`, with a `wa-tooltip`), muted by default with volume −12 dB (unmuting gives a guide track); while `store.follow.enabled` is true and `settings.headphones` is false, its mute checkbox is checked and disabled with the hint "Muted while following without headphones" (§8.6); meters in rAF. `nav/improviser.js` binds the intensity footer controls. |
@@ -457,10 +460,10 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 - **Key:** the line under "Play" ends with it ("mix · 1:54 · 120 BPM · 4/4 · C major"; a spoken copy when it has ♯ or ♭), whatever `key.conf` (on real songs a right key can come with a confidence near 0).
 
 **Session details.**
-- Getters: `manifest` (a copy), `peaks`, `loaded`, `status`, `busy`, `regridding`, `stems`, `instrument`, `instrumentStem`, `guideForced`, `playing`, `settled`. Methods: `position()` (the audible state, except the resume position while paused or stopped, §2.3); `play({countIn?})`, `pause()`, `stop()`, `togglePlay()`, `toStart()`, `seek(x, {quantize})`, `seekToSection(i)`; `setTempo(pct)`, `nudgeTempo(delta)`, `localBpm()`, `tap(timeMs)`; `setCountIn({enabled?, bars?})`, `toggleCountIn()`; `setLoop({enabled?, fromSection?, toSection?})`, `toggleLoopSection()`; `setStem(stem, {mute?, solo?, volDb?})`, `toggleGuide()`; `regrid({meter?, tempoScale?, downbeatShift?})`; `flush()` (writes pending manifest fields now; writes are debounced 400 ms and the `pagehide` flush is best effort). Its own events: `status`, `loading`, `loaded`, `analysis` (`engine: true` when the engine was reloaded with a new grid), `peaks`, `closed`, `regrid`.
+- Getters: `manifest` (a copy), `peaks`, `loaded`, `status`, `busy`, `regridding`, `stems`, `instrument`, `instrumentStem`, `guideForced`, `playing`, `place` (`{songId, x}`), `settled`. Methods: `position()` (the audible state, except the resume position while paused or stopped, §2.3); `play({countIn?})`, `pause()`, `stop()`, `togglePlay()`, `toStart()`, `seek(x, {quantize})`, `seekToSection(i)`; `setTempo(pct)`, `nudgeTempo(delta)`, `localBpm()`, `tap(timeMs)`; `setCountIn({enabled?, bars?})`, `toggleCountIn()`; `setLoop({enabled?, fromSection?, toSection?})`, `toggleLoopSection()`; `setStem(stem, {mute?, solo?, volDb?})`, `toggleGuide()`; `regrid({meter?, tempoScale?, downbeatShift?})`; `restartAudio() → Promise<boolean>` (§15.6); `heldBytes()` (the stems in memory, 0 with no song; also announced with `holdPlaying('session', bytes)` before they are allocated); `flush()` (writes pending manifest fields now; writes are debounced 400 ms and the `pagehide` flush is best effort). Its own events: `status`, `loading`, `loaded`, `analysis` (`engine: true` when the engine was reloaded with a new grid), `peaks`, `closed`, `regrid`.
 - `peaks = {min, max, peak, durationS}`: 2,000 bins of the mono backing (every stem but the instrument), computed in slices after the load.
 - Loops: `{fromSection, toSection}` are inclusive section indices (engine `{fromBar: from.startBar, toBar: to.endBar}`); turning a loop on or moving it while the position is outside moves the position to the loop start (at once when stopped or paused, at the next bar line while playing); loops are not persisted. Section buttons seek with `quantize: 'bar'` while playing; the scrubber and canvas use 'beat'.
-- `user.lastX` is restored on open (seek, quantize 'none') when 0 < lastX < D − 1.
+- `user.lastX` is restored on open (seek, quantize 'none') when 0 < lastX < D − 1. On a phone or tablet the place in `session.open.v1` replaces it when that record is of the same song: it is written at the same moments and more often (§15.6).
 - Tap tempo keeps the last 8 taps (a gap > 2 s starts again), folds ×2/÷2 to the candidate nearest the current tempo, and while playing moves the tempo halfway to the tapped value; it is ignored while following. It, the tempo readout and the count-in read `grid.beatLenAt` (`localBpm()` = 60 / beatLenAt at the position). Grid tools step tempoScale 0.5 · 1 · 2, keep `downbeatShift` within (−meter, meter), open `#grid-tools` for an uncertain grid, and restore `manifest.user` on failure.
 - Follow mode only writes `store.follow.enabled`; the session and the mixer apply and lift the forced guide mute (`guideForced` = follow on and headphones off) themselves, including when a song is (re)opened while forced. The follow service handles the `follow-toggle` command; the session ignores it.
 
@@ -468,7 +471,7 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 
 **Repair on open.** `repairNeeds(manifest, analysis, stem) → {stageB, followerRef, regrid}`.
 - `regrid`: the song's meter, tempoScale or downbeatShift differ from `analysis.gridFlags.user` (`gridEditsPending(manifest, analysis)`, never for truth analyses). It runs `regrid({}, {auto: true})`, the grid tools' path, which covers the other two needs; the status reads "Updating the beat grid…" (§4.7).
-- `stageB`: the manifest says `pending` or `failed`, or `analysis.json` says anything but `done`. `followerRef`: `followerRefMissing(manifest, analysis, stem)` (no entry for (44100, `FEATURE_VERSION`, modelId, stem), or stage B done with an intensity table that lacks the stem's rates). Either calls `importer.repair(songId, {stem})` in the background, shows "Finishing analysis…" in `#play-status` and reloads the analysis when that resolves, while playback continues. A song without a usable analysis is repaired **before** it plays ("Analysing “title”…"). The grid tools' `importer.regrid(songId, {stem})` passes the stem too.
+- `stageB`: the manifest says `pending` or `failed`, or `analysis.json` says anything but `done`. `followerRef`: `followerRefMissing(manifest, analysis, stem)` (no entry for (44100, `FEATURE_VERSION`, modelId, stem), or stage B done with an intensity table that lacks the stem's rates). Either calls `importer.repair(songId, {stem})` in the background, shows "Finishing analysis…" in `#play-status` and reloads the analysis when that resolves, while playback continues. A song without a usable analysis is repaired **before** it plays ("Analysing “title”…"). On `mid`, `low` and `mini` (§15.1) every repair and regrid runs before the stems are loaded, not beside them: stems in memory are let go first, a newer open or close cancels the job, and after a failure the song opens with the analysis that it has. While the importer has other work there, the repair waits for the next open. The grid tools' `importer.regrid(songId, {stem})` passes the stem too.
 - The session marks the repair as running (`busy`) before it publishes "Finishing analysis…", so Follow mode, which re-checks on the session's `status` event, says `no-analysis` for the whole repair instead of `no-reference` ("… Reopen the song to prepare it.").
 - Announcements say what ran. "Analysis finished: chords and jump points are ready." only when `stageB` is done and stage B ran in that job; "Follow mode is ready for your <part> part." when `an/follower-ref` ran without stage B, the part did not change meanwhile, and Follow mode does not refuse the part with `part-missing`. Either is said only when the reloaded analysis is in place.
 
@@ -489,7 +492,7 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 - The "your part" mark is a `wa-badge#mix-part-mark` with a `wa-tooltip` holding the note; the badge takes `tabIndex 0` when it has a note, because a tooltip opens on its anchor's focus. The note reaches the mute box as `aria-description` on the `wa-checkbox`'s inner input (`setInnerAria`, which also removes the component's fixed, empty `aria-describedby="hint"`: Chrome lets that empty reference win over `aria-description`); while the guide is forced the description is the hint and the note joined by a space.
 - The row header is named by `aria-label="<Stem> your part"`, because a `wa-tooltip` adds its own id to its anchor's `aria-labelledby`, which would put the note into the header's name.
 
-**Testing the session in Node.** `PlaybackEngine.create` needs Web Audio, so `instruments-play.test.mjs` imports a second instance of `session.js` whose engine import `module.registerHooks` redirects to a stand-in. Every wait in it is bounded, so a regression fails instead of hanging.
+**Testing the session in Node.** `PlaybackEngine.create` needs Web Audio, so `instruments-play.test.mjs` and `audio-life.test.mjs` import a second instance of `session.js` whose engine import `module.registerHooks` redirects to a stand-in. Every wait in the first is bounded, so a regression fails instead of hanging.
 
 ### 2.11 Follow mode
 
@@ -1153,7 +1156,9 @@ Count-in has one effective value, `store.countIn`: the song's `manifest.user.cou
 
 ### 7.7 Position reporting
 
-`engine.audibleState()` uses `ctx.getOutputTimestamp().contextTime` (the context time being heard now) and maps it through the `TimeMap`: `{t, x, a, bar, beat, section, rate, state, runId}`. Views poll it in `requestAnimationFrame`; the session publishes a 10 Hz summary to `store.transport`. Footswitch times map to context time with `ts.contextTime + (p − ts.performanceTime)/1000` [IN §10].
+`engine.audibleState()` takes the context time being heard now from `HeardClock.now()` and maps it through the `TimeMap`: `{t, x, a, bar, beat, section, rate, state, runId}`. Views poll it in `requestAnimationFrame`; the session publishes a 10 Hz summary to `store.transport`. Footswitch times map to context time with `HeardClock.at(p)` = `ts.contextTime + (p − ts.performanceTime)/1000` [IN §10].
+
+`ts = ctx.getOutputTimestamp()` should name the frame that is heard, about `outputLatency` behind `currentTime`. WebKit names the frame that is rendered (measured on a Mac with WebKit 27.3: 0 to 4 ms behind with an `outputLatency` of 10 ms), so with Bluetooth headphones the place on the screen, the cues and Follow mode would be early by up to a quarter of a second. No property tells the two apart, so after every `play()` the clock compares them over 20 ticks (0.5 s): when the timestamp was never further behind `currentTime` than half the `outputLatency`, it is early, and from then on the last `outputLatency` read while the context ran is subtracted. Where the timestamp is right, nothing is. A latency under 10 ms is not compared. A timestamp more than 1 s behind counts from zero again (WebKit's audio process has restarted) and is not used: then, and while there is no timestamp yet, `currentTime − baseLatency − outputLatency` counts.
 
 ### 7.8 Public API (`js/engine/engine.js`)
 
@@ -1163,6 +1168,7 @@ class PlaybackEngine extends EventTarget {
   load({ pcm: Record<StemName, Pcm>, grid: Grid, analysis: Analysis, durationS }) → Promise<void>
   unload()
   play({ x0 = currentX, countIn = settings.countIn, countInBars }) ; pause() ; stop() ; toStart()
+  halt()                                                       // pause for a context that the system has stopped
   seek(x, { quantize: 'none'|'beat'|'bar' = 'beat' })         // user scrub: stopped → moves x0; playing → a 'seek' edge
   setTempo(tempoPct)                                           // κ_ref
   setRateSource(fn | null)                                     // follow mode: (tickCtx: TickCtx) => {rate, seek?}
@@ -1174,7 +1180,7 @@ class PlaybackEngine extends EventTarget {
   earliestCutBar({ xfadeS }) → number
   audibleState() → { t, x, a, bar, beat, section, rate, state, runId }
   aPlanAt(t) → number ; tForA(a) → number | null ; xAtT(t) → number
-  get latencyS() ; get backingTap() ; get timeMap() ; get log() ; get clipBudget() // log: segments + edges for the bench
+  get latencyS() ; get backingTap() ; get heardClock() ; get timeMap() ; get log() ; get clipBudget() // log: segments + edges for the bench
   // events: 'run-start' {runId, x0, a0, tStart}, 'transport' {state}, 'edge-committed' {edge},
   //         'edge-passed' {edge}, 'edge-cancelled' {edge}, 'timemap' {runId, segs: XSegment[]} (after every
   //         schedule), 'section' {index}, 'bar-ahead' {bar, tBar, x} (fired once per bar line, when it is
@@ -1183,6 +1189,8 @@ class PlaybackEngine extends EventTarget {
 }
 ```
 `play()` resolves null when the engine is already playing, or when a pause, stop, load or unload came before it started; `engine.starting` is true meanwhile. The clip-budget restart inside `seek()` is cancelled the same way.
+
+`halt()` is for a context that has stopped under the engine. `pause()` would let the band go on for the scheduling lead and fade it out, and both would be heard when the context runs again. So `halt()` takes the place from the clock (in a count-in, the place of the start), sets the master to 0 now and schedules no fade; the next `play()` brings the master back.
 
 ### 7.9 The Signalsmith patch (seven hunks)
 
@@ -1354,7 +1362,7 @@ The UI shows: state ("Listening", "Locked on", "Lost you: holding tempo", "Waiti
 
 Cues come from `FootswitchManager` (`EV.CUE`), the on-screen Cues card, or keys bound as cues. `CueRouter` turns the navigation cues into engine edges; **the transport cues (`start-stop`, `count-in`, `tap-tempo`) belong to `SongSession` in every state and the router ignores them**. "Next bar line" always means `engine.earliestCutBar(...)`: the first bar line whose clip entry is still at least `L_sched + 0.03 s` away. Counting the crossfade and the clip entry margin `J`, a cue needs about **0.43 s** of lead before a bar line at rate 1 with a 30 ms crossfade (≈ 0.52 s with 120 ms) to land on it (§7.3); `#cue-status` shows "lands at bar N" as soon as a cue is queued.
 
-**Late-cue policy** (`again`, `next`, `out`). The *intended* bar line is the first bar line after the press, in heard time (`CueEvent.time` mapped to context time with `getOutputTimestamp` [IN §10], then to song time through the TimeMap). If the intended bar line is no longer reachable and the press came less than one beat before it, the router cuts at the next reachable bar line instead and lands `(cutBar − intendedBar)` bars into the target (for example one bar into the chorus), so the band arrives where a player who changed on time already is. Presses earlier than one beat before the intended bar line are not late. `previous` and `vamp` have no late variant.
+**Late-cue policy** (`again`, `next`, `out`). The *intended* bar line is the first bar line after the press, in heard time (`CueEvent.time` mapped to context time with `engine.contextTimeAt()` (§7.7), then to song time through the TimeMap). If the intended bar line is no longer reachable and the press came less than one beat before it, the router cuts at the next reachable bar line instead and lands `(cutBar − intendedBar)` bars into the target (for example one bar into the chorus), so the band arrives where a player who changed on time already is. Presses earlier than one beat before the intended bar line are not late. `previous` and `vamp` have no late variant.
 
 | Cue | Phase | Behaviour |
 |---|---|---|
@@ -1585,7 +1593,7 @@ Layout of Play: `#play-main` is a `wa-flank:end` whose children are `#play-left`
 
 **Page-level pieces.** `#announcer` (a visually hidden `<output>`) and the three dialogs live in `#session-overlays` at body level, outside `<wa-page>`: an inactive tab panel is `display: none` and `aria-hidden`, which would silence a live region, and a `wa-dialog` inside it is suspended. So an import that finishes is announced, and a fatal error shows, on any tab. `#alerts` is the first child of `#app`; `#debug-overlay` its last.
 
-**Leaving the tab** (`js/ui/leave.js`). Each step in its own `try`: a take cancelled first (one that is still starting is aborted before it can open the microphone or start playback), pause (the position is kept; `stop()` would rewind; a play or seek restart that is still starting is cancelled too), Follow mode off (the input stream stops), a footswitch learn cancelled, a calibration cancelled, Settings and Confirm closed (Error stays), held cue keys released, and 2 s later the AudioContext suspended. Returning resumes the context and skips the steps of the leave not yet run, so nothing the user starts after coming back is cancelled; nothing restarts by itself. A non-fatal error raised while another tab is selected (a background import that fails) is also announced, because its alert sits in the hidden panel. Imports and analysis keep running, footswitch devices stay connected and the lock is kept. Shortcuts and cue keys do nothing on the host tabs, and hardware cues are dropped there (§11.4).
+**Leaving the tab** (`js/ui/leave.js`). Each step in its own `try`: a take cancelled first (one that is still starting is aborted before it can open the microphone or start playback), pause (the position is kept; `stop()` would rewind; a play or seek restart that is still starting is cancelled too), Follow mode off (the input stream stops), a footswitch learn cancelled, a calibration cancelled, Settings and Confirm closed (Error stays), held cue keys released, and 2 s later the AudioContext suspended, after which no touch in another tab wakes it. Returning wakes the context and skips the steps of the leave not yet run, so nothing the user starts after coming back is cancelled; nothing restarts by itself. A non-fatal error raised while another tab is selected (a background import that fails) is also announced, because its alert sits in the hidden panel. Imports and analysis keep running, footswitch devices stay connected and the lock is kept. Shortcuts and cue keys do nothing on the host tabs, and hardware cues are dropped there (§11.4).
 
 ### 11.2 Element id contract (`index.html` holds all of it; views bind to it)
 
@@ -1835,6 +1843,7 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Stage A | `beatthis`, `dbn`, `grid-tempo`, `structure` | `analysis-a` |
 | Stage B | `cqt`, `key`, `jumpgraph` | `analysis-b` |
 | Engine | `timemap`, `splicer`, `stems16`, `planner`, `engine-transport` | `engine-offline`, `engine-realtime` |
+| Calls, sleep and a closed page | `audio-life` | `audio-life` |
 | Import | — | `import` |
 | Play | `repair-needs`, `chord-names`, `instruments-play` | `play`, `instruments` |
 | Input and capture | `input-service` | `capture` |
@@ -1918,7 +1927,7 @@ A repeatable check of the whole pipeline on real multitrack songs, which are lic
 | Guitar stem quality "okay" with bleed into `other` and `piano`; the follower is unproven with a real player [SEP §1, GF §12] | Guide track on demand; bench fixed-rate takes give ground truth on real playing; Tier B tests stem artefacts |
 | Latency miscalibration, or a player's own anticipation of the beat, makes the tempo spiral [GF §7.3] | Follow mode requires a loopback calibration (or an explicit, warned estimate); online bias estimator (§8.5); spiral guard tuned on the simulation; engine-offset measurement |
 | Real-time CPU of six Signalsmith nodes (the wrapper allocates typed-array views every quantum, so the audio thread sees some garbage); the library needs a local seven-hunk patch (§7.9) [RT §2.3–2.4] | `splitComputation` on every node, nodes created out of phase; 30 s real-time test (`engine-realtime`) and 60 s full-load soak (`soak`) asserting zero underruns; fallback `cheaper` preset; separation pauses while playing; the patch is reproducible from `tools/patch-stretch.py` and pinned by SHA-256 |
-| Memory. Peak while playing a 4-min song and importing another: open song's stems 254 MB (int16) + clips ≤ 100 MB + the import's decoded mix 85 MB + separation worker heap (WebGPU: < 0.3 GB; WASM: 2.4 GB with HTDemucs-6s, §5.4) + analysis worker (stage B ≈ 0.3 GB, one stem at a time) ≈ 0.9 GB on WebGPU, ≈ 3.1 GB on the WASM path; a 10-min song raises the open song's share to 0.64 GB | 10-minute import limit; separation and analysis workers are terminated after every job (WASM memory never shrinks); stems are loaded by a small io worker; stage B reads one stem at a time; the StretchBank reuses its nodes and drops the previous song's buffers (§2.10) |
+| Memory. Peak while playing a 4-min song and importing another: open song's stems 254 MB (int16) + clips ≤ 100 MB + the import's decoded mix 85 MB + separation worker heap (WebGPU: < 0.3 GB; WASM: 2.4 GB with HTDemucs-6s, §5.4) + analysis worker (stage B ≈ 0.3 GB, one stem at a time) ≈ 0.9 GB on WebGPU, ≈ 3.1 GB on the WASM path; a 10-min song raises the open song's share to 0.64 GB | 10-minute import limit; separation and analysis workers are terminated after every job (WASM memory never shrinks); stems are loaded by a small io worker; stage B reads one stem at a time; a phone or tablet repairs a song before it loads the stems; the StretchBank reuses its nodes and drops the previous song's buffers (§2.10) |
 | A fixed 44.1 kHz AudioContext on a 48 kHz device adds Chrome resampling on input and output | Calibration measures the real round trip; documented; a device-rate mode would need reference recomputation (supported by `an/follower-ref`) |
 | Main-thread jank delays scheduling | Timer in a worker; commits ≥ 0.2 s ahead with a 0.6 s horizon; late edges are cancelled and retried at the next bar instead of glitching |
 | Headless `getUserMedia` hangs; device pickers need humans [IN §11] | Test hooks inject sources and calibrations; parsers unit-tested; manual checklist §13.6 |
@@ -2040,6 +2049,35 @@ On `mid`, `low` and `mini` the models run on the processor, one after the other 
 ### 15.6 Audio session and interruptions
 
 `shared/audio-session.js` is the one owner of `navigator.audioSession`, of every `resume()` and of the media controls. It tells a stop by the system (a call, another app) from one that the app asked for, and the system's Play button from a touch on the page that wakes the context. An interruption ends in "paused". On Android a silent looping `<audio>` element gives the page audio focus and media controls while it plays; on iOS it is off (`ANCHOR`) until a test on a device.
+
+**Session Musician.** `js/play/session.js` watches the context of its engine and writes `store.audioLife`; every change is also an `EV.AUDIO_LIFE`.
+
+| What happens | What the session does | `audioLife` |
+|---|---|---|
+| The system stops the context | `engine.halt()`: paused at the place that was heard | `interrupted` |
+| The context runs again, by itself or after a touch on the page | stays paused | `running` |
+| The system's Play button starts the context | `play({countIn: false})` | `running` |
+| Play, and the context does not run after 3 s | stays paused; "The device is still using the audio. End the call or the other sound, then press Play." in `#play-status` and for screen readers, until the next Play or until the context runs | `blocked` |
+| `restartAudio()` | below | `running`, `restarted: true` |
+| Android with `audioBuffer: 'fast'`: `ctx.playbackStats` counts more than 3 underruns within 10 s | tells it once per page | `running`, `crackling: true` |
+
+- **Who wakes the context.** `play()`, the return to the tab, and any touch or key on the page while the context has never run or was stopped by the system. After the app's own suspend no touch wakes it.
+- **Sleep.** On a phone or tablet the context is suspended `limits.suspendAfterMs` (45 s) after the band has stopped, so other apps get their sound back. While Follow mode, a take or a calibration needs it, the time starts again. On a computer only leaving the tab suspends it.
+- **Another output.** WebKit reads `outputLatency` only when a context starts. Where the clock must subtract it (§7.7), a phone or tablet suspends and wakes the paused context on `devicechange` and at a Play after the band has played.
+- **`restartAudio()`** ends a take, a calibration and Follow mode, fades the band, closes the context (at most 1 s, without waiting for the nodes) and opens the song again on a new one, with the stems that are in memory, paused at its place. In WebKit sound can stay late until the tab is closed (bug 293296), so the status then advises a new tab.
+- **Android's media controls** carry the song's title; Play and Pause call `play()` and `pause()`, Next and Previous send the cues `next` and `previous`. They are claimed at Play and released with the song.
+- **Another page takes Session over** (§11.3): the place is saved while this page still has the lock, then `halt()` and `close()`.
+
+**After a closed page** (`js/play/restore.js`, phones and tablets only). The system closes pages that it does not show, and pages that need too much memory. `session.open.v1` holds the open song and its place: written at every pause and stop, when the page is hidden or left, and every 5 s while the band plays. `session.opening.v1` stands while a song loads, also when it is only repaired, and is removed when the load ends in any way that the page sees. Both are written only with the one-tab lock.
+
+| The page starts at | without a leftover mark | with a leftover `session.opening.v1` |
+|---|---|---|
+| `#session/play`, and is still there when the page is ready | opens the song, paused at its place | offers it |
+| anything else | offers it | offers it |
+
+"Offers" means `restore.pending()`: null while a song is open or opening, and when the song is not ready in the library. On a computer nothing is written, opened or offered.
+
+Needs a real device: the wake-up after a real call and after Siri, the media controls and the audio focus on Android, the corrected place with Bluetooth headphones, the new `outputLatency` after a change of headphones, whether `restartAudio()` brings back a late or lost sound, and the crackle count.
 
 ### 15.7 Play view on touch
 
