@@ -1298,6 +1298,21 @@ describe('worker-pool', () => {
 });
 
 // =============================================================================================
+describe('worker ops', () => {
+  test('the import worker serves the ops of both workers, and none stands in the way of another', async () => {
+    const NativeWorker = globalThis.Worker;
+    const { SEP_OPS } = await import('../../workers/separation-ops.js');
+    const { AN_OPS } = await import('../../workers/analysis-ops.js');
+    assert.equal(globalThis.Worker, NativeWorker, 'an import changes no global');
+    const sep = Object.keys(SEP_OPS);
+    const an = Object.keys(AN_OPS);
+    assert.ok(sep.every((op) => op.startsWith('sep/')) && an.every((op) => op.startsWith('an/')));
+    for (const op of [...sep, ...an]) assert.ok(Object.values(OP).includes(op), op);
+    assert.deepEqual(await SEP_OPS[OP.SEP_RELEASE]({}, /** @type {any} */ ({})), {}, 'nothing to release yet');
+  });
+});
+
+// =============================================================================================
 describe('tools/validate-json.mjs', () => {
   const cli = path.join(ROOT, 'tools/validate-json.mjs');
   test('exits 0 on the fixture', () => {
