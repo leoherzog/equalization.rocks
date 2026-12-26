@@ -303,7 +303,7 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
     // With a mouse the views and tabs are no entries of the history: Back leaves the site.
     const entries = () => page.evaluate(() => history.length);
     const before = await entries();
-    await go('play');
+    await go('footswitch');
     await selectTab(page, 'mixer');
     await selectTab(page, 'session');
     check(await entries() === before, `the history grew from ${before} to ${await entries()} entries`);

@@ -49,6 +49,7 @@ To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style
 - ↔️ A stereo panner
 - 🔀 Effects you can add, reorder, and remove while the song plays
 - 📁 Drag-and-drop audio files of any format your browser can play
+- 💾 The chain is kept in your browser for the next visit; you choose the song again
 
 ### Mixer
 
@@ -68,6 +69,7 @@ Splitting a song needs a browser with WebGPU: a current Chrome or Edge, and othe
 
 - 💬 Plain-language explanations for every effect and its settings
 - 🌗 Light, dark, and automatic themes
+- 📱 Made for fingers on phones and tablets, where Back goes through the tabs and views
 
 ## Running Locally
 

@@ -390,6 +390,76 @@ td wa-button-group::part(button-group) {
 
 /* === Touch: header, tabs and dialogs === */
 
+@media (pointer: coarse) {
+  /* The header scrolls away with the page. Its title wraps before the theme button goes below it. */
+  wa-page {
+    --header-top: 0px;
+  }
+
+  wa-page::part(header) {
+    position: static;
+  }
+
+  wa-page > header > h1 {
+    flex: 1 1 0;
+  }
+
+  /* The kit draws a button at each end of a row of tabs that does not fit. A finger swipes the row, so here they only
+     fade its edges. */
+  :is(#tabs, #session-views)::part(nav) {
+    padding-inline: 0;
+  }
+
+  :is(#tabs, #session-views)::part(scroll-button) {
+    z-index: 1;
+    inline-size: 1rem;
+    background: linear-gradient(to right, var(--wa-color-surface-default), transparent);
+    pointer-events: none;
+  }
+
+  :is(#tabs, #session-views)::part(scroll-button-end) {
+    rotate: 180deg;
+  }
+
+  :is(#tabs, #session-views)::part(scroll-button__button) {
+    visibility: hidden;
+  }
+
+  /* An error shows wherever the page is, and leaves room to work. */
+  #alerts {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 3;
+    max-block-size: 40svh;
+    overflow-y: auto;
+  }
+}
+
+/* The three names fit a phone of 390 px. */
+@media (pointer: coarse) and (width < 30rem) {
+  #tabs > wa-tab > wa-icon {
+    display: none;
+  }
+
+  :is(#tabs, #session-views) > wa-tab::part(tab) {
+    padding-inline: 0.5rem;
+  }
+}
+
+/* Settings fills a small screen, where only its form scrolls. */
+@media (pointer: coarse) and ((width < 40rem) or (height < 30rem)) {
+  #settings {
+    --width: 100%;
+  }
+
+  #settings::part(dialog) {
+    max-inline-size: none;
+    block-size: 100dvh;
+    max-block-size: none;
+    border-radius: 0;
+  }
+}
+
 /* === Touch: Songs === */
 
 /* === Touch: Play === */
@@ -399,5 +469,40 @@ td wa-button-group::part(button-group) {
 /* === Touch: Footswitch === */
 
 /* === Touch: Signal Chain === */
+
+@media (pointer: coarse) {
+  /* The player stays at the top while the page scrolls to an effect. */
+  #chain > .source-player {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    margin-block-start: var(--wa-space-s);
+    background: var(--wa-color-surface-default);
+  }
+
+  /* What scrolls into view stops below it. */
+  #chain:has(> .source-player:not([hidden])) {
+    --scroll-margin-top: 4.5rem;
+  }
+
+  /* The four buttons take a row of their own where they do not fit beside the title. */
+  #effects-container wa-card::part(header) {
+    flex-wrap: wrap;
+  }
+
+  #effects-container [slot="header-actions"] {
+    --wa-form-control-height: 2.75rem;
+    margin-inline-start: auto;
+  }
+
+  .eq-sliders wa-slider::part(thumb)::after {
+    inset: -0.875rem;
+  }
+
+  /* Room for the longest text, so that the page does not move. */
+  .eq-help {
+    min-block-size: 2lh;
+  }
+}
 
 /* === Touch: Mixer === */

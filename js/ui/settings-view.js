@@ -190,12 +190,17 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
     answers.set(output, output.textContent);
     button.addEventListener('click', async () => {
       button.loading = true;
-      output.textContent = await act();
-      button.loading = false;
+      try {
+        output.textContent = await act();
+      } finally {
+        button.loading = false;
+      }
     });
   };
   const restartAudio = async () => Boolean(await /** @type {any} */ (ctx.services).session?.restartAudio());
-  onPress('restart-audio', async () => (await restartAudio() ? 'The audio was restarted.' : 'The audio could not be restarted.'));
+  onPress('restart-audio', async () => (await restartAudio()
+    ? 'The audio was restarted. If the sound is still late, close this tab and open the page in a new one.'
+    : 'The audio could not be restarted.'));
   onPress('copy-report', () => navigator.clipboard.writeText(reportText())
     .then(() => 'Copied. Paste it where you describe the fault.', () => 'This browser did not allow the copy.'));
 
