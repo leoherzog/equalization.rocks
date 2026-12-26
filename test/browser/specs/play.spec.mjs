@@ -711,7 +711,8 @@ export default async ({ page, baseURL, log }) => {
     check((await state()).x === 0, `Home on the scrubber → x ${(await state()).x}`);
     await playAndWait(0.2);
     for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
-    await sleep(700); // less than a bar: the song alone does not get there
+    // At the next beat that can still be reached; the song alone needs 6 s to get there.
+    await page.waitForFunction((to) => window.__session.services.session.position().x > to, await barAt(3), { timeout: 2000 }).catch(() => {});
     x = (await state()).x;
     await pauseNow();
     check(x > await barAt(3) && x < await barAt(4), `three times ArrowRight while playing in the first bar → x ${x}, bar 4 starts at ${await barAt(3)}`);
