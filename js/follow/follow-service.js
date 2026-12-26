@@ -884,7 +884,9 @@ export function createFollowService(ctx, deps = {}) {
     if (enabled) return true;
     forcing = null;
     const { handheld } = getDevice();
-    if (handheld) await checkBluetooth(); // a measurement that was just made settles the delay
+    // A measurement that was just made settles the delay. Not awaited: Safari asks the user again for a microphone that is
+    // opened later than in the tap.
+    if (handheld) scheduleBluetoothCheck();
     refresh();
     const refuse = (/** @type {string|null} */ text) => {
       ctx.announce(text ?? 'Follow mode is not available.');

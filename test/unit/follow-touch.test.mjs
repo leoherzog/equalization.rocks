@@ -74,11 +74,12 @@ function browser({ inputs = [{ deviceId: 'mic', label: 'iPhone Microphone' }], c
     /** @type {any[]} */ asked: [],
     /** @type {string|null} */ refuse: null,
     /** The user's answer to the browser's question, when a test wants to wait for it. @type {Promise<void>|null} */ prompt: null,
+    /** Safari forgot the permission: inputs have no id and no name until the next microphone. */ forgotten: false,
     inputs,
     type: 'playback',
   };
   const mediaDevices = Object.assign(new EventTarget(), {
-    enumerateDevices: async () => b.inputs.map((d) => ({ ...d, kind: 'audioinput', label: b.tracks.length ? d.label : '' })),
+    enumerateDevices: async () => (b.forgotten ? [{ kind: 'audioinput', deviceId: '', label: '' }] : b.inputs).map((d) => ({ ...d, kind: 'audioinput', label: b.tracks.length ? d.label : '' })),
     getUserMedia: async (/** @type {any} */ { audio }) => {
       b.asked.push(audio);
       if (b.type !== 'play-and-record') throw new DOMException('not compatible', 'InvalidStateError');
@@ -359,6 +360,17 @@ describe('the Follow switch on a phone', () => {
     assert.ok(r.ops().includes(OP.FOL_START));
     await r.svc.disable();
     assert.deepEqual([r.b.type, r.b.live(), r.follow.enabled], ['playback', 0, false]);
+  });
+
+  test('the microphone is asked for in the tap itself, not after an answer of the browser: Safari would ask the user again', async () => {
+    const r = await rig({ cal: { ...CAL, parts: {} } });
+    const { promise, resolve } = Promise.withResolvers();
+    r.calibration.currentOutputLabel = () => promise;
+    const started = r.svc.enable();
+    await settle();
+    assert.equal(r.b.asked.length, 1);
+    resolve('');
+    assert.equal(await started, true);
   });
 
   test('a refusal switches back with one sentence', async () => {
@@ -692,6 +704,16 @@ describe('a microphone that goes silent', () => {
     await settle();
     assert.deepEqual([r.b.asked.length, r.b.live(), r.follow.display], [3, 1, 'IDLE']);
     assert.equal(r.calls.filter(([op]) => op === OP.FOL_START).at(-1)[1].runId, 3);
+  });
+
+  test('after a long call Safari names no inputs: the microphone is asked for again', async () => {
+    const r = await on();
+    r.b.tracks[0].end();
+    r.pause();
+    r.b.forgotten = true;
+    r.play(2);
+    await settle();
+    assert.deepEqual([r.b.asked.length, r.b.asked.at(-1).deviceId, r.follow.display], [2, { exact: 'mic' }, 'IDLE']);
   });
 
   test('when it cannot be opened again Follow mode goes off with one sentence', async () => {

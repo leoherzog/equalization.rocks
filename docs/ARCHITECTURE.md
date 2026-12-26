@@ -2067,6 +2067,7 @@ iOS has no Web MIDI, Web Bluetooth, WebHID or WebUSB, so only pedals that send k
 - **Channels.** Safari does not tell their number and gives a mono microphone a second channel of zeros, so the input service listens for 1 s. A phone or tablet with one channel always uses input 1, and the channel select is disabled.
 - **Android** calls the default input only "Default". Until the user chooses an input, the service opens the best one with a name (`pickInput`): USB audio, a wired headset, the microphone, never a Bluetooth headset, whose delay is too long; again on `devicechange`.
 - **Calls** mute or end the track: the follower waits (§8.6), a take or a measurement ends and does not count (§10.1, §10.2).
+- **Permission.** Safari asks again for a microphone that was closed for a minute, unless it is opened in the tap itself, so the switch opens it before it waits for anything else (only a context that sleeps is woken first). Ten minutes after the last microphone it forgets the permission and lists inputs without ids and names; `reopen()` then opens the selected one unseen, and Safari asks. From WebKit's source, not seen on a device.
 - **Output delay.** §8.6 item 4 has the limits, §10.1 the key of an output without a name.
 - iOS before 27.3 has a fault with an input without echo cancellation, so the card adds "Update iOS for a more dependable microphone.".
 

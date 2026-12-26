@@ -591,7 +591,9 @@ export function createInputService(ctx, {
       if (!testSource) {
         await queueDevice(async () => {
           while (opening) await opening.catch(() => {});
-          const back = automatic || !state.deviceId ? state : await findSelected();
+          // Ten minutes after a microphone was last open, Safari lists inputs without an id: only opening it tells.
+          const nameless = (await listInputs()).some((d) => !d.deviceId);
+          const back = automatic || !state.deviceId || nameless ? state : await findSelected();
           if (!back) return;
           await open(back.deviceId, back.label, true);
           releaseIfUnused();
