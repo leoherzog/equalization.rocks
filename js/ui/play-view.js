@@ -28,6 +28,7 @@
 // Every action goes through `ctx.services.session`. No DOM access at import time.
 
 import { isCoarse, onCoarseChange } from '../../shared/device.js';
+import { lastInput } from '../../shared/input-mode.js';
 import { EV, on } from '../contracts/events.js';
 import { snapToGrid } from '../engine/planner.js';
 import { TEMPO_WARN_PCT } from '../play/session.js';
@@ -251,6 +252,13 @@ class PlayView {
       if (btn && !btn.disabled) this.stepTempo(Number(btn.dataset.tempo));
     });
     this.resumeBtn.addEventListener('click', () => /** @type {any} */ (this.ctx.services).restore.open());
+
+    // `scroll-padding` in styles.css keeps the focus above the dock, but WebKit does not scroll for a wa-select. Not after a
+    // touch: when the page moves under the finger, the tap misses.
+    this.view?.addEventListener('focusin', (/** @type {FocusEvent} */ e) => {
+      const el = /** @type {HTMLElement} */ (e.target);
+      if (el.localName === 'wa-select' && isCoarse() && lastInput() !== 'touch') el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
 
     const pos = this.position;
     if (pos) {

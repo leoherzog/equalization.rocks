@@ -450,8 +450,9 @@ td wa-button-group::part(button-group) {
     --min-column-size: 4rem;
   }
 
-  /* A control that takes the focus comes to rest above the dock, which has two rows on a phone held upright. */
-  :root:has(#play:not([hidden])) {
+  /* A control that takes the focus comes to rest above the dock, which has two rows on a phone held upright. Not after a
+     touch: when the page moves under the finger, the tap misses. */
+  :root:not([data-by-touch]):has(#play:not([hidden])) {
     scroll-padding-block-end: 9rem;
 
     @media (width < 40rem) {

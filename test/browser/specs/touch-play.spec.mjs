@@ -189,6 +189,48 @@ export default async ({ page, baseURL, log, device: on }) => {
     });
   }
 
+  // focus() without its scroll stands for WebKit, which leaves a wa-select where it is.
+  await step('a select that takes the focus behind the dock comes out', async () => {
+    for (const window_ of SIZES[on]) {
+      await size(window_);
+      await page.keyboard.press('Shift');
+      const covered = await page.evaluate(async () => {
+        const frame = () => new Promise((done) => { requestAnimationFrame(done); });
+        const under = (el) => el.getBoundingClientRect().bottom > document.getElementById('cues').getBoundingClientRect().top;
+        const out = [];
+        for (const id of ['count-in-bars', 'loop-from', 'loop-to']) {
+          const el = document.getElementById(id);
+          document.activeElement.blur();
+          const dock = document.getElementById('cues').getBoundingClientRect();
+          scrollBy({ top: el.getBoundingClientRect().top - dock.top - 20, behavior: 'instant' });
+          await frame();
+          const before = under(el);
+          el.focus({ preventScroll: true });
+          await frame();
+          out.push([id, before, under(el)]);
+        }
+        return out;
+      });
+      check(covered.every(([, before, after]) => before && !after), `${window_.join('x')}: under the dock before and after the focus: ${JSON.stringify(covered)}`);
+    }
+  });
+
+  await step('a tap on a control half under the dock works and leaves the page', async () => {
+    await size(upright);
+    const state = () => page.evaluate(() => [window.__session.store.get('transport').tempoPct, window.__session.store.get('countIn').enabled].join());
+    for (const [target, want] of [['[data-tempo="5"]', '105,false'], ['#count-in', '105,true']]) {
+      const at = await page.evaluate(async (s) => {
+        const box = () => document.querySelector(s).getBoundingClientRect();
+        scrollBy({ top: box().top + box().height / 2 - document.getElementById('cues').getBoundingClientRect().top, behavior: 'instant' });
+        await new Promise((done) => { setTimeout(done, 200); });
+        return { x: box().x + 12, y: box().y + 6 };
+      }, target);
+      const still = await noPageScroll(page, () => tap(page, at));
+      check(still && (await state()) === want, `${target}: tempo and count-in ${await state()}, the page stood still: ${still}`);
+    }
+    await page.evaluate(() => { const { session } = window.__session.services; session.setTempo(100); session.setCountIn({ enabled: false }); });
+  });
+
   await step('Play three times, and beside Settings only while another view shows', async () => {
     await size(upright);
     await stand(2);
@@ -398,7 +440,8 @@ export default async ({ page, baseURL, log, device: on }) => {
 
     for (const window_ of SIZES[on]) {
       await size(window_);
-      await pointOf(page, '#mix-mute-drums');
+      await page.keyboard.press('Shift'); // after a key the page scrolls clear of the dock
+      await page.evaluate(() => document.getElementById('mix-mute-drums').scrollIntoView({ block: 'center', behavior: 'instant' }));
       const r = await page.evaluate(() => {
         const width = (q) => Math.round(document.querySelector(q).getBoundingClientRect().width);
         const box = document.querySelector('#mix-mute-drums').shadowRoot.querySelector('[part~="control"]').getBoundingClientRect();
