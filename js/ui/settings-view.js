@@ -10,8 +10,9 @@
 //   field's help text says so, the "Reload now" button shows while a reload is pending, and saving such a
 //   change offers to reload. The whole page reloads, so the other tabs close their files. The choice under "This
 //   device" is read once as well and works the same way.
-// - The output device and the block size are taken out where the browser cannot set them. Android alone offers the
-//   larger buffer; it needs a new AudioContext (`session.restartAudio()`), not a reload.
+// - The output device and the block size are taken out where the browser cannot set them, and the pause of a separation
+//   where the device decides it (`limits.whilePlaying`). Android alone offers the larger buffer; it needs a new
+//   AudioContext (`session.restartAudio()`), not a reload.
 // - A new output device (`settings.sinkId`, from this dialog or anywhere else) is applied to the
 //   running AudioContext (`setSink`, which emits EV.SINK_CHANGED: follow mode switches off and the latency
 //   calibration is looked up for the new output, §8.6).
@@ -24,8 +25,9 @@ import { EV, emit } from '../contracts/events.js';
 import { closeModal, confirmDialog, enhanceModal } from './modal.js';
 import { peekSharedContext, setSink } from '../audio/context.js';
 import { deviceChoice, reportText } from './device-report.js';
-import { fmtBytes, fmtPct } from './format.js';
+import { fmtPct } from './format.js';
 import { innerTarget } from './key-target.js';
+import { showStorage } from './storage-meter.js';
 import { readControl, setOptions, writeControl } from './wa.js';
 
 /** Settings keys that only take effect after a page reload. */
@@ -119,7 +121,9 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
     fieldOf(form, 'renderSize')?.remove();
     reloadBtn?.remove();
   }
-  if (getDevice().android) $('steady-audio').hidden = false;
+  const { android, limits } = getDevice();
+  if (android) $('steady-audio').hidden = false;
+  if (limits.whilePlaying !== 'setting') $('performance-settings').remove();
   const keys = Object.keys(DEFAULT_SETTINGS).filter((k) => fieldOf(form, k));
   const clearBtn = form.querySelector('wa-button[data-action="clear-cache"]');
   const saveBtn = /** @type {any} */ (dialog.querySelector('wa-button[data-choice="save"]'));
@@ -154,16 +158,9 @@ export function installSettingsView(ctx, { bootRenderSize = ctx.settings.get('re
   }
 
   async function fillStorage() {
-    const meter = /** @type {HTMLMeterElement|null} */ (document.getElementById('settings-storage'));
-    const text = document.getElementById('settings-storage-text');
-    if (!meter || !navigator.storage?.estimate) return;
+    if (!navigator.storage?.estimate) return;
     try {
-      const { usage = 0, quota = 0 } = await navigator.storage.estimate();
-      meter.max = quota > 0 ? quota : 1;
-      meter.high = meter.max * 0.8;
-      meter.value = usage;
-      meter.textContent = `${fmtBytes(usage)} of ${fmtBytes(quota)}`;
-      if (text) text.textContent = `${fmtBytes(usage)} used of about ${fmtBytes(quota)} this site may use.`;
+      showStorage($('settings-storage'), $('settings-storage-text'), await navigator.storage.estimate());
     } catch (err) {
       console.warn('settings: storage estimate failed', err);
     }

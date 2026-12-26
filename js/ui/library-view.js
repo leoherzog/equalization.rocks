@@ -22,6 +22,7 @@ import { INSTRUMENT_LABELS } from '../contracts/instruments.js';
 import { stemsForModel } from '../contracts/stems.js';
 import { getDevice } from '../../shared/device.js';
 import { MODEL_NAMES, NO_ANALYSIS, wasReported } from '../import/pipeline.js';
+import { showStorage } from './storage-meter.js';
 import { setInnerAria, setProgress, setText } from './wa.js';
 
 /** "6 · HTDemucs" @param {string} modelId */
@@ -468,21 +469,13 @@ class LibraryView {
     this.usageTimer = setTimeout(async () => {
       this.usageTimer = null;
       try {
-        const { android, webkit } = getDevice();
-        const { usage, quota: allowed } = await this.songs.usage();
-        const quota = android || webkit ? 0 : allowed; // a share of the disk there, whether that is free or not
-        if (this.meter) {
-          this.meter.max = 1;
-          this.meter.value = quota > 0 ? Math.min(1, usage / quota) : 0;
-          this.meter.hidden = !quota;
-        }
+        showStorage(this.meter, this.meterText, await this.songs.usage());
         if (this.advice) {
-          const lose = webkit && this.rows.size > 0 && await navigator.storage?.persisted?.() === false;
+          const lose = getDevice().webkit && this.rows.size > 0 && await navigator.storage?.persisted?.() === false;
           this.advice.hidden = !lose;
           this.advice.textContent = 'Safari may delete these songs if you do not visit for a week or more. Keep the original files.'
             + `${HOME_SCREEN_ADVICE ? ' Add this site to the Home Screen to keep them longer.' : ''}`;
         }
-        if (this.meterText) this.meterText.textContent = quota > 0 ? `${fmtBytes(usage)} used of about ${fmtBytes(quota)} this site may use.` : `${fmtBytes(usage)} used.`;
       } catch (e) {
         console.warn('library: storage estimate failed', e);
       }

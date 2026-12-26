@@ -54,7 +54,7 @@ export const IDS = {
   ],
   dialogs: [
     'session-dialogs', 'settings', 'settings-form', 'instrument', 'output-device', 'click-volume', 'default-count-in-bars',
-    'default-xfade', 'steady-audio', 'this-device', 'restart-audio', 'copy-report', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
+    'default-xfade', 'steady-audio', 'performance-settings', 'this-device', 'restart-audio', 'copy-report', 'settings-storage', 'settings-storage-label', 'settings-storage-text',
     'confirm-dialog', 'confirm-body', 'error-dialog', 'error-body',
   ],
 };

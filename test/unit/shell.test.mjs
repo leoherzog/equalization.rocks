@@ -11,6 +11,7 @@ import { FEATURES } from '../../js/features.js';
 import { createStore } from '../../js/state/store.js';
 import { createSettings, mergeSettings, normalizeSetting } from '../../js/state/settings.js';
 import { fmtTime, fmtIsoDuration, fmtDb, fmtBytes, fmtBpm, fmtPct, barBeat } from '../../js/ui/format.js';
+import { showStorage } from '../../js/ui/storage-meter.js';
 import { createAnnouncer } from '../../js/ui/announcer.js';
 import { commandForKey, installShortcuts, isEditableTarget, usesKeyNatively, shouldIgnore } from '../../js/ui/shortcuts.js';
 import { dialogOpen, inPopup, innerTarget } from '../../js/ui/key-target.js';
@@ -42,6 +43,7 @@ describe('module purity', () => {
     const modules = [
       'js/features.js', 'js/state/store.js', 'js/state/settings.js', 'js/ui/format.js', 'js/ui/announcer.js',
       'js/ui/shortcuts.js', 'js/ui/router.js', 'js/ui/modal.js', 'js/ui/errors.js', 'js/ui/device-report.js', 'js/ui/settings-view.js',
+      'js/ui/storage-meter.js',
       'js/ui/token-color.js', 'js/ui/host-tab.js', 'js/ui/key-target.js', 'js/ui/leave.js', 'js/ui/wa.js', 'js/ui/wake-lock.js',
     ];
     const trapped = ['window', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'self',
@@ -738,6 +740,24 @@ describe('shortcuts helpers', () => {
     assert.equal(press('keydown', 'KeyL'), true);
     assert.equal(cmds.at(-1), 'loop-section');
     off();
+  });
+});
+
+// =============================================================================================
+describe('storage meter', () => {
+  test('a quota shows only where it is real', (t) => {
+    t.after(() => setDevice(null));
+    const show = (/** @type {any} */ device, /** @type {any} */ estimate) => {
+      setDevice({ ...readDevice(), android: false, webkit: false, ...device });
+      const meter = /** @type {any} */ ({});
+      const text = /** @type {any} */ ({});
+      showStorage(meter, text, estimate);
+      return [text.textContent, meter.hidden, meter.value];
+    };
+    const estimate = { usage: 50e6, quota: 200e6 };
+    assert.deepEqual(show({}, estimate), ['50 MB used of about 200 MB this site may use.', false, 0.25]);
+    for (const device of [{ android: true }, { webkit: true }]) assert.deepEqual(show(device, estimate), ['50 MB used.', true, 0]);
+    assert.deepEqual(show({}, {}), ['0 B used.', true, 0], 'a browser that tells nothing');
   });
 });
 

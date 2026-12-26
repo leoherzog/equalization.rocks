@@ -939,10 +939,11 @@
             hint="Used for jumps that have no better crossfade of their own."></wa-number-input>
 
           <wa-divider></wa-divider>
-          <h3 class="wa-heading-s">Performance</h3>
-          <wa-switch name="pauseSeparationWhilePlaying">Pause stem separation while a song plays</wa-switch>
-
-          <wa-divider></wa-divider>
+          <div id="performance-settings" class="wa-stack wa-gap-l">
+            <h3 class="wa-heading-s">Performance</h3>
+            <wa-switch name="pauseSeparationWhilePlaying">Pause stem separation while a song plays</wa-switch>
+            <wa-divider></wa-divider>
+          </div>
           <h3 class="wa-heading-s">This device</h3>
           <wa-select id="this-device" label="Treat it as" value="auto"
             hint="Decides how much memory and work the tools use. Applies after a reload.">
