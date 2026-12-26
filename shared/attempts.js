@@ -9,7 +9,8 @@ const KEY = 'equalization.attempts';
 /** @typedef {'import'|'split'} Kind */
 /** @typedef {'decode'|'analysis'|'separation'} Step */
 /** @typedef {{ step: Step, rung: string|null, at: number }} Attempt */
-/** @typedef {{ running: Record<string, Attempt & { hidden: boolean }>, kills: Record<string, Attempt & { count: number }> }} State */
+/** @typedef {Attempt & { count: number, last?: Kill }} Kill last: the kill before it, for `withdraw()` */
+/** @typedef {{ running: Record<string, Attempt & { hidden: boolean }>, kills: Record<string, Kill|undefined> }} State */
 
 /** The attempts of this page. @type {Map<Kind, Attempt>} */
 const own = new Map();
@@ -34,6 +35,16 @@ function update(change) {
   } catch { /* storage is full or blocked: nothing is remembered */ }
 }
 
+/**
+ * Take back the kill of the attempt that began at `at`. A page that opens in a second window takes a live one for dead,
+ * and the live one corrects that whenever it writes.
+ * @param {State['kills']} kills @param {string} kind @param {number} at
+ */
+function withdraw(kills, kind, at) {
+  const kill = kills[kind];
+  if (kill?.at === at) kills[kind] = kill.last;
+}
+
 /** What an earlier page left behind was not ended by it: a kill, unless the page was hidden. Once per page. */
 function start() {
   if (started) return;
@@ -43,7 +54,7 @@ function start() {
       note('page died', { kind, step, rung, hidden });
       if (hidden) continue;
       const last = state.kills[kind];
-      state.kills[kind] = { step, rung, at, count: last?.step === step ? last.count + 1 : 1 };
+      state.kills[kind] = { step, rung, at, count: last?.step === step ? last.count + 1 : 1, last: last && { ...last, last: undefined } };
     }
     state.running = {};
   });
@@ -52,8 +63,9 @@ function start() {
 /** Write the attempts of this page, or take them out. */
 function save(present = true) {
   const hidden = globalThis.document?.visibilityState === 'hidden';
-  update(({ running }) => {
+  update(({ running, kills }) => {
     for (const [kind, attempt] of own) {
+      withdraw(kills, kind, attempt.at);
       if (present) running[kind] = { ...attempt, hidden };
       else delete running[kind];
     }
@@ -94,6 +106,7 @@ export function beginAttempt(kind, { step, rung = null }) {
       const { step: done, rung: way } = attempt;
       // The step went well in the same way as it died before, so the row of deaths is over.
       update(({ kills }) => {
+        withdraw(kills, kind, attempt.at);
         if (kills[kind]?.step === done && kills[kind].rung === way) delete kills[kind];
       });
       attempt = { step: next, rung: nextRung, at: Date.now() };
@@ -103,7 +116,10 @@ export function beginAttempt(kind, { step, rung = null }) {
     end() {
       if (own.get(kind) !== attempt) return;
       own.delete(kind);
-      update(({ running }) => { delete running[kind]; });
+      update(({ running, kills }) => {
+        delete running[kind];
+        withdraw(kills, kind, attempt.at);
+      });
     },
   };
 }

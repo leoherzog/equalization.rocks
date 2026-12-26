@@ -699,6 +699,7 @@ describe('attempts.js', () => {
   const localStorage = fakeStorage();
   /** A new page on the same device. The old one gets no event any more. */
   async function openPage(visibilityState = 'visible') {
+    await settle(2); // no two attempts begin in the same millisecond
     const doc = Object.assign(new EventTarget(), { visibilityState });
     const win = fakeWindow();
     stub({ localStorage, document: doc });
@@ -715,6 +716,8 @@ describe('attempts.js', () => {
       },
     };
   }
+  /** Another window of the same device, while the page in front stays alive. */
+  const openWindow = () => load('attempts.js');
   const kill = (/** @type {any} */ page, kind = 'import') => { const k = page.lastKill(kind); return k && [k.step, k.rung, k.count]; };
 
   test('nothing is left after end() and after pagehide', async () => {
@@ -785,6 +788,32 @@ describe('attempts.js', () => {
     assert.deepEqual(kill(page), ['separation', 'cpu6', 1], 'a job that ends early proves nothing');
     page.beginAttempt('import', { step: 'separation', rung: 'cpu6' }).step('analysis');
     assert.equal(kill(page), null);
+  });
+
+  test('a page that is alive beside a second window takes back the death that the other one saw', async () => {
+    localStorage.data.clear();
+    let page = await openPage();
+    page.beginAttempt('split', { step: 'separation', rung: 'cpu6' });
+    page = await openPage();
+    const job = page.beginAttempt('split', { step: 'separation', rung: 'cpu4' });
+    assert.deepEqual(kill(await openWindow(), 'split'), ['separation', 'cpu4', 2]);
+    job.step('analysis');
+    assert.deepEqual(kill(page, 'split'), ['separation', 'cpu6', 1], 'the real one is back');
+    assert.deepEqual(kill(await openWindow(), 'split'), ['analysis', null, 1]);
+    job.end();
+    assert.deepEqual(kill(page, 'split'), ['separation', 'cpu6', 1]);
+
+    page.clearKills('split');
+    page.beginAttempt('split', { step: 'decode' }).step('separation', 'cpu6');
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(kill(await openWindow(), 'split'), ['separation', 'cpu6', 1], 'one attempt counts once');
+      page.show('hidden');
+      assert.equal(kill(page, 'split'), null, 'alive');
+      page.show('visible');
+    }
+    (await openWindow()).lastKill('split');
+    page.leave();
+    assert.equal(kill(await openPage(), 'split'), null, 'a normal end');
   });
 
   test('an old handle does not end a newer job', async () => {
