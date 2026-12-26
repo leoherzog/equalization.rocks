@@ -10,13 +10,13 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import {
-  ensureModel, deleteModel, modelStatus, ModelIntegrityError, ModelFetchError, MAX_RETRIES,
+  ensureModel, deleteModel, modelStatus, missingModels, ModelIntegrityError, ModelFetchError, MAX_RETRIES,
 } from '../../js/storage/model-cache.js';
 import { sha256Hex } from '../../js/storage/hash.js';
 import {
   S16Writer, readS16Into, encodeS16, decodeS16, quantizeS16, s16Bytes, F32Appender, readF32,
 } from '../../js/storage/pcm-file.js';
-import { segments } from '../../js/storage/opfs.js';
+import { openSync, removeLeftovers, segments, writeFile, writeSync } from '../../js/storage/opfs.js';
 import { SongStore, mergeDeep, defaultManifest, songPaths, analysisProblems } from '../../js/storage/song-store.js';
 import { PCM_SCALE, FEATURE_VERSION } from '../../js/contracts/constants.js';
 import { followerRefFile } from '../../js/contracts/instruments.js';
@@ -481,6 +481,85 @@ describe('ensureModel', () => {
     assert.equal(f2.calls[0].range, 'bytes=40000-');
   });
 
+  test('the retries count from zero again only when the file grew 1 MB beyond its highest size', async () => {
+    const big = randomBytes(6_500_000, 11);
+    const spec = { ...SPEC, bytes: big.length, sha256: createHash('sha256').update(big).digest('hex') };
+    const step = { failAfter: 1_200_000, chunk: 1 << 16 };
+    const opfs = new MemOpfs();
+    const f = fakeFetch([ok(big, step), honourRange(big, step)]);
+    assert.deepEqual(await ensureModel(spec, base(opfs, f)), big);
+    assert.equal(f.calls.length, 6, 'five breaks, more than the retries in a row');
+    // A server without Range starts at 0 each time and never gets beyond the first break.
+    const again = fakeFetch([ignoreRange(big, step)]);
+    await assert.rejects(ensureModel(spec, base(new MemOpfs(), again)), { name: 'ModelFetchError' });
+    assert.equal(again.calls.length, 1 + MAX_RETRIES);
+  });
+
+  test('a device that is offline gets a minute to come back', async (t) => {
+    const listeners = new Set();
+    const saved = globalThis.addEventListener;
+    globalThis.addEventListener = (type, fn) => { if (type === 'online') listeners.add(fn); };
+    Object.defineProperty(globalThis.navigator, 'onLine', { value: false, configurable: true });
+    t.after(() => {
+      globalThis.addEventListener = saved;
+      delete globalThis.navigator.onLine;
+    });
+    const f = fakeFetch([() => { throw new TypeError('Failed to fetch'); }, ok()]);
+    const p = ensureModel(SPEC, base(new MemOpfs(), f));
+    while (!listeners.size) await new Promise((r) => setTimeout(r, 1));
+    assert.equal(f.calls.length, 1, 'no request while offline');
+    for (const fn of listeners) fn();
+    assert.deepEqual(await p, BYTES);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    listeners.clear();
+    const g = fakeFetch([() => { throw new TypeError('Failed to fetch'); }]);
+    const q = assert.rejects(ensureModel(SPEC, base(new MemOpfs(), g)), { name: 'ModelFetchError' });
+    while (!listeners.size) await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(60000);
+    await q;
+    assert.equal(g.calls.length, 1);
+  });
+
+  for (const [how, write] of /** @type {const} */ ([
+    ['an exception', () => { throw domError('disk full', 'QuotaExceededError'); }],
+    ['an InvalidStateError', () => { throw domError('cannot write', 'InvalidStateError'); }],
+    ['a short count', () => 1],
+  ])) {
+    test(`a full disk (${how}) ends the download at once and leaves the part`, async () => {
+      const opfs = new MemOpfs();
+      opfs.setFile(FILE, BYTES.subarray(0, 1000));
+      const open = opfs.openSync.bind(opfs);
+      let writes = 0;
+      opfs.openSync = async (...a) => ({ ...await open(...a), write: () => { writes++; return write(); } });
+      const f = fakeFetch([honourRange()]);
+      await assert.rejects(ensureModel(SPEC, base(opfs, f)), { name: 'QuotaExceededError' });
+      assert.deepEqual([f.calls.length, writes, opfs.open], [1, 1, 0]);
+      assert.equal(await opfs.fileSize(FILE), 1000);
+    });
+  }
+
+  test('the Mixer’s copy of the model is read after a hash check and never written', async () => {
+    const opfs = new MemOpfs();
+    const asked = [];
+    let copy = BYTES;
+    opfs.mixerCopy = async (name) => { asked.push(name); return copy && new Blob([copy]); };
+    assert.deepEqual(await ensureModel(SPEC, base(opfs, never)), BYTES);
+    assert.deepEqual(asked, [`fake-${SPEC.rev.slice(0, 12)}.onnx`]);
+    assert.equal(opfs.files.size, 0, 'no second copy');
+    copy = corrupt(BYTES);
+    const f = fakeFetch([ok()]);
+    assert.deepEqual(await ensureModel(SPEC, base(opfs, f)), BYTES);
+    assert.equal(f.calls.length, 1);
+  });
+
+  test('missingModels names what a download has to bring', async () => {
+    const opfs = new MemOpfs();
+    assert.deepEqual(await missingModels(['htdemucs6s', 'beatthis'], { opfs }), ['htdemucs6s', 'beatthis']);
+    opfs.mixerCopy = async () => ({ size: MODELS.htdemucs6s.bytes });
+    assert.deepEqual(await missingModels(['htdemucs6s', 'beatthis'], { opfs }), ['beatthis']);
+  });
+
   test('a rejected request (no response) counts as a network error', async () => {
     const opfs = new MemOpfs();
     const f = fakeFetch([() => { throw new TypeError('Failed to fetch'); }, ok()]);
@@ -824,5 +903,154 @@ describe('hash and song-store helpers', () => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', `${traps}\n${mods}\nprocess.stdout.write('ok');`], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'ok');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------
+// opfs.js against a small file system
+// ------------------------------------------------------------------------------------------------
+
+/** One directory of an origin private file system, with exclusive sync access handles as WebKit has them. */
+class MemDir {
+  constructor() {
+    this.kind = 'directory';
+    /** @type {Map<string, any>} */ this.map = new Map();
+  }
+
+  async getDirectoryHandle(name, { create = false } = {}) {
+    if (!this.map.has(name)) {
+      if (!create) throw domError(name, 'NotFoundError');
+      this.map.set(name, new MemDir());
+    }
+    return this.map.get(name);
+  }
+
+  async getFileHandle(name, { create = false } = {}) {
+    if (!this.map.has(name)) {
+      if (!create) throw domError(name, 'NotFoundError');
+      this.map.set(name, new MemFile(name, this));
+    }
+    return this.map.get(name);
+  }
+
+  async removeEntry(name) { if (!this.map.delete(name)) throw domError(name, 'NotFoundError'); }
+
+  async* entries() { yield* [...this.map]; }
+}
+
+class MemFile {
+  constructor(name, parent) {
+    Object.assign(this, { kind: 'file', name, parent, bytes: new Uint8Array(0), lastModified: Date.now(), open: false, writes: 0 });
+    /** @type {((block: Uint8Array) => number)|null} */ this.fault = MemFile.fault;
+  }
+
+  async getFile() { return Object.assign(new Blob([this.bytes]), { lastModified: this.lastModified }); }
+
+  async createSyncAccessHandle() {
+    if (this.open) throw domError('busy', 'InvalidStateError');
+    this.open = true;
+    return {
+      getSize: () => this.bytes.length,
+      truncate: (n) => { this.bytes = this.bytes.slice(0, n); },
+      write: (block, { at }) => {
+        MemFile.written.push(block.length);
+        if (this.fault) return this.fault(block);
+        const next = new Uint8Array(Math.max(this.bytes.length, at + block.length));
+        next.set(this.bytes);
+        next.set(block, at);
+        this.bytes = next;
+        return block.length;
+      },
+      flush: () => {},
+      close: () => { this.open = false; },
+    };
+  }
+
+  async move(parent, name) {
+    this.parent.map.delete(this.name);
+    parent.map.set(name, this);
+    Object.assign(this, { parent, name });
+  }
+}
+MemFile.fault = null;
+MemFile.written = [];
+
+describe('opfs.js', () => {
+  const disk = new MemDir();
+  Object.defineProperty(globalThis.navigator, 'storage', { value: { getDirectory: async () => disk }, configurable: true });
+  const at = async (...names) => {
+    let d = await (await disk.getDirectoryHandle('session')).getDirectoryHandle('v1');
+    for (const n of names.slice(0, -1)) d = await d.getDirectoryHandle(n);
+    return d.map.get(names.at(-1));
+  };
+
+  test('writeSync writes a buffer or a Blob in blocks and leaves no .tmp file', async () => {
+    const data = randomBytes(9 << 20, 3);
+    for (const [name, source] of [['buffer', data.slice().buffer], ['blob', new Blob([data])]]) {
+      MemFile.written = [];
+      assert.equal(await writeSync(['songs', 'a', name], source), data.length);
+      assert.deepEqual(MemFile.written, [4 << 20, 4 << 20, 1 << 20]);
+      assert.deepEqual((await at('songs', 'a', name)).bytes, data);
+    }
+    assert.deepEqual([...(await at('songs', 'a')).map.keys()], ['buffer', 'blob']);
+  });
+
+  test('two writes of one path run one after the other', async () => {
+    const ends = await Promise.all([1, 2, 3].map((n) => writeSync(['songs', 'b', 'mix.s16'], new Uint8Array(n * 1000).fill(n).buffer)));
+    assert.deepEqual(ends, [1000, 2000, 3000]);
+    assert.deepEqual((await at('songs', 'b', 'mix.s16')).bytes, new Uint8Array(3000).fill(3));
+  });
+
+  for (const [how, fault] of /** @type {const} */ ([
+    ['QuotaExceededError', () => { throw domError('full', 'QuotaExceededError'); }],
+    ['InvalidStateError', () => { throw domError('failed', 'InvalidStateError'); }],
+    ['short count', () => 5],
+  ])) {
+    test(`a full disk (${how}) is reported by one name, written once, and the old file stays`, async (t) => {
+      await writeSync(['songs', 'c', how], new Uint8Array(10).fill(7).buffer);
+      MemFile.fault = fault;
+      MemFile.written = [];
+      t.after(() => { MemFile.fault = null; });
+      await assert.rejects(writeSync(['songs', 'c', how], new Uint8Array(50).buffer), { name: 'QuotaExceededError' });
+      assert.deepEqual(MemFile.written, [50]);
+      assert.deepEqual((await at('songs', 'c', how)).bytes, new Uint8Array(10).fill(7));
+      assert.equal(await at('songs', 'c', `${how}.tmp`), undefined);
+    });
+  }
+
+  test('a file that is open elsewhere is tried again, for a while', async () => {
+    await writeSync(['songs', 'd', 'x'], new Uint8Array(4).buffer);
+    const first = await openSync(['songs', 'd', 'x']);
+    await assert.rejects(openSync(['songs', 'd', 'x'], { waitMs: 0 }), { name: 'InvalidStateError' });
+    const second = openSync(['songs', 'd', 'x'], { mode: 'read-only' });
+    setTimeout(() => first.close(), 150);
+    (await second).close();
+  });
+
+  test('without sync access handles the old way writes the file', async (t) => {
+    const make = MemFile.prototype.createSyncAccessHandle;
+    delete MemFile.prototype.createSyncAccessHandle;
+    MemFile.prototype.createWritable = async function createWritable() {
+      return { write: async (data) => { this.bytes = new Uint8Array(await new Blob([data]).arrayBuffer()); }, close: async () => {}, abort: async () => {} };
+    };
+    t.after(() => {
+      MemFile.prototype.createSyncAccessHandle = make;
+      delete MemFile.prototype.createWritable;
+    });
+    assert.equal(await writeSync(['songs', 'e', 'y'], new Uint8Array(6).fill(2).buffer), 6);
+    assert.deepEqual((await at('songs', 'e', 'y')).bytes, new Uint8Array(6).fill(2));
+    await writeFile(['songs', 'e', 'z'], 'text');
+    assert.equal((await at('songs', 'e', 'z')).bytes.length, 4);
+  });
+
+  test('removeLeftovers takes old .tmp files and exports, and nothing that this page wrote', async () => {
+    const old = performance.timeOrigin - 1000;
+    for (const p of [['songs', 'f', 'mix.s16.tmp'], ['songs', 'f', 'mix.s16'], ['export', 'x.zip'], ['export', 'y.zip'], ['songs', 'f', 'new.tmp']]) {
+      await writeSync(p, new Uint8Array(3).buffer);
+      if (p.at(-1) !== 'new.tmp' && p.at(-1) !== 'y.zip') (await at(...p)).lastModified = old;
+    }
+    await removeLeftovers();
+    assert.deepEqual([...(await at('songs', 'f')).map.keys()], ['mix.s16', 'new.tmp']);
+    assert.deepEqual([...(await at('export')).map.keys()], ['y.zip']);
   });
 });

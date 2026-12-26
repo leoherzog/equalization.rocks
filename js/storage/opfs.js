@@ -9,7 +9,11 @@
 // - `getFile()` still works while a sync handle is open.
 // - `FileSystemFileHandle.move()` onto an existing name replaces it, so `writeFile` writes
 //   `<name>.tmp` and moves it over the target (atomic for readers).
-// Sync access handles exist only in dedicated workers: `openSync` and `withSync` are worker-only.
+// - WebKit and Firefox do not know `mode`: there every handle is exclusive, and WebKit calls a busy file
+//   InvalidStateError. `openSync` therefore tries again for a while.
+// - WebKit never frees the temporary file of a `createWritable()`, so files above 1 MB are written with
+//   `writeSync` (`io/write` of the io worker).
+// Sync access handles exist only in dedicated workers: `openSync`, `withSync` and `writeSync` are worker-only.
 //
 // Pure module: `navigator` is read only inside functions.
 
@@ -30,11 +34,49 @@ import { STORAGE_ROOT } from '../contracts/constants.js';
  * @typedef {{ readJson(path: OpfsPath): Promise<any>, writeJson(path: OpfsPath, obj: any): Promise<void>,
  *             remove(path: OpfsPath, opts?: { recursive?: boolean }): Promise<boolean>,
  *             fileSize(path: OpfsPath): Promise<number|null>,
- *             openSync(path: OpfsPath, opts?: { create?: boolean, mode?: SyncMode }): Promise<SyncHandle> }} OpfsAdapter
+ *             openSync(path: OpfsPath, opts?: { create?: boolean, mode?: SyncMode }): Promise<SyncHandle>,
+ *             mixerCopy?(name: string): Promise<File|null> }} OpfsAdapter
  */
+
+/** How long `openSync` waits for a file that somebody else has open. */
+const OPEN_WAIT_MS = 2000;
+const OPEN_RETRY_MS = 100;
+/** What `writeSync` reads of a Blob at a time. */
+const BLOCK = 4 << 20;
 
 /** @type {Promise<FileSystemDirectoryHandle>|null} */
 let rootPromise = null;
+
+/**
+ * The disk is full. It has the name that the browsers use, so that one test by name finds every full disk, also after
+ * a worker has sent it.
+ */
+export class DiskFullError extends Error {
+  /** @param {string} detail */
+  constructor(detail) {
+    super(`not enough storage: ${detail}`);
+    this.name = 'QuotaExceededError';
+  }
+}
+
+/**
+ * Run a write, truncate or flush of a sync access handle, and recognise a full disk: WebKit before 27.3 answers with
+ * an InvalidStateError or a short count, where other browsers throw a QuotaExceededError.
+ * @template T
+ * @param {() => T} fn
+ * @param {number} [bytes] what a write must return
+ * @returns {T}
+ */
+export function onDisk(fn, bytes) {
+  let result;
+  try {
+    result = fn();
+  } catch (e) {
+    throw /** @type {any} */ (e)?.name === 'InvalidStateError' ? new DiskFullError(/** @type {any} */ (e).message) : e;
+  }
+  if (bytes !== undefined && result !== bytes) throw new DiskFullError(`short write, ${result} of ${bytes} bytes`);
+  return result;
+}
 
 /**
  * Normalise a path into validated segments. Rejects empty, '.', '..' and segments containing '/',
@@ -104,13 +146,21 @@ export async function fileHandle(path, { create = false } = {}) {
 }
 
 /**
+ * The file itself, read when it is used. Throws NotFoundError when it does not exist.
+ * @param {OpfsPath} path
+ * @returns {Promise<File>}
+ */
+export async function getFile(path) {
+  return (await fileHandle(path)).getFile();
+}
+
+/**
  * Whole file as an ArrayBuffer. Throws NotFoundError when it does not exist.
  * @param {OpfsPath} path
  * @returns {Promise<ArrayBuffer>}
  */
 export async function readFile(path) {
-  const fh = await fileHandle(path);
-  return (await fh.getFile()).arrayBuffer();
+  return (await getFile(path)).arrayBuffer();
 }
 
 /**
@@ -124,6 +174,59 @@ export async function readFile(path) {
  * @returns {Promise<void>}
  */
 export function writeFile(path, data) {
+  return inTurn(path, (segs) => writeFileNow(segs, data));
+}
+
+/**
+ * Worker-only: write a whole file through a sync access handle on `<name>.tmp`, which is then moved over `<name>`.
+ * A Blob is read in blocks. A full disk is a QuotaExceededError in every browser. Same order as `writeFile`, which does
+ * the work where there are no sync access handles.
+ * @param {OpfsPath} path
+ * @param {ArrayBuffer|Blob} data
+ * @returns {Promise<number>} bytes written
+ */
+export function writeSync(path, data) {
+  return inTurn(path, async (segs) => {
+    const bytes = data instanceof ArrayBuffer ? data.byteLength : data.size;
+    const name = segs[segs.length - 1];
+    const parent = await dir(segs.slice(0, -1), { create: true });
+    const tmp = await parent.getFileHandle(`${name}.tmp`, { create: true });
+    if (typeof /** @type {any} */ (tmp).createSyncAccessHandle !== 'function') {
+      await parent.removeEntry(tmp.name);
+      await writeFileNow(segs, data);
+      return bytes;
+    }
+    try {
+      const h = await openHandle(tmp, 'readwrite', OPEN_WAIT_MS);
+      try {
+        onDisk(() => h.truncate(0));
+        for (let at = 0; at < bytes; at += BLOCK) {
+          const n = Math.min(BLOCK, bytes - at);
+          const block = data instanceof ArrayBuffer
+            ? new Uint8Array(data, at, n) : new Uint8Array(await data.slice(at, at + n).arrayBuffer());
+          onDisk(() => h.write(block, { at }), n);
+        }
+        onDisk(() => h.flush());
+      } finally {
+        h.close();
+      }
+      await /** @type {any} */ (tmp).move(parent, name);
+    } catch (e) {
+      await parent.removeEntry(tmp.name).catch(() => {});
+      throw e;
+    }
+    return bytes;
+  });
+}
+
+/**
+ * Run `write` after the earlier writes of the same path.
+ * @template T
+ * @param {OpfsPath} path
+ * @param {(segs: string[]) => Promise<T>} write
+ * @returns {Promise<T>}
+ */
+function inTurn(path, write) {
   let segs;
   try {
     segs = segments(path);
@@ -133,14 +236,14 @@ export function writeFile(path, data) {
   }
   const key = segs.join('/');
   const prev = writeChains.get(key) ?? Promise.resolve();
-  const run = prev.catch(() => {}).then(() => writeFileNow(segs, data));
+  const run = prev.catch(() => {}).then(() => write(segs));
   const tail = run.catch(() => {});
   writeChains.set(key, tail);
   tail.then(() => { if (writeChains.get(key) === tail) writeChains.delete(key); });
   return run;
 }
 
-/** @type {Map<string, Promise<void>>} */
+/** @type {Map<string, Promise<unknown>>} */
 const writeChains = new Map();
 
 /**
@@ -304,6 +407,23 @@ export async function list(path) {
 }
 
 /**
+ * Remove what an earlier page left unfinished: every `*.tmp` file, and the files of `export/`. Only files that are older
+ * than this page go, so it may run beside the first writes.
+ * @returns {Promise<void>}
+ */
+export async function removeLeftovers() {
+  const started = performance.timeOrigin;
+  /** @param {FileSystemDirectoryHandle} d @param {boolean} all */
+  const sweep = async (d, all) => {
+    for await (const [name, handle] of /** @type {any} */ (d).entries()) {
+      if (handle.kind === 'directory') await sweep(handle, all || name === 'export');
+      else if ((all || name.endsWith('.tmp')) && (await handle.getFile()).lastModified < started) await d.removeEntry(name);
+    }
+  };
+  await sweep(await root(), false);
+}
+
+/**
  * Size of a file in bytes, or null when it does not exist (or is a directory).
  * @param {OpfsPath} path
  * @returns {Promise<number|null>}
@@ -359,17 +479,32 @@ export async function persist() {
 /**
  * Worker-only: open a sync access handle. `mode: 'readwrite'` (the default, exclusive) is for
  * writers; readers pass `mode: 'read-only'` so several can coexist (§0.2). `create` creates the
- * file and its parent directories. The caller must close the handle (prefer `withSync`).
+ * file and its parent directories. A file that is open elsewhere is tried again for `waitMs`: another
+ * reader, or a worker that has just ended. The caller must close the handle (prefer `withSync`).
  * @param {OpfsPath} path
- * @param {{ create?: boolean, mode?: SyncMode }} [opts]
+ * @param {{ create?: boolean, mode?: SyncMode, waitMs?: number }} [opts]
  * @returns {Promise<FileSystemSyncAccessHandle>}
  */
-export async function openSync(path, { create = false, mode = 'readwrite' } = {}) {
+export async function openSync(path, { create = false, mode = 'readwrite', waitMs = OPEN_WAIT_MS } = {}) {
   const fh = await fileHandle(path, { create });
   if (typeof /** @type {any} */ (fh).createSyncAccessHandle !== 'function') {
     throw new Error('createSyncAccessHandle is only available in dedicated workers');
   }
-  return /** @type {any} */ (fh).createSyncAccessHandle({ mode });
+  return openHandle(fh, mode, waitMs);
+}
+
+/** @param {FileSystemFileHandle} fh @param {SyncMode} mode @param {number} waitMs @returns {Promise<FileSystemSyncAccessHandle>} */
+async function openHandle(fh, mode, waitMs) {
+  const until = performance.now() + waitMs;
+  for (;;) {
+    try {
+      return await /** @type {any} */ (fh).createSyncAccessHandle({ mode });
+    } catch (e) {
+      const busy = ['NoModificationAllowedError', 'InvalidStateError'].includes(/** @type {any} */ (e)?.name);
+      if (!busy || performance.now() >= until) throw e;
+      await new Promise((r) => setTimeout(r, OPEN_RETRY_MS));
+    }
+  }
 }
 
 /**
@@ -377,7 +512,7 @@ export async function openSync(path, { create = false, mode = 'readwrite' } = {}
  * (also when `fn` throws). Returns what `fn` returns.
  * @template T
  * @param {OpfsPath} path
- * @param {{ create?: boolean, mode?: SyncMode }} opts
+ * @param {{ create?: boolean, mode?: SyncMode, waitMs?: number }} opts
  * @param {(handle: FileSystemSyncAccessHandle) => T|Promise<T>} fn
  * @returns {Promise<T>}
  */
@@ -391,7 +526,22 @@ export async function withSync(path, opts, fn) {
 }
 
 /**
+ * A model file of the Mixer, in the folder `models/` at the OPFS root, or null. For reading only: the Mixer owns it.
+ * @param {string} name
+ * @returns {Promise<File|null>}
+ */
+export async function mixerCopy(name) {
+  try {
+    const models = await (await navigator.storage.getDirectory()).getDirectoryHandle('models');
+    return await (await models.getFileHandle(name)).getFile();
+  } catch (e) {
+    if (isNotFound(e)) return null;
+    throw e;
+  }
+}
+
+/**
  * The real OPFS as the adapter `ensureModel` takes (injectable for unit tests).
  * @type {OpfsAdapter}
  */
-export const opfsAdapter = Object.freeze({ readJson, writeJson, remove, fileSize, openSync });
+export const opfsAdapter = Object.freeze({ readJson, writeJson, remove, fileSize, openSync, mixerCopy });

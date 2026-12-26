@@ -7,12 +7,16 @@
 // ensureModel(spec):
 // 1. A `.json` record whose sha256/bytes match the registry and a file of that size → read and
 //    return the bytes (no re-hash). A complete file without a record is hashed once and, if it
-//    matches, gets its record (no request).
+//    matches, gets its record (no request). For HTDemucs the Mixer's copy in the root folder `models/`
+//    is read as well, when its hash is right; nothing here writes or deletes there.
 // 2. Otherwise fetch the pinned URL (`mode: 'cors'`, `credentials: 'omit'`) and stream it into the
 //    file, resuming a partial file with `Range: bytes=<have>-`. A resumed response is used only if
 //    it is a 206 that starts at <have> (checked when Content-Range is readable) and whose body is
 //    exactly `bytes − have` long; a 200 (a server that ignores Range, such as tools/serve.py) makes
-//    the file restart from offset 0. A network error mid-stream resumes again, at most 3 times.
+//    the file restart from offset 0. A network error mid-stream resumes again, at most 3 times in a row:
+//    the count starts again when the file has grown by 1 MB beyond its highest size, so a server without
+//    Range cannot keep it going for ever. A device that is offline gets a minute to come back.
+//    A full disk (QuotaExceededError) ends the download at once; the part on the disk stays.
 // 3. SHA-256 of the whole file. On a mismatch the file is deleted; if its content came from more
 //    than one response (a resume), the download is retried once from scratch before a
 //    ModelIntegrityError is thrown.
@@ -25,7 +29,7 @@
 
 import { MODELS, modelOpfsPath, modelUrl } from '../contracts/models.js';
 import { sha256Hex } from './hash.js';
-import { opfsAdapter } from './opfs.js';
+import { onDisk, opfsAdapter } from './opfs.js';
 
 /** @typedef {import('../contracts/types.js').ModelSpec} ModelSpec */
 /** @typedef {import('../contracts/types.js').ModelId} ModelId */
@@ -33,8 +37,12 @@ import { opfsAdapter } from './opfs.js';
 /** @typedef {import('./opfs.js').OpfsAdapter} OpfsAdapter */
 /** @typedef {import('./opfs.js').SyncHandle} SyncHandle */
 
-/** Network-error retries per call (§2.5). */
+/** Network-error retries in a row (§2.5). */
 export const MAX_RETRIES = 3;
+/** What the file has to grow for the retries to count from zero again. */
+const GROWN_BYTES = 1 << 20;
+/** How long a download waits for a device that is offline. */
+const OFFLINE_WAIT_MS = 60000;
 
 /** Thrown when the downloaded bytes do not hash to the registry's SHA-256 (the file is deleted). */
 export class ModelIntegrityError extends Error {
@@ -99,6 +107,9 @@ function pathsOf(spec) {
   return { file, record };
 }
 
+/** The name of the model in the Mixer's folder (separation-model.js). @param {ModelSpec} spec */
+const mixerFile = (spec) => `${spec.file.replace(/\.onnx$/, '')}-${spec.rev.slice(0, 12)}.onnx`;
+
 /** @param {any} rec @param {ModelSpec} spec @returns {boolean} */
 function recordMatches(rec, spec) {
   return !!rec && typeof rec === 'object' && rec.sha256 === spec.sha256 && rec.bytes === spec.bytes;
@@ -126,6 +137,26 @@ function sleep(ms, signal) {
     };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+/**
+ * Wait for a device that is offline.
+ * @param {AbortSignal|undefined} signal
+ * @returns {Promise<boolean>} false when it is still offline after OFFLINE_WAIT_MS
+ */
+async function whenOnline(signal) {
+  if (globalThis.navigator?.onLine !== false) return true;
+  const back = new AbortController();
+  globalThis.addEventListener('online', () => back.abort(), { once: true, signal: back.signal });
+  try {
+    await sleep(OFFLINE_WAIT_MS, signal ? AbortSignal.any([signal, back.signal]) : back.signal);
+    return false;
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return true;
+  } finally {
+    back.abort();
+  }
 }
 
 /** Per-model queue so that two calls for one model in this thread never open the file together. */
@@ -189,6 +220,11 @@ async function ensureNow(spec, opts = {}) {
       return bytes;
     }
     await opfs.remove(paths.file);
+  }
+  const shared = await opfs.mixerCopy?.(mixerFile(spec));
+  if (shared?.size === total) {
+    const bytes = new Uint8Array(await shared.arrayBuffer());
+    if ((await sha256Hex(bytes)) === spec.sha256) return bytes;
   }
 
   // ---- 2./3. download, verify, retry once from scratch after a resumed download ----
@@ -297,11 +333,12 @@ async function download({ spec, url, paths, fetchImpl, opfs, signal, maxRetries,
   try {
     let have = h.getSize();
     if (fromScratch || have > total) {
-      h.truncate(0);
+      onDisk(() => h.truncate(0));
       have = 0;
     }
     if (have === total) return { resumed: true };
     let retries = 0;
+    let highest = have;
     for (;;) {
       signal?.throwIfAborted();
       try {
@@ -310,9 +347,12 @@ async function download({ spec, url, paths, fetchImpl, opfs, signal, maxRetries,
       } catch (e) {
         if (isAbort(e, signal)) throw e;
         if (!(e instanceof RetryableError)) throw e;
-        if (e.restart) h.truncate(0);
+        const size = h.getSize();
+        if (size >= highest + GROWN_BYTES) retries = 0;
+        highest = Math.max(highest, size);
+        if (e.restart) onDisk(() => h.truncate(0));
         have = h.getSize();
-        if (retries >= maxRetries) {
+        if (retries >= maxRetries || !await whenOnline(signal)) {
           throw new ModelFetchError(`model ${spec.id ?? spec.file}: download failed after ${retries} retries: ${e.message}`,
             { modelId: spec.id, url });
         }
@@ -365,7 +405,7 @@ async function fetchInto({ h, spec, url, have, fetchImpl, signal, progress }) {
       throw new ModelFetchError(`model ${spec.id ?? spec.file}: the server sent ${contentLength} bytes, the registry says ${total}`,
         { modelId: spec.id, status: 200, url });
     }
-    if (have > 0) h.truncate(0); // the server ignored Range: restart the file from offset 0
+    if (have > 0) onDisk(() => h.truncate(0)); // the server ignored Range: restart the file from offset 0
     offset = 0;
   } else if (res.status === 206 || res.status === 416) {
     await cancelBody(res);
@@ -390,7 +430,7 @@ async function fetchInto({ h, spec, url, have, fetchImpl, signal, progress }) {
       } catch (e) {
         finished = true; // the stream is already errored
         if (isAbort(e, signal)) throw e;
-        h.flush();
+        onDisk(() => h.flush());
         throw new RetryableError(`stream error after byte ${offset}: ${/** @type {any} */ (e)?.message ?? e}`, { cause: e });
       }
       if (chunk.done) {
@@ -401,9 +441,8 @@ async function fetchInto({ h, spec, url, have, fetchImpl, signal, progress }) {
       if (offset + data.byteLength > total) {
         throw new RetryableError(`the response is longer than ${total - (kept ? have : 0)} bytes`, { restart: true });
       }
-      const wrote = h.write(data, { at: offset });
-      if (wrote !== data.byteLength) throw new Error(`short write: ${wrote} of ${data.byteLength} bytes`);
-      offset += wrote;
+      onDisk(() => h.write(data, { at: offset }), data.byteLength);
+      offset += data.byteLength;
       progress(offset);
       signal?.throwIfAborted();
     }
@@ -411,7 +450,7 @@ async function fetchInto({ h, spec, url, have, fetchImpl, signal, progress }) {
     if (!finished) reader.cancel().catch(() => {});
     else reader.releaseLock?.();
   }
-  h.flush();
+  onDisk(() => h.flush());
   if (offset !== total) {
     throw new RetryableError(`the response ended after byte ${offset} of ${total}`);
   }
@@ -454,4 +493,19 @@ export async function modelStatus(specOrId, { opfs = opfsAdapter } = {}) {
   const rec = await readRecord(opfs, paths.record);
   if (recordMatches(rec, spec) && size === spec.bytes) return 'ready';
   return 'partial';
+}
+
+/**
+ * Those of the models that a download has to bring, a partial one included. Works on any thread; the Mixer's copy counts
+ * by its size.
+ * @param {ModelId[]} ids
+ * @param {{ opfs?: OpfsAdapter }} [opts]
+ * @returns {Promise<ModelId[]>}
+ */
+export async function missingModels(ids, { opfs = opfsAdapter } = {}) {
+  const missing = await Promise.all(ids.map(async (id) => {
+    const spec = resolveSpec(id);
+    return await modelStatus(spec, { opfs }) !== 'ready' && (await opfs.mixerCopy?.(mixerFile(spec)))?.size !== spec.bytes;
+  }));
+  return ids.filter((_, i) => missing[i]);
 }

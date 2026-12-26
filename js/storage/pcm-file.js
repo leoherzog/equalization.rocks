@@ -11,6 +11,7 @@
 // Pure module: no browser globals.
 
 import { PCM_SCALE } from '../contracts/constants.js';
+import { onDisk } from './opfs.js';
 
 /** @typedef {import('./opfs.js').SyncHandle} SyncHandle */
 
@@ -82,7 +83,7 @@ export class S16Writer {
     this.channels = channels;
     this.bytes = s16Bytes(frames, channels);
     this.scratch = new Int16Array(Math.min(CHUNK, Math.max(1, frames)));
-    if (syncHandle.getSize() !== this.bytes) syncHandle.truncate(this.bytes);
+    if (syncHandle.getSize() !== this.bytes) onDisk(() => syncHandle.truncate(this.bytes));
   }
 
   /**
@@ -107,15 +108,14 @@ export class S16Writer {
         for (let i = 0; i < m; i++) scratch[i] = quantizeS16(src[done + i]);
         if (!LITTLE_ENDIAN) swapBytes(u8.subarray(0, m * 2), 2);
         const at = (c * this.frames + frame0 + done) * 2;
-        const wrote = this.handle.write(u8.subarray(0, m * 2), { at });
-        if (wrote !== m * 2) throw new Error(`short write: ${wrote} of ${m * 2} bytes at ${at}`);
+        onDisk(() => this.handle.write(u8.subarray(0, m * 2), { at }), m * 2);
       }
     }
   }
 
   /** Persist written data (`close()` also flushes). */
   flush() {
-    this.handle.flush();
+    onDisk(() => this.handle.flush());
   }
 }
 
@@ -240,9 +240,7 @@ export class F32Appender {
       swapBytes(new Uint8Array(src.buffer), 4);
     }
     const bytes = new Uint8Array(src.buffer, src.byteOffset, n * 4);
-    const at = this.frames * 4;
-    const wrote = this.handle.write(bytes, { at });
-    if (wrote !== n * 4) throw new Error(`short write: ${wrote} of ${n * 4} bytes at ${at}`);
+    onDisk(() => this.handle.write(bytes, { at: this.frames * 4 }), n * 4);
     this.frames += n;
     return this.frames;
   }
@@ -261,7 +259,7 @@ export class F32Appender {
 
   /** Persist appended data (`close()` also flushes). */
   flush() {
-    this.handle.flush();
+    onDisk(() => this.handle.flush());
   }
 }
 

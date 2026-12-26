@@ -8,13 +8,15 @@
 //   patches issued in the same tick are both applied.
 // - setBusy(songId, true) marks a song held by an import job; delete() and clearAll() then refuse
 //   with {ok: false, reason: 'busy'} instead of removing files a worker still has open (§5.1).
-// - install(ctx) registers ctx.services.songs and fills store.library once at start; afterwards the
+// - install(ctx) registers ctx.services.songs, removes the unfinished files of an earlier page and fills
+//   store.library once at start; afterwards the
 //   importer (the writer of store.library) refreshes it, for example with refreshLibrary().
 //
 // Events on the SongStore itself: 'change' {songId, kind: 'create'|'patch'|'delete', manifest|null}
 // and 'busy' {songId, busy}.
 // Pure module: OPFS is reached only inside methods (through the injectable `opfs` module).
 
+import { getDevice } from '../../shared/device.js';
 import * as realOpfs from './opfs.js';
 import { ANALYSIS_VERSION, MANIFEST_SCHEMA, SAMPLE_RATE } from '../contracts/constants.js';
 import { MODELS, SEPARATION_MODEL_IDS } from '../contracts/models.js';
@@ -220,7 +222,8 @@ function statusOf(m, busy) {
   const an = m.analysis?.status;
   if (sep === 'failed') return 'failed';
   if (sep === 'cancelled') return 'cancelled';
-  if (sep === 'done' && (an === 'done' || an === 'stage-a')) return 'ready';
+  // Stage B beside loaded stems is too much for a phone, so there the import finishes it first.
+  if (sep === 'done' && (an === 'done' || (an === 'stage-a' && !getDevice().limits.light))) return 'ready';
   if (an === 'failed') return 'failed';
   return 'incomplete';
 }
@@ -559,6 +562,7 @@ export class SongStore extends EventTarget {
   async install(ctx) {
     this.#ctx = ctx;
     ctx.services.songs = this;
+    this.#opfs.removeLeftovers().catch((e) => console.warn('songs: could not remove unfinished files', e));
     try {
       await this.refreshLibrary();
     } catch (e) {

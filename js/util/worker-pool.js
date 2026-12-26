@@ -6,6 +6,8 @@
 //   before), because ORT fixes its WASM thread count once per worker (a second initializeWebAssembly()
 //   throws; numThreads is read once) and WebAssembly memory never shrinks (HTDemucs on WASM grows the
 //   heap to 2.4 GB). Jobs that need these workers run one at a time (the import pipeline's queue).
+// - `import` does the work of both on a phone or tablet, in one heap. It lives for one import, or on iOS before
+//   Safari 27.3 for the page, because there an ended worker may keep its memory (js/import/pipeline.js).
 // - `io` and `follower` live for the page.
 // At most one instance of each name exists at a time.
 // Pure module: `Worker` is touched only inside getWorker().
