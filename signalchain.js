@@ -280,11 +280,11 @@ let jumpTimer;
 /** Seeks from a tone into silence on a player that nobody hears. Resolves to whether the tone goes on, or null. */
 async function trySeek() {
   const seconds = 4;
-  const rate = 8000;
+  const rate = 44100; // WebKit gives Web Audio no sound of a file with 8 kHz
   const bytes = seconds * rate;
   // The 44 bytes before the samples of a WAV file: mono, 8 bit.
   const header = new Uint32Array([0x46464952, 36 + bytes, 0x45564157, 0x20746d66, 16, 0x10001, rate, rate, 0x80001, 0x61746164, bytes]);
-  const samples = Uint8Array.from({ length: bytes }, (_, i) => 128 + (i < bytes / 2 ? 64 * Math.sin(i / 3) : 0));
+  const samples = Uint8Array.from({ length: bytes }, (_, i) => 128 + (i < bytes / 2 ? 64 * Math.sin(i / 16) : 0));
   const url = URL.createObjectURL(new Blob([header, samples], { type: 'audio/wav' }));
   const probe = new Audio(url);
   const analyser = audioCtx.createAnalyser();
@@ -303,6 +303,7 @@ async function trySeek() {
       if (i === 20) return null;
       await pause(50);
     }
+    await pause(500); // the longer it has played, the longer it lags
     const seeked = new Promise((resolve) => { probe.addEventListener('seeked', resolve, { once: true }); });
     probe.currentTime = seconds - 1;
     await Promise.race([seeked, pause(1000)]);

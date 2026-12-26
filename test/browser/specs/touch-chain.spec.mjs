@@ -231,7 +231,7 @@ export default async ({ page, baseURL, log }) => {
       await pick('tone.wav', toneWav(20));
       await page.waitForFunction(() => document.querySelector('.source-player').readyState > 0);
       await player((p) => p.play());
-      await page.waitForTimeout(2500); // the check at the first play takes up to 2.4 s
+      await page.waitForTimeout(3000); // the check at the first play takes up to 2.9 s
       await player((p) => { window.__events.length = 0; p.currentTime = 10; });
       await page.waitForTimeout(600);
       return player((p) => [window.__events, p.paused, p.currentTime > 10]);
