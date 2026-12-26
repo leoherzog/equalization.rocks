@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="test-timeout" content="240">
   <link rel="icon" href="data:,">
-  <title>Engine offline test: click timing, stem alignment, splices, guard chunk, render speed</title>
+  <title>Engine offline test: click timing, stem alignment, splices, guard chunk, int16 stems, render speed</title>
 </head>
 <body>
   <h1>Engine offline test</h1>
   <p>Renders the playback engine in an <code>OfflineAudioContext</code> at 44.1 kHz with six synthetic
     stems (five click tracks and one sine), segments planned up front by simulated 25 ms ticks
-    (ARCHITECTURE.md §13.4). Run it with <code>node tools/run-browser-tests.mjs engine-offline</code>.
+    (ARCHITECTURE.md §13.4), and the test song <code>short</code> (from <code>/_testsongs</code>) from float32
+    and from int16 stems. Run it with <code>node tools/run-browser-tests.mjs engine-offline</code>.
     With <code>?host=1</code> the page only loads (the <code>engine-realtime</code> spec uses it as its
     same-origin host page).</p>
   <output id="status">running…</output>
@@ -19,12 +20,14 @@
     if (HOST_ONLY) {
       document.getElementById('status').textContent = 'host page';
     } else {
-      const { test, assert, metric, log, finish } = await import('./harness.js');
+      const { test, assert, metric, log, finish, loadWav } = await import('./harness.js');
       const { PlaybackEngine } = await import('../../js/engine/engine.js');
       const { DRUMS_CONFIG, DEFAULT_CONFIG } = await import('../../js/engine/stretch-bank.js');
       const { Grid } = await import('../../js/contracts/grid.js');
       const { createPcm, pcmViews } = await import('../../js/contracts/sab-layouts.js');
       const { STEMS_6 } = await import('../../js/contracts/stems.js');
+      const { PCM_SCALE } = await import('../../js/contracts/constants.js');
+      const { quantizeS16 } = await import('../../js/storage/pcm-file.js');
 
       const SR = 44100;
       // Five click stems with distinct pitches, one sine stem.
@@ -492,6 +495,60 @@
         const again = await engine.requestSeek({ deltaS: 0.1, quantize: 'beat' });
         assert(again.ok, `seek after reset: ${JSON.stringify(again)}`);
         assert(Math.abs((await engine.bank.bufferedRange('drums')).end - engine.bank.endFrames / SR) < 1e-6, 'clip appended at D + 0.5 again');
+      });
+
+      test('int16 stems render exactly like float32 stems, from half the shared memory', async () => {
+        const an = await (await fetch('/_testsongs/short/truth-analysis.json')).json();
+        // The song has five stems; its mix is the sixth.
+        const files = { drums: 'stems/drums', bass: 'stems/bass', other: 'mix', vocals: 'stems/vocals', guitar: 'stems/guitar', piano: 'stems/keys' };
+        const wavs = {};
+        for (const [stem, file] of Object.entries(files)) wavs[stem] = (await loadWav(`/_testsongs/short/${file}.wav`)).channels;
+        const frames = wavs.other[0].length;
+        /** Both formats hold the values of a `.s16` file: int16, or int16 × PCM_SCALE as float32. */
+        const songAs = (format) => Object.fromEntries(STEMS_6.map((stem) => {
+          const pcm = createPcm(frames, 2, SR, { format });
+          for (const [c, view] of pcmViews(pcm).entries()) {
+            for (let i = 0; i < frames; i++) view[i] = quantizeS16(wavs[stem][c][i]) * (format === 's16' ? 1 : PCM_SCALE);
+          }
+          return [stem, pcm];
+        }));
+        /** 10 s from bar 1: a tempo change, a jump and a seek, so the output reads the song and two clips. */
+        const render = async (format) => {
+          const { ctx, engine, clock, errors } = await offlineEngine(10);
+          const pcm = songAs(format);
+          await engine.load({ pcm, grid: new Grid(an), analysis: an, durationS: an.durationS });
+          await engine.play({ x0: 0, countIn: false });
+          const asked = [];
+          simulate(engine, clock, 0, 10, (now) => {
+            if (now === 1) engine.setTempo(112);
+            if (now === 2) asked.push(engine.requestEdge({ kind: 'again', cutBar: 2, landBar: 1, xfadeS: 0.03 }));
+            if (now === 6) asked.push(engine.requestSeek({ deltaS: 10, quantize: 'beat' }));
+          });
+          for (const r of await Promise.all(asked)) assert(r.ok, `${format}: ${JSON.stringify(r)}`);
+          await engine.flush();
+          const buf = await ctx.startRendering();
+          assert(errors.length === 0 && engine.processorErrors === 0, `${format}: processorerror ${errors.join(',')}`);
+          assert(engine.clipBudget.clips === 2, `${format}: ${engine.clipBudget.clips} clips`);
+          const bytes = Object.values(pcm).flatMap((p) => p.channels).reduce((n, b) => n + b.byteLength, 0);
+          return { buf, bytes };
+        };
+        const f32 = await render('f32');
+        const s16 = await render('s16');
+        let worst = 0;
+        STEMS_6.forEach((stem, c) => {
+          const [a, b] = [f32.buf.getChannelData(c), s16.buf.getChannelData(c)];
+          let peak = 0;
+          for (let i = 0; i < a.length; i++) {
+            worst = Math.max(worst, Math.abs(a[i] - b[i]));
+            peak = Math.max(peak, Math.abs(a[i]));
+          }
+          assert(peak > 0.01, `${stem} is silent (${peak})`);
+        });
+        metric('int16.maxDifference', worst);
+        metric('int16.sharedMB', +(s16.bytes / 1e6).toFixed(1), 'MB');
+        metric('float32.sharedMB', +(f32.bytes / 1e6).toFixed(1), 'MB');
+        assert(worst === 0, `the renders differ by up to ${worst}`);
+        assert(f32.bytes === 2 * s16.bytes && s16.bytes === STEMS_6.length * 2 * 2 * frames, `${s16.bytes} of ${f32.bytes} bytes`);
       });
 
       test('30 s × 6 stems render in < 6 s', async () => {
