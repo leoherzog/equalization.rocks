@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
+import { Worker } from 'node:worker_threads';
 
 import { checkBrowser, componentsReady, refusal } from '../../js/gate.js';
 
@@ -194,6 +195,7 @@ describe('componentsReady', () => {
 });
 
 describe('the one-tab lock', () => {
+  const webLocks = navigator.locks;
   /**
    * The part of LockManager that js/lock.js uses, with one lock. `drop()` is what the back/forward cache does. While
    * `stopped` is a list, a holder that loses the lock learns it only when the test calls the functions in it.
@@ -217,6 +219,7 @@ describe('the one-tab lock', () => {
       get held() { return held !== null; },
       get stopped() { return stopped; },
       set stopped(list) { stopped = list; },
+      query: async () => ({ held: [] }),
       request(/** @type {string} */ name, /** @type {any} */ { signal, steal }, /** @type {Function} */ fn) {
         assert.equal(name, 'session-app');
         return new Promise((resolve, reject) => {
@@ -359,6 +362,34 @@ describe('the one-tab lock', () => {
       assert.deepEqual([locks.held, b.holdsLock()], [true, true], 'the second page keeps the lock');
     });
   }
+
+  // With the real Web Locks of Node, in which a thread is a page.
+  test('a stopped holder loses the lock for heavy work as well; a third page keeps it', { timeout: 5000 }, async () => {
+    Object.defineProperty(globalThis, 'navigator', { value: { locks: webLocks }, configurable: true, writable: true });
+    const HEAVY = 'equalization-heavy-work';
+    const forEver = () => new Promise(() => {});
+    void webLocks.request('session-app', forEver).catch(() => {});
+    void webLocks.request(HEAVY, forEver).catch(() => {});
+    let waited = false;
+    const waits = webLocks.request(HEAVY, () => { waited = true; });
+    const b = await page();
+    assert.equal(await b.takeLock({ steal: true }), true);
+    await waits;
+    assert.equal(waited, true, 'who waited for it goes on');
+    const free = () => webLocks.request(HEAVY, { ifAvailable: true }, (/** @type {unknown} */ lock) => lock !== null);
+    assert.equal(await free(), true);
+
+    const third = new Worker(`navigator.locks.request('${HEAVY}', () => {
+      require('node:worker_threads').parentPort.postMessage('held');
+      return new Promise(() => {});
+    }); setInterval(() => {}, 1e6);`, { eval: true });
+    await new Promise((r) => { third.once('message', r); });
+    const c = await page();
+    b.onLockAsked(forEver);
+    assert.equal(await c.takeLock({ steal: true }), true);
+    assert.equal(await free(), false);
+    await third.terminate();
+  });
 
   test('a holder that needs more than a second to save stops without the lock', async () => {
     const [a, b] = [await page(), await page()];

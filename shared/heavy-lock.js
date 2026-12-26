@@ -60,6 +60,18 @@ export async function withHeavyLock(name, fn, { onWait, onAsked, signal } = {}) 
   }
 }
 
+/**
+ * Take the heavy lock from a page that the phone has stopped, before the Web Lock `name` that it also holds is taken from
+ * it: it would hold both for ever. The next in line has the heavy lock then.
+ * @param {string} name
+ */
+export async function freeHeavyLock(name) {
+  const { locks } = globalThis.navigator;
+  const { held = [] } = await locks.query();
+  const pageOf = (/** @type {string} */ lock) => held.find((l) => l.name === lock)?.clientId;
+  if (pageOf(LOCK_NAME) && pageOf(LOCK_NAME) === pageOf(name)) await locks.request(LOCK_NAME, { steal: true }, () => {});
+}
+
 /** @typedef {{ who: 'session'|'mixer', bytes: number }} Playing */
 /** @type {Set<Playing>} */
 const playing = new Set();

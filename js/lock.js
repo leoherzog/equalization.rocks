@@ -3,6 +3,8 @@
 // of the same name, so that the holder can save first, and steals the lock when no answer comes, because a phone
 // stops the pages that it does not show.
 
+import { freeHeavyLock } from '../shared/heavy-lock.js';
+
 const NAME = 'session-app';
 /** How long a page waits for a lock that a reloading tab still holds. */
 const GRACE_MS = 1500;
@@ -77,7 +79,10 @@ export async function takeLock({ steal = false } = {}) {
   }
   if (steal) channel.postMessage({ type: 'take-over', at: Date.now() });
   // The signal ends only a pending request; a granted lock is not affected by it.
-  return (await request({ signal: AbortSignal.timeout(steal ? ANSWER_MS : GRACE_MS) })) || (steal && request({ steal: true }));
+  if (await request({ signal: AbortSignal.timeout(steal ? ANSWER_MS : GRACE_MS) })) return true;
+  if (!steal) return false;
+  await freeHeavyLock(NAME).catch((err) => console.warn('Session Musician: the lock for heavy work stays with the other page', err));
+  return request({ steal: true });
 }
 
 /**
