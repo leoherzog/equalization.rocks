@@ -1308,7 +1308,22 @@ describe('worker ops', () => {
     const an = Object.keys(AN_OPS);
     assert.ok(sep.every((op) => op.startsWith('sep/')) && an.every((op) => op.startsWith('an/')));
     for (const op of [...sep, ...an]) assert.ok(Object.values(OP).includes(op), op);
-    assert.deepEqual(await SEP_OPS[OP.SEP_RELEASE]({}, /** @type {any} */ ({})), {}, 'nothing to release yet');
+  });
+
+  test('workers/import-worker.js answers to both families', async (t) => {
+    const { port1, port2 } = new MessageChannel();
+    globalThis.self = /** @type {any} */ (port2);
+    t.after(() => {
+      delete (/** @type {any} */ (globalThis)).self;
+      port1.close();
+      port2.close();
+    });
+    await import('../../workers/import-worker.js');
+    const client = createRpcClient(port1);
+    assert.deepEqual(await client.call(OP.SEP_RELEASE, {}), {}, 'nothing to release yet');
+    // Node has no origin to load the runtime from, so the op itself fails.
+    await assert.rejects(client.call(OP.AN_INIT, { modelSource: 'local' }), (/** @type {Error} */ e) => !/unknown op/.test(e.message));
+    await assert.rejects(client.call(OP.IO_WRITE, {}), /unknown op/);
   });
 });
 
