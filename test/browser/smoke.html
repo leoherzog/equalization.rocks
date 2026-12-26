@@ -14,7 +14,7 @@
     <code>window.__testResult</code>.</p>
   <output id="status">running…</output>
   <script type="module">
-    import { test, assert, metric, log, finish, fetchBytes, sha256Hex } from './harness.js';
+    import { test, assert, metric, log, finish, fetchBytes, isChromium, sha256Hex } from './harness.js';
     import { MODELS, modelUrl } from '../../js/contracts/models.js';
     import { importOrt } from '../../js/util/ort.js';
 
@@ -40,6 +40,9 @@
       for (let i = 0; i < x.length; i++) m = Math.max(m, Math.abs(x[i] - y[i]));
       return m;
     };
+
+    // Only Chromium must have an adapter: other browsers may have no WebGPU, or none on this device.
+    const noGpu = !isChromium && !(await navigator.gpu?.requestAdapter()) && 'this browser has no WebGPU adapter';
 
     let ort = null;
     let modelBytes = null;
@@ -68,7 +71,7 @@
       metric('gpuArchitecture', info.architecture ?? '');
       metric('maxStorageBufferBindingSize', adapter.limits.maxStorageBufferBindingSize, 'bytes');
       metric('shaderF16', adapter.features.has('shader-f16'));
-    });
+    }, { skip: noGpu });
 
     test('ORT import: the vendored entry with its binary from the local mirror', async () => {
       ort = await importOrt({ source: 'local' }); // the vendored entry, its binary from /_models
@@ -135,7 +138,7 @@
         } finally {
           await session.release();
         }
-      });
+      }, { skip: ep === 'webgpu' && noGpu });
     }
 
     test('wasm and webgpu agree', () => {
@@ -146,7 +149,7 @@
         // fp32 on both providers; differences come only from reduction order.
         assert(d <= 1e-3, `${k}: wasm vs webgpu max |diff| ${d} > 1e-3`);
       }
-    });
+    }, { skip: noGpu });
 
     const result = await finish();
     document.getElementById('status').textContent = result.ok ? 'passed' : `failed: ${result.failures.join('; ')}`;

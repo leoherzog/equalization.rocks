@@ -15,7 +15,7 @@
     <code>window.__testResult</code>. No test calls <code>getUserMedia</code>.</p>
   <output id="status">running…</output>
   <script type="module">
-    import { test, assert, approx, metric, log, finish } from './harness.js';
+    import { test, assert, approx, metric, log, finish, isChromium } from './harness.js';
     import { createCapture } from '../../js/follow/capture.js';
     import { makeInputChain } from '../../js/audio/input.js';
     import { install, createInputService, INPUT_STORAGE_KEY, TEST_DEVICE_ID } from '../../js/audio/input-service.js';
@@ -149,12 +149,13 @@
       const length = 3 * SR;
       const oc = new OfflineAudioContext({ numberOfChannels: 1, length, sampleRate: SR });
       const buf = new AudioBuffer({ length: SR, numberOfChannels: 1, sampleRate: SR });
-      const d = buf.getChannelData(0);
+      const d = new Float32Array(SR); // not getChannelData(): start() detaches that in Firefox
       let seed = 12345;
       for (let i = 0; i < SR; i++) {
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
         d[i] = (0.1 + 0.8 * (seed / 4294967296)) * (i % 2 ? 1 : -1); // never zero
       }
+      buf.copyToChannel(d, 0);
       const src = new AudioBufferSourceNode(oc, { buffer: buf });
       let errors = 0;
       const cap = await createCapture(oc, { instrument: src, autoStart: true, onError: () => errors++ }); // input 1 unconnected
@@ -227,7 +228,7 @@
       const gaps = stampBreaks(got.stamps, got.counts);
       metric('tinyRingStampGaps', gaps);
       assert(gaps === drainsAt.length, `expected ${drainsAt.length} visible gaps, got ${gaps}`);
-    });
+    }, { skip: !('suspend' in OfflineAudioContext.prototype) && 'Firefox has no OfflineAudioContext.suspend()' });
 
     // ---- 4. renderSizeHint 64 -------------------------------------------------------------------
 
@@ -250,7 +251,7 @@
       const snr = Math.min(snrDb(rendered.getChannelData(0), got.c0, 0, length), snrDb(rendered.getChannelData(1), got.c1, 0, length));
       metric('rq64SnrDb', fmtDb(snr), 'dB');
       assert(snr > 100, `SNR ${snr} dB`);
-    });
+    }, { skip: !isChromium && 'renderSizeHint and renderQuantumSize exist only in Chromium; elsewhere a block has 128 frames' });
 
     // ---- 5. real time, drained by a worker every 10 ms -----------------------------------------
 
