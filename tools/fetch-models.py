@@ -7,9 +7,9 @@ Run it isolated, because it handles downloaded data:
 
 Layout: DEST/<repo>@<rev>/<file> (the same path as localModelPath() in js/contracts/models.js),
 which tools/serve.py --models-dir DEST serves under /_models/. The mirror also gets ONNX Runtime's
-WebAssembly binary (id `ortwasm`, pinned in js/contracts/ort-wasm.json) at
-DEST/<package>@<version>/<file>, the path js/util/ort.js loads with `?models=local`; it is
-downloaded from the pin's first URL (jsDelivr) instead of Hugging Face.
+WebAssembly binaries (id `ortwasm`, and `ortwasm-plain` for the plain build, pinned in
+js/contracts/ort-wasm.json) at DEST/<package>@<version>/<file>, the paths js/util/ort.js loads with
+`?models=local`; they are downloaded from the first URL of their pin (jsDelivr) instead of Hugging Face.
 
 - Each file is downloaded from https://huggingface.co/<repo>/resolve/<rev>/<file> into its own
   staging directory DEST/.partial/<id>-<sha256 prefix>/, which is created new and empty and holds
@@ -41,7 +41,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 REGISTRY = os.path.join(REPO_ROOT, "js", "contracts", "models.json")
 ORT_WASM = os.path.join(REPO_ROOT, "js", "contracts", "ort-wasm.json")
-ORT_WASM_ID = "ortwasm"
 FULL_ONLY = {"htdemucs6s_full"}
 CHUNK = 1 << 20
 ATTEMPTS = 4          # network attempts per file (each one resumes what the previous got)
@@ -116,10 +115,15 @@ def load_registry(path=REGISTRY):
 
 
 def load_ort_wasm(path=ORT_WASM):
-    """Read ort-wasm.json as a mirror entry: {file, bytes, sha256, path, url}."""
+    """Read ort-wasm.json as mirror entries: {id: {file, bytes, sha256, path, url}}."""
     with open(path, "r", encoding="utf-8") as f:
         pin = json.load(f)
-    where = path
+    plain = {**pin, **pin["builds"]["wasm"]}
+    return {"ortwasm": ort_wasm_entry(path, pin), "ortwasm-plain": ort_wasm_entry(path, plain)}
+
+
+def ort_wasm_entry(where, pin):
+    """One pinned binary as a mirror entry, every field validated."""
     for key, rx in (("package", RE_PACKAGE), ("version", RE_VERSION), ("file", RE_FILE), ("sha256", RE_SHA)):
         val = pin.get(key)
         if not isinstance(val, str) or not rx.match(val) or ".." in val:
@@ -301,7 +305,7 @@ def select(registry, only, with_full):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--dest", required=True, help="mirror directory, e.g. $S/models")
-    p.add_argument("--only", default="", help="comma-separated model ids, ortwasm for ORT's binary (default: all but htdemucs6s_full)")
+    p.add_argument("--only", default="", help="comma-separated model ids, ortwasm and ortwasm-plain for ORT's binaries (default: all but htdemucs6s_full)")
     p.add_argument("--with-full", action="store_true", help="also fetch htdemucs6s_full (285 MB)")
     p.add_argument("--check", action="store_true", help="verify the mirror only, no network")
     p.add_argument("--registry", default=REGISTRY, help=argparse.SUPPRESS)
@@ -310,8 +314,8 @@ def main(argv=None):
 
     try:
         registry = load_registry(args.registry)
-        registry[ORT_WASM_ID] = load_ort_wasm(args.ort_wasm)
-    except (OSError, ValueError, FetchError) as e:
+        registry.update(load_ort_wasm(args.ort_wasm))
+    except (OSError, ValueError, KeyError, FetchError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     try:

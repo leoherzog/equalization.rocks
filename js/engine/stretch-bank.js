@@ -8,7 +8,8 @@
 //   makes the inactive branch throw) and configured explicitly with splitComputation.
 // - Song loads reuse the nodes: inactive, `dropBuffers()` (patched: replies {start: 0, end: 0} for
 //   SharedArrayBuffer chunks), then the song views (zero copy) and one 0.5 s zero guard chunk, so the
-//   song is at v ∈ [0, D) and clips start at D + 0.5 on every node.
+//   song is at v ∈ [0, D) and clips start at D + 0.5 on every node. The patched processor takes int16
+//   chunks too (Pcm format 's16'); the guard chunk and the clips are float32.
 
 import { SAMPLE_RATE, STRETCH_URL, appUrl } from '../contracts/constants.js';
 import { pcmViews } from '../contracts/sab-layouts.js';
@@ -30,6 +31,13 @@ export const NODE_OPTIONS = Object.freeze({ numberOfInputs: 1, numberOfOutputs: 
 const factories = new WeakMap();
 
 /**
+ * STRETCH_URL with the start of the file's SHA-256, so a changed file has a new URL. Browsers may keep a script for
+ * hours, and this one is only fetched when a song opens: beside new modules, an older copy that does not know int16
+ * chunks would play them 16,384 times too loud.
+ */
+const STRETCH_SRC = `${STRETCH_URL}?db2a2576`;
+
+/**
  * Add the processor module once per context and return the library's node factory.
  * @param {BaseAudioContext} ctx
  * @returns {Promise<Function>}
@@ -38,7 +46,7 @@ function stretchFactory(ctx) {
   let p = factories.get(ctx);
   if (!p) {
     p = (async () => {
-      const url = appUrl(STRETCH_URL);
+      const url = appUrl(STRETCH_SRC);
       await ctx.audioWorklet.addModule(url);
       const mod = await import(url);
       return mod.default;

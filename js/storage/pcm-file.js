@@ -120,12 +120,12 @@ export class S16Writer {
 }
 
 /**
- * Read frames `[from, to)` of a `.s16` file into float targets (worker-only): `targets[c][f] =
- * int16 × PCM_SCALE` for channel `c` and frame `f`. Reads as many channels as there are targets.
- * Targets may be views on SharedArrayBuffers (Pcm channels).
+ * Read frames `[from, to)` of a `.s16` file into the targets (worker-only): frame `f` of channel `c` goes to
+ * `targets[c][f]`, as it is into an Int16Array and as `int16 × PCM_SCALE` into a Float32Array. Reads as many
+ * channels as there are targets. Targets may be views on SharedArrayBuffers (Pcm channels).
  * @param {SyncHandle} syncHandle any mode; readers use `read-only` (§0.2)
  * @param {number} frames frames per channel of the whole file
- * @param {Float32Array[]} targets one per channel, each at least `to` long
+ * @param {(Float32Array|Int16Array)[]} targets one per channel, each at least `to` long
  * @param {{ from?: number, to?: number }} [range]
  * @returns {number} frames read per channel
  */
@@ -151,7 +151,8 @@ export function readS16Into(syncHandle, frames, targets, { from = 0, to = frames
       if (got !== m * 2) throw new Error(`short read: ${got} of ${m * 2} bytes at ${at}`);
       if (!LITTLE_ENDIAN) swapBytes(u8.subarray(0, m * 2), 2);
       const base = from + done;
-      for (let i = 0; i < m; i++) t[base + i] = scratch[i] * PCM_SCALE;
+      if (t instanceof Int16Array) t.set(scratch.subarray(0, m), base);
+      else for (let i = 0; i < m; i++) t[base + i] = scratch[i] * PCM_SCALE;
     }
   }
   return n;

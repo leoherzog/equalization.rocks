@@ -5,7 +5,7 @@
 //   benchmark row). The job owner calls `terminateWorker(name)` afterwards (or `freshWorker(name)`
 //   before), because ORT fixes its WASM thread count once per worker (a second initializeWebAssembly()
 //   throws; numThreads is read once) and WebAssembly memory never shrinks (HTDemucs on WASM grows the
-//   heap to 1–1.5 GB). Jobs that need these workers run one at a time (the import pipeline's queue).
+//   heap to 2.4 GB). Jobs that need these workers run one at a time (the import pipeline's queue).
 // - `io` and `follower` live for the page.
 // At most one instance of each name exists at a time.
 // Pure module: `Worker` is touched only inside getWorker().

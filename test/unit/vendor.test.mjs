@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { StretchBank } from '../../js/engine/stretch-bank.js';
 import { MODEL } from '../../separation-model.js';
 import { ORT_WASM as MIXER_ORT_WASM } from '../../separation-runtime.js';
 
@@ -28,16 +29,20 @@ const STRETCH = 'signalsmith-stretch/1.3.2/SignalsmithStretch.mjs';
 const FFT = 'fft.js/4.0.4/fft.mjs';
 const STRETCH_UPSTREAM_SHA256 = '97530b11d5bc01015af4cde40d6aa55ff10c40aa1294ca4c8c5762027d517a46';
 
-/** Shipped SHA-256 pins from ARCHITECTURE.md §7.9 [RT]. */
+/** Shipped SHA-256 pins: ARCHITECTURE.md §7.9 [RT], and the plain build of ONNX Runtime. */
 const PINS = {
-  [STRETCH]: '99652fb3168210f992423c4538f43631d4b3b830200d38967699e13f838463c8',
+  [STRETCH]: 'db2a2576ab611569ac1edb9285b40dd28ccbe27185d3ac70bbfa01b95432da8f',
   [FFT]: '8d2fd1f37385f571fbc8ea7cf43f967fc9f4349ef466f7ab5ca88b3b6a32536d',
+  'onnxruntime-web/1.31.1/ort.wasm.min.mjs': 'c21d9c326d453a4a61398270c804d5979e118540597cb0c07f7b3d64e6098234',
+  'onnxruntime-web/1.31.1/ort-wasm-simd-threaded.mjs': '30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3',
 };
 
 /** The vendored set of ARCHITECTURE.md §1 (paths relative to vendor/). */
 const LAYOUT = [
   'onnxruntime-web/1.31.1/ort.webgpu.min.mjs',
   'onnxruntime-web/1.31.1/ort-wasm-simd-threaded.asyncify.mjs',
+  'onnxruntime-web/1.31.1/ort.wasm.min.mjs',
+  'onnxruntime-web/1.31.1/ort-wasm-simd-threaded.mjs',
   'onnxruntime-web/1.31.1/LICENSE',
   STRETCH,
   'signalsmith-stretch/1.3.2/LICENSE',
@@ -95,7 +100,7 @@ function withPatchModule(code, ...args) {
 
 let upstreamPath = null;
 /**
- * Undoes the five hunks on the vendored file (with patch-stretch.py's own HUNKS) and writes the
+ * Undoes the seven hunks on the vendored file (with patch-stretch.py's own HUNKS) and writes the
  * result to TMP. The result must be the npm file exactly (checked by the caller).
  * @returns {{path: string, counts: number[], hunks: number, input: string, output: string}}
  */
@@ -112,6 +117,19 @@ function reconstructUpstream() {
   ].join('\n'), join(VENDOR, STRETCH), path);
   upstreamPath = path;
   return { path, ...info };
+}
+
+/** The vendored file without one hunk (1-based) that no later hunk builds on, written to TMP. */
+function withoutHunk(n) {
+  const path = join(TMP, `SignalsmithStretch.without-${n}.mjs`);
+  withPatchModule([
+    's = open(sys.argv[2], encoding="utf-8", newline="").read()',
+    '_, old, new = m.HUNKS[int(sys.argv[4]) - 1]',
+    'assert s.count(new) == 1',
+    'open(sys.argv[3], "w", encoding="utf-8", newline="").write(s.replace(new, old))',
+    'print("null")',
+  ].join('\n'), join(VENDOR, STRETCH), path, String(n));
+  return path;
 }
 
 /**
@@ -197,11 +215,38 @@ try {
     res.stale.checked++;
   }
 } catch (e) { res.stale.err = e.name + ': ' + e.message; }
+// Hunk 7: int16 chunks read back as int16 × 2/32767, zero-padded before the song and across a chunk boundary.
+call('dropBuffers');
+const I = Int16Array.from({ length: 2 * n }, (_, i) => ((i * 7919) % 65536) - 32768);
+const F = Float32Array.from(I, (v) => v * (2 / 32767));
+call('addBuffers', [I.subarray(0, n), I.subarray(0, n)]);
+call('addBuffers', [I.subarray(n), I.subarray(n)]);
+res.int16 = { checked: 0, padded: 0, spanning: 0, worst: 0, err: null };
+try {
+  for (let q = 60; q < 120; q++) {
+    globalThis.currentTime = (q * 128) / sr;
+    if (q === 60 || q === 90) call('schedule', { active: true, output: globalThis.currentTime, input: q === 60 ? -0.1 : 0.95, rate: 1 });
+    p.process([], outBufs, {});
+    const seg = p.timeMap[0];
+    const end = Math.round((seg.input + (globalThis.currentTime + p.outputLatencySeconds - seg.output) * seg.rate + p.inputLatencySeconds) * sr);
+    const mem = p.wasmModule.exports ? p.wasmModule.exports.memory.buffer : p.wasmModule.HEAP8.buffer;
+    const win = new Float32Array(mem, p.buffersIn[0], p.bufferLength);
+    const from = end - p.bufferLength;
+    for (let i = 0; i < p.bufferLength; i++) res.int16.worst = Math.max(res.int16.worst, Math.abs(win[i] - (F[from + i] ?? 0)));
+    res.int16.checked++;
+    if (from < 0) res.int16.padded++;
+    if (from < n && end > n) res.int16.spanning++;
+  }
+} catch (e) { res.int16.err = e.name + ': ' + e.message; }
 // Hunk 3: dropBuffers() on SharedArrayBuffer-backed chunks replies and clears the buffers.
 call('dropBuffers');
 call('addBuffers', [0, 1].map(() => new Float32Array(new SharedArrayBuffer(4 * 4410))));
 res.sabDrop = call('dropBuffers');
 res.afterDrop = { start: p.audioBuffersStart, end: p.audioBuffersEnd, chunks: p.audioBuffers.length };
+// Hunk 6: a page without cross-origin isolation has no SharedArrayBuffer; dropBuffers() replies all the same.
+delete globalThis.SharedArrayBuffer;
+call('addBuffers', [new Float32Array(4410), new Float32Array(4410)]);
+res.noSabDrop = call('dropBuffers');
 process.stdout.write(JSON.stringify(res));
 process.exit(0);
 `;
@@ -284,7 +329,7 @@ test('vendor/ holds nothing unlisted and totals < 30 MB', (t) => {
   assert.ok(total < MAX_TOTAL_BYTES, `vendor/ totals ${total} bytes`);
 });
 
-test('pinned SHA-256s of the patched Signalsmith file and fft.mjs; five PATCH(session) markers', () => {
+test('pinned SHA-256s of the patched Signalsmith file and fft.mjs and of ORT\'s plain build; a PATCH(session) marker per hunk', () => {
   const rows = new Map(listedFiles(vendorMd()).map((r) => [r.path, r]));
   for (const [path, pin] of Object.entries(PINS)) {
     assert.equal(sha256(readFileSync(join(VENDOR, path))), pin, `vendor/${path}`);
@@ -292,16 +337,25 @@ test('pinned SHA-256s of the patched Signalsmith file and fft.mjs; five PATCH(se
   }
   assert.equal(rows.get(STRETCH).upstream, STRETCH_UPSTREAM_SHA256, 'VENDOR.md upstream hash of SignalsmithStretch.mjs');
   const src = readFileSync(join(VENDOR, STRETCH), 'utf8');
-  assert.equal(src.split('PATCH(session)').length - 1, 5);
+  assert.equal(src.split('PATCH(session)').length - 1, 7);
 });
 
-test('the ORT entry loads the vendored glue, which runs the binary pinned in ort-wasm.json; the binary is not vendored', () => {
+test('each ORT entry loads its vendored glue, which runs the binary pinned in ort-wasm.json; no binary is vendored', () => {
   const dir = join(VENDOR, 'onnxruntime-web/1.31.1');
   assert.ok(readFileSync(join(dir, 'ort.webgpu.min.mjs'), 'utf8').includes('ort-wasm-simd-threaded.asyncify.mjs'));
   assert.ok(readFileSync(join(dir, 'ort-wasm-simd-threaded.asyncify.mjs'), 'utf8').includes(`"${ORT_WASM.file}"`));
   assert.equal(`${ORT_WASM.package}@${ORT_WASM.version}`, 'onnxruntime-web@1.31.1');
   assert.ok(!existsSync(join(dir, ORT_WASM.file)), `vendor/onnxruntime-web/1.31.1/${ORT_WASM.file} must not ship (over 25 MiB)`);
   assert.ok(ORT_WASM.bytes > MAX_FILE_BYTES, 'the binary would fit under the limit: vendoring it again is an option');
+  // The plain build names no file of another build, so no engine loads one by accident.
+  const { file } = ORT_WASM.builds.wasm;
+  assert.equal(file, 'ort-wasm-simd-threaded.wasm');
+  assert.ok(!existsSync(join(dir, file)), `vendor/onnxruntime-web/1.31.1/${file} must not ship`);
+  for (const [name, loads] of [['ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs'], ['ort-wasm-simd-threaded.mjs', file]]) {
+    const src = readFileSync(join(dir, name), 'utf8');
+    assert.ok(src.includes(`"${loads}"`), `${name} does not load ${loads}`);
+    assert.doesNotMatch(src, /ort-wasm-simd-threaded\.(asyncify|jspi|jsep)/, name);
+  }
 });
 
 test('every vendored file is under the 25 MiB limit per static asset', () => {
@@ -336,6 +390,16 @@ test('fft.mjs imports in Node; a 2048-point real FFT of 1 kHz at 44.1 kHz peaks 
   assert.ok(err < 1e-9, `inverse error ${err}`);
 });
 
+test('the URL of the stretcher changes with the file, so no browser plays int16 stems with a cached older one', async () => {
+  /** @type {URL[]} */
+  const asked = [];
+  const context = { sampleRate: 44100, audioWorklet: { addModule: async (url) => { asked.push(new URL(url)); } } };
+  await StretchBank.create(/** @type {any} */ (context));
+  assert.equal(asked.length, 1);
+  assert.equal(fileURLToPath(asked[0]), join(VENDOR, STRETCH));
+  assert.equal(asked[0].search, `?${sha256(readFileSync(join(VENDOR, STRETCH))).slice(0, 8)}`);
+});
+
 test('the patched SignalsmithStretch.mjs imports in Node without touching globals', async () => {
   const before = new Set(Object.getOwnPropertyNames(globalThis));
   const mod = await import(pathToFileURL(join(VENDOR, STRETCH)).href);
@@ -356,23 +420,24 @@ test('VENDOR.md model table matches js/contracts/models.json', () => {
     assert.ok(row, `no VENDOR.md model row for ${id}`);
     for (const v of [m.repo, m.rev, m.file, String(m.bytes), m.sha256]) assert.ok(row.includes(v), `${id}: row lacks ${v}`);
   }
-  const row = section.split('\n').find((l) => l.startsWith(`| \`${ORT_WASM.package}\` |`));
-  assert.ok(row, 'no VENDOR.md row for ORT\'s WebAssembly binary');
-  const integrity = `sha256-${Buffer.from(ORT_WASM.sha256, 'hex').toString('base64')}`;
-  for (const v of [ORT_WASM.version, ORT_WASM.file, String(ORT_WASM.bytes), ORT_WASM.sha256, integrity]) {
-    assert.ok(row.includes(v), `ORT binary row lacks ${v}`);
+  const rows = section.split('\n').filter((l) => l.startsWith(`| \`${ORT_WASM.package}\` |`));
+  const pins = [ORT_WASM, ...Object.values(ORT_WASM.builds)];
+  assert.equal(rows.length, pins.length, 'one VENDOR.md row per WebAssembly binary of ORT');
+  for (const [i, { file, bytes, sha256: hex, urls }] of pins.entries()) {
+    const integrity = `sha256-${Buffer.from(hex, 'hex').toString('base64')}`;
+    for (const v of [ORT_WASM.version, `dist/${file}\``, String(bytes), hex, integrity]) assert.ok(rows[i].includes(v), `ORT binary row ${i} lacks ${v}`);
+    for (const u of urls) assert.ok(section.includes(u), `VENDOR.md lacks ${u}`);
   }
-  for (const u of ORT_WASM.urls) assert.ok(section.includes(u), `VENDOR.md lacks ${u}`);
 });
 
-test('patch-stretch.py: exact five hunks, input and output SHA-256 asserted, each hunk must match once', { skip: !hasPython && 'python3 not available' }, (t) => {
+test('patch-stretch.py: exact seven hunks, input and output SHA-256 asserted, each hunk must match once', { skip: !hasPython && 'python3 not available' }, (t) => {
   const dir = mkdtempSync(join(TMP, 'patch-'));
   const patched = join(VENDOR, STRETCH);
-  // Undo the five hunks on the vendored file: this must give back the npm file exactly.
+  // Undo the seven hunks on the vendored file: this must give back the npm file exactly.
   const rev = reconstructUpstream();
   const upstream = rev.path;
-  assert.equal(rev.hunks, 5);
-  assert.deepEqual(rev.counts, [1, 1, 1, 1, 1]);
+  assert.equal(rev.hunks, 7);
+  assert.deepEqual(rev.counts, [1, 1, 1, 1, 1, 1, 1]);
   assert.equal(rev.input, STRETCH_UPSTREAM_SHA256);
   assert.equal(rev.output, PINS[STRETCH]);
   assert.equal(sha256(readFileSync(upstream)), STRETCH_UPSTREAM_SHA256, 'reverse-applied file = npm SignalsmithStretch.mjs 1.3.2');
@@ -392,28 +457,31 @@ test('patch-stretch.py: exact five hunks, input and output SHA-256 asserted, eac
   assert.match(refused.stderr, /input SHA-256 mismatch/);
   assert.ok(!existsSync(badOut), 'no output on failure');
 
-  // Each hunk's old text must occur exactly once: doubled and missing hunks raise PatchError.
+  // Each hunk's old text must occur exactly once in the text that the hunks before it leave: doubled and missing
+  // hunks raise PatchError.
   const errs = withPatchModule([
     's = open(sys.argv[2], encoding="utf-8", newline="").read()',
-    'res = []',
-    'for i, (name, old, new) in enumerate(m.HUNKS):',
+    'res, hunks = [], m.HUNKS',
+    'for i, (name, old, new) in enumerate(hunks):',
+    '    m.HUNKS = hunks[i:]',
     '    for variant in (s + old, s.replace(old, "")):',
     '        try:',
     '            m.apply_hunks(variant)',
     '            res.append(None)',
     '        except m.PatchError as e:',
     '            res.append(str(e))',
+    '    s = s.replace(old, new)',
     'print(json.dumps(res))',
   ].join('\n'), upstream);
-  assert.equal(errs.length, 10);
+  assert.equal(errs.length, 14);
   errs.forEach((e, i) => {
     assert.ok(e, `hunk ${(i >> 1) + 1} ${i % 2 ? 'missing' : 'doubled'} was not refused`);
-    assert.match(e, i % 2 ? /matched 0 times/ : /matched 2 times/);
+    assert.match(e, new RegExp(`^hunk ${(i >> 1) + 1} .* matched ${i % 2 ? 0 : 2} times`));
   });
-  t.diagnostic('reverse-applied input = 97530b11…, CLI output = 99652fb3…, wrong input refused, 10/10 bad hunk counts refused');
+  t.diagnostic('reverse-applied input = 97530b11…, CLI output = db2a2576…, wrong input refused, 14/14 bad hunk counts refused');
 });
 
-test('the five hunks work in a simulated AudioWorkletGlobalScope, and the upstream file fails each check', (t) => {
+test('the seven hunks work in a simulated AudioWorkletGlobalScope, and each check fails without its hunk', (t) => {
   const patched = simulateWorklet(join(VENDOR, STRETCH));
   t.diagnostic(`patched: ${JSON.stringify(patched)}`);
   assert.equal(patched.ready, true, 'WASM module initialised');
@@ -425,6 +493,9 @@ test('the five hunks work in a simulated AudioWorkletGlobalScope, and the upstre
   assert.deepEqual(patched.stale, { checked: 20, worst: 0, err: null }, 'hunk 5: a stale currentTime does not move the read window');
   assert.deepEqual(patched.sabDrop, { value: { start: 0, end: 0 } }, 'hunk 3: dropBuffers() replies for SAB chunks');
   assert.deepEqual(patched.afterDrop, { start: 0, end: 0, chunks: 0 });
+  assert.deepEqual(patched.noSabDrop, { value: { start: 0, end: 0 } }, 'hunk 6: dropBuffers() replies without SharedArrayBuffer');
+  assert.deepEqual([patched.int16.checked, patched.int16.worst, patched.int16.err], [60, 0, null], 'hunk 7: int16 chunks read as float32');
+  assert.ok(patched.int16.padded >= 10 && patched.int16.spanning >= 10, `hunk 7: ${JSON.stringify(patched.int16)}`);
   // Documented quirk for the engine: create nodes with numberOfInputs: 1 (the library default), never 0.
   assert.deepEqual(patched.inactive, { noInputs: 'TypeError', oneEmptyInput: null });
 
@@ -440,4 +511,7 @@ test('the five hunks work in a simulated AudioWorkletGlobalScope, and the upstre
   assert.ok(upstream.window.err || upstream.window.worst > 0.5, 'upstream read loop is wrong across chunks');
   assert.ok(upstream.stale.err || upstream.stale.worst > 1e-3, `upstream reads one quantum early on a stale currentTime (${JSON.stringify(upstream.stale)})`);
   assert.ok(!('value' in upstream.sabDrop), 'upstream dropBuffers() does not reply for SAB chunks');
+  // Hunks 6 and 7 mend what upstream does not have (the test of hunk 3) or does not claim (int16 chunks).
+  assert.match(simulateWorklet(withoutHunk(6)).noSabDrop.threw, /^ReferenceError: SharedArrayBuffer/);
+  assert.ok(simulateWorklet(withoutHunk(7)).int16.worst > 1000, 'without hunk 7 int16 chunks keep their integer values');
 });

@@ -5,14 +5,14 @@
 //       Downloads the pinned npm tarballs (onnxruntime-web 1.31.1, signalsmith-stretch 1.3.2,
 //       fft.js 4.0.4) and Signalsmith's LICENSE.txt, each into a fresh directory under
 //       DIR (default $S/vendor-dl), checks the npm integrity strings and the upstream SHA-256 of
-//       every file used, builds the shipped files (fft.mjs ESM shim, the five-hunk Signalsmith
+//       every file used, builds the shipped files (fft.mjs ESM shim, the seven-hunk Signalsmith
 //       patch through tools/patch-stretch.py, the missing LICENSE files), checks every shipped
 //       SHA-256, installs the files into vendor/<lib>/<version>/, removes anything else under
 //       vendor/ except VENDOR.md, and regenerates the "Vendored files" table in vendor/VENDOR.md.
-//       ORT's WebAssembly binary is not vendored: it is over Cloudflare's 25 MiB limit per file,
-//       so the app fetches it at run time (js/util/ort.js). The script still checks the tarball's
-//       copy against that pin, js/contracts/ort-wasm.json, so the pin always matches the vendored
-//       glue.
+//       ORT's WebAssembly binaries are not vendored: the default one is over Cloudflare's 25 MiB
+//       limit per file, so the app fetches both at run time (js/util/ort.js). The script still
+//       checks the tarball's copies against their pins, js/contracts/ort-wasm.json, so each pin
+//       always matches its vendored glue.
 //   node tools/vendor.mjs --check
 //       Offline: every file listed in vendor/VENDOR.md exists with the listed SHA-256, the table
 //       matches this script's pins, vendor/ holds nothing unlisted, every file is under 25 MiB,
@@ -118,6 +118,20 @@ const FILES = [
     note: 'unmodified (Emscripten glue; starts its pthread workers from its own URL)',
   },
   {
+    path: 'onnxruntime-web/1.31.1/ort.wasm.min.mjs', lib: 'onnxruntime-web', version: '1.31.1', license: 'MIT',
+    source: { kind: 'npm', pkg: 'ort', entry: 'package/dist/ort.wasm.min.mjs' },
+    upstreamSha256: 'c21d9c326d453a4a61398270c804d5979e118540597cb0c07f7b3d64e6098234',
+    shippedSha256: 'c21d9c326d453a4a61398270c804d5979e118540597cb0c07f7b3d64e6098234',
+    note: 'unmodified (entry of the plain build: the wasm/cpu EP only, no asyncify)',
+  },
+  {
+    path: 'onnxruntime-web/1.31.1/ort-wasm-simd-threaded.mjs', lib: 'onnxruntime-web', version: '1.31.1', license: 'MIT',
+    source: { kind: 'npm', pkg: 'ort', entry: 'package/dist/ort-wasm-simd-threaded.mjs' },
+    upstreamSha256: '30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3',
+    shippedSha256: '30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3',
+    note: 'unmodified (Emscripten glue of the plain build; starts its pthread workers from its own URL)',
+  },
+  {
     path: 'onnxruntime-web/1.31.1/LICENSE', lib: 'onnxruntime-web', version: '1.31.1', license: 'MIT',
     source: { kind: 'npm', pkg: 'ort', entry: 'package/dist/ort.webgpu.min.mjs' },
     upstreamSha256: null,
@@ -135,8 +149,8 @@ const FILES = [
     path: 'signalsmith-stretch/1.3.2/SignalsmithStretch.mjs', lib: 'signalsmith-stretch', version: '1.3.2', license: 'MIT',
     source: { kind: 'npm', pkg: 'stretch', entry: 'package/SignalsmithStretch.mjs' },
     upstreamSha256: '97530b11d5bc01015af4cde40d6aa55ff10c40aa1294ca4c8c5762027d517a46',
-    shippedSha256: '99652fb3168210f992423c4538f43631d4b3b830200d38967699e13f838463c8',
-    note: 'patched: five hunks of ARCHITECTURE.md §7.9 (tools/patch-stretch.py), each marked PATCH(session)',
+    shippedSha256: 'db2a2576ab611569ac1edb9285b40dd28ccbe27185d3ac70bbfa01b95432da8f',
+    note: 'patched: seven hunks of ARCHITECTURE.md §7.9 (tools/patch-stretch.py), each marked PATCH(session)',
     build: (input, { inputPath, tmpDir }) => {
       const out = join(tmpDir, 'SignalsmithStretch.patched.mjs');
       const r = spawnSync('python3', ['-I', PATCH_SCRIPT, inputPath, out], { encoding: 'utf8' });
@@ -361,32 +375,38 @@ function walk(dir, base = dir, out = []) {
   return out;
 }
 
-/** js/contracts/ort-wasm.json: ORT's WebAssembly binary, which the app fetches at run time instead (js/util/ort.js). */
-function ortWasmPin() {
-  return JSON.parse(readFileSync(ORT_WASM_PIN, 'utf8'));
+/**
+ * js/contracts/ort-wasm.json: ORT's WebAssembly binaries, which the app fetches at run time instead (js/util/ort.js):
+ * the default build's, then those of `builds`.
+ */
+function ortWasmPins() {
+  const { builds, ...pin } = JSON.parse(readFileSync(ORT_WASM_PIN, 'utf8'));
+  return [pin, ...Object.values(builds).map((b) => ({ package: pin.package, version: pin.version, ...b }))];
 }
 
-/** Offline: the run-time pin names the vendored ORT, the binary its glue loads, and that npm file on every URL. */
+/** Offline: each run-time pin names the vendored ORT, the binary its glue loads, and that npm file on every URL. */
 function ortWasmPinProblems() {
   const where = 'js/contracts/ort-wasm.json';
-  let pin;
+  let pins;
   try {
-    pin = ortWasmPin();
+    pins = ortWasmPins();
   } catch (e) {
     return [`${where}: ${e.message}`];
   }
   const problems = [];
   const { name, version } = NPM.ort;
-  if (pin.package !== name || pin.version !== version) problems.push(`${where} pins ${pin.package}@${pin.version}, vendor/ holds ${name}@${version}`);
-  if (!/^[0-9a-f]{64}$/.test(pin.sha256 ?? '')) problems.push(`${where}: sha256 is not 64 hex characters`);
-  if (!Number.isInteger(pin.bytes) || pin.bytes <= 0) problems.push(`${where}: bytes is not a positive integer`);
-  const suffix = `/${name}@${version}/dist/${pin.file}`;
-  if (!Array.isArray(pin.urls) || pin.urls.length === 0
-    || !pin.urls.every((u) => typeof u === 'string' && u.startsWith('https://') && u.endsWith(suffix))) {
-    problems.push(`${where}: every URL must start with https:// and end with ${suffix}`);
+  for (const pin of pins) {
+    if (pin.package !== name || pin.version !== version) problems.push(`${where} pins ${pin.package}@${pin.version}, vendor/ holds ${name}@${version}`);
+    if (!/^[0-9a-f]{64}$/.test(pin.sha256 ?? '')) problems.push(`${where}: ${pin.file}: sha256 is not 64 hex characters`);
+    if (!Number.isInteger(pin.bytes) || pin.bytes <= 0) problems.push(`${where}: ${pin.file}: bytes is not a positive integer`);
+    const suffix = `/${name}@${version}/dist/${pin.file}`;
+    if (!Array.isArray(pin.urls) || pin.urls.length === 0
+      || !pin.urls.every((u) => typeof u === 'string' && u.startsWith('https://') && u.endsWith(suffix))) {
+      problems.push(`${where}: every URL must start with https:// and end with ${suffix}`);
+    }
+    const glue = join(VENDOR, 'onnxruntime-web', version, String(pin.file).replace(/wasm$/, 'mjs'));
+    if (existsSync(glue) && !readFileSync(glue, 'utf8').includes(`"${pin.file}"`)) problems.push(`the vendored ORT glue does not load ${pin.file}`);
   }
-  const glue = join(VENDOR, 'onnxruntime-web', version, 'ort-wasm-simd-threaded.asyncify.mjs');
-  if (existsSync(glue) && !readFileSync(glue, 'utf8').includes(`"${pin.file}"`)) problems.push(`the vendored ORT glue does not load ${pin.file}`);
   return problems;
 }
 
@@ -447,10 +467,10 @@ async function vendorAll(args) {
     if (!byPkg.has(f.source.pkg)) byPkg.set(f.source.pkg, new Set());
     byPkg.get(f.source.pkg).add(f.source.entry);
   }
-  // ORT's binary ships from a CDN, not from vendor/, but its tarball copy is checked against the run-time pin.
-  const wasmPin = ortWasmPin();
-  const wasmEntry = `package/dist/${wasmPin.file}`;
-  byPkg.get('ort').add(wasmEntry);
+  // ORT's binaries ship from a CDN, not from vendor/, but their tarball copies are checked against the run-time pins.
+  const wasmPins = ortWasmPins();
+  const wasmEntry = (pin) => `package/dist/${pin.file}`;
+  for (const pin of wasmPins) byPkg.get('ort').add(wasmEntry(pin));
   for (const [pkg, entries] of byPkg) {
     const { dir, found } = await npmEntries(dlRoot, NPM[pkg], [...entries]);
     mkdirSync(join(dir, 'entries'));
@@ -464,12 +484,15 @@ async function vendorAll(args) {
     const { file, data } = await urlFile(dlRoot, spec);
     inputs.set(`url:${key}`, { data, path: file });
   }
-  const wasm = inputs.get(`npm:ort:${wasmEntry}`)?.data;
-  if (!wasm) throw new Error(`the onnxruntime-web tarball has no ${wasmEntry}`);
-  if (wasm.length !== wasmPin.bytes || sha256(wasm) !== wasmPin.sha256) {
-    throw new Error(`${wasmEntry}: ${wasm.length} bytes, SHA-256 ${sha256(wasm)}; js/contracts/ort-wasm.json pins ${wasmPin.bytes} bytes, ${wasmPin.sha256}`);
+  for (const pin of wasmPins) {
+    const entry = wasmEntry(pin);
+    const wasm = inputs.get(`npm:ort:${entry}`)?.data;
+    if (!wasm) throw new Error(`the onnxruntime-web tarball has no ${entry}`);
+    if (wasm.length !== pin.bytes || sha256(wasm) !== pin.sha256) {
+      throw new Error(`${entry}: ${wasm.length} bytes, SHA-256 ${sha256(wasm)}; js/contracts/ort-wasm.json pins ${pin.bytes} bytes, ${pin.sha256}`);
+    }
+    say(`checked    ${entry} against js/contracts/ort-wasm.json (fetched at run time, not vendored)`);
   }
-  say(`checked    ${wasmEntry} against js/contracts/ort-wasm.json (fetched at run time, not vendored)`);
 
   // 2. Build every shipped file into a fresh staging directory and verify both hashes.
   const stage = mkdtempSync(join(dlRoot, 'stage-'));
@@ -534,7 +557,7 @@ async function main() {
     for (const p of problems) process.stderr.write(`vendor check: ${p}\n`);
     return 1;
   }
-  say(`vendor check ok: ${files} listed files match their SHA-256, nothing unlisted, each under 25 MiB, total ${total} bytes (< ${MAX_TOTAL_BYTES}); ORT's binary pin matches`);
+  say(`vendor check ok: ${files} listed files match their SHA-256, nothing unlisted, each under 25 MiB, total ${total} bytes (< ${MAX_TOTAL_BYTES}); ORT's binary pins match`);
   return 0;
 }
 

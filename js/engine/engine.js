@@ -241,7 +241,7 @@ export class PlaybackEngine extends EventTarget {
       await this.#resetting;
       const frames = /** @type {Pcm} */ (pcm[stems[0]]).frames;
       const report = await this.#bank.loadSong(pcm);
-      /** @type {Partial<Record<StemName, Float32Array[]>>} */
+      /** @type {Partial<Record<StemName, (Float32Array|Int16Array)[]>>} */
       const views = {};
       for (const s of stems) views[s] = pcmViews(/** @type {Pcm} */ (pcm[s]));
       const dur = durationS ?? frames / SAMPLE_RATE;

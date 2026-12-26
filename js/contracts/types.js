@@ -39,7 +39,7 @@
 // Audio buffers and shared memory (§3.5)
 // ============================================================================================
 
-/** @typedef {{ frames: number, sampleRate: number, channels: SharedArrayBuffer[] }} Pcm  planar float32 */
+/** @typedef {{ frames: number, sampleRate: number, format: 'f32'|'s16', channels: SharedArrayBuffer[] }} Pcm  planar (js/contracts/sab-layouts.js, §3.5) */
 
 /**
  * SharedArrayBuffers of the frame-stamped capture ring (js/contracts/sab-layouts.js).

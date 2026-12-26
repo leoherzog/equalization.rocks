@@ -245,7 +245,7 @@ describe('tools/serve.py', () => {
   let srvNone;
   const modelRel = 'org/model@0123456789abcdef0123456789abcdef01234567/model.onnx';
   const modelBytes = 100_000;
-  // ORT's binary sits in the mirror at <package>@<version>/<file> (js/util/ort.js ORT_WASM_LOCAL_PATH).
+  // ORT's binary sits in the mirror at <package>@<version>/<file> (js/util/ort.js ORT_BUILDS.webgpu.localPath).
   const wasmRel = 'onnxruntime-web@1.31.1/ort-wasm-simd-threaded.asyncify.wasm';
 
   before(async () => {
@@ -554,6 +554,9 @@ describe('tools/fetch-models.py (no network)', () => {
         { ...good, bytes: 0 },
         { ...good, urls: ['https://example.com/ort.wasm'] },
         { ...good, urls: [] },
+        { ...good, builds: {} },
+        { ...good, builds: { wasm: { ...good.builds.wasm, file: '../x.wasm' } } },
+        { ...good, builds: { wasm: { ...good.builds.wasm, urls: good.urls } } },
       ];
       for (const [i, v] of variants.entries()) {
         const pin = path.join(tmp, `pin${i}.json`);
@@ -567,13 +570,14 @@ describe('tools/fetch-models.py (no network)', () => {
     }
   });
 
-  test('--check covers ORT\'s binary by default and with --only ortwasm', () => {
+  test('--check covers ORT\'s two binaries by default and one with --only ortwasm', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'f3-ortcheck-'));
     try {
       let r = run(['--dest', tmp, '--check']);
       assert.equal(r.status, 1);
       assert.match(r.stderr, /ortwasm: missing/);
-      assert.match(r.stdout, /checked 7 model\(s\)/);
+      assert.match(r.stderr, /ortwasm-plain: missing/);
+      assert.match(r.stdout, /checked 8 model\(s\)/);
       r = run(['--dest', tmp, '--only', 'ortwasm', '--check']);
       assert.equal(r.status, 1);
       assert.match(r.stdout, /0 ok, 1 missing or wrong/);
@@ -601,7 +605,7 @@ describe('tools/fetch-models.py (no network)', () => {
     }
     const r = run(['--dest', dest, '--check']);
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.match(r.stdout, /7 ok, 0 missing or wrong/); // six models and ORT's binary
+    assert.match(r.stdout, /8 ok, 0 missing or wrong/); // six models and ORT's two binaries
   });
 });
 

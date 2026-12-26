@@ -3,8 +3,8 @@
 //
 // io/load-stems {paths: Record<StemName, string[]>, frames, targets: Record<StemName, Pcm>} → {ms}
 //   reads each stem's `.s16` file with a read-only sync access handle (several readers may coexist,
-//   §0.2) into the target Pcm's SharedArrayBuffers (int16 × PCM_SCALE). Stems are read one after
-//   another; a cancel is honoured between stems.
+//   §0.2) into the target Pcm's SharedArrayBuffers: the int16 values as they are for format 's16',
+//   int16 × PCM_SCALE for 'f32'. Stems are read one after another; a cancel is honoured between stems.
 
 import { serveRpc } from '../js/util/rpc.js';
 import { OP } from '../js/contracts/messages.js';

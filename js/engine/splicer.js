@@ -14,7 +14,7 @@
 //
 // Pure module: no window, document, navigator or Web Audio.
 
-import { SAMPLE_RATE } from '../contracts/constants.js';
+import { PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 
 /** Length of the zero guard chunk appended after the song (§7.3). */
 export const GUARD_S = 0.5;
@@ -232,9 +232,9 @@ export class ClipAllocator {
 }
 
 /**
- * A SongReader over planar Float32 channel arrays per stem (zero-copy inside the song, zero-padded
- * copies at the edges).
- * @param {Partial<Record<StemName, Float32Array[]>>} views
+ * A SongReader over planar channel arrays per stem. Float32 arrays are read without a copy inside the song and
+ * zero-padded at its edges; int16 arrays (a Pcm of format 's16') always become float copies.
+ * @param {Partial<Record<StemName, (Float32Array|Int16Array)[]>>} views
  * @returns {SongReader}
  */
 export function viewReader(views) {
@@ -242,11 +242,13 @@ export function viewReader(views) {
     const chans = views[stem];
     if (!chans) throw new RangeError(`viewReader: no audio for stem ${stem}`);
     return chans.map((ch) => {
-      if (x0 >= 0 && x0 + n <= ch.length) return ch.subarray(x0, x0 + n);
+      const int16 = ch instanceof Int16Array;
+      if (!int16 && x0 >= 0 && x0 + n <= ch.length) return ch.subarray(x0, x0 + n);
       const out = new Float32Array(n);
       const a = Math.max(0, x0);
       const b = Math.min(ch.length, x0 + n);
       if (b > a) out.set(ch.subarray(a, b), a - x0);
+      if (int16) for (let i = 0; i < n; i++) out[i] *= PCM_SCALE;
       return out;
     });
   };
