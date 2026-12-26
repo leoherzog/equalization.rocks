@@ -2,18 +2,34 @@
 //
 // - Shows `#cues` while a song is open (like the Transport and Mixer cards).
 // - `#cue-status` shows `store.cues.status` ("Next: Chorus 2, lands at bar 13"), written by the cue router
-//   as soon as a cue is queued. The router announces through `#announcer`, so this `<output>` is set to
+//   as soon as a cue is queued. While nothing cue-related is shown and the improviser is on, it shows its
+//   `store.improv.lastDecision` ("Band: repeating the solo section", §9.4), and else on a touch screen the place in the
+//   song ("Verse 2, bar 5 of 8"): there the card stays in the window when the readout has scrolled away.
+//   The router announces through `#announcer`, so this `<output>` is set to
 //   `aria-live="off"` to avoid a second announcement of the same change.
 // - The Vamp button is the one toggle: its pressed state follows `store.cues.vamping` through `setPressed`, which
 //   puts the look on the wa-button host and `aria-pressed` on the button inside its shadow root.
 // - The buttons' events belong to the on-screen footswitch source (js/input/sources/screen.js).
-// - `#improvise` (the switch inside the card) is the improviser's. While nothing cue-related is shown and the improviser is
-//   on, `#cue-status` shows its `store.improv.lastDecision` ("Band: repeating the solo section", §9.4).
+// - `#cue-play` belongs to the Play view (js/ui/play-view.js).
 // No DOM access at import time.
 
+import { isCoarse, onCoarseChange } from '../../shared/device.js';
 import { applyInnerAria, setPressed } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
+
+/**
+ * The place in the song: "Verse 2, bar 5 of 8" counts within the section; '' before a song has a grid.
+ * @param {import('../contracts/grid.js').Grid|null|undefined} grid
+ * @param {{ bar: number, section: number }} at `store.transport`
+ */
+export function placeText(grid, { bar, section }) {
+  if (!grid) return '';
+  const sec = section >= 0 && section < grid.nSections ? grid.section(section) : { name: '', startBar: 0, endBar: grid.nBars };
+  const barText = bar < 0 ? 'pickup' : `bar ${bar - sec.startBar + 1} of ${sec.endBar - sec.startBar}`;
+  const text = sec.name ? `${sec.name}, ${barText}` : barText;
+  return text[0].toUpperCase() + text.slice(1);
+}
 
 /**
  * Bind the Cues card.
@@ -42,12 +58,15 @@ export function mount(ctx) {
     }
     let text = typeof cues.status === 'string' ? cues.status : '';
     if (!text && improv?.enabled && typeof improv.lastDecision === 'string') text = improv.lastDecision;
+    if (!text && isCoarse()) text = placeText(/** @type {any} */ (ctx.services).session?.grid, store.get('transport'));
     if (status && status.textContent !== text) status.textContent = text;
   };
   const show = (/** @type {any} */ song) => { card.hidden = !song; };
 
   store.subscribe('cues', render);
   store.subscribe('improv', render);
+  store.subscribe('transport', render);
+  onCoarseChange(render);
   store.subscribe('song', show);
   render();
   show(store.get('song'));
