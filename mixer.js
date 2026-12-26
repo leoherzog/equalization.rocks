@@ -5,6 +5,8 @@
 
 import { EFFECTS, makeImpulseResponse, makeDistortionCurve, signedDb } from './effects.js';
 import { onRoute } from './tabs.js';
+import { lastInput } from './shared/input-mode.js';
+import { isSliderDragging } from './shared/touch-sliders.js';
 
 const FLOOR_DB = -60;
 const GATE_OFF = -80;
@@ -174,7 +176,7 @@ root.innerHTML = `
         </div>
         <div class="wa-flank:end">
           <div id="mx-position" class="wa-flank:end wa-gap-s">
-            <wa-slider id="mx-seek" class="wa-visually-hidden-label wa-visually-hidden-hint" label="Position" ${hintAttr('seek')} size="s" min="0" max="1" step="0.1" value="0" with-tooltip disabled></wa-slider>
+            <wa-slider id="mx-seek" class="wa-visually-hidden-label wa-visually-hidden-hint" label="Position" ${hintAttr('seek')} size="s" min="0" max="1" step="0.1" value="0" data-tap="set" with-tooltip disabled></wa-slider>
             <wa-tooltip for="mx-seek">${TIPS.seek}</wa-tooltip>
             <span id="mx-clock" class="wa-caption-m">0:00 / 0:00</span>
           </div>
@@ -1157,10 +1159,12 @@ function onTipContact(e) {
   if (e.type === 'pointermove' && !e.movementX && !e.movementY) return;
   const el = e.target.closest('[data-tip]');
   if (!el || tipped.has(el)) return;
-  tipped.add(el);
   const key = el.dataset.tip;
   const t = mix.strips[Number(el.id.split('-')[1])];
   showValueBubbles(t);
+  // Nothing closes a tooltip that a finger opened over the control it is setting.
+  if ((e.pointerType ?? lastInput()) === 'touch') return;
+  tipped.add(el);
   const tip = document.createElement('wa-tooltip');
   tip.setAttribute('for', el.id);
   if (key === 'fader') tip.placement = 'left';
@@ -1220,14 +1224,6 @@ function heardSeconds(m) {
   return m.rate ? positionFrames(m, m.ctx.getOutputTimestamp().contextTime) / m.rate : 0;
 }
 
-function isDragging(slider) {
-  try {
-    return slider.matches(':state(dragging)');
-  } catch {
-    return false;
-  }
-}
-
 // Redraws the timecode, and the seek bar when the user is not holding it, once per displayed second.
 function updateClock(m, force = false) {
   const rate = m.rate || 1;
@@ -1238,7 +1234,7 @@ function updateClock(m, force = false) {
   if (!force && second === m.shownSecond) return;
   m.shownSecond = second;
   clockEl.textContent = `${clock(second)} / ${clock(total)}`;
-  if (m.seekTimer || isDragging(seek)) return;
+  if (m.seekTimer || isSliderDragging(seek)) return;
   seek.value = Math.min(seek.max, Math.round(seconds * 10) / 10);
 }
 

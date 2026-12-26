@@ -349,3 +349,55 @@ td wa-button-group::part(button-group) {
 #mapping-rows wa-select {
   min-inline-size: 10rem;
 }
+
+/* === Touch: all tabs === */
+
+@media (pointer: coarse) {
+  /* A pull past the top of the page reloads it, and the open session is lost. */
+  html {
+    overscroll-behavior-y: none;
+  }
+
+  /* A finger across a slider scrolls, a finger along it sets the value (shared/touch-sliders.js). Exactly these two
+     values: WebKit holds its own swipes back for no other. */
+  wa-slider::part(slider) {
+    touch-action: pan-y;
+  }
+
+  wa-slider[orientation="vertical"]::part(slider) {
+    touch-action: pan-x;
+  }
+
+  /* A thumb is 17 to 22 px across; a finger needs about 40. */
+  wa-slider::part(thumb)::after {
+    content: '';
+    position: absolute;
+    inset: -0.75rem;
+  }
+
+  /* Where a tap sets the value, the 8 px track takes it from the same height. */
+  wa-slider[data-tap="set"]::part(track)::after {
+    content: '';
+    position: absolute;
+    inset: -0.75rem 0;
+  }
+
+  /* A tap also counts as hover and focus, and the teaching text would lie over the controls until the next tap. */
+  html[data-by-touch] #mx-root wa-tooltip {
+    display: none;
+  }
+}
+
+/* === Touch: header, tabs and dialogs === */
+
+/* === Touch: Songs === */
+
+/* === Touch: Play === */
+
+/* === Touch: Follow mode and Test bench === */
+
+/* === Touch: Footswitch === */
+
+/* === Touch: Signal Chain === */
+
+/* === Touch: Mixer === */

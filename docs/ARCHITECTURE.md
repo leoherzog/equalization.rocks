@@ -112,6 +112,8 @@ equalization.rocks/
     audio-session.js               kind of audio session, waking and watching a context, media controls
     wake-lock.js  heavy-lock.js    one screen wake lock; one heavy job at a time, and who plays
     attempts.js  flight-log.js     the step in which the page died; the last events
+    touch-sliders.js  input-mode.js   fingers on a slider; whether a finger, a pen, a mouse or a key came last
+    onnx-rewrite.js                a separation model for a small heap, rewritten in memory (§5.4)
   workers/
     separation-worker.js           ORT separation and stem files (one instance per job, terminated after it)
     analysis-worker.js             ORT analysis, stages A and B (one instance per job)
@@ -140,6 +142,7 @@ equalization.rocks/
     browser/
       harness.js  smoke.html  *.html   in-page tests that set window.__testResult
       wa.mjs                       page helpers for Web Awesome components
+      touch.mjs                    finger gestures through CDP
       seed.js                      writes a finished song into storage without a model
       fakes.js                     makes Chromium lack and do what Safari on an iPhone or a browser on Android does
       flow.js                      start, open, play, Next, pause for every engine (`run-engine-tests.mjs`)
@@ -441,7 +444,7 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 | `js/engine/engine.js` | `class PlaybackEngine extends EventTarget` (public API in §7.8): wires Planner + TimeMap + StretchBank + Mixer + Click + Scheduler; builds clips when edges are requested; turns a rate source's `seek` into `requestSeek` (one in flight at a time); resets the StretchBank at the next pause/stop once the clip budget is spent; emits `run-start`, `edge-committed`, `edge-passed`, `edge-cancelled`, `timemap`, `transport`, `section`, `bar-ahead`. |
 | `js/play/session.js` | `class SongSession extends EventTarget`: `open(songId)` (manifest + analysis via `songs`, allocates one int16 `Pcm` per stem, `io/load-stems` fills them in the io worker, builds `Grid`, creates the engine once per AudioContext and `engine.load(...)`; the previous song's Pcm references are dropped so they can be collected), `close()`, getters `song`, `grid`, `analysis`, `engine`, `peaks` (waveform overview, 2,000 min/max bins of the backing sum). **Repair on open** as below. Owns the transport cues `start-stop`, `count-in` and `tap-tempo` in every state (§9.1). Handles `EV.COMMAND` (§11.4). Persists `user.tempoPct`, `user.countIn`, mix and last position into the manifest. `install(ctx)` → `ctx.services.session`. Writes store paths `song`, `transport` (10 Hz), `mix`, `loop`, `countIn` (effective value). |
 | `js/ui/play-view.js` | Transport card: play/pause/stop/to-start, position scrubber and readout (rAF from `engine.audibleState()`), sections strip (`aria-current`, `data-queued` from `store.cues`), tempo slider (50–150%, warning text under 75%), count-in switch and length (per-song override), loop switch and from/to selects, `#play-status`. |
-| `js/ui/timeline-canvas.js` | `class TimelineCanvas { constructor(canvas, {grid, peaks}); draw(state) }`: waveform, section blocks (group colours from Web Awesome tokens, §11.5), bar ticks, loop range, queued edge marker, playhead; click/drag seeks. Decorative (`aria-hidden`). |
+| `js/ui/timeline-canvas.js` | `class TimelineCanvas { constructor(canvas, {grid, peaks}); draw(state) }`: waveform, section blocks (group colours from Web Awesome tokens, §11.5), bar ticks, loop range, queued edge marker, playhead; click/drag seeks, by one pointer at a time. Decorative (`aria-hidden`). |
 | `js/ui/mixer-view.js` | Mixer table rows from `#tpl-mixer-row` per stem in `STEMS_6`/`STEMS_4` order; instrument stem first in the table, flagged with a "your part" `wa-badge` (`#mix-part-mark`, with a `wa-tooltip`), muted by default with volume −12 dB (unmuting gives a guide track); while `store.follow.enabled` is true and `settings.headphones` is false, its mute checkbox is checked and disabled with the hint "Muted while following without headphones" (§8.6); meters in rAF. `nav/improviser.js` binds the intensity footer controls. |
 | `js/ui/grid-tools.js` | `<wa-details id="grid-tools">` (clicks delegated through `closest('wa-button[data-grid]')`): "Tempo ×2", "Tempo ÷2", meter 3/4 or 4/4, "Shift the one ±1 beat", "Uncertain grid" notice from `analysis.gridFlags`; patches `manifest.user`, calls `ctx.services.importer.regrid(songId)` (a queued job running `an/regrid`, §3.3), then reloads the session. |
 
@@ -1617,7 +1620,7 @@ Statuses in the tables (stems, devices, takes, self-tests) are `wa-tag`s.
 |---|---|
 | `#tempo` | `wa-slider min=50 max=150 step=1 value=100` |
 | `#count-in-bars` | `wa-select` options `1`, `2` |
-| `#position` | `wa-slider min=0 step=0.01 value=0` (`max` set to the duration when a song opens) |
+| `#position` | `wa-slider min=0 step=0.01 value=0` (`max` set to the duration when a song opens), `data-tap="set"`: a tap seeks |
 | `#follow-lead` | `wa-slider min=0 max=1 step=0.05 value=0.6` |
 | `#latency-offset` | `wa-number-input min=-50 max=50 step=1 value=0` (label "Feel offset (ms)") |
 | `#hold-ms` | `wa-number-input min=200 max=1000 step=10 value=450` |
@@ -1701,6 +1704,8 @@ Everything else is a component, a utility class (`wa-stack`, `wa-cluster`, `wa-g
 11. `td wa-button-group::part(button-group) { flex-wrap: nowrap; }` and `#mapping-rows wa-select { min-inline-size: 10rem; }`: the same squeeze stacks a cell's buttons and leaves a select only its arrow.
 
 Also in the host section: `wa-card > :is(h2, h3)[slot="header"] { margin: 0; }`, because the kit gives a heading with a following sibling a bottom margin, and `:is(#tabs, #session-views)::part(nav) { overflow-x: clip; }`, because the strip's scroll buttons widen the page on a phone.
+
+The "Touch" parts at the end of the file, one for all tabs and one per area, hold only rules inside `@media (pointer: coarse)`. "All tabs" has the ones for sliders: `touch-action: pan-y` on a horizontal and `pan-x` on a vertical `wa-slider::part(slider)`, so a finger across a slider scrolls and `shared/touch-sliders.js` gets the one along it (no other value keeps WebKit's own swipes back); an `::after` that makes a thumb about 40 px wide to the finger, and the same height for a track with `data-tap="set"`; `html { overscroll-behavior-y: none; }`, because a pull past the top reloads the page; and `html[data-by-touch] #mx-root wa-tooltip`, hidden.
 
 **Canvas colours.** `tokenColor()` reads Web Awesome semantic tokens: text `--wa-color-text-normal`, quiet text `--wa-color-text-quiet`, grid and guide lines `--wa-color-surface-border`, playhead, loop range and plot points `--wa-color-brand-fill-loud`; the seven section groups, in order, `--wa-color-brand-border-normal`, `--wa-color-success-border-normal`, `--wa-color-warning-border-normal`, `--wa-color-danger-border-normal`, `--wa-color-neutral-border-loud`, `--wa-color-brand-border-quiet`, `--wa-color-neutral-border-quiet`. The last two are not `--wa-color-brand-fill-loud`, which equals group 1's colour in the dark theme, or `--wa-color-text-quiet`, which is nearly group 5's in the light theme; `play.spec.mjs` checks that every pair differs by ΔE ≥ 10 in both themes. The canvases paint no background: rule 7 gives them `--wa-color-surface-lowered` in CSS. The error plot draws guide lines, points and a label, no error bands. Fonts come from the canvas's computed style (it carries `wa-font-size-2xs`): the timeline builds the font from the computed style, weight, family and size times the bitmap's pixel ratio, because it draws in bitmap pixels; the plot uses the computed `font` shorthand. Canvases redraw on `onThemeChange`.
 
