@@ -747,6 +747,8 @@ function bindLatencyCard(ctx, svc, doc) {
   const feelInput = $('latency-offset');
   const estimateBtn = $('use-estimate');
   const statusOut = $('calibration-status');
+  // The kit's default "numeric" gives an iPhone a keyboard without a minus sign.
+  if (feelInput) feelInput.inputmode = undefined;
   /** Progress or result of the last action; cleared when the calibration changes. */
   let note = '';
   /** The description last given to the bleed button, so a re-render writes nothing new. */
