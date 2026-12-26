@@ -486,6 +486,7 @@ export class ImportPipeline extends EventTarget {
       job.ctrl.abort(abortError('Cancelled'));
       // A worker that never answers (crashed after its first reply) must not block Delete forever.
       const timer = setTimeout(() => {
+        if (job === this.#current && this.#lent) return; // it has stopped and waits for the analysis of the open song
         console.warn(`import: job ${job.id} did not stop within ${CANCEL_GRACE_MS} ms; terminating its workers`);
         this.#terminate(job, true);
       }, CANCEL_GRACE_MS);
@@ -1559,6 +1560,7 @@ export class ImportPipeline extends EventTarget {
    */
   async #ask(job, options, why = '') {
     const { signal } = job.ctrl;
+    signal.throwIfAborted(); // cancelled while the files on the disk were looked up
     const before = job.stages.model;
     const answer = Promise.withResolvers();
     job.answer = answer.resolve;

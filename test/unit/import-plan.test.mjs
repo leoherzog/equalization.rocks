@@ -401,6 +401,17 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual(p.importer.resumable().map((r) => [r.songId, r.killed]), [[p.row().songId, null]]);
   });
 
+  test('Cancel just before the question: it is not asked', async () => {
+    const looked = Promise.withResolvers();
+    const p = await page({ missing: ALL, before: ({ opfs }) => { opfs.usage = () => looked.promise; } });
+    p.importer.importFile(song());
+    await until('the decode', () => p.job()?.stages.decode.state === 'done');
+    await pause(5);
+    const ended = p.importer.cancel(p.job().jobId).then(() => 'ended');
+    looked.resolve({ usage: 0, quota: 0 });
+    assert.deepEqual([await Promise.race([ended, pause(500)]), p.job()], ['ended', undefined]);
+  });
+
   test('a device that cannot split still analyses, and says so', async () => {
     const p = await page({ tier: 'mini', missing: ALL });
     p.importer.importFile(song());
@@ -644,6 +655,26 @@ describe('an import on a phone', { concurrency: false }, () => {
     await p.importer.whenIdle();
     assert.deepEqual(p.w.segments.slice(6), [0, 1, 2, 3, 4, 5]);
     assert.deepEqual(p.store.get('library').map((r) => r.status), ['ready', 'ready']);
+  });
+
+  test('Cancel of an import that waits for that analysis does not end it, however long it takes', async (t) => {
+    const p = await page();
+    await finish(p);
+    const { songId } = p.row();
+    await p.songs.patch(songId, { analysis: { stageB: 'failed' } });
+    p.importer.importFile(song('b.wav', 2));
+    await until('segment 2', () => p.w.segments.length === SEGMENTS + 2);
+    p.w.hooks.stageB = () => pause(20);
+    const repair = p.importer.repair(songId);
+    const b = Object.values(p.store.get('imports')).find((j) => j.title === 'b');
+    await until('the pause', () => p.store.get(`imports.${b.jobId}`).stages.separate.label === 'Paused for the open song');
+    // The grace of a cancelled job, 20 s, passes at once.
+    const { setTimeout: real } = globalThis;
+    t.after(() => { globalThis.setTimeout = real; });
+    globalThis.setTimeout = (fn, ms) => real(fn, ms === 20000 ? 5 : ms);
+    await p.importer.cancel(b.jobId);
+    await repair;
+    assert.deepEqual([p.w.alerts, (await p.songs.get(songId)).analysis.stageB], [[], 'done']);
   });
 
   test('models that are gone are asked for before the analysis of the open song too', async () => {
