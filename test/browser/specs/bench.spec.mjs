@@ -21,6 +21,8 @@
 // (setValue, enabled); #take-progress counts 0 to 100; a running take can be cancelled (takes.cancel, which leaving
 // the tab calls) and leaves no files; a self-test shows a wa-spinner on its button and a wa-tag status, and a
 // second click while it runs still arrives and gives a "Refused" row.
+// On an iPhone (fakes, a phone's window, a seeded song): the takes fit the screen, each value with its name; the field of
+// the feel offset asks for no keyboard without a minus sign; the pace of a separation that ended has its row.
 // Follow mode and the output device:
 //   - a follow-mode take of 3 minutes (sections 1–4 of `basic` looped, the "player" looping the same span in time
 //     with the band): the follower worker's control log, as `fol/record` returns it, stays ≤ 5 MB per minute (the
@@ -35,6 +37,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openSession, wantStep, setValue, enabled, toggleDetails } from '../wa.mjs';
+import { noSidewaysScroll } from '../touch.mjs';
 
 export const timeout = 900;
 
@@ -46,7 +49,7 @@ const COVER_S = 18; // at least 8 bars of guitar plus a margin
 const FOLLOW_TAKE_S = 180; // The follow-mode take
 const LOOP = { fromSection: 1, toSection: 4, x0: 8, x1: 72 }; // Verse 1 … Chorus 2 of basic
 
-export default async ({ page, baseURL, log }) => {
+export default async ({ page, baseURL, log, launch }) => {
   const failures = [];
   const metrics = {};
   const metric = (name, value) => { metrics[name] = value; };
@@ -698,6 +701,50 @@ export default async ({ page, baseURL, log }) => {
     check(bench.ok && bench.n === 1 && bench.shown.length === 1 && bench.shown[0].status === 'Measured', `benchmark ${JSON.stringify(bench)}`);
     check(bench.row?.threads === 4, `benchmark row threads ${bench.row?.threads}`);
     await shot('03-selftests');
+  });
+
+  await step('phone: the takes fit the screen, the feel offset has a minus sign, the pace of a separation is listed', async () => {
+    const context = await launch({ device: 'phone', fakes: 'ios', contextOptions: { baseURL } });
+    const phone = await context.newPage();
+    await openSession(phone, baseURL, 'bench');
+    await phone.evaluate(async () => {
+      const S = window.__session;
+      const { seedSong } = await import('/test/browser/seed.js');
+      const { writeJson } = await import('/js/storage/opfs.js');
+      const { EV, emit } = await import('/js/contracts/events.js');
+      const songId = await seedSong(S);
+      const alignment = { median: 0.0412, p95: 0.1234, max: 1.2345, lostRate: 0.012 };
+      for (const [takeId, extra] of [['take-20261226-120000', {}], ['take-20261226-130000', { invalid: 'interrupted' }]]) {
+        await writeJson(['takes', takeId, 'meta.json'], { takeId, songId, createdAt: '2026-12-26T12:00:00.000Z', complete: true, ...extra });
+        await writeJson(['takes', takeId, 'score.json'], { alignment, tempo: { medianPct: 0.42 } });
+      }
+      emit(S.bus, EV.IMPORT_DONE, { songId, separation: { modelId: 'htdemucs6s', backend: 'wasm', segments: 9, segmentsRun: 9, seconds: 297 } });
+    });
+    // The takes are read when the view is bound.
+    await openSession(phone, baseURL, 'bench');
+    await phone.waitForFunction(() => document.getElementById('results-rows').children.length === 2, null, { timeout: 10000 });
+    await toggleDetails(phone, '#developer-tools', true);
+    const seen = await phone.evaluate(() => {
+      const rows = document.getElementById('results-rows');
+      const box = rows.getBoundingClientRect();
+      const field = document.getElementById('latency-offset').shadowRoot.querySelector('input');
+      return {
+        fits: rows.closest('wa-scroller').scrollWidth <= rows.closest('wa-scroller').clientWidth && box.left >= 0 && box.right <= innerWidth,
+        names: [...rows.querySelectorAll('tr:first-child td')].map((td) => getComputedStyle(td, '::before').content).slice(0, 7),
+        takes: [...rows.querySelectorAll('th')].map((th) => th.textContent).sort(),
+        feel: [field.type, field.getAttribute('inputmode')],
+        pace: [...document.querySelectorAll('#rung-times td, #rung-times th')].map((c) => c.textContent).slice(0, 2),
+        paceShown: document.getElementById('rung-times').checkVisibility(),
+      };
+    });
+    metric('phone', seen);
+    check(seen.fits && await noSidewaysScroll(phone), `the takes do not fit a phone: ${JSON.stringify(seen)}`);
+    check(seen.names.join() === '"Song: ","Recorded: ","Median error: ","95th percentile: ","Worst: ","Lock lost: ","Tempo error: "', `names of the values: ${seen.names}`);
+    check(seen.takes[1] === 'take-20261226-130000 (interrupted)', `takes: ${seen.takes}`);
+    check(seen.feel[0] === 'number' && seen.feel[1] === null, `the field of the feel offset: ${seen.feel}`);
+    check(seen.paceShown && /33/.test(seen.pace[1]), `the pace: ${seen.pace}`);
+    if (SHOTS) await phone.locator('#results-card').screenshot({ path: path.join(SHOTS, 'phone-results.png') }).catch(() => {});
+    await context.close();
   });
 
   await step('no alerts and no error events', async () => {
