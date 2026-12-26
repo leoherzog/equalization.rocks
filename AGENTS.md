@@ -332,7 +332,7 @@ The system may stop or end the page at any time, so each finished step of an imp
 
 Wake a context with `ensureRunning()`, never with a bare `resume()`, which may stay pending for as long as a call lasts. Suspend with `suspendOwn()`, so that `watchContext()` can tell a stop by the system from one of the app. After an interruption the player stays paused; only the user's Play starts sound.
 
-- **A stop by the system** (`js/play/session.js`): `engine.halt()` pauses at the place that was heard, and `store.audioLife` and `EV.AUDIO_LIFE` tell the views. Play that cannot wake the context gives up after 3 seconds and says why. Nobody else writes `audioLife`.
+- **A stop by the system** (`js/play/session.js`): `engine.halt()` pauses at the place that was heard, and `store.audioLife` and `EV.AUDIO_LIFE` tell the views. Play that cannot wake the context gives up after 3 seconds and says why. On Android a call only pauses the silent element behind the media controls, which `onStop` of `claimMedia()` tells. Nobody else writes `audioLife`.
 - **Asleep**: on a phone or tablet the context is suspended 45 seconds after a pause (`limits.suspendAfterMs`), except while Follow mode, a take or a calibration uses it. After the app's own suspend no touch wakes it, only Play, Follow mode or the return to the tab.
 - **Another output**: Chrome stops and starts the context for `setSinkId()`. Call it only through `setSink()` (`js/audio/context.js`), which keeps that from counting as a stop by the system.
 - **`session.restartAudio()`** throws the context away with everything on it and loads the song into a new one, paused at its place. Keep no reference to the context, the engine or a node across it: listen to `restarted` in `EV.AUDIO_LIFE`.

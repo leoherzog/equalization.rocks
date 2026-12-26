@@ -6,7 +6,7 @@ import {
 } from './effects.js';
 import { activeTab, onRoute } from './tabs.js';
 import { audioAccept, splitAccepted } from './shared/accept.js';
-import { ensureRunning, suspendOwn, usePlayback } from './shared/audio-session.js';
+import { ensureRunning, releaseMedia, suspendOwn, usePlayback } from './shared/audio-session.js';
 import { getDevice, isCoarse, onCoarseChange } from './shared/device.js';
 import { holdAwake } from './shared/wake-lock.js';
 
@@ -255,6 +255,12 @@ function sleepLater() {
 }
 
 function onPlay() {
+  // The system's Play button starts the file also while another tool shows, where nothing could stop it.
+  if (activeTab() !== 'signal-chain') {
+    player.pause();
+    return;
+  }
+  releaseMedia();
   say(null);
   if (getDevice().handheld) releaseScreen ??= holdAwake('signal-chain');
   wake();

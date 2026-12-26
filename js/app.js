@@ -169,7 +169,11 @@ function start() {
     services: {},
     settings,
     announce,
-    getAudioContext: () => import('./audio/context.js').then((m) => m.getSharedContext(ctx.settings.snapshot())),
+    getAudioContext: async () => {
+      const ac = await (await import('./audio/context.js')).getSharedContext(ctx.settings.snapshot());
+      ctx.services.session?.watch(ac);
+      return ac;
+    },
     /** status of every FEATURES entry once known: 'loaded' | 'broken' */
     features,
     /** @type {Promise<void>} settles when every feature's install and mount have run */

@@ -150,7 +150,11 @@ export function watchContext(ctx, watcher) {
  */
 const ANCHOR = Object.freeze({ android: true, ios: false });
 
-/** @typedef {{ title: string, onPlay?: () => void, onPause?: () => void, onNext?: () => void, onPrevious?: () => void }} MediaClaim */
+/**
+ * @typedef {{ title: string, onPlay?: () => void, onPause?: () => void, onStop?: () => void, onNext?: () => void,
+ *             onPrevious?: () => void }} MediaClaim
+ *  onPause: the user's Pause button; onStop: a call or another app has stopped the silent element (without it: onPause)
+ */
 
 /** The claim that the controls belong to: the one that played last. @type {MediaClaim|null} */
 let owner = null;
@@ -190,7 +194,7 @@ function makeAnchor() {
     note('media', 'paused by the system');
     wanted = false;
     pausedBySystem = true;
-    owner?.onPause?.();
+    (owner?.onStop ?? owner?.onPause)?.();
   });
   el.addEventListener('play', () => {
     if (wanted || el.paused) return;
@@ -228,19 +232,26 @@ function setOwner(claim) {
   }
 }
 
+/** An audible `<audio>` of the page plays: the media controls leave the last claim, and the browser works them for it. */
+export function releaseMedia() {
+  if (!owner) return;
+  showState('none');
+  setOwner(null);
+}
+
 /**
  * Show a title with Play, Pause, Next and Previous in the media controls of the system. The controls follow the claim
  * that played last. Call `setState('playing')` in the user's tap. Does nothing on desktop and where `ANCHOR` is off.
  * @param {MediaClaim} o
  * @returns {{ setState(state: 'playing'|'paused'|'none'): void, setTitle(title: string): void, release(): void }}
  */
-export function claimMedia({ title, onPlay, onPause, onNext, onPrevious }) {
+export function claimMedia({ title, onPlay, onPause, onStop, onNext, onPrevious }) {
   const { ios, android } = getDevice();
   if (!globalThis.navigator?.mediaSession || !((android && ANCHOR.android) || (ios && ANCHOR.ios))) {
     return { setState() {}, setTitle() {}, release() {} };
   }
   /** @type {MediaClaim} */
-  const claim = { title, onPlay, onPause, onNext, onPrevious };
+  const claim = { title, onPlay, onPause, onStop, onNext, onPrevious };
   return {
     setState(state) {
       if (owner !== claim) {
@@ -254,9 +265,7 @@ export function claimMedia({ title, onPlay, onPause, onNext, onPrevious }) {
       if (owner === claim) globalThis.navigator.mediaSession.metadata = new MediaMetadata({ title: text });
     },
     release() {
-      if (owner !== claim) return;
-      showState('none');
-      setOwner(null);
+      if (owner === claim) releaseMedia();
     },
   };
 }

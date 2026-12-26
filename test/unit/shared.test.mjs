@@ -536,13 +536,13 @@ describe('audio-session.js: media controls', () => {
       URL: class extends URL { static createObjectURL(/** @type {Blob} */ b) { blobs.push(b); return `blob:${blobs.length}`; } },
     });
     setDevice(readDevice(device));
-    const { claimMedia } = await load('audio-session.js');
+    const { claimMedia, releaseMedia } = await load('audio-session.js');
     /** @type {string[]} */ const seen = [];
     const claim = (/** @type {string} */ title) => claimMedia({
       title, onPlay: () => seen.push(`${title}: play`), onPause: () => seen.push(`${title}: pause`),
       onNext: () => seen.push(`${title}: next`), onPrevious: () => seen.push(`${title}: previous`),
     });
-    return { mediaSession, handlers, elements, blobs, claim, seen };
+    return { mediaSession, handlers, elements, blobs, claim, claimMedia, releaseMedia, seen };
   }
 
   test('Android: title, buttons and a silent looping element while it plays', async () => {
@@ -591,6 +591,29 @@ describe('audio-session.js: media controls', () => {
     elements[0].play();
     await settle();
     assert.deepEqual(seen, ['Song: pause', 'Song: play'], 'a start after the app’s own pause is a remote Play');
+  });
+
+  test('a tool can tell that stop from the user’s Pause', async () => {
+    const { handlers, elements, claimMedia, seen } = await mediaRig(DEVICES.androidPhone);
+    claimMedia({ title: 'Song', onPause: () => seen.push('pause'), onStop: () => seen.push('stop') }).setState('playing');
+    await settle();
+    handlers.pause();
+    elements[0].pause();
+    await settle();
+    assert.deepEqual(seen, ['pause', 'stop']);
+  });
+
+  test('an audible element of the page gets the controls', async () => {
+    const { mediaSession, handlers, elements, claim, releaseMedia } = await mediaRig(DEVICES.androidPhone);
+    releaseMedia();
+    assert.equal(mediaSession.playbackState, 'none');
+    const song = claim('Song');
+    song.setState('playing');
+    song.setState('paused');
+    releaseMedia();
+    assert.deepEqual([mediaSession.metadata, mediaSession.playbackState, handlers.play, handlers.pause, elements[0].paused], [null, 'none', null, null, true]);
+    song.setState('playing');
+    assert.equal(mediaSession.metadata.title, 'Song');
   });
 
   test('the controls belong to the claim that played last', async () => {

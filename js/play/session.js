@@ -51,6 +51,7 @@ import { median } from '../dsp/stats.js';
 import { PlaybackEngine } from '../engine/engine.js';
 import { wasReported } from '../import/pipeline.js';
 import { onLockAsked } from '../lock.js';
+import { sessionActive } from '../ui/host-tab.js';
 import { getWorker } from '../util/worker-pool.js';
 import { savePlace, savedPlace } from './restore.js';
 
@@ -313,7 +314,8 @@ export class SongSession extends EventTarget {
   /** @type {string} */ #lastTransport = '';
   /** Bytes of the stems in memory. */ #heldBytes = 0;
   /** Tells the importer that they are gone. */ #letGo = () => {};
-  /** Ends the watch on the audio context of `#engine`. */
+  /** The audio context that `watch()` follows. @type {AudioContext|null} */ #watched = null;
+  /** Ends that. */
   #unwatch = () => {};
   /** The media controls of Android. @type {ReturnType<typeof claimMedia>} */
   #media;
@@ -331,9 +333,12 @@ export class SongSession extends EventTarget {
   constructor(ctx) {
     super();
     this.#ctx = ctx;
-    const cue = (/** @type {string} */ name) => () => emit(ctx.bus, EV.CUE, { cue: name, phase: 'tap', time: performance.now(), source: 'media' });
+    // The buttons stay while another tool shows, where the song must not start: nothing there shows or stops it.
+    const here = (/** @type {() => void} */ fn) => () => { if (sessionActive()) fn(); };
+    const cue = (/** @type {string} */ name) => here(() => emit(ctx.bus, EV.CUE, { cue: name, phase: 'tap', time: performance.now(), source: 'media' }));
     this.#media = claimMedia({
-      title: '', onPlay: () => { void this.play(); }, onPause: () => this.pause(), onNext: cue('next'), onPrevious: cue('previous'),
+      title: '', onPlay: here(() => { void this.play(); }), onPause: () => this.pause(), onStop: () => this.#onMediaStop(),
+      onNext: cue('next'), onPrevious: cue('previous'),
     });
   }
 
@@ -454,8 +459,14 @@ export class SongSession extends EventTarget {
 
   // ------------------------------------------------------------------ the audio context (§15.6)
 
-  /** Follow what the system does to the context of the engine. @param {AudioContext} ac */
-  #watch(ac) {
+  /**
+   * Follow what the system does to the shared context, also while no song is open: the Test bench uses it then.
+   * @param {AudioContext} ac
+   */
+  watch(ac) {
+    if (ac === this.#watched) return;
+    this.#unwatch();
+    this.#watched = ac;
     /** The last stop was for a switch of the output: neither it nor the start after it comes from the system. */
     let switched = false;
     const off = watchContext(ac, {
@@ -470,7 +481,8 @@ export class SongSession extends EventTarget {
       onRemotePlay: () => {
         if (switched) return;
         this.#outputOld = false; // the context has just started
-        void this.play({ countIn: false });
+        if (sessionActive()) void this.play({ countIn: false });
+        else void sleepSharedContext();
       },
     });
     const onState = () => {
@@ -484,7 +496,30 @@ export class SongSession extends EventTarget {
     this.#unwatch = () => {
       off();
       ac.removeEventListener('statechange', onState);
+      this.#watched = null;
     };
+    onState();
+  }
+
+  /**
+   * Android: a call or another app has taken the sound from the page, while the context runs on. It is put to sleep, so
+   * that whatever wakes it next also ends the state that is told here.
+   */
+  #onMediaStop() {
+    const refused = this.#isStarting; // Play was pressed during the call
+    this.#starting = null;
+    this.#engine?.halt();
+    this.#media.setState('paused');
+    if (refused) this.#block();
+    else this.#setAudioLife({ state: 'interrupted' });
+    void sleepSharedContext();
+  }
+
+  /** A Play found the audio taken. */
+  #block() {
+    this.#setStatus(BLOCKED);
+    this.#ctx.announce(BLOCKED);
+    this.#setAudioLife({ state: 'blocked' });
   }
 
   /**
@@ -569,16 +604,22 @@ export class SongSession extends EventTarget {
       // Not awaited: the nodes go with their context, and on one that stands still they never answer.
       engine?.dispose().catch(() => {});
       await closeSharedContext();
+      this.#setAudioLife({ state: 'running', restarted: true });
     });
-    try {
-      if (this.#wanted) await this.open(this.#wanted);
-    } catch (e) {
-      if (!wasReported(e)) this.#error('Could not restart the audio', e);
-      return false;
+    if (this.#wanted) {
+      const opened = this.open(this.#wanted);
+      const gen = this.#gen;
+      try {
+        await opened;
+      } catch (e) {
+        if (!wasReported(e)) this.#error('Could not restart the audio', e);
+        // An open that fails at its first checks leaves the song as it was, but nothing plays it any more.
+        if (!this.#engine && gen === this.#gen) await this.close();
+        return false;
+      }
     }
     this.#setStatus(RESTARTED);
     this.#ctx.announce(RESTARTED);
-    this.#setAudioLife({ state: 'running', restarted: true });
     return true;
   }
 
@@ -639,11 +680,11 @@ export class SongSession extends EventTarget {
    * @returns {Promise<void>}
    */
   close() {
-    const gen = ++this.#gen;
+    this.#gen += 1;
     this.#wanted = null;
     for (const w of this.#idleWaiters.splice(0)) w();
     this.#cancelRepair?.();
-    return this.#enqueue(() => this.#close(gen));
+    return this.#enqueue(() => this.#close());
   }
 
   /** @param {string} text */
@@ -668,7 +709,7 @@ export class SongSession extends EventTarget {
           stems: [...STEMS_6], instrumentStem: instrument, settings: this.#ctx.settings, bus: this.#ctx.bus,
         });
         this.#wireEngine(engine);
-        this.#watch(ac);
+        this.watch(ac);
         this.#engine = engine;
         return engine;
       })();
@@ -888,14 +929,12 @@ export class SongSession extends EventTarget {
     }
   }
 
-  /** @param {number} gen */
-  async #close(gen) {
+  async #close() {
     const songId = this.#songId;
     if (!songId) return;
     this.#rememberPosition();
     this.#flushPersist();
     this.#unpublish(songId);
-    if (gen !== this.#gen) return;
     await this.#release();
   }
 
@@ -1257,9 +1296,7 @@ export class SongSession extends EventTarget {
       const state = await ensureRunning(ac);
       if (this.#starting !== start || this.#ready() !== engine) return null;
       if (state !== 'running') {
-        this.#setStatus(BLOCKED);
-        this.#ctx.announce(BLOCKED);
-        this.#setAudioLife({ state: 'blocked' });
+        this.#block();
         return null;
       }
       const ci = countIn === undefined ? this.#ctx.store.get('countIn') : countIn;

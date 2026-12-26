@@ -71,6 +71,15 @@ class FakeContext extends EventTarget {
   }
 }
 
+/** The silent element of Android. @type {any} */
+let anchor = null;
+/** A call or another app takes the sound: Chrome pauses the element, and the context runs on. */
+const loseSound = async () => {
+  anchor.paused = true;
+  anchor.dispatchEvent(new Event('pause'));
+  await settle();
+};
+
 /** The media controls: what the system shows, and its buttons. */
 const media = {
   /** @type {{ title: string }|null} */ metadata: null, playbackState: 'none',
@@ -80,7 +89,12 @@ const media = {
 
 for (const [name, value] of Object.entries({
   MediaMetadata: class { constructor(/** @type {any} */ o) { Object.assign(this, o); } },
-  Audio: class extends EventTarget { async play() {} pause() {} },
+  Audio: class extends EventTarget {
+    paused = true;
+    constructor() { super(); anchor = this; }
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+  },
   addEventListener: page.addEventListener.bind(page),
   // Node takes a boolean third argument here for no capture.
   removeEventListener: (/** @type {string} */ type, /** @type {any} */ fn, /** @type {any} */ capture) => page.removeEventListener(type, fn, { capture }),
@@ -522,6 +536,35 @@ describe('the session and the system', () => {
     assert.equal(rig.ac.suspends, 0, 'the latency was read at this start');
   });
 
+  test('that button starts nothing while another tool shows', async (t) => {
+    const rig = await sessionRig(t);
+    await rig.playing();
+    rig.ac.become('suspended');
+    /** @type {any} */ (globalThis).location.hash = '#mixer';
+    const { now } = performance;
+    t.mock.method(performance, 'now', () => now.call(performance) + 5000);
+    rig.ac.become('running');
+    await settle();
+    assert.deepEqual([rig.engine.count('play'), rig.ac.state], [1, 'suspended']);
+  });
+
+  test('the Test bench without a song: a call is told, and the context sleeps after 45 seconds', async (t) => {
+    const rig = await sessionRig(t);
+    const ac = await rig.ctx.getAudioContext();
+    rig.session.watch(ac);
+    ac.become('running');
+    ac.become('interrupted');
+    ac.become('running');
+    assert.deepEqual(rig.life, [{ state: 'interrupted' }, { state: 'running' }]);
+    mock.timers.tick(45000);
+    await settle();
+    assert.equal(ac.state, 'suspended');
+    await rig.session.open('a');
+    await wakeSharedContext();
+    ac.become('interrupted');
+    assert.equal(rig.life.length, 3, 'one watch for each context');
+  });
+
   test('a Play that had not started yet ends with the stop, and the next one works', async (t) => {
     const rig = await sessionRig(t);
     await rig.session.open('a');
@@ -777,6 +820,49 @@ describe('the media controls of Android', () => {
     assert.equal(media.playbackState, 'paused');
   });
 
+  test('a call pauses the song as a stop by the system; the next Play that works ends that', async (t) => {
+    setDevice(DEVICES.android);
+    const rig = await sessionRig(t);
+    await rig.playing();
+    await loseSound();
+    assert.deepEqual([rig.session.playing, rig.engine.count('halt'), rig.engine.count('pause')], [false, 1, 0]);
+    assert.deepEqual(rig.life, [{ state: 'interrupted' }]);
+    assert.deepEqual([media.playbackState, rig.ac.state], ['paused', 'suspended']);
+    await tap();
+    assert.equal(rig.ac.state, 'suspended', 'only Play wakes it');
+    await rig.session.play();
+    assert.equal(rig.session.playing, true);
+    assert.deepEqual(rig.life.at(-1), { state: 'running' });
+  });
+
+  test('a Play during the call says why it is silent', async (t) => {
+    setDevice(DEVICES.android);
+    const rig = await sessionRig(t);
+    await rig.session.open('a');
+    rig.engine.play = () => new Promise(() => {}); // it still starts when the system takes the sound back
+    void rig.session.play();
+    await settle();
+    await loseSound();
+    delete rig.engine.play;
+    assert.deepEqual([rig.session.status, rig.said, rig.life], [BLOCKED, [BLOCKED], [{ state: 'blocked' }]]);
+    assert.equal(media.playbackState, 'paused');
+    await rig.session.play();
+    assert.deepEqual([rig.session.playing, rig.session.status, rig.life.at(-1)], [true, '', { state: 'running' }]);
+  });
+
+  test('while another tool shows, the buttons start no song and send no cue', async (t) => {
+    setDevice(DEVICES.android);
+    const rig = await sessionRig(t);
+    /** @type {any[]} */ const cues = [];
+    on(rig.bus, EV.CUE, (d) => cues.push(d));
+    await rig.playing();
+    rig.session.pause();
+    /** @type {any} */ (globalThis).location.hash = '#signal-chain';
+    for (const name of ['play', 'nexttrack', 'previoustrack']) media.buttons[name]?.();
+    await settle();
+    assert.deepEqual([rig.engine.count('play'), cues], [1, []]);
+  });
+
   test('an iPhone shows nothing', async (t) => {
     const rig = await sessionRig(t);
     await rig.playing();
@@ -840,6 +926,19 @@ describe('restartAudio()', () => {
     assert.deepEqual(ended, ['take, running', 'calibration, running', 'Follow mode, running']);
   });
 
+  test('a song that does not open again is closed, and the old latency does not count any more', async (t) => {
+    const rig = await sessionRig(t);
+    await rig.playing();
+    rig.session.pause();
+    rig.manifests.get('a').separation.status = 'failed';
+    const done = rig.session.restartAudio();
+    await settle();
+    mock.timers.tick(1000);
+    assert.equal(await done, false);
+    assert.deepEqual(rig.life, [{ state: 'running', restarted: true }]);
+    assert.deepEqual([rig.errors.length, rig.session.loaded, rig.session.songId, rig.session.heldBytes()], [1, false, null, 0]);
+  });
+
   test('without a song it only makes room for a new context', async (t) => {
     const rig = await sessionRig(t);
     await getSharedContext();
@@ -864,6 +963,16 @@ describe('memory', () => {
     await rig.session.close();
     assert.equal(rig.session.heldBytes(), 0);
     assert.deepEqual(seen, [0, STEM_BYTES, 0, STEM_BYTES, 0]);
+  });
+
+  test('a song that closes for one that does not open lets its stems go', async (t) => {
+    const rig = await sessionRig(t);
+    await rig.session.open('a');
+    rig.manifests.get('b').separation.status = 'failed';
+    const closed = rig.session.close();
+    await assert.rejects(rig.session.open('b'));
+    await closed;
+    assert.deepEqual([rig.session.songId, rig.session.heldBytes()], [null, 0]);
   });
 
   test('a phone repairs the analysis before it loads the stems', async (t) => {
