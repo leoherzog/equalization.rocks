@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 import { createStore } from '../../js/state/store.js';
 import { installWakeLock } from '../../js/ui/wake-lock.js';
+import { readDevice, setDevice } from '../../shared/device.js';
 
 const settle = () => new Promise((r) => { setTimeout(r, 5); });
 const GLOBALS = ['navigator', 'document', 'addEventListener', 'removeEventListener'];
@@ -126,6 +127,28 @@ describe('installWakeLock', () => {
     await r.play('stopped');
     await new Promise((res) => { setTimeout(res, 80); });
     assert.equal(r.held, 0, 'after the time');
+  });
+
+  test('the device says how long: 5 minutes on an iPhone, no time on a computer', async (t) => {
+    t.after(() => setDevice(null));
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const later = () => new Promise((res) => { setImmediate(res); });
+    for (const [ios, ms] of /** @type {const} */ ([[true, 300000], [false, 0]])) {
+      setDevice(readDevice({ CSS: { supports: () => ios } }));
+      const store = createStore({ transport: { state: 'playing' }, imports: {} });
+      let held = 0;
+      installWakeLock({ store }, { hold: () => { held += 1; return () => { held -= 1; }; } });
+      store.set('transport', { state: 'count-in' });
+      await later();
+      store.set('transport', { state: 'stopped' });
+      await later();
+      if (ms) {
+        t.mock.timers.tick(ms - 1);
+        assert.equal(held, 1, 'just before the end');
+        t.mock.timers.tick(1);
+      }
+      assert.equal(held, 0);
+    }
   });
 });
 

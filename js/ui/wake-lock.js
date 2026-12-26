@@ -28,10 +28,12 @@ export function installWakeLock({ store }, { hold = holdAwake, afterStopMs = get
         timer = null;
         release ??= hold(path);
       } else if (release && timer === null) {
-        timer = setTimeout(() => {
+        const end = () => {
           release?.();
           release = timer = null;
-        }, afterMs);
+        };
+        if (afterMs) timer = setTimeout(end, afterMs);
+        else end();
       }
     });
   }
