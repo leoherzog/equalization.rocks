@@ -138,11 +138,13 @@ describe('importPlan and downloadQuestion', () => {
   test('each answer names the size of its own missing files', () => {
     const size = (...ids) => `${Math.round(ids.reduce((sum, id) => sum + MODELS[id].bytes, 0) / 1e6)}`;
     const analysis = ['beatthis', 'linkseg', 'chordmini', 'cqtplan'];
-    const labels = (missing, rung = 'cpu6') => downloadQuestion({ missing, rung, modelForRung: policy.modelForRung })?.map((o) => o.label.replace(/[.]\d+/, ''));
+    const ask = (missing, rung = 'cpu6', ways = rung ? ['cpu6', 'cpu4'] : [null]) => downloadQuestion({ missing, rung, ways, modelForRung: policy.modelForRung });
+    const labels = (...o) => ask(...o)?.map((way) => way.label.replace(/[.]\d+/, ''));
     assert.deepEqual(labels([...analysis, 'htdemucs6s', 'scnet4']),
       [`Six stems (${size(...analysis, 'htdemucs6s')} MB)`, `Four stems (${Math.floor(Number(size(...analysis, 'scnet4')))} MB)`]);
-    assert.deepEqual(downloadQuestion({ missing: ['scnet4'], rung: 'cpu4', modelForRung: policy.modelForRung }).map((o) => [o.rung, o.hint]),
-      [['cpu6', undefined], ['cpu4', 'Guitar and piano stay together in Other.']]);
+    assert.deepEqual(ask(['scnet4'], 'cpu4').map((o) => [o.rung, o.label, o.hint]),
+      [['cpu6', 'Six stems', undefined], ['cpu4', 'Four stems (13 MB)', 'Guitar and piano stay together in Other.']]);
+    assert.deepEqual(labels([], 'cpu6', ['cpu4']), ['Four stems'], 'no space for six');
     assert.equal(labels(['scnet4']), undefined, 'the model of this way is there');
     assert.equal(labels(analysis, null).length, 1, 'nothing is separated: one way');
     assert.equal(labels([]), undefined);
@@ -275,7 +277,7 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
         await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'done', modelId));
         return { followerRef: null };
       },
-      async [OP.AN_FOLLOWER_REF]({ stem, modelId }) { return { followerRef: { sr: 44100, featureVersion: 1, modelId, stem, file: 'x' } }; },
+      async [OP.AN_FOLLOWER_REF]({ stem, modelId }) { w.hooks.followerRef?.(); return { followerRef: { sr: 44100, featureVersion: 1, modelId, stem, file: 'x' } }; },
     };
     const client = {
       closed: false,
@@ -369,8 +371,9 @@ describe('an import on a phone', { concurrency: false }, () => {
     p.importer.importFile(song());
     await until('the question', () => p.job()?.question);
     assert.deepEqual(p.w.ops, []);
-    const { options, mobileData } = p.job().question;
-    assert.deepEqual([options.map((o) => o.rung), mobileData], [['cpu6', 'cpu4'], false]);
+    const { options, text } = p.job().question;
+    assert.deepEqual([options.map((o) => o.rung), text], [['cpu6', 'cpu4'], 'Session Musician has to download its models once.']);
+    assert.equal(p.job().status, 'paused', 'the screen may go off');
     p.importer.answer(p.job().jobId, 'cpu4');
     await p.importer.whenIdle();
     assert.equal(p.stored.get(LS.rung), 'cpu4');
@@ -621,6 +624,23 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual(p.store.get('library').map((r) => r.status), ['ready', 'ready']);
   });
 
+  test('models that are gone are asked for before the analysis of the open song too', async () => {
+    const missing = [];
+    const p = await page({ missing });
+    await finish(p);
+    const { songId } = p.row();
+    await p.songs.patch(songId, { analysis: { stageB: 'failed' } });
+    missing.push('chordmini');
+    const ops = p.w.ops.length;
+    const repair = p.importer.repair(songId);
+    await until('the question', () => p.job()?.question);
+    assert.deepEqual(p.job().question.options.map((o) => o.label), ['Continue (17 MB)']);
+    assert.deepEqual(p.w.alerts, ['The analysis of “a” needs a download. Go on with it in Songs.']);
+    assert.equal(p.w.ops.length, ops);
+    p.importer.answer(p.job().jobId, null);
+    assert.deepEqual((await repair).ran, ['stage-b']);
+  });
+
   test('memory runs out: at once the lighter model in a new worker, and it is remembered', async () => {
     const p = await page();
     p.w.hooks.segment = (k, modelId) => { if (k === 2 && modelId === 'htdemucs6s') throw Object.assign(new Error('low'), { name: 'LowMemoryError' }); };
@@ -771,15 +791,39 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.equal(p.job().error, 'Not enough storage. Delete a song and choose the file again.');
   });
 
-  test('too little space is told before the question, except in WebKit, which only guesses it', async () => {
-    const p = await page({ over: { webkit: false }, missing: ALL, quota: 200e6 });
-    p.importer.importFile(song());
-    await until('the end', () => p.job()?.status === 'failed');
-    assert.deepEqual([p.job().error, p.w.ops], ['Not enough storage. Delete a song and press Resume.', []]);
-    const safari = await page({ missing: ALL, quota: 200e6 });
-    safari.importer.importFile(song());
-    await until('the question', () => safari.job()?.question);
-    await safari.importer.cancelAll();
+  test('a full disk in the analysis of a song that is ready: the text names no button that is not there', async () => {
+    const p = await page();
+    await finish(p);
+    p.w.hooks.followerRef = () => { throw Object.assign(new Error('x'), { name: 'QuotaExceededError' }); };
+    await assert.rejects(p.importer.repair(p.row().songId, { stem: 'bass' }));
+    assert.equal(p.job().error, 'Not enough storage. Delete a song and open this one again.');
+  });
+
+  test('only what fits is offered, and too little space is told before the question; not in WebKit, which only guesses it', async () => {
+    const asked = async (o) => {
+      const p = await page({ missing: ALL, ...o });
+      p.importer.importFile(song());
+      await until('the question or the end', () => p.job()?.question || p.job()?.status === 'failed');
+      const { question, error } = p.job();
+      const options = question?.options.map((way) => way.rung);
+      assert.deepEqual(p.w.ops, []);
+      return { p, error, options, text: question?.text };
+    };
+    const over = { webkit: false };
+    const all = 'Session Musician has to download its models once.';
+    // Six stems of a second need 247 MB, four 43 MB.
+    const { p, ...four } = await asked({ over, quota: 150e6 });
+    assert.deepEqual(four, { error: undefined, options: ['cpu4'], text: `There is not enough storage for six stems. ${all}` });
+    p.importer.answer(p.job().jobId, 'cpu4');
+    await p.importer.whenIdle();
+    assert.deepEqual([(await p.songs.get(p.row().songId)).separation.modelId, p.stored.get(LS.rung)], ['scnet4', undefined], 'no choice to keep');
+    const six = new Map([[LS.rung, 'cpu6']]);
+    assert.deepEqual((await asked({ over, quota: 150e6, stored: six })).options, ['cpu4'], 'also with an older answer');
+    assert.deepEqual((await asked({ over, quota: 300e6 })).options, ['cpu6', 'cpu4']);
+    assert.deepEqual((await asked({ over, quota: 30e6 })).error,
+      'Not enough storage: this song needs 43 MB, and 30 MB are free. Delete a song and press Resume.');
+    const safari = await asked({ quota: 30e6 });
+    assert.deepEqual([safari.options, safari.text], [['cpu6', 'cpu4'], all]);
   });
 
   test('another tab takes over: the segment is saved, and nothing of the import is removed', async () => {

@@ -167,21 +167,26 @@ export function importPlan({ tier, needSep, needA }) {
 }
 
 /**
- * The question before the first download: the ways to go on, each with the size of its missing files.
- * @param {{ missing: ModelId[], rung: SepRung|null, modelForRung: (rung: SepRung) => ModelId }} o rung: null when nothing is separated
- * @returns {{ rung: SepRung|null, label: string, hint?: string }[]|null} null when nothing has to be downloaded
+ * The size of the missing files that a way to go on needs.
+ * @param {ModelId[]} missing @param {SepRung|null} way null when nothing is separated @param {(rung: SepRung) => ModelId} modelForRung
  */
-export function downloadQuestion({ missing, rung, modelForRung }) {
-  const bytes = (/** @type {SepRung|null} */ way) => missing
-    .filter((id) => ANALYSIS_MODELS.includes(id) || (way && id === modelForRung(way)))
-    .reduce((sum, id) => sum + MODELS[id].bytes, 0);
-  if (!bytes(rung)) return null;
-  const size = (/** @type {SepRung|null} */ way) => fmtBytes(bytes(way));
-  if (!rung) return [{ rung, label: `Continue (${size(rung)})` }];
-  return [
-    { rung: 'cpu6', label: `Six stems (${size('cpu6')})` },
-    { rung: 'cpu4', label: `Four stems (${size('cpu4')})`, hint: 'Guitar and piano stay together in Other.' },
-  ];
+const missingBytes = (missing, way, modelForRung) => missing
+  .filter((id) => ANALYSIS_MODELS.includes(id) || (way && id === modelForRung(way)))
+  .reduce((sum, id) => sum + MODELS[id].bytes, 0);
+
+/**
+ * The question before the first download: the ways to go on, each with the size of its missing files.
+ * @param {{ missing: ModelId[], rung: SepRung|null, ways: (SepRung|null)[], modelForRung: (rung: SepRung) => ModelId }} o
+ *  rung: the way without a question; ways: those that fit on the disk
+ * @returns {{ rung: SepRung|null, bytes: number, label: string, hint?: string }[]|null} null when `rung` fits and has all its files
+ */
+export function downloadQuestion({ missing, rung, ways, modelForRung }) {
+  if (ways.includes(rung) && !missingBytes(missing, rung, modelForRung)) return null;
+  return ways.map((way) => {
+    const bytes = missingBytes(missing, way, modelForRung);
+    const label = `${!way ? 'Continue' : way === 'cpu6' ? 'Six stems' : 'Four stems'}${bytes ? ` (${fmtBytes(bytes)})` : ''}`;
+    return { rung: way, bytes, label, ...(way === 'cpu4' && { hint: 'Guitar and piano stay together in Other.' }) };
+  });
 }
 
 /** Write a file above 1 MB in the io worker. @param {string[]} path @param {ArrayBuffer|Blob} data */
@@ -229,7 +234,7 @@ export const wasReported = (e) => e instanceof Object && reported.has(e);
  *   anStage: string, fn?: (opts: {signal: AbortSignal}) => any, result?: any, stem?: StemName|null,
  *   received?: Promise<InboxEntry|null>, inbox?: InboxEntry|null, bytes?: ArrayBuffer[],
  *   waiting?: string|null, idle?: boolean, note?: string, reload?: boolean, onSaved?: () => void,
- *   question?: { options: NonNullable<ReturnType<typeof downloadQuestion>>, mobileData: boolean }|null,
+ *   question?: { text: string, options: NonNullable<ReturnType<typeof downloadQuestion>> }|null,
  *   answer?: (rung: SepRung|null) => void, pace?: { at: number, first: number, last: number[] }|null,
  *   promise: Promise<any>, resolve: (v: any) => void, reject: (e: any) => void,
  *   ended: Promise<void>, end: () => void, startedAt: number,
@@ -896,9 +901,11 @@ export class ImportPipeline extends EventTarget {
 
   /** What the user reads. A full disk has one name in every browser (js/storage/opfs.js). @param {Job} job @param {unknown} error */
   #errorText(job, error) {
-    if (/** @type {any} */ (error)?.name !== 'QuotaExceededError') return messageOf(error);
-    const next = job.songId && this.#libraryRow(job.songId) ? 'press Resume' : job.inbox ? 'press Continue' : 'choose the file again';
-    return `Not enough storage. Delete a song and ${next}.`;
+    const { name, sizes } = /** @type {any} */ (error) ?? {};
+    if (name !== 'QuotaExceededError') return messageOf(error);
+    const next = job.kind === 'repair' || job.kind === 'regrid' ? 'open this one again'
+      : job.songId && this.#libraryRow(job.songId) ? 'press Resume' : job.inbox ? 'press Continue' : 'choose the file again';
+    return `Not enough storage${sizes ? `: ${sizes}` : ''}. Delete a song and ${next}.`;
   }
 
   /** Dismiss failed jobs that a new job replaces. @param {(job: Job) => boolean} which */
@@ -987,7 +994,8 @@ export class ImportPipeline extends EventTarget {
   #snapshot(job) {
     return {
       // 'paused' lets the screen go off (js/ui/wake-lock.js); while a song plays, that holds it.
-      jobId: job.id, kind: job.kind, status: job.status === 'running' && ['playing', 'open'].includes(job.waiting ?? '') ? 'paused' : job.status,
+      jobId: job.id, kind: job.kind,
+      status: job.status === 'running' && (job.question || ['playing', 'open'].includes(job.waiting ?? '')) ? 'paused' : job.status,
       fileName: job.fileName, title: job.title, songId: job.songId, inboxId: job.inbox?.id ?? null,
       stage: job.stage, value: job.value ?? 0, max: job.max ?? 1, label: job.label ?? '',
       stages: Object.fromEntries(STAGES.map((s) => [s, { ...job.stages[s] }])),
@@ -1508,44 +1516,80 @@ export class ImportPipeline extends EventTarget {
   async #askDownload(job, s) {
     if (s.needSep) s.rung = this.#rung();
     if (!this.#device.limits.askDownload) return;
+    const { rung } = s;
     const { modelForRung } = this.#policy;
     const missing = await this.#missingModels([
-      ...(s.rung ? /** @type {ModelId[]} */ ([modelForRung('cpu6'), modelForRung('cpu4')]) : []),
+      ...(rung ? /** @type {ModelId[]} */ ([modelForRung('cpu6'), modelForRung('cpu4')]) : []),
       ...(s.needA ? ANALYSIS_MODELS : CHORD_MODELS),
     ]);
-    if (!this.#device.webkit) await this.#checkSpace(s, missing);
-    const options = downloadQuestion({ missing, rung: s.rung, modelForRung });
-    if (!options || (s.rung && this.#choice())) return;
+    const choice = rung && this.#choice();
+    const ways = await this.#waysThatFit(s, missing, !rung ? [null] : choice === 'cpu4' ? [choice] : ['cpu6', 'cpu4']);
+    const options = downloadQuestion({ missing, rung, ways, modelForRung });
+    if (!options || (choice && ways.includes(rung))) return;
+    s.rung = await this.#ask(job, options, rung && !ways.includes('cpu6') ? 'There is not enough storage for six stems.' : '');
+    if (s.rung && ways.length > 1) this.#choose(s.rung);
+  }
+
+  /**
+   * Those of the ways to go on for whose missing models and stems there is space. In WebKit, whose numbers are estimates, all.
+   * @param {ImportState} s @param {ModelId[]} missing @param {(SepRung|null)[]} ways
+   */
+  async #waysThatFit(s, missing, ways) {
+    const { usage, quota } = await this.#opfs.usage();
+    if (!quota || this.#device.webkit) return ways;
+    const { modelForRung } = this.#policy;
+    const begun = await this.#opfs.dirSize([...this.#songs.paths(s.songId).dir, 'stems']);
+    const need = (/** @type {SepRung|null} */ way) => missingBytes(missing, way, modelForRung)
+      + (way ? Math.max(0, stemsForModel(modelForRung(way)).length * s16Bytes(s.frames, 2) - begun) : 0);
+    const free = Math.max(0, quota - usage);
+    const fit = ways.filter((way) => need(way) <= free);
+    if (fit.length) return fit;
+    const sizes = `this song needs ${fmtBytes(Math.min(...ways.map(need)))}, and ${fmtBytes(free)} are free`;
+    throw Object.assign(new DOMException(sizes, 'QuotaExceededError'), { sizes });
+  }
+
+  /**
+   * The question for the analysis of a song that is open. The user is in Play then, so a message leads to it.
+   * @param {Job} job @param {ModelId[]} ids what the analysis needs
+   */
+  async #askModels(job, ids) {
+    if (!this.#device.limits.askDownload) return;
+    const { modelForRung } = this.#policy;
+    const options = downloadQuestion({ missing: await this.#missingModels(ids), rung: null, ways: [null], modelForRung });
+    if (!options) return;
+    emit(this.#ctx.bus, EV.ERROR, { message: `The analysis of “${job.title}” needs a download. Go on with it in Songs.`, fatal: false });
+    await this.#ask(job, options);
+  }
+
+  /**
+   * Show a question in the job's card and wait for the answer.
+   * @param {Job} job @param {NonNullable<ReturnType<typeof downloadQuestion>>} options @param {string} [why]
+   * @returns {Promise<SepRung|null>}
+   */
+  async #ask(job, options, why = '') {
+    const { signal } = job.ctrl;
+    const before = job.stages.model;
     const answer = Promise.withResolvers();
     job.answer = answer.resolve;
-    const cancel = () => answer.reject(job.ctrl.signal.reason);
-    job.ctrl.signal.addEventListener('abort', cancel, { once: true });
-    job.question = { options, mobileData: /** @type {any} */ (navigator).connection?.type === 'cellular' };
+    const cancel = () => answer.reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    const download = options.some((o) => o.bytes);
+    const mobileData = download && /** @type {any} */ (navigator).connection?.type === 'cellular';
+    const text = [why, download && 'Session Musician has to download its models once.', mobileData && 'You are on mobile data.'].filter(Boolean).join(' ');
+    job.question = { text, options };
     this.#stage(job, 'model', { state: 'paused', value: 0, label: 'Waiting for your answer' });
-    this.#ctx.announce(`“${job.title}” needs a download. Choose how to go on.`);
+    this.#ctx.announce(`“${job.title}” waits for your answer. ${text}`);
     // The open song may use the device meanwhile.
     job.idle = true;
     if (this.#queue.some((j) => j.kind === 'repair' || j.kind === 'regrid')) this.#lend();
     try {
-      s.rung = await answer.promise;
+      return await answer.promise;
     } finally {
-      job.ctrl.signal.removeEventListener('abort', cancel);
+      signal.removeEventListener('abort', cancel);
       job.idle = false;
       job.question = null;
+      this.#stage(job, 'model', before);
     }
-    if (s.rung) this.#choose(s.rung);
-    this.#stage(job, 'model', { state: 'waiting', label: '' });
-  }
-
-  /** The missing models and all stems must fit. Not in WebKit, whose numbers are estimates. @param {ImportState} s @param {ModelId[]} missing */
-  async #checkSpace(s, missing) {
-    const { usage, quota } = await this.#opfs.usage();
-    if (!quota) return;
-    const models = missing.filter((id) => !s.rung || ANALYSIS_MODELS.includes(id) || id === this.#policy.modelForRung(s.rung));
-    const stems = s.needSep && s.rung ? stemsForModel(this.#policy.modelForRung(s.rung)).length : 0;
-    const begun = await this.#opfs.dirSize([...this.#songs.paths(s.songId).dir, 'stems']);
-    const need = models.reduce((sum, id) => sum + MODELS[id].bytes, 0) + stems * s16Bytes(s.frames, 2) - begun;
-    if (need > quota - usage) throw new DOMException(`${need} bytes needed, ${quota - usage} free`, 'QuotaExceededError');
   }
 
   /**
@@ -1927,6 +1971,10 @@ export class ImportPipeline extends EventTarget {
       if (!a) throw new Error(NO_ANALYSIS);
       return { songId, stageB: m.analysis.stageB, followerRef: null, ran };
     }
+    // No stem term (D28): stage B is a property of the song, and an instrument change needs only the
+    // follower reference below.
+    const needB = !a || m.analysis.stageB !== 'done' || a.stageB !== 'done' || a.inputs?.stemsModelId !== modelId;
+    if (needB) await this.#askModels(job, a ? CHORD_MODELS : ANALYSIS_MODELS);
     if (!a) {
       a = await this.#stageA(job, { songId, manifest: m, pcm: await this.#savedMix(job, m), frames: m.frames });
       ran.push('stage-a');
@@ -1935,9 +1983,6 @@ export class ImportPipeline extends EventTarget {
       this.#stage(job, 'analyze-a', { state: 'skipped', label: 'Already done' });
     }
     let b = { stageB: m.analysis.stageB, followerRef: /** @type {any} */ (null) };
-    // No stem term (D28): stage B is a property of the song, and an instrument change needs only the
-    // follower reference below.
-    const needB = ran.length > 0 || m.analysis.stageB !== 'done' || a?.stageB !== 'done' || a?.inputs?.stemsModelId !== modelId;
     if (needB) {
       b = await this.#stageB(job, m);
       ran.push('stage-b');
@@ -1970,7 +2015,9 @@ export class ImportPipeline extends EventTarget {
     const modelId = /** @type {any} */ (m.separation.modelId);
     const paths = this.#songs.paths(songId);
     if (!(await this.#mixOk(m))) throw new NeedsFileError(songId, m.fileName);
-    if (await this.#opfs.fileSize(paths.beatLogits) === null) {
+    const noBeats = await this.#opfs.fileSize(paths.beatLogits) === null;
+    await this.#askModels(job, noBeats ? ANALYSIS_MODELS : ['linkseg', ...CHORD_MODELS]);
+    if (noBeats) {
       // No cached logits (stage A never finished): a full stage A with the user's grid edits, then stage B.
       const a = await this.#stageA(job, { songId, manifest: m, pcm: await this.#savedMix(job, m), frames: m.frames });
       const b = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(songId)));

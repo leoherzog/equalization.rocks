@@ -444,8 +444,7 @@ class LibraryView {
     if (box.hidden === !question) return;
     box.hidden = !question;
     if (!question) return;
-    /** @type {HTMLElement} */ (box.querySelector('[data-field="question-text"]')).textContent =
-      `Session Musician has to download its models once.${question.mobileData ? ' You are on mobile data.' : ''}`;
+    /** @type {HTMLElement} */ (box.querySelector('[data-field="question-text"]')).textContent = question.text;
     /** @type {HTMLElement} */ (box.querySelector('ul')).replaceChildren(...question.options.map((/** @type {any} */ { rung, label, hint }) => {
       const li = document.createElement('li');
       li.className = 'wa-stack wa-gap-2xs wa-align-items-start';
