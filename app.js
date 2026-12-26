@@ -3,10 +3,14 @@
 import { initTabs, onRoute } from './tabs.js';
 import './signalchain.js';
 import './mixer.js';
+import { installInputMode } from './shared/input-mode.js';
+import { installTouchSliders } from './shared/touch-sliders.js';
 
 // The kit script sets this global on its first line, so it is missing when the script was blocked or failed.
 if (!window.WebAwesomeKitConfig) document.getElementById('kit-failed').hidden = false;
 
+installInputMode();
+installTouchSliders();
 initTabs();
 
 // Session Musician starts the first time its tab is the route (at load or later). Its gate, lock and code are lazy.

@@ -205,30 +205,37 @@ export class TimelineCanvas {
       const d = this.#duration();
       return r.width > 0 && d > 0 ? clamp(((e.clientX - r.left) / r.width) * d, 0, d) : 0;
     };
+    /** The pointer that scrubs: a second finger on the canvas does nothing. @type {number|null} */
+    let scrubber = null;
     const down = (/** @type {PointerEvent} */ e) => {
-      if (!this.#grid || e.button !== 0) return;
+      if (!this.#grid || e.button !== 0 || scrubber !== null) return;
+      scrubber = e.pointerId;
       canvas.setPointerCapture?.(e.pointerId);
       this.#dragX = xAt(e);
       this.#redrawLast();
       e.preventDefault();
     };
     const move = (/** @type {PointerEvent} */ e) => {
-      if (this.#dragX === null) {
+      if (scrubber === null) {
         // Hover: the full names of the section and the chord under the pointer (the drawn ones may be abbreviated).
         const title = this.#hoverTitle(xAt(e));
         if (canvas.title !== title) canvas.title = title;
         return;
       }
+      if (e.pointerId !== scrubber) return;
       this.#dragX = xAt(e);
       this.#redrawLast();
     };
     const up = (/** @type {PointerEvent} */ e) => {
-      if (this.#dragX === null) return;
+      if (e.pointerId !== scrubber) return;
       const x = xAt(e);
+      scrubber = null;
       this.#dragX = null;
       this.#onSeek?.(x);
     };
-    const cancel = () => {
+    const cancel = (/** @type {PointerEvent} */ e) => {
+      if (e.pointerId !== scrubber) return;
+      scrubber = null;
       this.#dragX = null;
       this.#redrawLast();
     };

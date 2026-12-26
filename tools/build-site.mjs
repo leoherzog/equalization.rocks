@@ -24,7 +24,7 @@ export const SITE = Object.freeze([
   'index.html', '404.html', 'styles.css', 'app.js', 'tabs.js', 'signalchain.js', 'mixer.js', 'effects.js',
   'mixer-worker.js', 'mixer-worklet.js', 'separation-model.js',
   'separation-runtime.js', 'separation-worker.js',
-  'js', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
+  'js', 'shared', 'workers', 'worklets', 'vendor', 'assets', 'robots.txt', 'sitemap.xml',
 ]);
 /** Files Pages reads from the output folder and does not serve. */
 export const PAGES_CONFIG = Object.freeze(['_headers']);
