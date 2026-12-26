@@ -808,3 +808,51 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual([got, p.job()], [['x.zip'], undefined]);
   });
 });
+
+describe('an import on a desktop', () => {
+  test('another tab takes over while the separation waits for the song that plays: nothing is left to save', async (t) => {
+    t.after(() => setDevice(null));
+    setDevice(device('desktop'));
+    globalThis.OfflineAudioContext = class { async decodeAudioData() { return { length: 44100, numberOfChannels: 1, getChannelData: () => new Float32Array(44100) }; } };
+    const throttled = [];
+    let paused = false;
+    /** One segment after the other; it tells of a pause once, when that begins. */
+    const separate = async ({ signal, onEvent }) => {
+      for (let k = 1; ; k++) {
+        await pause(2);
+        onEvent({ phase: 'separate', segment: k, segments: 1000 });
+        if (paused) onEvent({ phase: 'paused', segment: k, segments: 1000 });
+        while (paused && !signal.aborted) await pause(1);
+        if (signal.aborted) throw abortError();
+      }
+    };
+    const worker = {
+      closed: false,
+      async call(op, args, o) {
+        if (op === OP.SEP_THROTTLE) throttled.push(paused = args.paused);
+        return op === OP.SEP_INIT ? { modelId: 'htdemucs6s', backend: 'webgpu' } : op === OP.SEP_SEPARATE ? separate(o) : { tempo: { songBpm: 120 }, sections: [] };
+      },
+      terminate() {},
+    };
+    const store = createStore({ transport: { state: 'stopped' }, imports: {}, library: [], song: null });
+    const files = new Map();
+    const opfs = memoryOpfs(files);
+    const importer = new ImportPipeline({
+      store, bus: new EventTarget(), announce() {}, settings: { get: (k) => (k === 'instrument' ? 'guitar' : undefined) }, services: { songs: new SongStore({ opfs }) },
+    }, {
+      opfs, mayWrite: () => true, workers: { freshWorker: () => worker, terminateWorker() {} },
+      write: async (path, data) => { files.set(path.join('/'), new Blob([data])); },
+    });
+    const state = () => Object.values(store.get('imports'))[0]?.stages.separate.state;
+    const saved = () => Promise.race([importer.save().then(() => 'saved'), pause(500)]);
+    t.after(() => importer.cancelAll());
+    importer.importFile(song());
+    await until('the separation', () => state() === 'running');
+    store.set('transport', { state: 'playing' });
+    await until('the pause', () => state() === 'paused');
+    assert.equal(await saved(), 'saved');
+    store.set('transport', { state: 'stopped' }); // the page stops its features when the lock goes
+    await pause(10);
+    assert.deepEqual([throttled, state()], [[true], 'paused'], 'it does not go on for a moment');
+  });
+});

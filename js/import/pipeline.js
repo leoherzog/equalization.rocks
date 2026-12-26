@@ -729,7 +729,7 @@ export class ImportPipeline extends EventTarget {
     this.#leaving = true;
     if (this.#life) return this.#life.save();
     const job = this.#current;
-    if (!job?.sep || !['running', 'paused'].includes(job.stages.separate.state)) return undefined;
+    if (!job?.sep || job.stages.separate.state !== 'running') return undefined; // a paused one has saved its segment
     return Promise.race([this.#holdSeparation(job, job.sep, true, 'hidden'), job.ended]);
   }
 
@@ -1101,7 +1101,7 @@ export class ImportPipeline extends EventTarget {
 
   #onTransport() {
     const want = this.#wantPaused();
-    if (this.#life || want === this.#paused) return;
+    if (this.#life || this.#leaving || want === this.#paused) return;
     this.#paused = want;
     const job = this.#current;
     if (!job?.sep) return;
