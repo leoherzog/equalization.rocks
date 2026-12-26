@@ -1827,6 +1827,7 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Dev server, runners, browser lock | `runner`, `pw-lock` | `smoke` |
 | Seeded songs, fakes | `seed` | `ios-paths` |
 | Deployment | `deploy` (§1 Deployment) | — |
+| Mixer | `mixer-restore` | `touch-mixer`, `mixer`, `host` |
 | Host page and shell | `shell`, `index-contract`, `dom-rules`, `tabs`, `wa-adapter`, `wake-lock`, `kit-recipe` | `shell`, `host`, `kit-style` |
 | Browser check and one-tab lock | `gate` | `gate` |
 | Storage | `model-cache` | `storage` |
@@ -2055,7 +2056,7 @@ iOS has no Web MIDI, Web Bluetooth, WebHID or WebUSB, so only pedals that send k
 
 ### 15.10 Mixer
 
-It shares the memory of the page with Session Musician, so its loads and splits take the same lock; `limits.splitMinutes` is the longest song that it splits.
+It shares the memory of the page with Session Musician, so its loads take the same lock (`mixer-load`), and from Start to Stop it reports with `holdPlaying('mixer', bytes)` what it holds: up to four seconds of each track, plus the unpacked audio where OPFS is missing. A split does not take the lock yet; `limits.splitMinutes` will be the longest song that it splits. `AGENTS.md` has the rest: the compact desk under "Layout", the last mix under "Unpacking and Storage", calls and the system's Play button under "Transport and Sync".
 
 ### 15.11 Signal Chain
 
