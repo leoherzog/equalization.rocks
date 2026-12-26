@@ -110,10 +110,10 @@ describe('constants', () => {
     assert.deepEqual({ ...C.LS }, {
       settings: 'session.settings.v1', footswitch: 'session.footswitch.v1',
       footswitchLastBle: 'session.footswitch.lastBle', latency: 'session.latency.v1', modelSource: 'session.dev.modelSource',
-      input: 'session.input.v1',
+      input: 'session.input.v1', open: 'session.open.v1', opening: 'session.opening.v1', rung: 'session.rung.v1',
     });
     assert.deepEqual({ ...C.DEFAULT_SETTINGS }, {
-      modelPolicy: 'auto', instrument: 'guitar', sinkId: '', clickVolume: 0.6, renderSize: 'default',
+      modelPolicy: 'auto', instrument: 'guitar', sinkId: '', clickVolume: 0.6, renderSize: 'default', audioBuffer: 'fast',
       countIn: true, countInBars: 1, followKnob: 0.6, feelOffsetMs: 0, headphones: false, vampBars: 2, nextQuantize: 'bar',
       defaultXfadeMs: 30, improvise: false, intensityFollow: false, pauseSeparationWhilePlaying: true, letterShortcuts: true, debugOverlay: false,
     });
@@ -490,8 +490,9 @@ describe('instruments', () => {
 describe('messages and events', () => {
   test('every op and event name of §3.2–3.7 exists as a constant', () => {
     assert.deepEqual({ ...KIND }, { REQ: 'req', CANCEL: 'cancel', RES: 'res', EVT: 'evt' });
-    const ops = ['sep/init', 'sep/separate', 'sep/throttle', 'sep/selftest', 'sep/benchmark', 'io/load-stems',
-      'an/init', 'an/stage-a', 'an/stage-b', 'an/regrid', 'an/follower-ref',
+    const ops = ['sep/init', 'sep/fetch', 'sep/separate', 'sep/throttle', 'sep/release', 'sep/selftest', 'sep/benchmark',
+      'io/load-stems', 'io/write',
+      'an/init', 'an/stage-a', 'an/stage-b', 'an/throttle', 'an/regrid', 'an/follower-ref',
       'fol/init', 'fol/load', 'fol/configure', 'fol/start', 'fol/timemap', 'fol/tempo', 'fol/edge', 'fol/stop',
       'fol/record', 'fol/estimate-bleed', 'fol/replay'];
     assert.deepEqual(Object.values(OP).sort(), [...ops].sort());
@@ -504,10 +505,10 @@ describe('messages and events', () => {
     assert.equal(EVT.SEP_PROGRESS, 'sep/progress');
     assert.deepEqual({ ...PORT }, { CAPTURE_START: 'capture-start', CAPTURE_STOP: 'capture-stop' });
     assert.deepEqual({ ...PROCESSOR }, { CAPTURE: 'session-capture', RECORDER: 'session-recorder', STRETCH: 'signalsmith-stretch' });
-    assert.deepEqual(Object.values(WORKER).sort(), ['analysis', 'follower', 'io', 'separation']);
+    assert.deepEqual(Object.values(WORKER).sort(), ['analysis', 'follower', 'import', 'io', 'separation']);
     const bus = ['song-opened', 'song-closed', 'import-progress', 'import-done', 'import-failed', 'transport', 'section',
       'edge-committed', 'edge-passed', 'edge-cancelled', 'sink-changed', 'command', 'cue', 'cue-queued', 'cue-rejected',
-      'follow-state', 'error'];
+      'follow-state', 'audio-life', 'error'];
     assert.deepEqual(Object.values(EV).sort(), [...bus].sort());
     assert.equal(EV.SINK_CHANGED, 'sink-changed');
     assert.equal(EV.EDGE_CANCELLED, 'edge-cancelled');
@@ -581,6 +582,14 @@ describe('schema: validateAnalysis', () => {
     a.sectionsSource = 'foote';
     a.inputs.models.linkseg = null;
     assert.deepEqual(validateAnalysis(a), []);
+  });
+
+  test('chords and jump points may come from the full mix', () => {
+    const a = loadFixture();
+    a.inputs.stemsModelId = 'mix';
+    assert.deepEqual(validateAnalysis(a), []);
+    a.inputs.stemsModelId = 'mixed';
+    assert.match(validateAnalysis(a).join('\n'), /^inputs\.stemsModelId/m);
   });
 
   test("'truth' fixtures and stage-A-only analyses are valid", () => {
@@ -720,6 +729,22 @@ describe('schema: validateManifest', () => {
     running.user.mix.piano = { mute: true, solo: false, volDb: -12 };
     Object.assign(running.separation, { status: 'running', modelId: 'scnet4', modelSha256: MODELS.scnet4.sha256, stems: [], segmentsDone: 0, segments: 0, seconds: null, rtf: null });
     assert.deepEqual(validateManifest(running), [], 'the re-import separation patch');
+  });
+
+  test('a skipped separation needs no model, hash, backend or stems, and refuses them', () => {
+    const skipped = () => {
+      const m = exampleManifest();
+      m.separation = { status: 'skipped', modelId: null, modelSha256: null, backend: null, stems: [], segmentsDone: 0, segments: 0, seconds: null, rtf: null };
+      m.followerRefs = [];
+      return m;
+    };
+    assert.deepEqual(validateManifest(skipped()), []);
+    const { modelId, modelSha256, backend, stems } = exampleManifest().separation;
+    for (const [key, value] of Object.entries({ modelId, modelSha256, backend, stems })) {
+      const m = skipped();
+      m.separation[key] = value;
+      assert.match(validateManifest(m).join('\n'), new RegExp(`^separation\\.${key}.* when status is skipped$`, 'm'), key);
+    }
   });
 
   /** @type {[string, (m: any) => void, RegExp][]} */

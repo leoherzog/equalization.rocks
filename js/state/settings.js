@@ -14,6 +14,7 @@ import { normalizeInstrument } from '../contracts/instruments.js';
 
 const ONE_OF = {
   modelPolicy: ['auto', 'htdemucs6s', 'scnet4'],
+  audioBuffer: ['fast', 'steady'],
   countInBars: [1, 2],
   vampBars: [1, 2, 4],
   nextQuantize: ['bar', 'phrase'],

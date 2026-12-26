@@ -19,6 +19,7 @@ export const EV = Object.freeze({
   CUE_QUEUED: 'cue-queued',            // {cue, edgeId, label, atBar}
   CUE_REJECTED: 'cue-rejected',        // {cue, reason}
   FOLLOW_STATE: 'follow-state',        // {state, conf, enabled}
+  AUDIO_LIFE: 'audio-life',            // {state: 'running'|'interrupted'|'blocked', restarted?, crackling?} (AudioLife)
   ERROR: 'error',                      // {message, detail?, fatal}
 });
 

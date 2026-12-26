@@ -11,18 +11,22 @@ export const KIND = Object.freeze({
 
 /** Worker request ops (§3.3, §3.4). */
 export const OP = Object.freeze({
-  // separation-worker (one instance per job)
+  // separation-worker (one instance per job), import-worker
   SEP_INIT: 'sep/init',
+  SEP_FETCH: 'sep/fetch',
   SEP_SEPARATE: 'sep/separate',
   SEP_THROTTLE: 'sep/throttle',
+  SEP_RELEASE: 'sep/release',
   SEP_SELFTEST: 'sep/selftest',
   SEP_BENCHMARK: 'sep/benchmark',
   // io-worker (page lifetime)
   IO_LOAD_STEMS: 'io/load-stems',
-  // analysis-worker (one instance per job)
+  IO_WRITE: 'io/write',
+  // analysis-worker (one instance per job), import-worker
   AN_INIT: 'an/init',
   AN_STAGE_A: 'an/stage-a',
   AN_STAGE_B: 'an/stage-b',
+  AN_THROTTLE: 'an/throttle',
   AN_REGRID: 'an/regrid',
   AN_FOLLOWER_REF: 'an/follower-ref',
   // follower-worker (page lifetime)
@@ -54,6 +58,7 @@ export const WORKER = Object.freeze({
   ANALYSIS: 'analysis',
   IO: 'io',
   FOLLOWER: 'follower',
+  IMPORT: 'import',
 });
 
 /** `sep/init` policies (`settings.modelPolicy`). */

@@ -27,6 +27,9 @@ export const MAX_SONG_SECONDS = 600;
  * - `latency`: `Record<calibrationKey, Calibration>`
  * - `modelSource`: 'local' to fetch models from `/_models/` (dev and tests)
  * - `input`: `{deviceId, label, channel}`, the persisted Follow input selection
+ * - `open`: `{songId, x, at}`, the open song and its place, for a page that the system closed (handheld devices)
+ * - `opening`: `{songId, at}` while a song loads; left over when the page died in the load
+ * - `rung`: the remembered answer to the question before the first model download
  */
 export const LS = Object.freeze({
   settings: 'session.settings.v1',
@@ -35,6 +38,9 @@ export const LS = Object.freeze({
   latency: 'session.latency.v1',
   modelSource: 'session.dev.modelSource',
   input: 'session.input.v1',
+  open: 'session.open.v1',
+  opening: 'session.opening.v1',
+  rung: 'session.rung.v1',
 });
 
 /**
@@ -59,7 +65,8 @@ export const TIMING = Object.freeze({
 /**
  * Default user settings (§4.6). `countIn`/`countInBars` are the global defaults; a song's
  * transport controls write a per-song override into `manifest.user.countIn` (§7.6). `instrument` is one of
- * INSTRUMENTS (js/contracts/instruments.js): 'guitar', 'bass', 'keys', 'vocals' or 'drums'.
+ * INSTRUMENTS (js/contracts/instruments.js): 'guitar', 'bass', 'keys', 'vocals' or 'drums'. `audioBuffer: 'steady'`
+ * asks for a longer audio buffer, on Android only, when the next audio context is made.
  * @type {Readonly<import('./types.js').SettingsValues>}
  */
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -68,6 +75,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   sinkId: '',
   clickVolume: 0.6,
   renderSize: 'default',
+  audioBuffer: 'fast',
   countIn: true,
   countInBars: 1,
   followKnob: 0.6,
