@@ -591,6 +591,19 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5]);
   });
 
+  test('a self-test waits for the Mixer too', async () => {
+    const p = await page();
+    const load = Promise.withResolvers();
+    const mixer = withHeavyLock('mixer-load', () => load.promise);
+    let locked = null;
+    const run = p.importer.exclusive('Self-test', async () => { locked = await p.locked(); return 'done'; });
+    await pause(20);
+    const early = locked;
+    load.resolve();
+    await mixer;
+    assert.deepEqual([early, await run, locked, await p.locked()], [null, 'done', true, false]);
+  });
+
   test('an import that comes while the Mixer works says so before it decodes', async () => {
     const p = await page();
     const load = Promise.withResolvers();

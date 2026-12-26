@@ -34,6 +34,7 @@
 import { audioAccept } from '../../shared/accept.js';
 import { clearKills, lastKill } from '../../shared/attempts.js';
 import { getDevice, LIMITS } from '../../shared/device.js';
+import { withHeavyLock } from '../../shared/heavy-lock.js';
 import { LS, SAMPLE_RATE } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 import { MODELS, modelSource } from '../contracts/models.js';
@@ -843,7 +844,7 @@ export class ImportPipeline extends EventTarget {
     /** @type {any} */ let result;
     /** @type {unknown} */ let error = null;
     try {
-      if (job.kind === 'task') result = await /** @type {any} */ (job.fn)({ signal: job.ctrl.signal });
+      if (job.kind === 'task') result = await withHeavyLock('import', () => /** @type {any} */ (job.fn)({ signal: job.ctrl.signal }), { signal: job.ctrl.signal });
       else if (job.kind === 'repair') result = await this.#runRepair(job);
       else if (job.kind === 'regrid') result = await this.#runRegrid(job);
       else result = await this.#runImport(job);
