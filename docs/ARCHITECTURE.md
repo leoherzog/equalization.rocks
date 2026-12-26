@@ -2070,7 +2070,7 @@ The chain is stored as `localStorage['equalization.chain'] = {v: 1, chain: [{typ
 
 `shared/flight-log.js` keeps the last 200 events of the page's life in localStorage, for a report that the user can copy; it is never sent.
 
-**History.** `tabs.js` pushes an entry for each tab or view that is picked while `(pointer: coarse)` holds, and rewrites the current one with a mouse. The router tells it which view shows (`setSubLabel(label, view)`), so that an entry left behind names that view and not only `#session`, whose meaning changes when a song opens. Back over an open dialog closes the dialog and pushes the entry again. On the first entry there is nothing to go back to, so Back leaves the site even with a dialog open.
+**History.** `tabs.js` pushes an entry for each tab or view that is picked while `(pointer: coarse)` holds, and rewrites the current one with a mouse. The router tells it which view shows (`setSubLabel(label, view)`), so that an entry left behind names that view and not only `#session`, whose meaning changes when a song opens. Back over an open dialog closes the dialog and goes forward to the entry again. A push without a touch would make WebKit skip the entry before it at the next Back. On the first entry there is nothing to go back to, so Back leaves the site even with a dialog open.
 
 **Settings.** The output device is a sentence where `setSinkId` is missing, and the block size is left out where `renderQuantumSize` is. "Steadier sound, a little later" (`audioBuffer`) shows on Android alone and needs a new AudioContext, so Save calls `session.restartAudio()` instead of asking for a reload. The tier is read once at the start, so a choice under "This device" (`localStorage['equalization.device']`) does ask.
 

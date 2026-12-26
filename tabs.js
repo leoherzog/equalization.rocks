@@ -127,13 +127,6 @@ function onTabShow(/** @type {any} */ e) {
 
 /** The URL changed: a fragment link, Back or Forward, or a typed address. */
 function onHashChange() {
-  const dialog = isCoarse() && docRef.querySelector('wa-dialog[open]');
-  if (dialog && state) {
-    // Back closes the dialog, and the page stays where it is.
-    dialog.open = false;
-    win.history.pushState(null, '', formatHash({ tab: state.tab, sub: state.sub ?? shownSub }));
-    return;
-  }
   const hash = win.location.hash;
   const empty = hash === '' || hash === '#';
   // Back to the landing URL is the default route; the URL is left as it is.
@@ -143,6 +136,14 @@ function onHashChange() {
     // A link to the current route changes nothing but the hash, so only the title may be stale.
     if (empty) docRef.title = staticTitle;
     else writeTitle();
+    return;
+  }
+  const dialog = isCoarse() && docRef.querySelector('wa-dialog[open]');
+  if (dialog) {
+    // Back closes the dialog, and the page stays where it is. An entry that is pushed here, without a touch, would make
+    // WebKit skip the one before it at the next Back.
+    dialog.open = false;
+    win.history.forward();
     return;
   }
   apply(next, 'url');

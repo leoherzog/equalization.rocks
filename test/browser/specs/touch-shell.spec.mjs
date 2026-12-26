@@ -128,11 +128,6 @@ export default async ({ page, baseURL, launch, log }) => {
     await tap(page, '#session-views > wa-tab[panel="play"]');
     same(await page.evaluate(() => history.length) - start, 2, 'entries after the page and one view');
 
-    await openSettings();
-    await page.goBack();
-    same(await dialogHidden(page, 'settings'), '', 'the choice after Back in Settings');
-    same(await at(), ['#session/play', 'play', 'session', true], 'the page behind Settings after Back');
-
     await page.goBack();
     same(await at(), ['#session/library', 'library', 'session', true], 'Back from Play');
     await page.goForward();
@@ -140,7 +135,16 @@ export default async ({ page, baseURL, launch, log }) => {
     same(await at(), ['#mixer', null, 'mixer', true], 'the Mixer');
     await page.goBack();
     same(await at(), ['#session/play', 'play', 'session', true], 'Back from the Mixer');
+
+    await openSettings();
     await page.goBack();
+    same(await dialogHidden(page, 'settings'), '', 'the choice after Back in Settings');
+    same(await at(), ['#session/play', 'play', 'session', true], 'the page behind Settings after Back');
+    await page.goForward();
+    same(await at(), ['#mixer', null, 'mixer', true], 'the entry ahead after Back in Settings');
+    await page.goBack();
+    await page.goBack();
+    same(await at(), ['#session/library', 'library', 'session', true], 'the entry behind after Back in Settings');
     await page.goBack();
     check(new URL(page.url()).pathname === '/robots.txt', `Back again does not leave the site: ${page.url()}`);
     await openSession(page, baseURL);

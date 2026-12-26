@@ -302,13 +302,18 @@ describe('tabs.js history on a touch screen', () => {
       state: null,
       replaceState(_state, _unused, url) { entries[at] = url; },
       pushState(_state, _unused, url) { entries.splice(at += 1, Infinity, url); },
+      forward() {
+        if (at === entries.length - 1) return;
+        at += 1;
+        listeners.hashchange({});
+      },
     };
     const win = { location, history, addEventListener: (type, fn) => { listeners[type] = fn; } };
     const tabsEl = { active: '', setAttribute() {}, addEventListener(type, fn) { listeners[type] = fn; } };
-    const dialog = { open: false };
+    const dialog = { open: false, shown: false }; // it still shows for a moment after open = false
     const doc = {
       title: STATIC_TITLE, getElementById: () => tabsEl,
-      querySelector: (selector) => (selector === 'wa-dialog[open]' && dialog.open ? dialog : null),
+      querySelector: (selector) => (selector === 'wa-dialog[open]' && dialog.shown ? dialog : null),
     };
     const mod = await import(`../../tabs.js?case=${Math.random()}`);
     // What the router of Session Musician does: a route without a view shows Songs, or Play while a song is open.
@@ -367,14 +372,18 @@ describe('tabs.js history on a touch screen', () => {
     assert.deepEqual(t.mod.route(), { tab: 'mixer', sub: null });
   });
 
-  test('Back closes an open dialog first', async () => {
+  test('Back closes an open dialog first and leaves the entries as they are', async () => {
     const t = await visit('');
     t.mod.navigate('session', 'play');
-    t.dialog.open = true;
+    t.pick('mixer');
+    t.back();
+    t.dialog.open = t.dialog.shown = true;
     assert.ok(t.back());
     assert.equal(t.dialog.open, false);
+    t.dialog.shown = false;
     assert.deepEqual(t.mod.route(), { tab: 'session', sub: 'play' });
-    assert.deepEqual(t.entries(), ['#session/library', '#session/play']);
+    assert.equal(t.hash(), '#session/play');
+    assert.deepEqual(t.entries(), ['#session/library', '#session/play', '#mixer']);
     t.back();
     assert.deepEqual(t.mod.route(), { tab: 'session', sub: 'library' });
   });
