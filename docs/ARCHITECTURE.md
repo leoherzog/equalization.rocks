@@ -2054,7 +2054,7 @@ Rules for touch depend on `(pointer: coarse)`, not on the tier. `shared/touch-sl
 
 **Narrow or low windows.** Below 40rem, or lower than 30rem, the sections stand in one row that scrolls to the current one by itself; the page stays. Below 30rem the Stems have no Level column and fit a window of 320 px. Mute and Solo take a finger on 44 px.
 
-**Drawing.** An `IntersectionObserver` each stops the timeline with the strip, and the meters, while they are outside the window: in Chrome with a processor slowed down four times that took the main thread from 41% to 20%.
+**Drawing.** An `IntersectionObserver` each stops the timeline with the strip, and the meters, while they are outside the window. With both outside, that took the main thread from 23% to 12% (Chrome on a Mac, 390 px, processor slowed down four times).
 
 **The sound.** `store.audioLife` 'interrupted' and 'blocked' show in `#play-status` in place of the session's own line. `EV.AUDIO_LIFE` with `crackling` brings one offer in `#alerts`, "The sound crackles. Use a larger buffer?", which sets `audioBuffer` to 'steady' and calls `session.restartAudio()`. While `services.restore.pending()` names a song, `#play-empty` offers "Continue with <title>".
 
