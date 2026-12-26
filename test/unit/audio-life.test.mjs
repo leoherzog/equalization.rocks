@@ -842,6 +842,18 @@ describe('js/play/restore.js', () => {
     });
   }
 
+  test('left Play before the page is ready: the song is offered', async (t) => {
+    left({ songId: 'a', x: 5.5 });
+    /** @type {any} */ (globalThis).location.hash = '#session/play';
+    const rig = await sessionRig(t);
+    installRestore(rig.ctx);
+    assert.equal(rig.services.restore.pending(), null, 'about to open');
+    /** @type {any} */ (globalThis).location.hash = '#session/library';
+    await settle();
+    assert.equal(rig.session.songId, null);
+    assert.equal(rig.services.restore.pending().songId, 'a');
+  });
+
   test('a leftover mark: the last load ended the page, so the song is only offered', async (t) => {
     left({ songId: 'a', x: 5.5 }, { songId: 'a', at: 1 });
     const rig = await start(t, '#session/play');

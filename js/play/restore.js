@@ -114,6 +114,6 @@ export function install(ctx) {
   session.addEventListener('closed', loaded);
   addEventListener('pagehide', loaded); // left by the player: the load did not end the page
 
-  // After every feature is there, so that each hears of the song.
-  if (starting) void /** @type {any} */ (ctx).ready.then(open).finally(() => { starting = false; });
+  // After every feature is there, so that each hears of the song. A user who has gone to another view by then is left there.
+  if (starting) void /** @type {any} */ (ctx).ready.then(() => route().sub === 'play' && open()).finally(() => { starting = false; });
 }

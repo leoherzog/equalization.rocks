@@ -376,9 +376,9 @@ export class SongSession extends EventTarget {
   get guideForced() {
     return Boolean(this.#ctx.store.get('follow')?.enabled) && !this.#ctx.settings.get('headphones');
   }
-  /** The open song and the place that is heard, or where the next Play starts; null when no song is open. */
+  /** The open song and the place that is heard, or where the next Play starts; null when no song is open or it reloads. */
   get place() {
-    const st = this.position();
+    const st = this.#reloading ? null : this.position();
     return st && { songId: /** @type {string} */ (this.#songId), x: Math.max(0, Math.round(st.x * 1000) / 1000) };
   }
   /** Bytes of the stems in memory. */
