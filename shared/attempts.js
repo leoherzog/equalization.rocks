@@ -98,6 +98,7 @@ export function beginAttempt(kind, { step, rung = null }) {
   globalThis.addEventListener?.('pagehide', onPageHide);
   /** @type {Attempt} */
   let attempt = { step, rung, at: Date.now() };
+  if (own.has(kind)) save(); // the last write for a job that did not end
   own.set(kind, attempt);
   save();
   return {

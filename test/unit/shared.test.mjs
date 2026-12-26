@@ -878,7 +878,13 @@ describe('attempts.js', () => {
     }
     (await openWindow()).lastKill('split');
     page.leave();
-    assert.equal(kill(await openPage(), 'split'), null, 'a normal end');
+    page = await openPage();
+    assert.equal(kill(page, 'split'), null, 'a normal end');
+    page.beginAttempt('split', { step: 'decode' });
+    assert.deepEqual(kill(await openWindow(), 'split'), ['decode', null, 1]);
+    await settle(2);
+    page.beginAttempt('split', { step: 'separation', rung: 'cpu6' }).end();
+    assert.equal(kill(page, 'split'), null, 'a new job before the old one has ended');
   });
 
   test('an old handle does not end a newer job', async () => {
