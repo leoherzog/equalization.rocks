@@ -190,7 +190,7 @@ class PlayView {
           if (x !== null) this.renderReadout(this.landing(x));
         },
       });
-      // Drawing them takes a phone's processor a third of its time, and there they are often scrolled away.
+      // Drawing them costs a phone much of its processor, and there they are often scrolled away.
       new IntersectionObserver((entries) => { this.inWindow = entries[entries.length - 1].isIntersecting; })
         .observe(/** @type {Element} */ (this.canvas.parentElement));
     }

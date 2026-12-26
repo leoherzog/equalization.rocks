@@ -1679,7 +1679,6 @@ No Session app module loads while a gate shows at the start; the host's own modu
 | `V` (hold) | Vamp while held | keyboard cue source → cue router |
 | `T` | Tap tempo | keyboard cue source → `SongSession` |
 | `Esc` | Cancel learn / close dialog | keyboard cue source / `wa-dialog` |
-| Arrow keys on Position | One bar back / forward | `play-view.js` |
 
 **Letter shortcuts.** `settings.letterShortcuts` (default on) switches off `L`, `C`, `M`, `F`, `[` and `]`, as WCAG 2.1.4 asks of single-character shortcuts; Space and Home keep working, and the `aria-keyshortcuts` of the controls those keys drive go with them. The cue keys `V` and `T` are changed or cleared on the Footswitch view.
 
