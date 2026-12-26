@@ -2,9 +2,9 @@
 // track round-robin into 16-bit stereo-or-mono pieces at the AudioContext rate, stores them in the origin private
 // file system, and serves chunks to each track's AudioWorklet node over that track's own MessagePort. One worker per
 // loaded session. In a split session the tracks are stems, which separation-worker.js posts here over a MessagePort as
-// it finishes each range of the song.
+// it finishes each range of the song. A complete session can be opened again from its files, after the tab was closed.
 
-const AUDIO_EXT = /\.(wav|wave|aif|aiff|aifc|flac|mp3|m4a|ogg|opus)$/i;
+const AUDIO_EXT = /\.(wav|wave|aif|aiff|aifc|flac|mp3|m4a|aac|ogg|oga|opus|qta)$/i;
 const PIECE_SECONDS = 5;
 const PROGRESS_MS = 250;
 const HEADER_READS = 6;
@@ -22,6 +22,9 @@ const INT32 = 1 / 2147483648;
 const YIELD_MS = 8;
 // Float sources and stereo folds of multichannel files can exceed full scale, so they are stored at 1/8 scale.
 const HEADROOM = 8;
+// How long `reopen` waits for the page before this one to let go of the files.
+const REOPEN_MS = 2000;
+const REOPEN_RETRY_MS = 100;
 const SAMPLE_BYTES = { uint8: 1, int8: 1, int16: 2, int24: 3, int32: 4, float32: 4, float64: 8 };
 
 let tracks = [];
@@ -29,11 +32,15 @@ let rate = 0;
 let blockFrames = 0;
 let pieceFrames = 0;
 let stopped = false;
+let lost = false;
 let decodeWaiter = null;
-// This session's OPFS file and its length. Each track's `pieces` hold byte offsets into it, or the pieces themselves
-// where OPFS is unavailable and `store` stays null.
+// This session's OPFS file, its name and its length. Each track's `pieces` hold byte offsets into it, or the pieces
+// themselves where OPFS is unavailable and `store` stays null; `memory` is the size of those.
 let store = null;
+let storeName = null;
 let storeEnd = 0;
+let memory = 0;
+let reopened = false;
 // A split session's port from the separation worker, and the power-of-two storage scale of its stems.
 let splitPort = null;
 let splitScale = 2;
@@ -41,6 +48,8 @@ let splitScale = 2;
 self.onmessage = ({ data }) => {
   if (data.type === 'open') open(data.files);
   else if (data.type === 'split') split(data);
+  else if (data.type === 'reopen') reopen(data.name);
+  else if (data.type === 'clean') tidy(data.keep);
   else if (data.type === 'extract') extract(data.sampleRate);
   else if (data.type === 'connect') connect(data.id, data.port);
   else if (data.type === 'split-stopped') haltSplit();
@@ -634,6 +643,11 @@ async function take(t, frames) {
 // --- Unpacking ---
 
 async function extract(sampleRate) {
+  if (reopened) {
+    for (const t of tracks) if (t.finished) postMessage({ type: 'format', id: t.id, channels: t.channels, frames: t.total });
+    progress();
+    return;
+  }
   await openStore();
   rate = sampleRate;
   blockFrames = Math.round(rate);
@@ -715,26 +729,146 @@ async function unpackPiece(t) {
   if (t.outDone === t.total) finish(t);
 }
 
+/** Takes a PCM file's Web Lock, which the worker holds until it ends. `signal` ends the wait for another holder. */
+function hold(name, signal) {
+  return new Promise((held, refused) => {
+    navigator.locks.request(name, { signal }, () => {
+      held();
+      return new Promise(() => {});
+    }).catch(refused);
+  });
+}
+
+/** The index beside a session's PCM file. It is written last, so a session that has one is complete. */
+const indexName = (name) => name.replace(/pcm$/, 'json');
+
 /**
- * Removes the files of ended sessions, whose Web Locks are free, then opens this session's OPFS file under a lock that
- * the worker holds until it ends. Blobs would not do: Firefox keeps constructed Blobs in memory.
+ * Removes the files of ended sessions. Only a PCM file's name is a lock, so each `mixer-` file goes with the PCM file
+ * that it belongs to.
+ * @param {FileSystemDirectoryHandle} root
+ * @param {string|null} [keep] The PCM file of a session to spare, if it is complete.
+ * @returns {Promise<boolean>} Whether `keep` is there.
+ */
+async function removeEnded(root, keep = null) {
+  const sessions = new Map();
+  for await (const key of root.keys()) {
+    if (!key.startsWith('mixer-')) continue;
+    const name = key.replace(/\.\w+$/, '.pcm');
+    sessions.set(name, [...sessions.get(name) ?? [], key]);
+  }
+  const kept = keep !== null && Boolean(sessions.get(keep)?.includes(indexName(keep)));
+  if (kept) sessions.delete(keep);
+  await Promise.all([...sessions].map(([name, keys]) => navigator.locks.request(name, { ifAvailable: true }, (lock) => (
+    lock && Promise.all(keys.map((key) => root.removeEntry(key).catch(() => {})))))));
+  return kept;
+}
+
+/** Main asks for this at the start of a page: the files of closed tabs go, except the mix that can be opened again. */
+async function tidy(keep) {
+  let kept = false;
+  try {
+    kept = await removeEnded(await navigator.storage.getDirectory(), keep);
+  } catch {
+    // Expected where OPFS is unavailable, as in openStore().
+  }
+  postMessage({ type: 'cleaned', kept });
+}
+
+/**
+ * Opens this session's OPFS file under a lock that the worker holds until it ends, after every ended session's files
+ * are gone. Blobs would not do: Firefox keeps constructed Blobs in memory.
  */
 async function openStore() {
   try {
     const root = await navigator.storage.getDirectory();
     const name = `mixer-${crypto.randomUUID()}.pcm`;
-    await new Promise((held) => navigator.locks.request(name, () => {
-      held();
-      return new Promise(() => {});
-    }));
-    const ended = [];
-    for await (const key of root.keys()) if (key.startsWith('mixer-')) ended.push(key);
-    await Promise.all(ended.map((key) => navigator.locks.request(key, { ifAvailable: true }, (lock) => lock && root.removeEntry(key).catch(() => {}))));
+    await hold(name);
+    await removeEnded(root);
     // One file, opened before unpacking starts: in Chromium, opens that overlapped unpacking sometimes never settled.
     const file = await root.getFileHandle(name, { create: true });
     store = await file.createSyncAccessHandle();
+    storeName = name;
   } catch {
     // Expected where OPFS is unavailable, as in a Firefox private window.
+  }
+}
+
+/** Writes what a complete session's PCM file holds into an index beside it. A reopened session has one. */
+async function saveIndex() {
+  if (!store || !tracks.some((t) => t.finished)) return;
+  if (!reopened) {
+    const index = {
+      v: 1, rate, blockFrames, pieceFrames, bytes: storeEnd,
+      tracks: tracks.map(({ name, path, stem, finished, error, channels, total, unit, pieces }) => (
+        finished ? { name, path, stem, finished, channels, total, unit, pieces } : { name, path, stem, finished, error })),
+    };
+    try {
+      const root = await navigator.storage.getDirectory();
+      const file = await (await root.getFileHandle(indexName(storeName), { create: true })).createSyncAccessHandle();
+      try {
+        const bytes = new TextEncoder().encode(JSON.stringify(index));
+        if (file.write(bytes, { at: 0 }) !== bytes.length) throw new Error('A write came up short.');
+      } finally {
+        file.close();
+      }
+    } catch (err) {
+      console.warn('This mix cannot be opened again', err);
+      return;
+    }
+  }
+  postMessage({ type: 'saved', name: storeName });
+}
+
+/**
+ * Opens a complete session again in place of `open`: its tracks are finished from the start, and `extract` has nothing
+ * to unpack.
+ * @param {string} name The PCM file's name, from `saved`.
+ */
+async function reopen(name) {
+  let held = false;
+  try {
+    const root = await navigator.storage.getDirectory();
+    await hold(name, AbortSignal.timeout(REOPEN_MS));
+    held = true;
+    const index = JSON.parse(await (await (await root.getFileHandle(indexName(name))).getFile()).text());
+    const file = await openAgain(await root.getFileHandle(name));
+    if (file.getSize() < index.bytes) throw new Error('The audio data ends early.');
+    ({ rate, blockFrames, pieceFrames } = index);
+    tracks = index.tracks.map((t, id) => ({
+      ...t, id, kind: t.finished ? 'pcm' : 'error', outDone: t.total ?? 0, failed: !t.finished,
+      queue: [], generation: -Infinity,
+    }));
+    store = file;
+    storeName = name;
+    reopened = true;
+  } catch (err) {
+    console.warn('The last mix did not open', err);
+    // Another tab holds the lock, or the page before this one still has the file.
+    const busy = !held || ['NoModificationAllowedError', 'InvalidStateError'].includes(err.name);
+    postMessage({
+      type: 'error', id: null, reopen: busy ? 'busy' : 'gone',
+      message: busy ? 'The last mix is open in another tab. Close that tab and try again.' : 'The last mix is no longer on this device.',
+    });
+    return;
+  }
+  postMessage({
+    type: 'reopened', rate, frames: tracks.reduce((longest, t) => Math.max(longest, t.outDone), 0),
+    tracks: tracks.map((t) => ({
+      id: t.id, name: t.name, path: t.path, stem: t.stem, kind: t.kind, rate, channels: t.channels ?? null, frames: t.total ?? null,
+      error: t.error ?? null,
+    })),
+  });
+}
+
+/** Opens a file whose last worker has just ended: its handle can outlive its lock for a moment. */
+async function openAgain(file) {
+  for (let left = REOPEN_MS / REOPEN_RETRY_MS; ; left--) {
+    try {
+      return await file.createSyncAccessHandle();
+    } catch (err) {
+      if (!left || err.name === 'NotFoundError') throw err;
+      await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_MS));
+    }
   }
 }
 
@@ -742,15 +876,18 @@ async function openStore() {
 function storePiece(t, int16, frames) {
   if (store) {
     try {
-      if (store.write(int16, { at: storeEnd }) !== int16.byteLength) throw new Error('A write came up short.');
+      if (store.write(int16, { at: storeEnd }) !== int16.byteLength) throw new DOMException('A write came up short.', 'QuotaExceededError');
     } catch (err) {
-      storageFailed(err);
+      // On a full disk WebKit can throw an InvalidStateError or write less, where others throw a QuotaExceededError.
+      if (err.name === 'QuotaExceededError' || err.name === 'InvalidStateError') storageFull(err);
+      else audioLost(err);
       return;
     }
     t.pieces.push(storeEnd);
     storeEnd += int16.byteLength;
   } else {
     t.pieces.push(int16);
+    memory += int16.byteLength;
   }
   t.outDone += frames;
   drain(t);
@@ -765,7 +902,9 @@ function finish(t) {
 }
 
 function fail(t, message) {
+  if (lost) return;
   t.failed = true;
+  t.error = message;
   closeReader(t);
   postMessage({ type: 'error', id: t.id, message });
   drain(t);
@@ -778,18 +917,32 @@ function closeReader(t) {
   t.hist = null;
 }
 
-function storageFailed(err) {
+/** Stops unpacking on a full disk. What is stored still plays. */
+function storageFull(err) {
   if (stopped) return;
+  stopStoring();
+  const message = splitPort
+    ? 'The browser ran out of storage space for the split stems, so splitting stopped. What is already split still plays.'
+    : 'The browser ran out of storage space for unpacked audio, so unpacking stopped. What is already unpacked still plays.';
+  postMessage({ type: 'error', id: null, storage: true, message: `${message} (${err.name})` });
+  progress(true);
+}
+
+/** The stored audio cannot be reached any more, as after WebKit's network process has died: nothing plays now. */
+function audioLost(err) {
+  if (lost) return;
+  lost = true;
+  console.warn('Mixer audio lost', err);
+  stopStoring();
+  postMessage({ type: 'error', id: null, lost: true, message: 'The mixer lost its audio. Load the session again.' });
+}
+
+function stopStoring() {
   stopped = true;
   for (const t of tracks) {
     closeReader(t);
     drain(t);
   }
-  const message = splitPort
-    ? 'The browser ran out of storage space for the split stems, so splitting stopped. What is already split still plays.'
-    : 'The browser ran out of storage space for unpacked audio, so unpacking stopped. What is already unpacked still plays.';
-  postMessage({ type: 'error', id: null, storage: true, message: `${message} (${err?.name ?? 'Error'})` });
-  progress(true);
 }
 
 const yielder = new MessageChannel();
@@ -826,6 +979,7 @@ async function decodeAll(list) {
       if (msg.type === 'pcm') await storeDecoded(t, msg.channels);
       else {
         t.failed = true;
+        t.error = msg.error;
         progress();
       }
     } catch (err) {
@@ -1028,7 +1182,7 @@ function storeStage(t) {
 }
 
 /**
- * Ends a split early, because the separation worker failed or main stopped it. Like storageFailed(), it keeps what is
+ * Ends a split early, because the separation worker failed or main stopped it. Like storageFull(), it keeps what is
  * stored playable: the frontier clamps seeking, and requests past it are dropped. Idempotent.
  */
 function haltSplit() {
@@ -1049,7 +1203,7 @@ let lastProgress = null;
 let lastProgressAt = -Infinity;
 let progressTimer = 0;
 
-/** Posts {frontier, done} at most four times a second; the final done message goes out at once. */
+/** Posts {frontier, done, memory} at most four times a second; the final done message goes out at once. */
 function progress(now = false) {
   let frontier = Infinity;
   let longest = 0;
@@ -1072,7 +1226,8 @@ function progress(now = false) {
   progressTimer = 0;
   lastProgress = { frontier, done };
   lastProgressAt = performance.now();
-  postMessage({ type: 'progress', frontier, done });
+  postMessage({ type: 'progress', frontier, done, memory });
+  if (done) saveIndex();
 }
 
 // --- Serving ---
@@ -1120,7 +1275,7 @@ function serve(t, generation, frame, end) {
     try {
       if (store.read(part, { at: t.pieces[i] + (a - at) * ch * 2 }) !== part.byteLength) throw new Error('A read came up short.');
     } catch (err) {
-      storageFailed(err);
+      audioLost(err);
       return;
     }
     copyFrames(part, a, a, b, channels, a - frame, t.unit);
