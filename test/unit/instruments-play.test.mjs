@@ -626,6 +626,8 @@ describe('the session\'s instrument switch (SongSession on a stand-in engine)', 
     await until(() => loadedAs(rig, 'bass') && seen.length === 2, 'the overview after the switch');
     assert.deepEqual(seen, [['guitar', backing('guitar')], ['bass', backing('bass')]]);
     assert.equal(rig.ioLoads('o'), 1, 'the stems were read once');
+    assert.deepEqual(Object.values(rig.engine.song.pcm).map((p) => [p.format, p.channels[0].byteLength]),
+      STEMS_6.map(() => ['s16', 2 * 2048]), 'the engine plays int16 stems');
 
     // A longer song: the overview yields to the page after 2^18 frames. The switch comes in that pause.
     const long = sessionRig(t);

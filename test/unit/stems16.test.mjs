@@ -34,6 +34,13 @@ function stemFile(seed) {
   return { planes, handle };
 }
 
+/** deepEqual lists every element of two long arrays that differ, which takes minutes. */
+function assertSame(got, want, what) {
+  assert.equal(got.length, want.length, what);
+  const i = got.findIndex((x, k) => x !== want[k]);
+  assert.ok(i < 0, `${what}: ${got[i]} at ${i}, want ${want[i]}`);
+}
+
 /** The same file read into a Pcm of each format. */
 function bothFormats(seed) {
   const { planes, handle } = stemFile(seed);
@@ -49,14 +56,14 @@ test('readS16Into copies the file values into int16 targets; they are the float 
   const { planes, handle, f32, s16 } = bothFormats(1);
   for (const [c, v] of pcmViews(s16).entries()) {
     assert.ok(v instanceof Int16Array);
-    assert.deepEqual(v, planes[c]);
-    assert.deepEqual(Float32Array.from(v, (x) => x * PCM_SCALE), pcmViews(f32)[c]);
+    assertSame(v, planes[c], `int16 channel ${c}`);
+    assertSame(pcmViews(f32)[c], Float32Array.from(planes[c], (x) => x * PCM_SCALE), `float32 channel ${c}`);
   }
   // A range touches nothing outside it.
   const part = createPcm(FRAMES, 2, undefined, { format: 's16' });
   assert.equal(readS16Into(/** @type {any} */ (handle), FRAMES, pcmViews(part), { from: 10, to: 140_000 }), 139_990);
   const want = planes[1].map((x, i) => (i >= 10 && i < 140_000 ? x : 0));
-  assert.deepEqual(pcmViews(part)[1], want);
+  assertSame(pcmViews(part)[1], want, 'a range');
 });
 
 test('a six-stem song in int16 takes half the shared memory of float32', () => {
@@ -81,7 +88,7 @@ describe('clips cut from int16 stems', () => {
       for (const s of stems) {
         for (const c of [0, 1]) {
           assert.ok(b.buffers[s][c] instanceof Float32Array);
-          assert.deepEqual(b.buffers[s][c], a.buffers[s][c], `${s} channel ${c}`);
+          assertSame(b.buffers[s][c], a.buffers[s][c], `${s} channel ${c}`);
           assert.ok(b.buffers[s][c].every((x) => Math.abs(x) <= 2 * 32768 * PCM_SCALE), 'scaled');
         }
       }
