@@ -189,7 +189,7 @@ export function repairNeeds(manifest, analysis, stem) {
  * @param {{ bins?: number, yieldFn?: (() => Promise<void>) | null, isStale?: () => boolean }} [o]
  * @returns {Promise<Peaks|null>} null when `isStale()` became true
  */
-async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = null, isStale = () => false } = {}) {
+export async function computePeaks(views, frames, { bins = PEAK_BINS, yieldFn = null, isStale = () => false } = {}) {
   const min = new Float32Array(bins);
   const max = new Float32Array(bins);
   let peak = 0;
