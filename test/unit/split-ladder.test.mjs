@@ -1,6 +1,6 @@
 // Unit tests for separation on a phone or tablet: the ladder of ways (js/separation/policy.js) and the light profile of the
 // separation ops (workers/separation-ops.js; ARCHITECTURE.md §5.3, §5.4, §15.3), with a stand-in for ONNX Runtime and an
-// OPFS in memory.
+// OPFS in memory. Also the worker of the GPU parity check (§5.2).
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -171,7 +171,7 @@ const STAND_INS = {
     const w = globalThis.__SPLIT_WORLD__;
     export const loadOrt = async (o) => { w.calls.push(['loadOrt', o]); return { Tensor: class { constructor(type, data, dims) { Object.assign(this, { data, dims }); } }, env: { wasm: { numThreads: o.numThreads } } }; };
     export const createLightSession = async (ort, bytes, modelId) => { w.calls.push(['light', modelId, bytes.length]); return w.session(modelId); };
-    export const createSession = async (ort, bytes, { ep }) => { w.calls.push(['desktop', ep]); return w.session('htdemucs6s'); };
+    export const createSession = async (ort, bytes, { ep, opt }) => { w.calls.push(['desktop', ep, opt]); return w.session('htdemucs6s'); };
     export const probeWebGpu = async () => { w.calls.push(['probe']); return { ok: false, reason: 'no-webgpu', adapterInfo: null, limits: null }; };
     export const deviceLimits = async () => null, deviceLimitsOk = () => true, runtimeInfo = async () => ({}), parityKey = () => 'key';`,
   '/js/storage/opfs.js': `
@@ -331,4 +331,31 @@ describe('the light profile of the ops', () => {
     assert.equal((await call(OP.SEP_SEPARATE, song('htdemucs6s'))).modelId, 'htdemucs6s');
     await assert.rejects(call(OP.SEP_SEPARATE, song('htdemucs6s', { frames: 0 })), /bad frames 0/);
   });
+});
+
+test('the worker of the parity check: the rewritten graph, or the mirror as it is; the outputs go back as plain arrays', async (t) => {
+  const posted = [];
+  let listener;
+  globalThis.self = { addEventListener: (type, fn) => { if (type === 'message') listener = fn; }, postMessage: (m, transfer) => posted.push({ ...m, transfer }) };
+  t.after(() => { delete globalThis.self; });
+  await import('../../workers/parity-worker.js?split');
+  const call = async (op, args) => {
+    await listener({ data: { kind: 'req', id: 1, op, args } });
+    return posted.pop();
+  };
+  world.calls = [];
+  world.run = null;
+  const open = { bytes: new Uint8Array(10), numThreads: 4, source: 'local' };
+  assert.ok((await call('open', { ...open, modelId: 'htdemucs6s_full' })).ok);
+  assert.ok((await call('open', { ...open, modelId: 'htdemucs6s' })).ok);
+  assert.deepEqual(world.calls, [
+    ['loadOrt', { numThreads: 4, source: 'local' }], ['desktop', 'wasm', 'all'],
+    ['loadOrt', { numThreads: 4, source: 'local' }], ['light', 'htdemucs6s', 10],
+  ]);
+  const { ok, result, transfer } = await call('run', [{ name: HT_IO.input, data: new Float32Array(2 * HT.L).fill(0.6), dims: [1, 2, HT.L] }]);
+  assert.ok(ok);
+  assert.deepEqual(Object.keys(result), [HT_IO.spec, HT_IO.time]);
+  assert.equal(result[HT_IO.time].data.length, 12 * HT.L);
+  assert.equal(result[HT_IO.time].data[7], Math.fround(Math.fround(0.6) / 6));
+  assert.deepEqual(transfer, [result[HT_IO.spec].data.buffer, result[HT_IO.time].data.buffer]);
 });

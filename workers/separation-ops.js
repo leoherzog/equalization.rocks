@@ -156,7 +156,7 @@ async function releaseSession(modelId, ep) {
 
 /**
  * The processor's side of the parity check: a session of `modelId` in a worker of its own (parity-worker.js), whose
- * `release()` ends that worker and with it a heap of 2.4 GB.
+ * `release()` ends that worker and with it its heap.
  * @param {string} modelId
  * @param {Partial<Ctx>} ctx
  */
@@ -164,9 +164,7 @@ async function referenceSession(modelId, ctx) {
   const bytes = await modelBytes(modelId, ctx);
   const worker = createRpcClient(new Worker(new URL('./parity-worker.js', import.meta.url), { type: 'module', name: 'parity' }));
   try {
-    await worker.call('open', {
-      bytes, opt: optFor(/** @type {any} */ (modelId), 'wasm'), numThreads: state.threads, source: state.modelSource,
-    }, { transfer: [bytes.buffer] });
+    await worker.call('open', { bytes, modelId, numThreads: state.threads, source: state.modelSource }, { transfer: [bytes.buffer] });
   } catch (e) {
     worker.terminate();
     throw e;
