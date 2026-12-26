@@ -1661,7 +1661,8 @@ Also in the host section: `wa-card > :is(h2, h3)[slot="header"] { margin: 0; }`,
 - WebKit is an off-screen `WKWebView` in a small program, `tools/engine-host.swift`, compiled with the installed `swiftc` into `$S/engine-host`. It keeps its storage in a data store of its own, which is deleted after the run, is never treated as covered (a covered web view is slowed down) and stops when its standard input closes, so it ends with the runner however the runner ends. Firefox is the installed one, headless, with its volume at 0 and a fresh profile in `$S/pw-profiles/engine-firefox`.
 - An injected script posts the state of the page to `/_report` once a second. A part fails on a failed test, a killed page, a browser that ended, its timeout, or a minute of silence, which is how a hung page shows.
 - While `BRAND_UNTIL_GATE` in `flow.js` is true, the page also gets the Chrome brand, because the gate asks for it.
-- A missing `swiftc`, a private WebKit call that is gone or a missing Firefox skips every part, with the reason, and is no failure. Results: `$S/results/<part>.<engine>.json`.
+- A missing `swiftc`, a private WebKit call that is gone or a missing Firefox skips every part, with the reason, and is no failure. A web view program that does not compile is one. Results: `$S/results/<part>.<engine>.json`.
+- In Firefox 163 name the parts, because two of them fail there: `analysis-a` hangs until its timeout (cause unknown), and `separation` asks for a WebGPU adapter, which headless Firefox does not have.
 
 ## 13. Verification strategy
 
@@ -1790,7 +1791,7 @@ Its `finally` restores the instrument (Guitar), headphones and the calibration s
 
 Real songs through WebGPU separation (quality, speed), fixed-rate takes with a real guitar against the real guitar stem (the follower's unproven core [GF §12.1]), a physical footswitch through each transport, Microsoft Edge, Bluetooth output detection, separate input/output devices (clock drift [IN §8.1]). The bench UI exists to make these quick.
 
-**Host tabs in Firefox and Safari.** Under the published COOP `same-origin` and COEP `credentialless` headers, Signal Chain and the Mixer should load and work in desktop Firefox and Safari (the automated suite opens those tabs in Chromium only), and the Session Musician panel shows its browser gate there while the other tabs keep working.
+**Host tabs in Firefox and Safari.** Under the published COOP `same-origin` and COEP `credentialless` headers, Signal Chain and the Mixer should load and work in desktop Firefox and Safari (the automated suite runs Chromium only), and the Session Musician panel shows its browser gate there while the other tabs keep working.
 
 **Per instrument.** The automated evidence for bass, keys, vocals and drums is synthetic takes plus one licensed real multitrack, so a person has to check each with a real player:
 - **Bass** (DI or a miked amp): fixed-rate takes on the bench, then Follow mode. A miked amp and SCNet’s bass stem have no measurement.
