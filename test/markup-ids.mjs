@@ -34,9 +34,9 @@ export const IDS = {
     'follow-confidence-label', 'follow-warning', 'follow-warning-text', 'follow-bench-link',
   ],
   footswitch: [
-    'footswitch', 'footswitch-title', 'connect', 'connect-title', 'reconnect-ble', 'midi-why', 'ble-why', 'hid-why', 'usb-why',
+    'footswitch', 'footswitch-title', 'pedal-setup', 'connect', 'connect-title', 'reconnect-ble', 'midi-why', 'ble-why', 'hid-why', 'usb-why',
     'devices-card', 'devices-title', 'devices-rows', 'tpl-device-row', 'mapping-card', 'mapping-title', 'mapping', 'mapping-rows',
-    'tpl-mapping-row', 'hold-ms', 'raw-monitor-scroller', 'raw-monitor',
+    'tpl-mapping-row', 'arrow-preset', 'hold-ms', 'raw-monitor-scroller', 'raw-monitor',
   ],
   bench: [
     'bench', 'bench-title', 'bench-top',
@@ -161,7 +161,9 @@ export const HOOKS = {
     'wa-card#follow > p[slot="footer"].wa-caption-s': 1,
   },
   footswitch: {
-    'h2#footswitch-title.wa-heading-l[tabindex="-1"]': 1,
+    'h2#footswitch-title.wa-heading-l[tabindex="-1"] + wa-card#pedal-setup > div > p > output': 1,
+    '#connect p[data-missing] + .wa-grid > div > .wa-stack > wa-button[data-connect]': 4,
+    'form#mapping wa-button#arrow-preset': 1,
     '#connect wa-button[data-connect="midi"][variant="brand"] + span#midi-why': 1,
     '#connect wa-button[data-connect="ble-midi"] + span#ble-why': 1,
     '#connect wa-button[data-connect="hid"] + span#hid-why': 1,

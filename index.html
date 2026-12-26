@@ -572,15 +572,29 @@
           <wa-tab-panel name="footswitch"><section id="footswitch" hidden><div class="wa-stack wa-gap-l">
             <h2 id="footswitch-title" class="wa-heading-l" tabindex="-1">Footswitch</h2>
 
+            <wa-card id="pedal-setup" hidden>
+              <h3 slot="header" class="wa-heading-m">Set up a pedal</h3>
+              <div class="wa-stack wa-gap-m">
+                <ol>
+                  <li>Pair the pedal in the Bluetooth settings of this device.</li>
+                  <li>Choose its keyboard or page-turner mode. The common modes type arrows, Page Up and Page Down, or Space and Enter.</li>
+                  <li>Press each switch once and read here what arrives.</li>
+                </ol>
+                <p><output></output></p>
+                <p class="wa-caption-s">While a pedal is paired, the screen keyboard may stay hidden.</p>
+              </div>
+            </wa-card>
+
             <wa-card id="connect" hidden>
               <h3 slot="header" id="connect-title" class="wa-heading-m">Connect a pedal</h3>
               <div class="wa-stack wa-gap-m">
                 <p>Pedals that type keys (most page turners) work without connecting. Press one and watch Last input under Devices.</p>
+                <p data-missing hidden></p>
                 <div class="wa-grid wa-gap-s">
-                  <div class="wa-stack wa-gap-2xs"><wa-button variant="brand" data-connect="midi">MIDI (USB or paired Bluetooth)</wa-button><span id="midi-why" class="wa-caption-s"></span></div>
-                  <div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="ble-midi">Bluetooth MIDI (direct)</wa-button><span id="ble-why" class="wa-caption-s"></span></div>
-                  <div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="hid">HID device</wa-button><span id="hid-why" class="wa-caption-s"></span></div>
-                  <div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="usb">USB device</wa-button><span id="usb-why" class="wa-caption-s"></span></div>
+                  <div><div class="wa-stack wa-gap-2xs"><wa-button variant="brand" data-connect="midi">MIDI (USB or paired Bluetooth)</wa-button><span id="midi-why" class="wa-caption-s"></span></div></div>
+                  <div><div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="ble-midi">Bluetooth MIDI (direct)</wa-button><span id="ble-why" class="wa-caption-s"></span></div></div>
+                  <div><div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="hid">HID device</wa-button><span id="hid-why" class="wa-caption-s"></span></div></div>
+                  <div><div class="wa-stack wa-gap-2xs"><wa-button appearance="outlined" data-connect="usb">USB device</wa-button><span id="usb-why" class="wa-caption-s"></span></div></div>
                 </div>
                 <wa-button id="reconnect-ble" appearance="plain" hidden>Reconnect the last Bluetooth pedal</wa-button>
               </div>
@@ -590,12 +604,13 @@
               <h3 slot="header" id="devices-title" class="wa-heading-m">Devices</h3>
               <div class="wa-stack wa-gap-m">
                 <wa-scroller>
-                  <table class="wa-tabular-nums" aria-labelledby="devices-title">
-                    <thead><tr>
-                      <th scope="col">Device</th><th scope="col">Connection</th><th scope="col">Status</th>
-                      <th scope="col">Last input</th><th scope="col">Actions</th>
+                  <table class="wa-tabular-nums" role="table" aria-labelledby="devices-title">
+                    <thead role="rowgroup"><tr role="row">
+                      <th scope="col" role="columnheader">Device</th><th scope="col" role="columnheader">Connection</th>
+                      <th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Last input</th>
+                      <th scope="col" role="columnheader">Actions</th>
                     </tr></thead>
-                    <tbody id="devices-rows"></tbody>
+                    <tbody id="devices-rows" role="rowgroup"></tbody>
                   </table>
                 </wa-scroller>
                 <wa-details summary="Raw input monitor" appearance="plain">
@@ -606,12 +621,12 @@
                 </wa-details>
               </div>
               <template id="tpl-device-row">
-                <tr>
-                  <th scope="row" data-field="name"></th>
-                  <td data-field="source"></td>
-                  <td data-field="status"></td>
-                  <td data-field="last"></td>
-                  <td><wa-button size="s" appearance="outlined" data-action="disconnect">Disconnect</wa-button></td>
+                <tr role="row">
+                  <th scope="row" role="rowheader" data-field="name"></th>
+                  <td role="cell" data-field="source"></td>
+                  <td role="cell" data-field="status"></td>
+                  <td role="cell" data-field="last"></td>
+                  <td role="cell"><wa-button size="s" appearance="outlined" data-action="disconnect">Disconnect</wa-button></td>
                 </tr>
               </template>
             </wa-card>
@@ -620,26 +635,31 @@
               <h3 slot="header" id="mapping-title" class="wa-heading-m">Pedal mapping</h3>
               <form id="mapping" class="wa-stack wa-gap-m">
                 <wa-scroller>
-                  <table class="wa-zebra-rows" aria-labelledby="mapping-title">
-                    <thead><tr>
-                      <th scope="col">Cue</th><th scope="col">Bound to</th><th scope="col">Change</th><th scope="col">Pedal action</th>
+                  <table class="wa-zebra-rows" role="table" aria-labelledby="mapping-title">
+                    <thead role="rowgroup"><tr role="row">
+                      <th scope="col" role="columnheader">Cue</th><th scope="col" role="columnheader">Bound to</th>
+                      <th scope="col" role="columnheader">Change</th><th scope="col" role="columnheader">Pedal action</th>
                     </tr></thead>
-                    <tbody id="mapping-rows"></tbody>
+                    <tbody id="mapping-rows" role="rowgroup"></tbody>
                   </table>
                 </wa-scroller>
                 <template id="tpl-mapping-row">
-                  <tr>
-                    <th scope="row" data-field="cue"></th>
-                    <td data-field="binding"></td>
-                    <td>
+                  <tr role="row">
+                    <th scope="row" role="rowheader" data-field="cue"></th>
+                    <td role="cell" data-field="binding"></td>
+                    <td role="cell">
                       <wa-button-group>
                         <wa-button size="s" data-learn>Learn</wa-button>
                         <wa-button size="s" appearance="outlined" data-clear>Clear</wa-button>
                       </wa-button-group>
                     </td>
-                    <td><wa-select name="action" size="s" class="wa-visually-hidden-label"></wa-select></td>
+                    <td role="cell"><wa-select name="action" size="s" class="wa-visually-hidden-label"></wa-select></td>
                   </tr>
                 </template>
+                <div class="wa-cluster wa-gap-s">
+                  <wa-button id="arrow-preset" size="s" appearance="outlined">Page turner</wa-button>
+                  <span class="wa-caption-s">Right, Down and Page Down give Next; Left, Up and Page Up give Again.</span>
+                </div>
                 <wa-number-input id="hold-ms" name="holdMs" label="Hold time (ms)" min="200" max="1000" step="10" value="450"
                   hint="How long a pedal stays down before a press counts as a hold."></wa-number-input>
               </form>
