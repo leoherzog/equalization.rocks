@@ -1111,6 +1111,51 @@ describe('an import on a phone', { concurrency: false }, () => {
     }
   });
 
+  test('"Try again" that is cancelled or fails leaves the full mix, and a page closed in it still goes the careful way', async () => {
+    const hang = () => new Promise(() => {});
+    let p = await page({ tier: 'mini' });
+    p.importer.importFile(song());
+    p.w.hooks.stageA = hang;
+    for (let deaths = 0; deaths < 2; deaths++) {
+      await until('stage A', () => p.w.ops.includes('an/stage-a'));
+      p = await page({ tier: 'mini', ...await die(p) });
+      p.w.hooks.stageA = hang;
+      await p.importer.continueJob(p.row().songId);
+    }
+    await p.importer.whenIdle();
+    const { songId } = p.row();
+    const state = () => [p.row().skipped, p.row().mixReady, p.row().error, p.killed().count];
+    const wait = (signal) => new Promise((_, no) => { signal.addEventListener('abort', () => no(abortError())); });
+    for (const end of [wait, () => { throw new Error('x'); }]) {
+      p.w.hooks.stageA = end;
+      const ops = p.w.ops.length;
+      await p.importer.continueJob(songId);
+      await until('stage A', () => p.w.ops.slice(ops).includes('an/stage-a'));
+      if (p.job()) await p.importer.cancel(p.job().jobId);
+      await until('the end', () => !p.job() || p.job().status === 'failed');
+      await p.importer.whenIdle();
+      assert.deepEqual(state(), [true, true, NO_ANALYSIS, 2]);
+    }
+    p.w.hooks.stageA = wait;
+    p.importer.importFile(song('b.wav', 2));
+    await p.importer.continueJob(songId);
+    await p.importer.cancelSong(songId); // before its turn
+    await p.importer.cancelAll();
+    assert.deepEqual(state(), [true, true, NO_ANALYSIS, 2]);
+    p.w.hooks.stageA = hang;
+    const ops = p.w.ops.length;
+    await p.importer.continueJob(songId);
+    await until('stage A', () => p.w.ops.slice(ops).includes('an/stage-a'));
+    const { files, stored } = await die(p);
+    const { kills } = JSON.parse(stored.get('equalization.attempts'));
+    stored.set('equalization.attempts', JSON.stringify({ running: {}, kills })); // closed, which is no death
+    p = await page({ tier: 'mini', files, stored });
+    await p.importer.continueJob(songId);
+    await p.importer.whenIdle();
+    assert.equal(p.w.inits[0].numThreads, 1);
+    assert.deepEqual([p.row().skipped, p.row().mixReady, p.row().error, p.killed()], [true, true, undefined, undefined]);
+  });
+
   test('the page dies in the separation of one song: the analysis of another one does not forget that', async () => {
     const p = await page();
     await finish(p);

@@ -240,12 +240,12 @@ export const wasReported = (e) => e instanceof Object && reported.has(e);
  *   lastPublish: Record<string, number>, timers: Record<string, any>, phase?: string,
  *   anStage: string, fn?: (opts: {signal: AbortSignal}) => any, result?: any, stem?: StemName|null,
  *   received?: Promise<InboxEntry|null>, inbox?: InboxEntry|null, bytes?: ArrayBuffer[],
- *   waiting?: string|null, idle?: boolean, note?: string, onSaved?: () => void,
+ *   waiting?: string|null, idle?: boolean, note?: string, onSaved?: () => void, again?: boolean,
  *   question?: { text: string, options: NonNullable<ReturnType<typeof downloadQuestion>> }|null,
  *   answer?: (rung: SepRung|null) => void, pace?: { at: number, first: number, last: number[] }|null,
  *   promise: Promise<any>, resolve: (v: any) => void, reject: (e: any) => void,
  *   ended: Promise<void>, end: () => void, startedAt: number,
- * }} Job
+ * }} Job  again: "Try again" for the bars of a song that plays without them
  */
 
 /**
@@ -391,15 +391,14 @@ export class ImportPipeline extends EventTarget {
     } else if (await this.needsFile(id)) this.askForFile(id);
     else {
       const m = await this.#songs.get(id);
-      if (['done', 'skipped'].includes(m.separation.status) && m.analysis.error === NO_ANALYSIS) {
+      const again = ['done', 'skipped'].includes(m.separation.status) && m.analysis.error === NO_ANALYSIS;
+      if (again) {
         if (this.#ctx.store.get('song')?.songId === id) await this.#closeSong(); // it plays without its bars
-        const status = await this.#songs.loadAnalysis(id) ? 'stage-a' : 'none';
-        await this.#songs.patch(id, { analysis: { status, stageB: 'pending', error: undefined } });
-      } else if ((m.separation.status === 'skipped' || (this.#killed?.songId === id && this.#killed.step === 'separation')) && !this.#rung()) {
+      } else if (lastKill('import')?.step === 'separation' && (m.separation.status === 'skipped' || this.#killed?.songId === id) && !this.#rung()) {
         clearKills('import');
       }
       this.#killed = null;
-      this.resume(id);
+      /** @type {Job} */ (this.#jobs.get(this.resume(id))).again = again;
     }
   }
 
@@ -880,6 +879,8 @@ export class ImportPipeline extends EventTarget {
       else result = await this.#runImport(job);
     } catch (e) {
       error = e;
+      // The song goes on without its bars, as before.
+      if (job.again) await this.#songs.patch(/** @type {string} */ (job.songId), { analysis: { error: NO_ANALYSIS } }).catch(() => {});
     }
     // Clean up before anything is announced: workers gone, song released, library current.
     if (job === this.#current) await this.#lent;
@@ -1238,7 +1239,11 @@ export class ImportPipeline extends EventTarget {
     const songId = /** @type {string} */ (job.songId);
     this.#dropFailed((j) => j.songId === songId);
     this.#hold(job);
-    const manifest = await songs.get(songId);
+    let manifest = await songs.get(songId);
+    if (job.again) {
+      const status = await songs.loadAnalysis(songId) ? 'stage-a' : 'none';
+      manifest = await songs.patch(songId, { analysis: { status, stageB: 'pending', error: undefined } });
+    }
     if (manifest) {
       job.title = manifest.title;
       job.fileName ||= manifest.fileName;
