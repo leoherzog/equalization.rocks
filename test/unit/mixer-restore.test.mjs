@@ -5,6 +5,7 @@ import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 
 const SOURCE = fs.readFileSync(new URL('../../mixer-worker.js', import.meta.url), 'utf8');
 const RATE = 8000;
@@ -102,17 +103,24 @@ class Disk {
 }
 
 /** A worker of mixer-worker.js with its messages. `opfs: false` is a browser without OPFS. */
-function startWorker(disk, { opfs = true } = {}) {
+function startWorker(disk, { opfs = true, onUnpack = () => {} } = {}) {
   const sent = [];
   const self = {};
   let yielded = null;
   const context = vm.createContext({
-    self, console: { warn() {} }, Blob, DOMException, AbortSignal, TextEncoder, TextDecoder, Response, DecompressionStream, performance,
+    self, console: { warn() {} }, Blob, DOMException, AbortSignal, TextEncoder, TextDecoder, Response, TransformStream, performance,
     setTimeout, clearTimeout, crypto: globalThis.crypto,
     // Its one use is a fresh task, which setImmediate gives without holding the test open.
     MessageChannel: class {
       port1 = { set onmessage(fn) { yielded = fn; } };
       port2 = { postMessage: () => { setImmediate(yielded); } };
+    },
+    DecompressionStream: class {
+      constructor(format) {
+        const { readable, writable } = new DecompressionStream(format);
+        this.writable = writable;
+        this.readable = readable.pipeThrough(new TransformStream({ transform(bytes, out) { onUnpack(bytes.length); out.enqueue(bytes); } }));
+      }
     },
     navigator: {
       storage: { getDirectory: async () => { if (!opfs) throw new DOMException('no OPFS', 'SecurityError'); return disk.root(); } },
@@ -166,6 +174,21 @@ function wav(name, frames, step = 1) {
   return new File([v.buffer], name, { type: 'audio/wav' });
 }
 
+/** A ZIP of one compressed entry that states `bytes` as its size. */
+function zipOf(name, data, bytes = data.length) {
+  const packed = zlib.deflateRawSync(data);
+  const both = Buffer.alloc(26);
+  both.writeUInt16LE(8, 4);
+  both.writeUInt32LE(packed.length, 14);
+  both.writeUInt32LE(bytes, 18);
+  both.writeUInt16LE(name.length, 22);
+  const end = Buffer.alloc(22);
+  end.write('PK\x05\x06', 'latin1');
+  end.writeUInt32LE(46 + name.length, 12);
+  end.writeUInt32LE(30 + name.length + packed.length, 16);
+  return new File(['PK\x03\x04', both, name, packed, 'PK\x01\x02\x14\0', both, new Uint8Array(14), name, end], 'x.zip');
+}
+
 /** Loads files in a new worker and waits until they are unpacked. */
 async function loaded(disk, files, options) {
   const worker = startWorker(disk, options);
@@ -207,6 +230,31 @@ describe('the index of a complete session', () => {
     for (let i = 0; i < 50; i++) await tick();
     for (const worker of [none, memory, waiting]) assert.equal(worker.of('saved').length, 0);
     assert.ok(disk.names().every((name) => name.endsWith('.pcm')));
+  });
+});
+
+describe('a small zip that states or holds far too much', () => {
+  const silence = 2 ** 26;
+  const load = async (file) => {
+    let unpacked = 0;
+    const worker = await loaded(new Disk(), [file], { onUnpack: (n) => { unpacked += n; } });
+    return { worker, unpacked: () => unpacked };
+  };
+
+  it('the search for the audio ends after some MB', async () => {
+    const { worker, unpacked } = await load(zipOf('a.wav', Buffer.concat([Buffer.from('RIFF\0\0\0\x7fWAVEJUNK\0\0\0\x7f', 'latin1'), Buffer.alloc(silence)])));
+    assert.equal(worker.of('tracks')[0].tracks[0].kind, 'decode');
+    assert.ok(unpacked() < 2 ** 25, `${unpacked()} bytes`);
+  });
+
+  it('an entry unpacks to its stated size and no further', async () => {
+    const whole = await load(zipOf('a.mp3', Buffer.alloc(1000)));
+    assert.equal((await whole.worker.until('decode')).id, 0);
+    for (const [stated, message] of [[1000, 'damaged'], [1.5e9, 'too large']]) {
+      const { worker, unpacked } = await load(zipOf('a.mp3', Buffer.alloc(silence), stated));
+      assert.equal((await worker.until('error')).message, `This track could not be decoded. The zip entry is ${message}.`);
+      assert.ok(unpacked() < 2 ** 25, `${unpacked()} bytes`);
+    }
   });
 });
 

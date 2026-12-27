@@ -10,6 +10,10 @@ const PIECE_SECONDS = 5;
 const PROGRESS_MS = 250;
 const HEADER_READS = 6;
 const HEAD_BYTES = 4096;
+// Real files have a few KB before the audio, or a picture of some MB. A zip of a few KB can state gigabytes there.
+const HEAD_MOST = 8 * 1024 * 1024;
+// A file for the browser's decoder is unpacked whole, and a longer one is more than any decoder takes.
+const ENTRY_MOST = 2 ** 30;
 const READ_BYTES = 1024 * 1024;
 // Digital silence inflates about 1000:1, which bounds STEP_MAX.
 const STEP_MIN = 512;
@@ -205,26 +209,29 @@ async function readHeader(t) {
   for (let n = HEAD_BYTES; ; n *= 4) {
     const u8 = await headBytes(t, Math.min(n, t.size));
     const pcm = (fourcc(u8, 0) === 'FORM' ? parseAiff : parseWav)(u8, t.usize);
-    if (pcm !== undefined || n >= t.size) return pcm ?? null;
+    if (pcm !== undefined || n >= t.size || u8.length >= HEAD_MOST) return pcm ?? null;
   }
 }
 
-/** First bytes of an entry, from a bounded compressed prefix so silent tracks are not inflated whole. */
+/** First bytes of an entry, from a bounded compressed prefix so silent tracks are not inflated whole, and not much over HEAD_MOST. */
 async function headBytes(t, n) {
   const src = t.file.slice(t.start, t.start + n);
   if (t.method === 0) return new Uint8Array(await src.arrayBuffer());
   const reader = src.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
   const parts = [];
+  let length = 0;
   try {
-    for (;;) {
+    while (length < HEAD_MOST) {
       const { value, done } = await reader.read();
       if (done) break;
       parts.push(value);
+      length += value.length;
     }
+    await reader.cancel();
   } catch {
     // Expected: the prefix ends mid-stream ('Compressed input was truncated').
   }
-  return concat(parts, parts.reduce((sum, p) => sum + p.length, 0));
+  return concat(parts, length);
 }
 
 function fourcc(u8, p) {
@@ -1027,8 +1034,17 @@ async function decodeAll(list) {
 async function entryBlob(t) {
   const blob = t.file.slice(t.start, t.start + t.size);
   if (t.method === 0) return blob;
-  const inflated = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
-  if (inflated.size !== t.usize) throw new Error('The zip entry is damaged.');
+  if (t.usize > ENTRY_MOST) throw new Error('The zip entry is too large.');
+  let left = t.usize;
+  const upToSize = new TransformStream({
+    transform(bytes, out) {
+      left -= bytes.length;
+      if (left < 0) throw new Error('The zip entry is damaged.');
+      out.enqueue(bytes);
+    },
+  });
+  const inflated = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw')).pipeThrough(upToSize)).blob();
+  if (left) throw new Error('The zip entry is damaged.');
   return inflated;
 }
 
