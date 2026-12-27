@@ -942,6 +942,7 @@ async function findWay(options) {
   let way;
   try {
     way = await (await import('./separation-runtime.js')).splitWay(getDevice(), options);
+    if (limits.askDownload) await import('./separation-model.js'); // for wayToSplit(): here a lost connection is told
   } catch (err) {
     way = { code: 'runtime', detail: err };
   }

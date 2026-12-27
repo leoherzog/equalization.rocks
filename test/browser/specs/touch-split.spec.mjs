@@ -1,6 +1,6 @@
 // The Mixer splits a song without WebGPU: node tools/run-browser-tests.mjs touch-split
 //
-//  - The pickers name what a finger can do, and a phone asks before it downloads the model.
+//  - The pickers name what a finger can do, and a phone asks before it downloads the model. Without a connection it says so.
 //  - A split waits for the segment of an import that runs, and the import goes on after the split.
 //  - It rests while the page is hidden, and only then another tab can work. After the system ended the page, after a reload and after a lost connection it goes on
 //    at the next segment and gives the same audio. So it does after a full disk.
@@ -225,6 +225,14 @@ export default async ({ page, baseURL, launch, log }) => {
     await tap(page, `${ANSWER}:text-is("Cancel")`);
     await page.waitForTimeout(200);
     same([await notices(), await page.isVisible('#mx-empty'), downloads, await focused()], [[], true, [], 'mx-split'], 'after Cancel');
+    // Without a connection this module, which is loaded only now, does not come. A script that throws logs no error.
+    await page.route('**/separation-model.js', (route) => route.fulfill({ contentType: 'text/javascript', body: 'throw 0;' }));
+    await open();
+    await pick();
+    await page.waitForSelector('#mx-empty wa-callout', { timeout: 10000 });
+    same(await notices(), [ENGINE_LOST], 'without a connection');
+    await page.unroute('**/separation-model.js');
+    await open();
     await page.setInputFiles('#mx-split input[type=file]', LONG_SONG);
     await page.waitForSelector('#mx-empty wa-callout', { timeout: 10000 });
     same(await notices(), ['Songs up to 6 minutes long can be split. This one is 6:40.'], 'a long song');
