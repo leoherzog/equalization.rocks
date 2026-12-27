@@ -84,16 +84,24 @@ export function isEditable(el) {
   return false;
 }
 
+/** Whether the key went to a control without the focus: assistive technology moves a slider with such keys. @param {any} e */
+function sentPastFocus(e) {
+  const inner = innerTarget(e);
+  let focused = inner?.ownerDocument?.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  return Boolean(focused) && inner !== focused;
+}
+
 /**
- * Whether the control with the focus keeps the keys that it uses. A slider, a button or a closed select that a
+ * Whether the control that a key goes to keeps the keys that it uses. A slider, a button or a closed select that a
  * finger or a pen touched last does not: nobody types on it, and a pedal must work right after a touch. A text field
- * and an open popup always do, and every control after a mouse or the keyboard.
+ * and an open popup always do, a control without the focus, and every control after a mouse or the keyboard.
  * @param {any} e
  * @param {{ lastInput: import('../../shared/input-mode.js').InputMode }} how what gave the control the focus
  * @returns {boolean}
  */
 export function ownsKeys(e, { lastInput }) {
-  if (lastInput !== 'touch' && lastInput !== 'pen') return true;
+  if ((lastInput !== 'touch' && lastInput !== 'pen') || sentPastFocus(e)) return true;
   // The text field inside a wa-select only shows the choice.
   const select = pathElements(e).find((el) => String(el.localName).toLowerCase() === 'wa-select');
   if (select) return select.open === true;

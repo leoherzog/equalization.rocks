@@ -227,6 +227,26 @@ describe('keyboard: a pedal after a touch', () => {
     assert.deepEqual(cues.map((c) => c[0]), Array(8).fill('next'));
   });
 
+  test('a key that assistive technology sends to a slider moves the slider; one of a pedal goes to the focus', () => {
+    const { cues, press, key } = keyboard();
+    const [thumb, slider] = PATHS.slider;
+    const body = PATHS.page[0];
+    const page = { activeElement: body };
+    thumb.ownerDocument = page;
+    body.ownerDocument = page;
+    press('touch');
+    try {
+      assert.deepEqual(key('ArrowRight', 'slider'), { cue: false, kept: false });
+      assert.deepEqual(key('ArrowRight', 'page'), { cue: true, kept: true });
+      page.activeElement = { ...slider, shadowRoot: { activeElement: thumb } };
+      assert.deepEqual(key('ArrowRight', 'slider'), { cue: true, kept: true });
+      assert.equal(cues.length, 2);
+    } finally {
+      delete thumb.ownerDocument;
+      delete body.ownerDocument;
+    }
+  });
+
   test('an auto-repeat of such a key stays away from the slider too', () => {
     const { cues, press, down } = keyboard();
     press('touch');
