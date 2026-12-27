@@ -3,6 +3,7 @@
 //   song.json                {format, manifest, analysis, files: [{name, bytes, crc32}]}, always first
 //   stems/<stem>.wav         16-bit stereo; the numbers are those of the `.s16` file, so all stems play 6 dB quieter
 //   mix.s16.bin              `mix.s16` as it is
+//   beat-logits.f32.bin      `beat-logits.f32` as it is, for the grid tools; a song without it is a song all the same
 //   references/<name>.bin    the follower references
 //
 // Writer and reader know the names from the manifest (`songParts`). A file from elsewhere can be anything: no name in it
@@ -56,7 +57,8 @@ export class SongFileError extends Error {
  * What the file of a song holds beside song.json, in this order. Null when the manifest is not that of a finished song, with
  * its stems and chords, or the analysis is not its own; paths that differ from those of js/storage/song-store.js count as such.
  * @param {any} manifest @param {any} analysis
- * @returns {{ name: string, file: string, bytes: number|null }[]|null} bytes: null for a reference, whose header tells
+ * @returns {{ name: string, file: string, bytes: number|null, optional?: true }[]|null} bytes: null for a reference, whose
+ *  header tells
  */
 export function songParts(manifest, analysis) {
   if (validateManifest(manifest).length || validateAnalysis(analysis).length || analysis.songId !== manifest.songId) return null;
@@ -71,6 +73,8 @@ export function songParts(manifest, analysis) {
   const parts = [
     ...names.map((stem) => ({ name: `stems/${stem}.wav`, file: file(stem), bytes: WAV_HEADER + bytes })),
     { name: 'mix.s16.bin', file: 'mix.s16', bytes },
+    // two values for each step of js/analysis/beatthis.js
+    { name: 'beat-logits.f32.bin', file: `${manifest.analysis.dir}/beat-logits.f32`, bytes: 8 * (1 + Math.floor(Math.ceil(frames / 2) / 441)), optional: true },
   ];
   /** @type {{ name: string, file: string, bytes: number|null }[]} */
   const refs = followerRefs.map((r) => {
@@ -218,12 +222,16 @@ export async function writeSongFile({ manifest, analysis }, open, out, { signal,
   const parts = songParts(manifest, analysis);
   if (!parts) throw new SongFileError(INCOMPLETE);
   /** @type {Blob[]} */ const sources = [];
-  for (const { file, bytes, name } of parts) {
-    const blob = await open(file).catch((e) => { throw e?.name === 'NotFoundError' ? new SongFileError(INCOMPLETE, e) : e; });
-    if (bytes !== null && blob.size !== bytes - (isWav(name) ? WAV_HEADER : 0)) throw new SongFileError(INCOMPLETE);
+  const entries = [];
+  for (const { file, bytes, name, optional } of parts) {
+    const blob = await open(file).catch((e) => { if (e?.name !== 'NotFoundError') throw e; });
+    if (!blob || (bytes !== null && blob.size !== bytes - (isWav(name) ? WAV_HEADER : 0))) {
+      if (optional) continue;
+      throw new SongFileError(INCOMPLETE);
+    }
     sources.push(blob);
+    entries.push({ name, bytes: bytes ?? blob.size, crc: 0, at: 0 });
   }
-  const entries = parts.map(({ name, bytes }, i) => ({ name, bytes: bytes ?? sources[i].size, crc: 0, at: 0 }));
   const songJson = () => ascii(JSON.stringify({
     format: FORMAT, manifest, analysis, files: entries.map(({ name, bytes, crc }) => ({ name, bytes, crc32: hex(crc) })),
   }));
@@ -343,7 +351,7 @@ export async function openSongFile(file) {
   const { format, manifest, analysis, files } = song ?? {};
   if (crc32(text) !== json.crc || !Array.isArray(files)) throw new SongFileError(DAMAGED);
   if (format !== FORMAT || manifest?.schema !== MANIFEST_SCHEMA || analysis?.version !== ANALYSIS_VERSION) throw new SongFileError(OTHER_VERSION);
-  const known = songParts(manifest, analysis);
+  const known = songParts(manifest, analysis)?.filter((p) => !p.optional || entries.some((e) => e.name === p.name));
   if (!known || entries.length !== known.length + 1 || files.length !== known.length) throw new SongFileError(DAMAGED);
   /** @type {Part[]} */ const parts = [];
   for (const { name, file: target, bytes } of known) {

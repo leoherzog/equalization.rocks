@@ -2267,9 +2267,10 @@ A song plays as one full mix (`session.mixOnly`, §2.10) as soon as its bars and
 | `song.json`, always first | `{format: 1, manifest, analysis, files: [{name, bytes, crc32}]}`, the CRC as eight hex digits |
 | `stems/<stem>.wav` | 16-bit stereo at 44.1 kHz with a header of 44 bytes. The numbers are those of the `.s16` file (§4.3), so the way back is exact, and in the Mixer all tracks play 6 dB quieter |
 | `mix.s16.bin` | `mix.s16` as it is; its name keeps it out of the Mixer |
+| `beat-logits.f32.bin` | `beat-logits.f32` as it is, 24 kB per minute, so that a grid edit after opening is the same work as before and loses nothing when it fails. Left out where the song has none |
 | `references/<name>.bin` | the follower references (§4.4) |
 
-`beat-logits.f32` is not in it, so a grid edit after opening finds the beats again from `mix.s16` and may download that model. Takes are not in it either. An `analysis.error` is left out on opening, because it is about the device that saved the song: a song whose chords failed there gets them here.
+Takes are not in it. An `analysis.error` is left out on opening, because it is about the device that saved the song: a song whose chords failed there gets them here.
 
 **Save.** The worker streams the song into `export/<songId>.zip` through a sync access handle, 1 MB at a time, and writes `song.json` and the headers again at the end, when the CRCs are known. The card then offers a download, and on an iPhone or iPad whose `canShare()` takes the file also Share. Chromium answers yes there for a ZIP and refuses it in `share()`, so Android has the download only. Whether Safari on an iPhone shares or downloads 250 MB is not proven on a device. The export goes with "Close", before the same song is saved again, or at the next start. A song that is deleted meanwhile ends the save with a sentence.
 

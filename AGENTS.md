@@ -392,7 +392,7 @@ With a finger there is no hover, so the Signal Chain's `render()` asks `isCoarse
 
 "Save as file" writes a finished, separated song as `<title>.session.zip`, and the file input of Songs opens it, with no model and no runtime. `js/storage/song-file.js` has the format, `workers/song-file-worker.js` does the work, `js/ui/song-file-view.js` has the button and the cards (`docs/ARCHITECTURE.md` §15.13).
 
-- **Names come from the manifest.** `songParts()` lists what a song has, for the writer and for the reader. A name inside a ZIP is only compared with that list and never becomes a path. Every entry is stored, not compressed, so the Mixer and any other ZIP reader opens the stems.
+- **Names come from the manifest.** `songParts()` lists what a song has, for the writer and for the reader. A name inside a ZIP is only compared with that list and never becomes a path. Only the beat logits, which the grid tools need, may be missing. Every entry is stored, not compressed, so the Mixer and any other ZIP reader opens the stems.
 - **A file from elsewhere can be anything.** Sizes, CRCs, WAV headers, `validateManifest()` and `validateAnalysis()` all have to match, or the file is refused with one sentence (`SongFileError`) and nothing stays. A new field that the reader uses needs a check there.
 - **The manifest comes last.** The worker unpacks into `export/open`; the page moves the files into the song's folder and then has the SongStore write the manifest. A song that is replaced counts as not finished meanwhile, so a failure never costs its takes; what a closed page leaves of a new one is removed at the next start.
 - **1 MB at a time.** Give each block back with `free()`: left to the garbage collector, a song of four minutes took 80 MB instead of 40.

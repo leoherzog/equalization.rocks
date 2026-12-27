@@ -52,6 +52,8 @@ function noise(seed, bytes) {
   return new Uint8Array(out.buffer);
 }
 
+const LOGITS = 'analysis/a1/beat-logits.f32';
+
 /** A song of 32 s as it lies in OPFS: {manifest, analysis, files: Map of the path below the song's folder → bytes}. */
 const song = await (async () => {
   const { init, analysis, files } = await makeSeed({ title: 'Größe / “Zwei”: 100%?' });
@@ -62,6 +64,7 @@ const song = await (async () => {
     const file = path.slice(2).join('/');
     map.set(file, file.endsWith('.bin') ? new Uint8Array(data) : noise(i + 1, data.size));
   }
+  map.set(LOGITS, noise(20, 8 * 1601)); // [beat, down] at 0, 0.02 … 32 s
   return { manifest, analysis, files: map };
 })();
 const REF = `follower-44100-f${FEATURE_VERSION}-htdemucs6s-guitar.bin`;
@@ -185,13 +188,14 @@ describe('saving', () => {
   test('another reader finds song.json first and every part with its CRC', () => {
     const found = unzip(saved);
     assert.deepEqual([...found.keys()], ['song.json', ...['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'].map((s) => `stems/${s}.wav`),
-      'mix.s16.bin', `references/${REF}`]);
+      'mix.s16.bin', 'beat-logits.f32.bin', `references/${REF}`]);
     for (const [name, { data, crc }] of found) assert.equal(crc, nodeCrc32(data), name);
     assert.deepEqual(json, {
       format: 1, manifest: song.manifest, analysis: song.analysis,
       files: [...found].slice(1).map(([name, { data, crc }]) => ({ name, bytes: data.length, crc32: crc.toString(16).padStart(8, '0') })),
     });
     assert.deepEqual(found.get('mix.s16.bin').data, song.files.get('mix.s16'));
+    assert.deepEqual(found.get('beat-logits.f32.bin').data, song.files.get(LOGITS));
     assert.deepEqual(found.get(`references/${REF}`).data, song.files.get(`analysis/a1/${REF}`));
   });
 
@@ -270,6 +274,16 @@ describe('opening', () => {
     for (const [file, bytes] of song.files) assert.ok(Buffer.compare(files.get(file), bytes) === 0, file);
   });
 
+  test('a song without the values of its beats is a song all the same', async () => {
+    const without = new Map(song.files);
+    without.delete(LOGITS);
+    for (const files of [without, new Map(song.files).set(LOGITS, new Uint8Array(8))]) {
+      const zipped = await save({ files });
+      assert.ok(!unzip(zipped).has('beat-logits.f32.bin'));
+      assert.deepEqual([...(await unpack(zipped)).keys()].sort(), [...without.keys()].sort());
+    }
+  });
+
   test('what failed on the device that saved the song is tried again', async () => {
     const analysis = { ...song.manifest.analysis, stageB: 'failed', error: 'This device could not find the bars and chords of this song.' };
     const { manifest } = await unpack(await save({ manifest: { ...song.manifest, analysis } }));
@@ -345,6 +359,7 @@ describe('a file from elsewhere is refused with one sentence', () => {
     await refused(forged({ change: { 'stems/bass.wav': { packed: 4 } } }), DAMAGED);
     await refused(forged({ change: { 'stems/bass.wav': { bytes: 0xffffffff, packed: 0xffffffff } } }), DAMAGED);
     await refused(forged({ change: { [`references/${REF}`]: { data: other() } } }), DAMAGED);
+    await refused(forged({ change: { 'beat-logits.f32.bin': { data: other() } } }), DAMAGED);
     const longer = Buffer.concat([wav.subarray(0, 40), Buffer.from([0xff, 0xff, 0xff, 0x7f]), wav.subarray(44)]);
     await refused(forged({ change: { 'stems/bass.wav': { data: longer } } }), DAMAGED);
   });
@@ -402,5 +417,5 @@ test('the parts follow from the manifest alone, also with four stems and referen
   m.separation.modelId = 'scnet4';
   m.separation.stems = names.map((name) => ({ name, file: `stems/scnet4/${name}.s16` }));
   m.followerRefs.push({ sr: SAMPLE_RATE, featureVersion: 1, modelId: 'scnet4', stem: 'other', file: 'analysis/a1/follower-44100-f1-scnet4-other.bin' });
-  assert.deepEqual(songParts(m, a).map((p) => p.file), [...names.map((n) => `stems/scnet4/${n}.s16`), 'mix.s16', `analysis/a1/${REF}`, 'analysis/a1/follower-44100-f1-scnet4-other.bin']);
+  assert.deepEqual(songParts(m, a).map((p) => p.file), [...names.map((n) => `stems/scnet4/${n}.s16`), 'mix.s16', LOGITS, `analysis/a1/${REF}`, 'analysis/a1/follower-44100-f1-scnet4-other.bin']);
 });
