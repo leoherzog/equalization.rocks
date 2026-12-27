@@ -191,6 +191,9 @@ for (const e of early) dispatchEvent(new MessageEvent('message', { data: e.data,
     hidden = on;
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   };
+  // A page that goes away is hidden too, before its own listeners hear of it.
+  g.addEventListener('pagehide', () => { hidden = true; }, true);
+  g.addEventListener('pageshow', () => { hidden = false; }, true);
   const awake = new Set();
   let refuse = false;
   const wakeLock = g.WakeLock?.prototype;
