@@ -442,5 +442,6 @@ export default async ({ page, baseURL, launch, log }) => {
     }
   });
 
+  await wipe(page); // the six tracks, the chain and the songs would stand in the way of the next spec
   return { ok: failures.length === 0, failures, metrics };
 };
