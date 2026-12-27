@@ -31,7 +31,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 
 - **Do:** Open **Session Musician**, then **Songs**. The line under **Add a song** says "Your instrument: Guitar. You can change it in Settings." Choose a song of 4 minutes. At the question choose **Six stems (246 MB)** and look at the clock. Leave the phone on the table with this page open.
 - **Expect:** The card says "Keep this page open." and the screen stays on. After a while the song has **Play**, and its line ends with "You can play the full mix." Later **Separate stems** counts, for a song of 4:00, from "Segment 1 of 41" up to 41, with the time that is left beside it. At the end the card goes away, **Stems** says "6 · HTDemucs", and the song has **Save as file**. The page never loads again by itself.
-- **Write down:** the minutes until **Play** and until the end, how warm the phone was, and whether the card said "This takes longer now because the device is warm." If the page closed or started again: the last segment number, and the sentence in **Songs**. Expected there is "“your song”: This device ran out of memory while splitting." with **Continue with the lighter model**, and that button must bring the song to its end.
+- **Write down:** the minutes until **Play** and until the end, how warm the phone was, and whether the card said "This takes longer now because the device is warm." If the page closed or started again: the last segment number, and the sentence in **Songs**. Expected there is "“your song”: This device ran out of memory while splitting." with **Continue with the lighter model**, and that button must bring the song to its end. If the page closes in the lighter model too, the song says "Not separated. You can play the full mix."
 
 ### 2. iPhone: a phone call while a song plays
 
@@ -105,7 +105,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 
 - **Do:** Under **Split a song into stems** choose the song of 4 minutes. If the page asks about the 216 MB model, press **Download**. At about 30% close the tab, open the address again, go to **Mixer** and press **Continue the split**.
 - **Expect:** The status counts, for example "Splitting 40%", with the time that is left beside it. After the return it goes on near the number where it was, not at 0. At the end there are six tracks: Drums, Bass, Guitar, Piano, Vocals and Other. The long song is refused with "Songs up to 6 minutes long can be split."
-- **Write down:** the minutes until the end, and the numbers before and after the closed tab. Before iOS 27.3 a second split in the same tab says "In this version of iOS a tab can split only once. Close this tab and open the site again."
+- **Write down:** the minutes until the end, and the numbers before and after the closed tab. Before iOS 27.3 a tab has the memory for one of the two only. After an import it says "In this version of iOS a tab cannot split a song after an import. Close this tab and open the site again.", and a second split "In this version of iOS a tab can split only once. Close this tab and open the site again." An import after a split ends with "Close this tab and open the site again, then press Resume." Do what the sentence says and go on.
 
 ### 14. A song file from a computer
 
