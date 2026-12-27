@@ -13,8 +13,8 @@ import { createSettings, mergeSettings, normalizeSetting } from '../../js/state/
 import { fmtTime, fmtIsoDuration, fmtDb, fmtBytes, fmtBpm, fmtPct, barBeat } from '../../js/ui/format.js';
 import { showStorage } from '../../js/ui/storage-meter.js';
 import { createAnnouncer } from '../../js/ui/announcer.js';
-import { commandForKey, installShortcuts, isEditableTarget, usesKeyNatively, shouldIgnore } from '../../js/ui/shortcuts.js';
-import { dialogOpen, inPopup, innerTarget } from '../../js/ui/key-target.js';
+import { commandForKey, installShortcuts, usesKeyNatively, shouldIgnore } from '../../js/ui/shortcuts.js';
+import { dialogOpen, inPopup, innerTarget, isEditable } from '../../js/ui/key-target.js';
 import { deviceChoice, noteError, reportText } from '../../js/ui/device-report.js';
 import { normalizeError } from '../../js/ui/errors.js';
 import { readDevice, setDevice, setDeviceOverride } from '../../shared/device.js';
@@ -594,18 +594,18 @@ describe('shortcuts helpers', () => {
     assert.deepEqual([...new Set(all)].sort(), [...COMMANDS].sort(), 'every Command is reachable');
   });
 
-  test('isEditableTarget and usesKeyNatively', () => {
-    assert.equal(isEditableTarget(el('input', 'text')), true);
-    assert.equal(isEditableTarget(el('input', 'number')), true);
-    assert.equal(isEditableTarget(el('input', 'search')), true);
-    assert.equal(isEditableTarget(el('textarea')), true);
-    assert.equal(isEditableTarget(el('select')), true);
-    assert.equal(isEditableTarget(el('div', undefined, { isContentEditable: true })), true);
-    assert.equal(isEditableTarget(el('input', 'range')), false);
-    assert.equal(isEditableTarget(el('input', 'checkbox')), false);
-    assert.equal(isEditableTarget(el('button', 'button')), false);
-    assert.equal(isEditableTarget(el('body')), false);
-    assert.equal(isEditableTarget(null), false);
+  test('isEditable and usesKeyNatively', () => {
+    assert.equal(isEditable(el('input', 'text')), true);
+    assert.equal(isEditable(el('input', 'number')), true);
+    assert.equal(isEditable(el('input', 'search')), true);
+    assert.equal(isEditable(el('textarea')), true);
+    assert.equal(isEditable(el('select')), true);
+    assert.equal(isEditable(el('div', undefined, { isContentEditable: true })), true);
+    assert.equal(isEditable(el('input', 'range')), false);
+    assert.equal(isEditable(el('input', 'checkbox')), false);
+    assert.equal(isEditable(el('button', 'button')), false);
+    assert.equal(isEditable(el('body')), false);
+    assert.equal(isEditable(null), false);
 
     for (const code of ['Space', 'Home', 'End']) {
       assert.equal(usesKeyNatively(el('button', 'button'), code), true, code);

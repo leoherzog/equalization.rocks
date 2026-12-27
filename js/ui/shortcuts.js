@@ -19,7 +19,7 @@
 // the same rules.
 
 import { COMMANDS, EV, emit } from '../contracts/events.js';
-import { dialogOpen as anyDialogOpen, inPopup, innerTarget } from './key-target.js';
+import { dialogOpen as anyDialogOpen, inPopup, innerTarget, isEditable } from './key-target.js';
 import { setInnerAria } from './wa.js';
 
 /** @typedef {import('../contracts/types.js').Command} Command */
@@ -49,7 +49,6 @@ const LETTER_HINTS = Object.freeze(['L', 'C', 'F', '[ ]']);
 /** Keys a focused control uses itself (§11.4). */
 const NATIVE_KEYS = Object.freeze(['Space', 'Home', 'End']);
 
-const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image', 'hidden']);
 const KEY_USING_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image']);
 const KEY_USING_ROLES = new Set(['button', 'checkbox', 'switch', 'radio', 'slider', 'spinbutton', 'tab', 'combobox', 'menuitem']);
 
@@ -61,19 +60,6 @@ const KEY_USING_ROLES = new Set(['button', 'checkbox', 'switch', 'radio', 'slide
 export function commandForKey(e) {
   const pair = Object.hasOwn(CODE_COMMANDS, e.code) ? CODE_COMMANDS[e.code] : null;
   return pair ? /** @type {Command} */ (pair[e.shiftKey ? 1 : 0]) : null;
-}
-
-/**
- * True for elements that take typed text: text-like inputs, textarea, select and contenteditable.
- * @param {any} el the event target
- */
-export function isEditableTarget(el) {
-  if (!el || typeof el !== 'object' || el.nodeType !== 1) return false;
-  if (el.isContentEditable) return true;
-  const tag = el.localName;
-  if (tag === 'textarea' || tag === 'select') return true;
-  if (tag === 'input') return !NON_TEXT_INPUTS.has(String(el.type).toLowerCase());
-  return false;
 }
 
 /**
@@ -103,7 +89,7 @@ export function shouldIgnore(e, { dialogOpen = false } = {}) {
   if (e.ctrlKey || e.altKey || e.metaKey) return true;
   if (dialogOpen) return true;
   const target = innerTarget(e);
-  if (isEditableTarget(target)) return true;
+  if (isEditable(target)) return true;
   if (usesKeyNatively(target, e.code)) return true;
   if (inPopup(e)) return true;
   return false;

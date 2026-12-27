@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { MODELS, localModelPath } from '../../js/contracts/models.js';
 import { ORT_BUILDS, importOrt } from '../../js/util/ort.js';
-import { REWRITE_VERSION, externalize, hideShapes, rewriteLight, splitAttention } from '../../shared/onnx-rewrite.js';
+import { externalize, hideShapes, rewriteLight, splitAttention } from '../../shared/onnx-rewrite.js';
 
 // --- A protobuf writer and reader of their own; the field numbers are those of onnx.proto ---
 
@@ -133,7 +133,6 @@ function standIn(reshapes, edited, blocks) {
 }
 
 test('rewriteLight hands out the input array itself as the external data', () => {
-  assert.equal(REWRITE_VERSION, 'r1');
   for (const [model, attention] of /** @type {const} */ ([[standIn(286, 189, 3), true], [standIn(54, 17, 0), false]])) {
     const copy = model.slice();
     const { externalData } = rewriteLight(model, { attention });

@@ -109,7 +109,6 @@ const PAUSED = Object.freeze({
   open: 'Paused while a song is open', hidden: 'Paused in the background',
 });
 export const CANNOT_SPLIT = 'This device does not separate songs by itself.';
-export { NO_ANALYSIS };
 const OUT_OF_MEMORY = 'This device ran out of memory while splitting.';
 const NEW_TAB = 'Close this tab and open the site again, then press Resume.';
 
@@ -1581,7 +1580,6 @@ export class ImportPipeline extends EventTarget {
       // "Separate anyway" in Songs, and what it has begun
       if (status !== 'none' && lastKill('import')?.step !== 'separation') s.rung ??= 'cpu4';
     }
-    if (!this.#device.limits.askDownload) return;
     const { rung } = s;
     const { modelForRung } = this.#policy;
     const missing = await this.#missingModels([
@@ -2078,7 +2076,6 @@ export class ImportPipeline extends EventTarget {
 
   /** @param {Job} job */
   async #runRepair(job) {
-    const { signal } = job.ctrl;
     let m = await this.#analysisJobStart(job);
     const songId = m.songId;
     const modelId = /** @type {any} */ (m.separation.modelId);

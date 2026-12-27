@@ -69,8 +69,6 @@ export async function splitWay({ cores, limits }, { gpu = true } = {}) {
 export async function probe() {
   const gpu = globalThis.navigator?.gpu;
   if (typeof gpu?.requestAdapter !== 'function') return { ok: false, code: 'no-webgpu', detail: 'navigator.gpu is missing' };
-  const refused = sharedMemoryError();
-  if (refused) return { ok: false, code: 'no-shared-memory', detail: refused };
   let adapter = null;
   let detail = 'requestAdapter() returned null';
   try {

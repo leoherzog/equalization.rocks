@@ -12,9 +12,6 @@
 // The weights and the arithmetic stay the same. Callers check the file's SHA-256 first, and nothing is written to disk.
 // The file is protobuf (onnx.proto); the numbers below are its field numbers. Pure module.
 
-/** Changes with the graph that rewriteLight() makes, so a stored verdict about an older one is not taken over. */
-export const REWRITE_VERSION = 'r1';
-
 const DATA_PATH = 'w.bin';
 /** Smaller initializers stay in the graph: ONNX Runtime needs the values of the Reshape targets when it loads it. */
 const MIN_EXTERNAL_BYTES = 4096;

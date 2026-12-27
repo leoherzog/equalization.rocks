@@ -22,7 +22,8 @@ import { EV, emit } from '../contracts/events.js';
 import { INSTRUMENT_LABELS } from '../contracts/instruments.js';
 import { stemsForModel } from '../contracts/stems.js';
 import { getDevice } from '../../shared/device.js';
-import { MODEL_NAMES, NO_ANALYSIS, wasReported } from '../import/pipeline.js';
+import { MODEL_NAMES, wasReported } from '../import/pipeline.js';
+import { NO_ANALYSIS } from '../storage/song-store.js';
 import { showStorage } from './storage-meter.js';
 import { setInnerAria, setProgress, setText } from './wa.js';
 
