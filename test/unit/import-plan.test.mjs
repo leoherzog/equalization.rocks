@@ -1468,6 +1468,9 @@ describe('an import on a phone', { concurrency: false }, () => {
     p.w.hooks.followerRef = () => { throw Object.assign(new Error('x'), { name: 'QuotaExceededError' }); };
     await assert.rejects(p.importer.repair(p.row().songId, { stem: 'bass' }));
     assert.equal(p.job().error, 'Not enough storage. Delete a song and open this one again.');
+    p.stored.set('equalization.mix', '{}');
+    await assert.rejects(p.importer.repair(p.row().songId, { stem: 'bass' }));
+    assert.match(p.job().error, /again\. The last mix in the Mixer takes space too\. After a reload, “Remove” there deletes it\.$/);
   });
 
   test('only what fits is offered, and too little space is told before the question; not in WebKit, which only guesses it', async () => {

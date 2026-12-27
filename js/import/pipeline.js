@@ -960,7 +960,7 @@ export class ImportPipeline extends EventTarget {
     if (smaller) this.#choose(null);
     const next = job.kind === 'repair' || job.kind === 'regrid' ? 'open this one again'
       : job.songId && this.#libraryRow(job.songId) ? 'press Resume' : job.inbox ? 'press Continue' : 'choose the file again';
-    return `Not enough storage${sizes ? `: ${sizes}` : ''}. Delete a song${smaller ? `, or ${next} and choose a smaller download` : ` and ${next}`}.`;
+    return `Not enough storage${sizes ? `: ${sizes}` : ''}. Delete a song${smaller ? `, or ${next} and choose a smaller download` : ` and ${next}`}.${realOpfs.mixerSpace()}`;
   }
 
   /** Dismiss failed jobs that a new job replaces. @param {(job: Job) => boolean} which */

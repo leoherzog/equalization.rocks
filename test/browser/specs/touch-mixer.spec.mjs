@@ -335,6 +335,14 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     await page.waitForFunction((was) => JSON.parse(localStorage.getItem('equalization.mix')).name !== was, entry.name, { timeout: 5000 });
     const next = await saved();
     same(next.names, [next.entry.name.replace('.pcm', '.json'), next.entry.name], 'the files after a new load');
+
+    // Nothing else frees the space of the last mix.
+    await open();
+    await page.waitForSelector('#mx-forget', { state: 'visible', timeout: 5000 });
+    await tap(page, '#mx-forget');
+    await page.waitForTimeout(500);
+    same(await saved(), { names: [], entry: null }, 'the files after "Remove"');
+    same(await page.evaluate(() => [document.getElementById('mx-last').hidden, document.activeElement.id]), [true, 'mx-load'], 'the offer and the focus after "Remove"');
   });
 
   await step('a call, and the Play button of the system', async () => {

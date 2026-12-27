@@ -547,6 +547,18 @@ export async function mixerCopy(name) {
 }
 
 /**
+ * What else to do about a full disk: the Mixer keeps its last mix, which nothing in Session Musician removes. Empty when there
+ * is none. On the main thread only.
+ */
+export function mixerSpace() {
+  try {
+    return localStorage.getItem('equalization.mix') ? ' The last mix in the Mixer takes space too. After a reload, “Remove” there deletes it.' : '';
+  } catch {
+    return ''; // site data is blocked
+  }
+}
+
+/**
  * The real OPFS as the adapter `ensureModel` takes (injectable for unit tests).
  * @type {OpfsAdapter}
  */

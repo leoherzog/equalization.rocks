@@ -254,7 +254,8 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
       origin: new URL(baseURL).origin, ...(on && { quotaSize: (await page.evaluate(() => navigator.storage.estimate())).usage + 5e5 }),
     });
     const before = await files(['songs']);
-    for (const [what, name, act] of [['saving', TITLE, () => press(button(songId))], ['opening', path.basename(saved.file), () => open(saved.file)]]) {
+    for (const [what, name, act, mix] of [['saving', TITLE, () => press(button(songId)), ''], ['opening', path.basename(saved.file), () => open(saved.file), '{}']]) {
+      await page.evaluate((entry) => localStorage.setItem('equalization.mix', entry), mix);
       await limit(true);
       try {
         await act();
@@ -262,8 +263,9 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
         await noCard();
       } finally {
         await limit(false);
+        await page.evaluate(() => localStorage.removeItem('equalization.mix'));
       }
-      same((await alerts()).filter((m) => m.startsWith(`“${name}”`)), [`“${name}”: Not enough storage: this needs ${size}. Delete a song and try again.`], `the alert after ${what}`);
+      same((await alerts()).filter((m) => m.startsWith(`“${name}”`)), [`“${name}”: Not enough storage: this needs ${size}. Delete a song and try again.${mix && ' The last mix in the Mixer takes space too. After a reload, “Remove” there deletes it.'}`], `the alert after ${what}`);
       same([await files(['songs']), await files(['export'])], [before, {}], `the storage after ${what}`);
     }
     // The estimate is only a hint, and the work goes on.

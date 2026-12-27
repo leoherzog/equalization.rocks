@@ -232,7 +232,7 @@ class SongFiles {
         signal: stop.signal, onEvent: (/** @type {FileProgress} */ progress) => void card.progress(progress),
       }), stop.signal);
     } catch (/** @type {any} */ err) {
-      if (err.name === 'QuotaExceededError') this.#alert(card.name, new Error(`Not enough storage: this needs ${fmtBytes(card.max ?? 0)}. Delete a song and try again.`, { cause: err }));
+      if (err.name === 'QuotaExceededError') this.#alert(card.name, new Error(`Not enough storage: this needs ${fmtBytes(card.max ?? 0)}. Delete a song and try again.${opfs.mixerSpace()}`, { cause: err }));
       else if (err.name !== 'AbortError') this.#alert(card.name, err);
     } finally {
       terminateWorker(WORKER.SONG_FILE);

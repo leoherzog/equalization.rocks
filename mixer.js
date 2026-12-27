@@ -198,6 +198,7 @@ root.innerHTML = `
         <div class="wa-cluster wa-gap-s">
           <wa-button id="mx-reopen" variant="brand"><wa-icon slot="start" name="clock-rotate-left"></wa-icon>Open the last mix</wa-button>
           <span id="mx-last-title" class="wa-caption-m"></span>
+          <wa-button id="mx-forget" appearance="outlined">Remove</wa-button>
         </div>
       </div>
       <wa-file-input id="mx-load" label="Load a session" hint="A .zip of WAV or AIFF files, or several audio files." multiple accept="${ACCEPT}">
@@ -863,16 +864,24 @@ document.addEventListener('visibilitychange', () => {
  * Offers the last mix, or the split that did not end, if its files are still there, and has the files of closed tabs
  * removed. Says so when the last split was too much for this device. Runs once, when the Mixer first shows.
  */
-function offerLastMix() {
+async function offerLastMix() {
   const last = lastMix();
+  const { kept, half } = await clean(last?.name ?? null);
+  // A session may have been loaded meanwhile.
+  if (kept && lastMix()?.name === last.name) offerLast(last, half);
+  if (!mix && lastKill('split')) offerRetry(half);
+}
+
+/** Removes the files of ended sessions but for `keep`, and tells what is there of that. */
+function clean(keep) {
   const worker = new Worker('mixer-worker.js', { type: 'module' });
-  worker.onmessage = ({ data }) => {
-    worker.terminate();
-    // A session may have been loaded meanwhile.
-    if (data.kept && lastMix()?.name === last.name) offerLast(last, data.half);
-    if (!mix && lastKill('split')) offerRetry(data.half);
-  };
-  worker.postMessage({ type: 'clean', keep: last?.name ?? null });
+  return new Promise((resolve) => {
+    worker.onmessage = ({ data }) => {
+      worker.terminate();
+      resolve(data);
+    };
+    worker.postMessage({ type: 'clean', keep });
+  });
 }
 
 /** Whether the last mix is a split that did not end. */
@@ -917,6 +926,14 @@ function addButtons(callout, ...texts) {
 reopenButton.addEventListener('click', () => {
   if (lastHalf) continueLast();
   else openLast();
+});
+
+document.getElementById('mx-forget').addEventListener('click', () => {
+  removeRefusal();
+  forgetMix();
+  clean(null);
+  announce('The last mix is removed');
+  document.getElementById('mx-load').focus();
 });
 
 /** Goes on with the split that did not end, once the device passes the checks of a new one. */
