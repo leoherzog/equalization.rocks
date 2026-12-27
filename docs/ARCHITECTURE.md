@@ -2195,7 +2195,7 @@ Then it goes on by itself; after playing, 10 s of quiet come first, unless the t
 
 **After a death of the page** (`lastKill('import')`, §15.3) the same step is not done in the same way again. Decode: the file is not decoded again; the row in Songs says that it is too long. Analysis: once more with one thread and Foote's sections; after a second death the song stays without bars and chords and plays in equal parts (§2.10), and "Try again" starts it once more in that careful way. On a song that was not separated it runs the analysis alone, and it closes that song first if it is open. Cancelled, failed or closed with its page, it leaves the song playing in equal parts as before: `analysis.again` marks it while it runs, and `recover()` ends one that is still marked. Any other analysis that was interrupted stays to do, and opening the song finishes it. Separation: one tap goes on with the next rung, from the same `mix.s16`; after the last one the song stays a full mix. Another model in Settings makes the record of that death void.
 
-**Card.** "Keep this page open.", the time left from the last five segments, and "This takes longer now because the device is warm." when a segment takes twice the time of the first.
+**Card.** "Keep this page open.", "You can play the full mix now: press Play beside the song." once it can, the time left from the last five segments, and "This takes longer now because the device is warm." when a segment takes twice the time of the first.
 
 ### 15.6 Audio session and interruptions
 

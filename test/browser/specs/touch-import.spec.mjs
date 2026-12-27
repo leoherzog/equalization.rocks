@@ -230,8 +230,9 @@ export default async ({ page, baseURL, launch, log }) => {
     await segment(2);
     const card = await page.evaluate(() => {
       const el = document.querySelector('#import-jobs wa-card');
-      return { open: !el.querySelector('[data-field="keep-open"]').hidden, state: el.querySelector('li[data-stage="separate"] [data-field="state"]').textContent };
+      return { note: el.querySelector('[data-field="note"]').textContent, open: !el.querySelector('[data-field="keep-open"]').hidden, state: el.querySelector('li[data-stage="separate"] [data-field="state"]').textContent };
     });
+    same(card.note, 'You can play the full mix now: press Play beside the song.', 'the note');
     check(card.open && /^Segment \d of 8 · about \d+ s left$/.test(card.state), `the card: ${JSON.stringify(card)}`);
     same(await idle(), [['first', 'ready']], 'the library');
     same(await segments(), [0, 1, 2, 3, 4, 5, 6, 7], 'segments');

@@ -757,6 +757,50 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5]);
   });
 
+  test('another tab has the lock: the import says what to do, and the screen may go off', async () => {
+    const p = await page();
+    const tab = Promise.withResolvers();
+    void navigator.locks.request('equalization-heavy-work', () => tab.promise);
+    p.importer.importFile(song());
+    await until('the wait', () => p.label() === 'Waiting for another tab. Close it to go on here.');
+    assert.equal(p.job().status, 'paused');
+    tab.resolve();
+    await p.importer.whenIdle();
+    assert.equal(p.row().status, 'ready');
+  });
+
+  test('the card says when the full mix can be played, also after Resume', async () => {
+    let left;
+    for (const when of ['at first', 'after Resume']) {
+      const p = await page(left);
+      p.w.hooks.segment = () => new Promise(() => {});
+      if (left) await p.importer.continueJob(p.row().songId);
+      else p.importer.importFile(song());
+      await until('the separation', () => p.w.ops.includes('sep/separate'));
+      assert.deepEqual([when, p.row().mixReady, p.job().note], [when, true, 'You can play the full mix now: press Play beside the song.']);
+      left = await die(p);
+    }
+  });
+
+  test('the time to stop after a cancel counts only while the page runs', async (t) => {
+    t.after(() => setHeapOwner(null));
+    const p = await page({ over: { beforeSafari273: true } });
+    p.w.hooks.segment = () => new Promise(() => {});
+    p.importer.importFile(song());
+    await until('the separation', () => p.w.ops.includes('sep/separate'));
+    await pause(10);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const now = Date.now();
+    const time = t.mock.method(Date, 'now', () => now);
+    p.importer.cancel(p.job().jobId);
+    time.mock.mockImplementation(() => now + 300000); // the phone stopped the page for some minutes
+    t.mock.timers.tick(120000);
+    assert.equal(p.w.alive, 1);
+    time.mock.mockImplementation(() => now + 420000);
+    t.mock.timers.tick(120000);
+    assert.equal(p.w.alive, 0);
+  });
+
   test('the Mixer takes the lock when nobody has it: the model of the import makes room all the same', async () => {
     const until1 = (p) => until('segment 1', () => p.w.segments.length === 1);
     const cases = [
@@ -995,8 +1039,7 @@ describe('an import on a phone', { concurrency: false }, () => {
     const p = await page();
     p.w.hooks.segment = (k, modelId) => { if (k === 2 && modelId === 'htdemucs6s') throw Object.assign(new Error('low'), { name: 'LowMemoryError' }); };
     p.importer.importFile(song());
-    await until('the note', () => p.job()?.note);
-    assert.equal(p.job().note, 'This device ran out of memory while splitting. It goes on with the lighter model.');
+    await until('the note', () => p.job().note === 'This device ran out of memory while splitting. It goes on with the lighter model.');
     await p.importer.whenIdle();
     const m = await p.songs.get(p.row().songId);
     assert.deepEqual([m.separation.modelId, p.w.made, p.stored.get(LS.rung)], ['scnet4', 2, 'cpu4']);

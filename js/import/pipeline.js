@@ -108,6 +108,7 @@ const PAUSED = Object.freeze({
   lock: 'Paused', repair: 'Paused for the open song', asked: 'Waiting for the Mixer', playing: 'Paused while you play',
   open: 'Paused while a song is open', hidden: 'Paused in the background',
 });
+const PLAY_MIX = 'You can play the full mix now: press Play beside the song.';
 export const CANNOT_SPLIT = 'This device does not separate songs by itself.';
 const OUT_OF_MEMORY = 'This device ran out of memory while splitting.';
 const NEW_TAB = 'Close this tab and open the site again, then press Resume.';
@@ -1713,11 +1714,15 @@ export class ImportPipeline extends EventTarget {
    * @param {Job} job @param {ImportState} s
    */
   async #mixChords(job, s) {
-    if ((await this.#songs.loadAnalysis(s.songId))?.chords) return;
+    if ((await this.#songs.loadAnalysis(s.songId))?.chords) {
+      job.note = PLAY_MIX;
+      return;
+    }
     const { stageB, error } = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(s.songId)), true);
     s.noChords = error;
     if (stageB !== 'failed') {
       await this.refreshLibrary();
+      job.note = PLAY_MIX;
       this.#ctx.announce(`“${job.title}” can be played now, as the full mix.`);
     }
     job.stages['analyze-b'] = { state: 'waiting', value: 0, max: 1, label: '' };
