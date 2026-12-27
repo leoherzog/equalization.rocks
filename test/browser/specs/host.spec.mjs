@@ -475,14 +475,23 @@ export default async ({ page, baseURL, log }) => {
     await press('Remove Equalization', 'Add effect');
   });
 
+  /** The stem splitter needs shared memory on every device, so a browser that refuses it splits no song. */
+  const refuseSplits = () => page.evaluate(() => {
+    const { Memory } = WebAssembly;
+    WebAssembly.Memory = function (descriptor) {
+      if (descriptor.shared) throw new TypeError('no shared memory');
+      return new Memory(descriptor);
+    };
+  });
+
   await step('mixer picks', async () => {
     await open('/#mixer');
     await page.evaluate(() => {
       window.__said = [];
       const el = document.getElementById('announcer');
       new MutationObserver(() => window.__said.push(el.textContent)).observe(el, { childList: true });
-      navigator.gpu.requestAdapter = async () => null;
     });
+    await refuseSplits();
     /** Picks a file the way the keyboard does, with the focus in the picker. */
     const pick = async (id, name, buffer) => {
       const input = page.locator(`${id} input[type=file]`);
@@ -501,7 +510,7 @@ export default async ({ page, baseURL, log }) => {
       check(await page.getByRole('button', { name, exact: true }).count() === 1, `no file picker is named "${name}"`);
     }
 
-    // A song the GPU cannot split is refused before the session opens, or before the open one closes.
+    // A song that this browser cannot split is refused before the session opens, or before the open one closes.
     await page.setViewportSize({ width: 390, height: 660 });
     await pick('#mx-split', 'song.wav', silentWav(1));
     await page.waitForSelector('#mx-empty wa-callout', { timeout: 5000 }).catch(() => {});
@@ -514,7 +523,7 @@ export default async ({ page, baseURL, log }) => {
     }))}`));
     await page.setViewportSize({ width: 1280, height: 800 });
     const early = await mixer();
-    check(await page.locator('#mx-empty').isVisible() && /no graphics processor/.test(early.notices.join()), `a refused split showed ${JSON.stringify(early)}`);
+    check(await page.locator('#mx-empty').isVisible() && /blocks a WebAssembly feature/.test(early.notices.join()), `a refused split showed ${JSON.stringify(early)}`);
     await pick('#mx-load', 'a.wav', silentWav(1));
     await page.waitForFunction(() => !document.getElementById('mx-start').disabled, null, { timeout: 20000 });
     const loaded = await mixer();
@@ -524,7 +533,7 @@ export default async ({ page, baseURL, log }) => {
     await pick('#mx-resplit', 'song.wav', silentWav(1));
     await page.waitForSelector('#mx-notices wa-callout[variant="danger"]', { timeout: 5000 }).catch(() => {});
     const refused = await mixer();
-    check(refused.strips === 1 && /no graphics processor/.test(refused.notices.join()), `a refused split left ${JSON.stringify(refused)}`);
+    check(refused.strips === 1 && /blocks a WebAssembly feature/.test(refused.notices.join()), `a refused split left ${JSON.stringify(refused)}`);
 
     await pick('#mx-reload', 'bad.mp3', Buffer.from('not audio'));
     await page.waitForSelector('#mx-strips wa-callout', { timeout: 10000 }).catch(() => {});
@@ -552,11 +561,11 @@ export default async ({ page, baseURL, log }) => {
         for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x: x + width / 2, y: y + height / 2, data });
       };
       const notices = () => page.evaluate(() => [...document.querySelectorAll('#mx-root wa-callout')].filter((c) => c.checkVisibility()).map((c) => c.textContent.trim()));
-      await page.evaluate(() => { navigator.gpu.requestAdapter = async () => null; });
+      await refuseSplits();
       await drop('#mx-split', ['a.wav', 'notes.txt']);
       await page.waitForSelector('#mx-empty wa-callout', { timeout: 5000 }).catch(() => {});
       const refused = await notices();
-      check(refused.length === 1 && /no graphics processor/.test(refused[0]), `a song and a text file on Split showed ${JSON.stringify(refused)}`);
+      check(refused.length === 1 && /blocks a WebAssembly feature/.test(refused[0]), `a song and a text file on Split showed ${JSON.stringify(refused)}`);
       // The refused file of that drop is no business of the next one.
       await drop('#mx-load', ['folder']);
       await page.waitForFunction(() => document.querySelectorAll('#mx-strips .strip').length === 2 && !document.getElementById('mx-start').disabled, null, { timeout: 20000 });

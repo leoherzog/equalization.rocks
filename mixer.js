@@ -835,6 +835,8 @@ function offerLastMix() {
 /** Tells that the device ended the page during a split. @param {boolean} half The split can go on. */
 function offerRetry(half) {
   refusal = notice('warning', LITTLE_MEMORY);
+  // Above the pickers, where a page that just opened shows it.
+  lastEl.before(refusal);
   addButtons(refusal, 'Try again').then(() => {
     clearKills('split');
     refusal.remove();
@@ -845,8 +847,14 @@ function offerRetry(half) {
 
 /** Adds buttons to a notice. @returns {Promise<string>} the text of the one that is pressed */
 function addButtons(callout, ...texts) {
-  callout.insertAdjacentHTML('beforeend', `<div class="wa-cluster wa-gap-xs">${texts.map((text) => `
-    <wa-button size="xs" appearance="outlined">${text}</wa-button>`).join('')}</div>`);
+  callout.insertAdjacentHTML('beforeend', `
+    <div class="wa-stack wa-gap-s">
+      <span></span>
+      <div class="wa-cluster wa-gap-xs">${texts.map((text) => `
+        <wa-button size="xs" appearance="outlined">${text}</wa-button>`).join('')}
+      </div>
+    </div>`);
+  callout.querySelector('span').append(callout.childNodes[1]);
   return new Promise((resolve) => {
     for (const button of callout.querySelectorAll('wa-button')) button.addEventListener('click', () => resolve(button.textContent.trim()));
   });
@@ -1231,7 +1239,7 @@ function paceSplit(s) {
   }
   if (!pace.last.length) return;
   const seconds = (pace.last.reduce((sum, v) => sum + v, 0) / pace.last.length / 1000) * (s.segments - s.segment);
-  s.left = ` · about ${seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${Math.max(1, Math.round(seconds))} s`} left`;
+  s.left = seconds ? ` · about ${seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${Math.max(1, Math.round(seconds))} s`} left` : '';
 }
 
 /**
