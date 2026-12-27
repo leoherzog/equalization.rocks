@@ -2,8 +2,8 @@
 // and pages that need too much memory, so there the page writes two records into localStorage:
 // - `session.open.v1` `{songId, x, at}`: the song and the place, at every pause, whenever the page is hidden, and every five
 //   seconds while the band plays
-// - `session.opening.v1` `{songId, at}`: a song is being loaded. When this one is left over at the next start, the load has
-//   ended the page.
+// - `session.opening.v1` `{songId, at}`: a song is being loaded while the page shows. When this one is left over at the next
+//   start, the load has ended the page.
 // Registered as `ctx.services.restore`:
 // - pending() → `{songId, title, x}` or null: the song to offer as "Continue with <title>", while no song is open
 // - open(): show Play and open that song at its place, paused; resolves whether it could
@@ -61,7 +61,8 @@ export function install(ctx) {
   const at = route();
   /** The page is about to open the song by itself. From 'loading' on, `session.songId` says so. */
   let starting = handheld && at.tab === 'session' && at.sub === 'play' && !read(LS.opening);
-  let loading = false;
+  /** The song that is being loaded. @type {string|null} */
+  let loading = null;
 
   const saved = () => {
     if (!handheld || store.get('song') || session.songId) return null;
@@ -100,16 +101,22 @@ export function install(ctx) {
     save();
     timer = setInterval(save, SAVE_MS);
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+  /** Not on a hidden page: the system ends those for reasons of its own. */
+  const mark = () => write(LS.opening, loading && !document.hidden ? { songId: loading, at: Date.now() } : null);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) save();
+    if (loading) mark();
+  });
 
   session.addEventListener('loading', (/** @type {CustomEvent} */ e) => {
     starting = false;
-    loading = true;
-    write(LS.opening, { songId: e.detail.songId, at: Date.now() });
+    loading = e.detail.songId;
+    mark();
   });
   const loaded = () => {
-    if (loading) write(LS.opening, null);
-    loading = false;
+    if (!loading) return;
+    loading = null;
+    mark();
   };
   session.addEventListener('loaded', loaded);
   session.addEventListener('closed', loaded);

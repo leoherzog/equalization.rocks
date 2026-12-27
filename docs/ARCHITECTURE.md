@@ -958,7 +958,7 @@ Arrays are plain JSON arrays (a 4-minute song has about 500 beats; `jump.edges` 
 | `session.dev.modelSource` | `'local'` to use `/_models/` (dev and tests) |
 | `session.input.v1` | `{deviceId, label, channel}`: the Follow input selection [IN §8.1] (`LS.input`) |
 | `session.open.v1` | `{songId, x, at}`: the open song and its place, for phones and tablets (`LS.open`, §15.6) |
-| `session.opening.v1` | `{songId, at}` while a song loads; left over when the page died in the load (`LS.opening`) |
+| `session.opening.v1` | `{songId, at}` while a song loads and the page shows; left over when the page died in the load (`LS.opening`) |
 | `session.rung.v1` | the remembered answer to the question before the first model download (`LS.rung`, §15.5) |
 
 There is no colour-scheme key: the host's header theme menu stores its own `colorScheme`. No `session.*` key collides with the host's keys. The modules of `shared/` keep `equalization.device`, `equalization.attempts` and `equalization.log` for the whole site (§15).
@@ -2221,7 +2221,7 @@ Then it goes on by itself; after playing, 10 s of quiet come first, unless the t
 - **Android's media controls** carry the song's title; Play and Pause call `play()` and `pause()`, Next and Previous send the cues `next` and `previous`. They are claimed at Play and released with the song. While another tool shows, only Pause does something. The Signal Chain gives them back to the browser when its `<audio>` plays (`releaseMedia()`).
 - **Another page takes Session over** (§11.3): the place is saved while this page still has the lock, then `halt()` and `close()`.
 
-**After a closed page** (`js/play/restore.js`, phones and tablets only). The system closes pages that it does not show, and pages that need too much memory. `session.open.v1` holds the open song and its place: written at every pause and stop, when the page is hidden or left, and every 5 s while the band plays. `session.opening.v1` stands while a song loads, also when it is only repaired, and is removed when the load ends in any way that the page sees. Both are written only with the one-tab lock.
+**After a closed page** (`js/play/restore.js`, phones and tablets only). The system closes pages that it does not show, and pages that need too much memory. `session.open.v1` holds the open song and its place: written at every pause and stop, when the page is hidden or left, and every 5 s while the band plays. `session.opening.v1` stands while a song loads, also when it is only repaired, and is removed when the load ends in any way that the page sees, and for as long as the page is hidden, where the system may end it for reasons of its own. Both are written only with the one-tab lock.
 
 | The page starts at | without a leftover mark | with a leftover `session.opening.v1` |
 |---|---|---|

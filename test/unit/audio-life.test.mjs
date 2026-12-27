@@ -1175,6 +1175,12 @@ describe('js/play/restore.js', () => {
     const opened = rig.session.open('a');
     await settle();
     assert.equal(record(LS.opening).songId, 'a');
+    // The system ends hidden pages for reasons of its own, so there the mark would accuse the load.
+    for (const hidden of [true, false]) {
+      /** @type {any} */ (document).hidden = hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+      assert.equal(record(LS.opening)?.songId, hidden ? undefined : 'a');
+    }
     rig.repair?.finish();
     await opened;
     assert.equal(record(LS.opening), null);
