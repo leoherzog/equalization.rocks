@@ -341,7 +341,7 @@ function startSession(title) {
     position: 0, duration: 0, frontier: 0, done: false, ready: false, lost: false,
     generation: 0, transport: null, primeWait: null, master: null, open: null,
     autoStopTimer: 0, suspendTimer: 0, seekTimer: 0, deskTimer: 0, shownSecond: null,
-    files: null, split: null, separator: null, asWav: null, songLength: null,
+    files: null, split: null, separator: null, asWav: null,
     // The PCM file of a complete session or of a split that can go on, the desk that a reopened one had, and the way in
     // which its split goes on.
     saved: null, desk: null, way: null,
@@ -358,7 +358,6 @@ function startSession(title) {
   worker.onerror = () => {
     if (session !== loadId) return;
     m.asWav?.(null);
-    m.songLength?.(null);
     failSession(m, 'The mixer stopped reading the files unexpectedly. Reload the page and try again.');
   };
   seek.value = 0;
@@ -449,7 +448,6 @@ function onWorkerMessage(m, msg) {
   else if (msg.type === 'song') onSong(m, msg);
   else if (msg.type === 'decode') onDecode(m, msg.id, msg.blob);
   else if (msg.type === 'as-wav') m.asWav?.(msg.blob);
-  else if (msg.type === 'length') m.songLength?.(msg.seconds);
   else if (msg.type === 'error') onError(m, msg);
 }
 
@@ -1010,6 +1008,15 @@ async function split(file) {
     refuse(`This file is too large to split. ${LONGEST}`);
     return;
   }
+  // The length is read first: a song far too long to split asks for no model, closes no session, and is not held whole as
+  // floats, which decodeAudioData does. An estimated length refuses a song only past twice the limit, so a wrong estimate
+  // cannot refuse a song that fits; the decode checks the exact length.
+  const { seconds, exact } = await songSeconds(file);
+  if (pick !== pickId) return;
+  if (seconds !== null && seconds > (exact ? 1 : 2) * SPLIT_MAX_SECONDS) {
+    refuse(`${LONGEST} This one is ${clock(seconds)}.`);
+    return;
+  }
   const way = await wayToSplit(pick);
   if (!way) return;
   const m = startSession(baseName(file));
@@ -1017,15 +1024,6 @@ async function split(file) {
   startSplit(m, way, way.light ? 'load' : 'check', way.light);
   if (!await splitTurn(m)) return;
 
-  // The length is read while the worker probes the GPU, so a song far too long to split stops before decodeAudioData
-  // holds it whole as floats. An estimated length refuses a song only past twice the limit, so a wrong estimate cannot
-  // refuse a song that fits; the decode checks the exact length.
-  const { seconds, exact } = await songSeconds(m, file);
-  if (m.id !== loadId || m.split.stopped) return;
-  if (seconds !== null && seconds > (exact ? 1 : 2) * SPLIT_MAX_SECONDS) {
-    failSession(m, `${LONGEST} This one is ${clock(seconds)}.`);
-    return;
-  }
   // The probe runs before any download, so an unusable GPU costs no time and no bandwidth.
   if (!await m.split.supported || m.id !== loadId) return;
   m.split.decoding = true;
@@ -1118,13 +1116,15 @@ document.addEventListener('visibilitychange', () => {
  * @returns {Promise<{seconds: number|null, exact: boolean}>} `seconds` is null when neither can tell. Only a header's
  *   length is `exact`: a media element estimates some, such as a VBR MP3's without a Xing header, from the first frames.
  */
-async function songSeconds(m, file) {
+async function songSeconds(file) {
+  const worker = new Worker('mixer-worker.js', { type: 'module' });
   const header = await new Promise((resolve) => {
-    m.songLength = resolve;
-    m.worker.postMessage({ type: 'length', file });
+    worker.onmessage = ({ data }) => resolve(data.seconds);
+    worker.onerror = () => resolve(null);
+    worker.postMessage({ type: 'length', file });
   });
-  m.songLength = null;
-  if (header !== null || m.id !== loadId) return { seconds: header, exact: true };
+  worker.terminate();
+  if (header !== null) return { seconds: header, exact: true };
   return { seconds: await mediaSeconds(file).catch(() => null), exact: false };
 }
 
