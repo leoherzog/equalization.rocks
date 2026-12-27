@@ -369,14 +369,16 @@ function startSession(title) {
   announce('');
   updateClock(m, true);
   updateTransport();
-  // The control that held the focus is hidden or gone, and this one is always enabled.
-  if (focusLost) {
-    // Opened by this focus, the tooltip would cover the toolbar until the next click.
-    reloadTip.trigger = 'hover';
-    reloadInput.focus();
-    reloadTip.trigger = 'hover focus';
-  }
+  if (focusLost) focusToolbar();
   return m;
+}
+
+/** The control that held the focus is hidden or gone, and this one is always enabled. */
+function focusToolbar() {
+  // Opened by this focus, the tooltip would cover the toolbar until the next click.
+  reloadTip.trigger = 'hover';
+  reloadInput.focus();
+  reloadTip.trigger = 'hover focus';
 }
 
 /** Nothing more is unpacked, so the screen may go dark and an import may go on. Idempotent. */
@@ -671,10 +673,19 @@ let unread = [];
 
 /** Shows why a pick is refused, in place of the last such message. */
 function refuse(message) {
-  refusal?.remove();
+  removeRefusal();
   unread = [];
   refusal = notice('danger', message);
   reveal(refusal);
+}
+
+/** Removes the last message about a pick, or the question. The focus in it goes to a control that stays. */
+function removeRefusal() {
+  const focused = refusal?.contains(document.activeElement);
+  refusal?.remove();
+  if (!focused) return;
+  if (mix) focusToolbar();
+  else splitInput.focus();
 }
 
 function refuseUnread() {
@@ -859,7 +870,7 @@ function offerRetry(half) {
   lastEl.before(refusal);
   addButtons(refusal, 'Try again').then(() => {
     clearKills('split');
-    refusal.remove();
+    removeRefusal();
     if (half) continueLast();
     else splitInput.input.click();
   });
@@ -945,7 +956,7 @@ async function findWay(options) {
  * @returns {Promise<object|null>} null also when the user declines, or when a newer pick has replaced this one.
  */
 async function wayToSplit(pick, options) {
-  refusal?.remove();
+  removeRefusal();
   const way = heapLeft ? { code: 'heap-left' } : await findWay(options);
   if (pick !== pickId) return null;
   if (way.code) {
@@ -960,7 +971,7 @@ async function wayToSplit(pick, options) {
   reveal(refusal);
   const answer = await addButtons(refusal, 'Download', 'Cancel');
   if (pick !== pickId) return null;
-  refusal.remove();
+  removeRefusal();
   return answer === 'Download' ? way : null;
 }
 

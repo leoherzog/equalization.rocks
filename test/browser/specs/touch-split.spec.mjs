@@ -73,6 +73,25 @@ function difference(a, b) {
   return Object.fromEntries(a.tracks.map(({ name }, i) => [name, Math.round(100 * Math.log10(errors[i] / energy)) / 10]));
 }
 
+/** Six minutes and 40 seconds of silence: 8 kHz, one channel, 8 bits. */
+const LONG_SONG = (() => {
+  const bytes = 400 * 8000;
+  const wav = Buffer.alloc(44 + bytes, 0x80);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + bytes, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32);
+  wav.writeUInt16LE(8, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(bytes, 40);
+  return { name: 'long.wav', mimeType: 'audio/wav', buffer: wav };
+})();
+
 export default async ({ page, baseURL, launch, log }) => {
   const failures = [];
   const metrics = {};
@@ -164,6 +183,7 @@ export default async ({ page, baseURL, launch, log }) => {
     }, null, { timeout: 10000 });
   };
   const status = () => page.textContent('#mx-status');
+  const focused = () => page.evaluate(() => document.activeElement.id);
 
   /** The stems of a split that nothing disturbed. */
   let whole = null;
@@ -200,7 +220,10 @@ export default async ({ page, baseURL, launch, log }) => {
     check(await inViewport(page, `${ANSWER} >> nth=1`) && await noSidewaysScroll(page), 'the question is out of sight');
     await tap(page, `${ANSWER}:text-is("Cancel")`);
     await page.waitForTimeout(200);
-    same([await notices(), await page.isVisible('#mx-empty'), downloads], [[], true, []], 'after Cancel');
+    same([await notices(), await page.isVisible('#mx-empty'), downloads, await focused()], [[], true, [], 'mx-split'], 'after Cancel');
+    await page.setInputFiles('#mx-split input[type=file]', LONG_SONG);
+    await page.waitForSelector('#mx-empty wa-callout', { timeout: 10000 });
+    same(await notices(), ['Songs up to 6 minutes long can be split. This one is 6:40.'], 'a long song');
   });
 
   await step('ended while it read the song', async () => {
@@ -236,6 +259,7 @@ export default async ({ page, baseURL, launch, log }) => {
     });
     await split();
     await page.waitForFunction(() => document.getElementById('mx-status').textContent === 'Waiting for the import to pause', null, { timeout: 5000 });
+    same(await focused(), 'mx-reload', 'the focus after "Download"');
     await page.waitForTimeout(1000);
     same([await status(), await segments()], ['Waiting for the import to pause', []], 'a split during a segment of the import');
     await page.evaluate(() => { window.__job.release(); window.__job.hold = null; });
