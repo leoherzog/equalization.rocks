@@ -289,7 +289,7 @@ describe('the microphone', () => {
     }
   });
 
-  test('Android: USB, then a wired headset, then the phone; never Bluetooth; again when one comes or goes', async () => {
+  test('Android: USB, then a wired headset, then the phone; never Bluetooth; again when one comes or goes', async (t) => {
     const list = ['Default', 'Speakerphone', 'Bluetooth headset', 'Wired headset', 'USB audio device'].map((label, i) => ({ deviceId: i ? `d${i}` : 'default', label }));
     assert.equal(pickInput(list)?.label, 'USB audio device');
     assert.equal(pickInput(list.slice(0, 4))?.label, 'Wired headset');
@@ -301,6 +301,9 @@ describe('the microphone', () => {
     const b = browser({ inputs: list.slice(0, 3), channelCount: 1 });
     const store = createStore();
     const svc = createInputService(/** @type {any} */ ({ store, bus: new EventTarget(), services: {} }), { testHooks: false });
+    const chosen = t.mock.fn();
+    globalThis.localStorage = /** @type {any} */ ({ getItem: () => null, setItem: (/** @type {string} */ _, /** @type {string} */ text) => chosen(JSON.parse(text).deviceId) });
+    t.after(() => { delete (/** @type {any} */ (globalThis).localStorage); });
     const chain = await svc.openChain(/** @type {any} */ (fakeContext()));
     assert.equal(svc.current.label, 'Speakerphone');
     b.inputs = list;
@@ -308,8 +311,10 @@ describe('the microphone', () => {
     await settle();
     assert.equal(svc.current.label, 'USB audio device');
     assert.equal(b.live(), 1);
+    assert.ok(chosen.mock.callCount() > 0 && chosen.mock.calls.every(({ arguments: [id] }) => id === ''), 'an input that the service chose is saved as no choice');
     // What the user chose stays.
     await svc.select({ deviceId: 'd1' });
+    assert.equal(chosen.mock.calls.at(-1)?.arguments[0], 'd1');
     b.mediaDevices.dispatchEvent(new Event('devicechange'));
     await settle();
     assert.equal(svc.current.label, 'Speakerphone');

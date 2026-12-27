@@ -15,6 +15,7 @@ import { createStore } from '../../js/state/store.js';
 import { SongStore } from '../../js/storage/song-store.js';
 import { checkLength, decodeFile, isAudioFile, sniffSource } from '../../js/import/decode.js';
 import { downloadQuestion, importPlan, ImportPipeline } from '../../js/import/pipeline.js';
+import { Lifecycle } from '../../js/import/lifecycle.js';
 import { NO_ANALYSIS } from '../../js/storage/song-store.js';
 
 /** A device of a tier, on iOS unless told otherwise. */
@@ -736,6 +737,35 @@ describe('an import on a phone', { concurrency: false }, () => {
     p.store.set('song', { songId: 'other' });
     await finish(p);
     assert.equal(p.w.closed, 1);
+  });
+
+  test('Android: a hidden import goes on for 45 s before it pauses, and a short look at another app does not count', async (t) => {
+    const limits = { ...LIMITS.low, hiddenPauseMs: 45000 };
+    setDevice(device('low', { ios: false, android: true, webkit: false, limits }));
+    globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    const show = (state) => { document.visibilityState = state; document.dispatchEvent(new Event('visibilitychange')); };
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((go) => { setImmediate(go); }); };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const life = new Lifecycle({ store: createStore({ transport: { state: 'stopped' } }), limits });
+    const log = [];
+    const { promise, resolve } = Promise.withResolvers();
+    const work = life.heavy({ kind: 'separation', start: () => promise, hold: async (paused, why) => { log.push(paused && why); } }, { signal: new AbortController().signal });
+    await settle();
+    show('hidden');
+    t.mock.timers.tick(44999);
+    show('visible');
+    show('hidden');
+    t.mock.timers.tick(44999);
+    await settle();
+    assert.deepEqual(log, []);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.deepEqual(log, ['hidden']);
+    show('visible');
+    await settle();
+    assert.deepEqual(log, ['hidden', false]);
+    resolve('ok');
+    assert.equal(await work, 'ok');
   });
 
   test('the Mixer gets the lock after the segment, and the import waits for it', async () => {
@@ -1509,6 +1539,7 @@ describe('an import on a phone', { concurrency: false }, () => {
     await until('segment 2', () => p.w.segments.length === 2);
     await p.importer.save();
     const ran = p.w.segments.length;
+    assert.ok(ran < SEGMENTS, `${ran} segments before the other tab had it`);
     p.w.mayWrite = false;
     await p.importer.cancelAll();
     const next = await page({ files: p.files, stored: p.stored });
