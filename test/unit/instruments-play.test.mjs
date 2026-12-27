@@ -868,6 +868,9 @@ describe('a song without its stems (SongSession on a stand-in engine)', () => {
     rig.session.setCountIn({ enabled: true });
     assert.equal(rig.store.get('countIn').enabled, false);
     assert.equal(rig.said.at(-1), 'The bars of this song are not known.');
+    rig.said.length = 0;
+    assert.equal(rig.session.tap(1000), null);
+    assert.deepEqual(rig.said, ['The bars of this song are not known.']);
     // With its stems it has a part to mute, but still no bars.
     const s = rig.lib.get('s');
     s.m.separation = { status: 'done', modelId: 'htdemucs6s', stems: STEMS_6.map((name) => ({ name })) };

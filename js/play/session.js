@@ -1702,6 +1702,10 @@ export class SongSession extends EventTarget {
     const engine = this.#ready();
     if (!engine) return null;
     if (this.#ctx.store.get('follow')?.enabled) return null;
+    if (this.noBars) {
+      this.#ctx.announce(NO_BARS);
+      return null;
+    }
     const t = timeMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const last = this.#taps[this.#taps.length - 1];
     if (last !== undefined && (t - last > TAP_RESET_MS || t <= last)) this.#taps = [];

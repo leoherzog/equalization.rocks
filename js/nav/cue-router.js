@@ -34,6 +34,7 @@
 
 import { settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, NAV_CUES, NAV_EDGE_KINDS, emit, on } from '../contracts/events.js';
+import { NO_BARS } from '../play/bare-grid.js';
 import { BarGraph, XFADE_S, xfadeFor } from './bar-graph.js';
 
 /** @typedef {import('../contracts/types.js').JumpEdge} JumpEdge */
@@ -366,6 +367,7 @@ export class CueRouter extends EventTarget {
     const s = this.#session;
     const engine = s?.engine ?? null;
     if (engine) this.attachEngine(engine);
+    if (s?.noBars) return { ok: false, reason: 'no-bars', message: NO_BARS };
     const graph = s?.loaded === false ? null : this.#graphFor();
     if (!engine || !graph) return { ok: false, reason: 'no-song', message: 'No song is open.' };
     const st = engine.state;
