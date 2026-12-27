@@ -1719,8 +1719,8 @@ function togglePanel(m, owner) {
   if (m.open === null) return;
   // The sliders reach their full height only once they have rendered, and the card shows its header.
   Promise.all(Array.from(panelEl.querySelectorAll('wa-card, wa-slider'), (el) => el.updateComplete)).then(() => {
-    // The panel comes after every strip and Master. A finger sees it.
-    if (lastInput() !== 'touch') document.getElementById('mx-panel-name')?.focus({ preventScroll: true });
+    // The panel comes after every strip and Master: who pressed the name with a key goes on there.
+    if (lastInput() !== 'touch' && document.activeElement?.id === `mx-${owner}-open`) document.getElementById('mx-panel-name')?.focus({ preventScroll: true });
     panelEl.scrollIntoView({ block: 'start' });
   });
 }
