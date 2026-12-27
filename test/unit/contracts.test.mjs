@@ -491,12 +491,12 @@ describe('messages and events', () => {
   test('every op and event name of §3.2–3.7 exists as a constant', () => {
     assert.deepEqual({ ...KIND }, { REQ: 'req', CANCEL: 'cancel', RES: 'res', EVT: 'evt' });
     const ops = ['sep/init', 'sep/fetch', 'sep/separate', 'sep/throttle', 'sep/release', 'sep/selftest', 'sep/benchmark',
-      'io/load-stems', 'io/write',
+      'io/load-stems', 'io/write', 'file/write', 'file/read',
       'an/init', 'an/stage-a', 'an/stage-b', 'an/throttle', 'an/regrid', 'an/follower-ref',
       'fol/init', 'fol/load', 'fol/configure', 'fol/start', 'fol/timemap', 'fol/tempo', 'fol/edge', 'fol/stop',
       'fol/record', 'fol/estimate-bleed', 'fol/replay'];
     assert.deepEqual(Object.values(OP).sort(), [...ops].sort());
-    assert.deepEqual(Object.values(EVT).sort(), ['an/progress', 'fol/diag', 'fol/level', 'fol/update', 'sep/progress']);
+    assert.deepEqual(Object.values(EVT).sort(), ['an/progress', 'file/progress', 'fol/diag', 'fol/level', 'fol/update', 'sep/progress']);
     assert.equal(OP.SEP_INIT, 'sep/init');
     assert.equal(OP.SEP_THROTTLE, 'sep/throttle');
     assert.equal(OP.IO_LOAD_STEMS, 'io/load-stems');
@@ -505,7 +505,7 @@ describe('messages and events', () => {
     assert.equal(EVT.SEP_PROGRESS, 'sep/progress');
     assert.deepEqual({ ...PORT }, { CAPTURE_START: 'capture-start', CAPTURE_STOP: 'capture-stop' });
     assert.deepEqual({ ...PROCESSOR }, { CAPTURE: 'session-capture', RECORDER: 'session-recorder', STRETCH: 'signalsmith-stretch' });
-    assert.deepEqual(Object.values(WORKER).sort(), ['analysis', 'follower', 'import', 'io', 'separation']);
+    assert.deepEqual(Object.values(WORKER).sort(), ['analysis', 'follower', 'import', 'io', 'separation', 'song-file']);
     const bus = ['song-opened', 'song-closed', 'import-progress', 'import-done', 'import-failed', 'transport', 'section',
       'edge-committed', 'edge-passed', 'edge-cancelled', 'sink-changed', 'command', 'cue', 'cue-queued', 'cue-rejected',
       'follow-state', 'audio-life', 'error'];

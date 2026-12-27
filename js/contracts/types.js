@@ -15,7 +15,7 @@
 /** @typedef {'separation'|'beats'|'sections'|'chords'|'cqt-plan'} ModelKind */
 /** @typedef {'webgpu'|'wasm'} Backend */
 /** @typedef {'hf'|'local'} ModelSource */
-/** @typedef {'separation'|'analysis'|'io'|'follower'|'import'} WorkerName */
+/** @typedef {'separation'|'analysis'|'io'|'follower'|'import'|'song-file'} WorkerName */
 
 /**
  * One registry row (js/contracts/models.json, §2.2), with `id` added by models.js.
@@ -86,7 +86,7 @@
  * `ctx.services`. Every peer may be missing in earlier phases; services must tolerate that (§2.1).
  * The concrete APIs are documented in §2.5–§2.14 by their owners.
  * @typedef {{ songs?: object, importer?: object, session?: object, footswitch?: object, cues?: object,
- *             input?: object, follow?: object, improviser?: object, calibration?: object, takes?: object }} Services
+ *             input?: object, follow?: object, improviser?: object, calibration?: object, takes?: object, songFile?: object }} Services
  */
 
 // ---- store paths (§2.3), each with one writer ----
@@ -398,6 +398,13 @@
 /** @typedef {{ ms: number }} IoLoadStemsResult */
 /** @typedef {{ path: string[], buffer: ArrayBuffer } | { path: string[], file: Blob }} IoWriteArgs  through `<name>.tmp`, then moved; one write per path at a time */
 /** @typedef {{ bytes: number }} IoWriteResult  a short count or an `InvalidStateError` from a write fails with a `QuotaExceededError` */
+
+// ---- song-file-worker ----
+/** @typedef {{ songId: string }} FileWriteArgs */
+/** @typedef {{ path: string[], name: string, bytes: number }} FileWriteResult  path = the ZIP in `export/`; name = the name to offer it under */
+/** @typedef {{ file: File }} FileReadArgs */
+/** @typedef {{ songId: string, manifest: SongManifest, path: string[], files: string[] }} FileReadResult  `files` of the checked song, relative to its folder, wait below `path`; the caller moves them and writes the manifest last */
+/** @typedef {{ value: number, max: number }} FileProgress  bytes */
 
 // ---- analysis-worker, import-worker ----
 /**

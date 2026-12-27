@@ -25,7 +25,7 @@ A client-side audio workbench with three tabs, built on the Web Audio API. **Ses
 | `_headers` | Cloudflare Pages headers for every path: COOP `same-origin` and COEP `require-corp` (see Isolation) |
 | `js/` | Session Musician's code: `js/boot.js` (start and gate), `js/gate.js` (browser check), `js/lock.js` (one-tab lock), `js/app.js` (composition root), feature modules and views. `docs/ARCHITECTURE.md` §1 lists every file |
 | `shared/` | Modules for all three tabs: device tiers and limits, audio session, wake lock, the lock for heavy work, crash record, event log, file picker lists, the slider guard, the last input, and the rewrite that makes a model light (see Phones and Tablets). They import nothing from `js/` |
-| `workers/`, `worklets/` | Session Musician's Web Workers (separation, analysis, both in one for phones and tablets, file I/O, follower) and AudioWorklet processors (capture, loopback recorder) |
+| `workers/`, `worklets/` | Session Musician's Web Workers (separation, analysis, both in one for phones and tablets, file I/O, songs as files, follower) and AudioWorklet processors (capture, loopback recorder) |
 | `signalchain.js` | Signal Chain tab: chain state, render loop, add/delete/move/reset logic, and Web Audio graph |
 | `effects.js` | `EFFECTS` metadata with the range of every parameter, `packChain()` and `unpackChain()` for the stored chain, the `signedDb` decibel format (true minus sign, U+2212), and the `makeImpulseResponse` and `makeDistortionCurve` DSP helpers, shared by Signal Chain and the Mixer |
 | `mixer.js` | Mixer tab: panel UI with the whole and the compact desk, AudioContext, strip and bus graph, transport, meters, teaching tooltips, the desk of the last mix, and the split flow (song decode, status, errors) |
@@ -378,7 +378,13 @@ With a finger there is no hover, so the Signal Chain's `render()` asks `isCoarse
 
 ### Song Files
 
-Not built yet: a song saved as one ZIP with 16-bit WAV stems and `song.json`, to open on another device.
+"Save as file" writes a finished, separated song as `<title>.session.zip`, and the file input of Songs opens it, with no model and no runtime. `js/storage/song-file.js` has the format, `workers/song-file-worker.js` does the work, `js/ui/song-file-view.js` has the button and the cards (`docs/ARCHITECTURE.md` §15.13).
+
+- **Names come from the manifest.** `songParts()` lists what a song has, for the writer and for the reader. A name inside a ZIP is only compared with that list and never becomes a path. Every entry is stored, not compressed, so the Mixer and any other ZIP reader opens the stems.
+- **A file from elsewhere can be anything.** Sizes, CRCs, WAV headers, `validateManifest()` and `validateAnalysis()` all have to match, or the file is refused with one sentence (`SongFileError`) and nothing stays. A new field that the reader uses needs a check there.
+- **The manifest comes last.** The worker unpacks into `export/open`; the page moves the files into the song's folder and then has the SongStore write the manifest. A song that is replaced counts as not finished meanwhile, so a failure never costs its takes; what a closed page leaves of a new one is removed at the next start.
+- **1 MB at a time.** Give each block back with `free()`: left to the garbage collector, a song of four minutes took 80 MB instead of 40.
+- **Share is offered on iPhone and iPad only.** Chromium says yes to a ZIP in `canShare()` and then refuses it in `share()`. The download is offered everywhere.
 
 ### What Phones Cannot Do
 

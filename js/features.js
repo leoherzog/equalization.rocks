@@ -16,6 +16,7 @@ export const FEATURES = Object.freeze([
   './bench/calibration-flow.js',    // install: ctx.services.calibration
   './bench/takes.js',               // install: ctx.services.takes
   './ui/library-view.js',           // mount: Songs view
+  './ui/song-file-view.js',         // install: ctx.services.songFile (a finished song as a file); mount: its part of Songs
   './ui/play-view.js',              // mount: Transport card
   './ui/mixer-view.js',             // mount: Mixer card
   './ui/grid-tools.js',             // mount: grid tools

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="180">
+  <link rel="icon" href="data:,">
+  <title>Song file test: save and open a song in every engine</title>
+</head>
+<body>
+  <h1>Song file test</h1>
+  <p>Opens <code>/_testsongs/song-file.session.zip</code>, which the spec <code>song-file</code> saved with Chromium, and saves
+    and opens a song in this browser, both with the real <code>song-file-worker</code>. For WebKit and Firefox:
+    <code>node tools/run-engine-tests.mjs --engine webkit song-file-engine</code>.</p>
+  <output id="status">running…</output>
+  <script type="module">
+    import { assert, finish, isChromium, metric, test } from './harness.js';
+    import { makeSeed } from './seed.js';
+    import { OP, WORKER } from '../../js/contracts/messages.js';
+    import { decodeRef } from '../../js/follow/reference.js';
+    import * as opfs from '../../js/storage/opfs.js';
+    import { SongStore, songPaths } from '../../js/storage/song-store.js';
+    import { getWorker } from '../../js/util/worker-pool.js';
+
+    const FILE = '/_testsongs/song-file.session.zip';
+    /** The spec does it in Chromium. */
+    const skip = isChromium ? 'the spec song-file does it' : !(await fetch(FILE, { method: 'HEAD' })).ok && 'no file: run the spec song-file first';
+    const call = (op, args) => getWorker(WORKER.SONG_FILE).call(op, args);
+    const equal = (a, b) => a.byteLength === b.byteLength && new Uint8Array(a).every((x, i) => x === b[i]);
+
+    /** The unpacked files against those of a seed. A reference has the time of its making in its header. */
+    async function compare({ songId, path, files }, seed) {
+      assert(songId === seed.songId, `the song is ${songId}`);
+      assert(files.length === seed.files.length + 1, `files: ${files}`);
+      for (const [at, data] of seed.files) {
+        const file = at.slice(2).join('/');
+        const got = await opfs.readFile([...path, ...file.split('/')]);
+        const want = new Uint8Array(await new Blob([data]).arrayBuffer());
+        if (file.endsWith('.bin')) assert(String(decodeRef(got).F) === String(decodeRef(want).F), file);
+        else assert(equal(got, want), file);
+      }
+    }
+
+    test('a file that Chromium saved', async () => {
+      const file = new File([await (await fetch(FILE)).blob()], 'song.session.zip');
+      const seed = await makeSeed({ title: 'A Song / With “Signs”: 100%' });
+      const t0 = performance.now();
+      const opened = await call(OP.FILE_READ, { file });
+      metric('openMs', Math.round(performance.now() - t0), 'ms');
+      await compare(opened, seed);
+      assert(opened.manifest.title === seed.init.title, opened.manifest.title);
+      const analysis = await opfs.readJson([...opened.path, ...opened.files.at(-1).split('/')]);
+      assert(JSON.stringify(analysis) === JSON.stringify(seed.analysis), 'analysis.json');
+    }, { skip });
+
+    test('a file that this browser saved, and its parts moved into the library', async () => {
+      const seed = await makeSeed({ title: 'Engine' });
+      const paths = songPaths(seed.songId);
+      const songs = new SongStore();
+      await songs.delete(seed.songId);
+      for (const [path, data] of seed.files) await opfs.writeFile(path, data);
+      await opfs.writeJson(paths.analysis, seed.analysis);
+      const manifest = await songs.create(seed.init);
+      const t0 = performance.now();
+      const { path, name, bytes } = await call(OP.FILE_WRITE, { songId: seed.songId });
+      metric('saveMs', Math.round(performance.now() - t0), 'ms');
+      const file = await opfs.getFile(path);
+      assert(file.size === bytes && name === 'Engine.session.zip', `${name}: ${file.size} of ${bytes} bytes`);
+      const opened = await call(OP.FILE_READ, { file });
+      await compare(opened, seed);
+      assert(JSON.stringify(opened.manifest) === JSON.stringify(manifest), 'the manifest');
+      // As js/ui/song-file-view.js does it.
+      await opfs.remove(paths.dir, { recursive: true });
+      for (const part of opened.files) {
+        const to = [...paths.dir, ...part.split('/')];
+        const last = to.pop();
+        await (await opfs.fileHandle([...opened.path, ...part.split('/')])).move(await opfs.dir(to, { create: true }), last);
+        assert(await opfs.fileSize([...to, last]) > 0, `${part} did not arrive`);
+      }
+      assert(await opfs.dirSize(opened.path) === 0, 'files left where they were unpacked');
+      await songs.delete(seed.songId);
+      await opfs.remove(path);
+    });
+
+    test('half a file leaves nothing', async () => {
+      const file = new File([(await (await fetch(FILE)).blob()).slice(0, 20_000_000)], 'half.zip');
+      const error = await call(OP.FILE_READ, { file }).catch((e) => e);
+      assert(error.name === 'SongFileError', String(error));
+      assert(await opfs.dirSize(['export']) === 0, 'files in export/');
+    }, { skip });
+
+    await finish();
+  </script>
+</body>
+</html>

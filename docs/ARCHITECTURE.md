@@ -74,11 +74,12 @@ equalization.rocks/
     ui/
       router.js modal.js announcer.js token-color.js format.js settings-view.js errors.js shortcuts.js
       wa.js host-tab.js key-target.js leave.js wake-lock.js      Web Awesome adapter, tab scoping, screen wake lock
-      library-view.js storage-meter.js play-view.js timeline-canvas.js chord-strip.js mixer-view.js grid-tools.js
+      library-view.js song-file-view.js storage-meter.js play-view.js timeline-canvas.js chord-strip.js mixer-view.js grid-tools.js
       chord-names.js               chord lane and key names
       follow-view.js footswitch-view.js cues-view.js bench-view.js
     storage/
       opfs.js song-store.js model-cache.js pcm-file.js hash.js
+      song-file.js                 a finished song as one ZIP (§15.13)
     dsp/
       fft.js window.js resample.js mel.js wav.js stats.js
     separation/
@@ -121,6 +122,7 @@ equalization.rocks/
     parity-worker.js               the processor's side of the GPU parity check, started and ended by separation-ops.js
     separation-ops.js  analysis-ops.js   the ops that these three serve
     io-worker.js                   long-lived OPFS reader and writer: stem loading for playback, large files
+    song-file-worker.js            saves a song as a file, or unpacks one (one instance per file)
     follower-worker.js             live follower, take recording, offline replay
   worklets/
     capture-processor.js           frame-stamped capture of [instrument, backing tap] into a SlotRing
@@ -190,7 +192,9 @@ export const FEATURES = [
   './nav/improviser.js',            // install: ctx.services.improviser
   './bench/calibration-flow.js',    // install: ctx.services.calibration
   './bench/takes.js',               // install: ctx.services.takes
-  './ui/library-view.js', './ui/play-view.js', './ui/mixer-view.js', './ui/grid-tools.js',
+  './ui/library-view.js',
+  './ui/song-file-view.js',         // install: ctx.services.songFile
+  './ui/play-view.js', './ui/mixer-view.js', './ui/grid-tools.js',
   './ui/follow-view.js', './ui/cues-view.js', './ui/footswitch-view.js', './ui/bench-view.js',
 ];
 // app.js: for each module in order `await mod.install?.(ctx)`; then for each `await mod.mount?.(ctx)`.
@@ -221,7 +225,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 | `js/contracts/schema.js` | Hand-written validators returning `string[]` of problems (empty = valid): `validateManifest(o)`, `validateAnalysis(o)`, `validateFollowerUpdate(o)`, `validateJumpEdge(o)`, `validateCalibration(o)`. Used by tests and, in debug mode, at module boundaries. |
 | `js/contracts/grid.js` | `class Grid` (pure queries over an `Analysis`): `constructor(analysis)`; getters `nBars`, `nBeats`, `meter`, `duration`; `barStart(i)`, `barEnd(i)` (i may equal `nBars` → duration), `beatTime(j)`; `barAt(x) → {bar, frac}` (bar −1 = pickup), `beatAt(x) → {beat, frac}`; `beatLenAt(x)`, `barLenAt(x)` (the confidence-weighted local regression slope below, not a median of intervals); `nextBarLine(x, minAheadS=0) → bar` (first bar whose start > x + minAheadS; `nBars` if none); `sectionAt(x)`, `sectionAtBar(bar) → index`, `section(i) → Section`; `phraseBoundaryAfter(bar, n=4) → bar` (multiples of n bars from the section start, capped at the section end); `musicalPos(x) → {bar, beat, phase}`. Also the tempo estimator below. |
 | `js/util/rpc.js` | `createRpcClient(target: Worker|MessagePort) → RpcClient` with `call(op, args, {transfer, signal, onEvent}) → Promise<result>`, `on(evtOp, fn) → unsubscribe`, `terminate()`; `serveRpc(scope, handlers: Record<op, (args, {emit, signal}) => Promise<result>>)`. Envelope in §3.2. Errors are re-thrown on the client as `Error` with the worker's `name`/`message`/`stack`. |
-| `js/util/worker-pool.js` | `getWorker(name: 'separation'|'analysis'|'import'|'follower'|'io') → RpcClient` (lazily `new Worker(new URL('../../workers/<name>-worker.js', import.meta.url), {type:'module', name})`), `terminateWorker(name)`, `isAlive(name)`. At most one instance of each name at a time. **Lifetimes:** `separation`, `analysis` and `import` live for one job (an import, a repair, a regrid, a self-test or one benchmark row) and the job owner terminates them afterwards, because ORT fixes its WASM thread count once per worker (`initializeWebAssembly()` throws on a second call; `numThreads` is read once) and WebAssembly memory never shrinks (HTDemucs on WASM grows the heap to 2.4 GB, §5.4). One exception: on iOS before Safari 27.3 (`beforeSafari273` in `shared/device.js`) an ended worker may keep its memory, so `import` stays for the next import and no second one is made. Jobs that need one of these workers run one at a time (the import pipeline's job queue, §5.1). `io` and `follower` live for the page. |
+| `js/util/worker-pool.js` | `getWorker(name: 'separation'|'analysis'|'import'|'follower'|'io'|'song-file') → RpcClient` (lazily `new Worker(new URL('../../workers/<name>-worker.js', import.meta.url), {type:'module', name})`), `terminateWorker(name)`, `isAlive(name)`. At most one instance of each name at a time. **Lifetimes:** `separation`, `analysis` and `import` live for one job (an import, a repair, a regrid, a self-test or one benchmark row) and the job owner terminates them afterwards, because ORT fixes its WASM thread count once per worker (`initializeWebAssembly()` throws on a second call; `numThreads` is read once) and WebAssembly memory never shrinks (HTDemucs on WASM grows the heap to 2.4 GB, §5.4). One exception: on iOS before Safari 27.3 (`beforeSafari273` in `shared/device.js`) an ended worker may keep its memory, so `import` stays for the next import and no second one is made. Jobs that need one of these workers run one at a time (the import pipeline's job queue, §5.1). `song-file` lives for one file. `io` and `follower` live for the page. |
 | `js/util/ort.js` | ORT for every thread that runs a model (§1 Deployment): `importOrt({source: 'hf'|'local', build: 'webgpu'|'wasm', maxPages}) → ort` (the vendored `ort.webgpu.min.mjs`, or `ort.wasm.min.mjs` for `'wasm'`, with `env.wasm.wasmBinary` set; one import per realm, source and build, a failed one is forgotten; `maxPages` limits the heap of this realm, §5.4), `fetchOrtWasm({source, origin, build}) → ArrayBuffer`, `ortWasmUrls(source, origin, build) → string[]`, `ORT_WASM` (the pins, `js/contracts/ort-wasm.json`), `ORT_BUILDS` (entry, binary, integrity and mirror path of each build). Callers set `numThreads`, `proxy` and `logLevel` before their first session. Pure at import. |
 | `tools/validate-json.mjs` | `node tools/validate-json.mjs <manifest|analysis|calibration> <file>`; exits 1 and prints problems if invalid. |
 | `test/fixtures/analysis-basic.json` | A valid `Analysis` for a synthetic 32 s song: 4/4, 120 BPM steady, 16 bars, no pickup; sections intro 0–2 (A), verse 2–6 (B), chorus 6–10 (C), verse 10–14 (B), outro 14–16 (D); `chords`, `key` and `jump` present with simple values (every bar C major except chorus G; jump edges chorus-end → chorus-start q 0.4, verse-end → verse-start q 0.6); `intensity` present, with `parts.guitar`: `activeFrac` 0 in the intro and 1 elsewhere, `onsetRate` 4 in active bars. |
@@ -352,6 +356,8 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 | `js/storage/model-cache.js` | Worker-side: `ensureModel(spec: ModelSpec, {source, onProgress(loaded, total), signal}) → Promise<Uint8Array>`. Order: OPFS hit with matching `.json` record → read and return (no re-hash unless the record is missing); then the Mixer's copy of HTDemucs, when its hash is right. Otherwise `fetch(url, {mode: 'cors', credentials: 'omit', signal})`, stream into a sync access handle, report progress from `Content-Length`, resume with `Range: bytes=<have>-` after a network error or a page reload (3 retries, counted anew when the file has grown 1 MB beyond its highest size; a device that is offline gets 60 s to come back; a full disk is not tried again). A resumed response is accepted only if `status === 206` and its body length equals `total − have`; on a `200` (servers that ignore `Range`, such as `serve.py`) the file is truncated to 0 and the full body written from offset 0. Then SHA-256 the whole file; on mismatch delete it and, if this attempt had resumed, retry once from scratch before throwing `ModelIntegrityError`. Writes `<file>.json` `{sha256, bytes, fetchedAt, url}`. Never caches the signed CDN URL [SEP §7]. `deleteModel(spec)`, `modelStatus(spec) → 'missing'|'partial'|'ready'`; `missingModels(ids)`, on any thread, says which a download has to bring. |
 | `js/storage/song-store.js` | Main thread, the **only writer of `manifest.json`**. `class SongStore extends EventTarget`: `list() → SongSummary[]`; `get(songId) → SongManifest|null`; `create(init) → SongManifest`; `patch(songId, partial) → SongManifest` (deep-merge, bumps `updatedAt`, serialized per song); `delete(songId)`; `clearAll()` (songs only, keeps models); `loadAnalysis(songId) → Analysis|null` (validates `ANALYSIS_VERSION` and model SHAs, §4.5); `paths(songId) → {dir, manifest, mix, stem(modelId, stem), stems(modelId), progress(modelId), analysisDir, analysis, beatLogits, followerRef(sr, modelId, stem), file(rel), takes, take(takeId)}` (`followerRef` builds its name with `followerRefFile`, §4.2); `install(ctx)` registers `ctx.services.songs` and fills `store.library` on start. `setBusy(songId, busy)` is called by the importer around every job; `delete`/`clearAll` refuse (`{ok: false, reason: 'busy'}`) while a song is busy (§5.1). |
 | `workers/io-worker.js` | Long-lived OPFS reader and writer, so playback never waits behind a separation segment and never keeps ORT's heap alive: `serveRpc` with `io/load-stems` (§3.3), reading each `.s16` with a `read-only` sync handle into the target Pcm SharedArrayBuffers, without a conversion when they are int16, and `io/write` for files above 1 MB (`writeSync`). |
+| `js/storage/song-file.js` | The file of a finished song (§15.13): `songParts(manifest, analysis) → {name, file, bytes}[]|null`, the parts that a song has; `songFileName(title)`; `crc32(bytes, crc)`; `writeSongFile({manifest, analysis}, open, out, {signal, onProgress}) → bytes`; `openSongFile(file) → {manifest, analysis, parts}`, which checks all but the bytes of the parts; `copyPart(file, part, frames, out, {signal, onBytes})`, which checks those; `SongFileError`, whose message is the sentence for the user. `out` is a sync access handle. |
+| `workers/song-file-worker.js` | `file/write` and `file/read` (§3.3). |
 
 ### 2.6 DSP
 
@@ -426,6 +432,7 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 | `js/import/lifecycle.js` | Phones and tablets only: `class Lifecycle` with `heavy(step, {signal, serves, onWait, onPause, onGo})`, which runs one heavy step under `withHeavyLock('import')` with as many pauses as it takes and keeps the attempt record, `goOn()`, `save()`, `makeRoom()`, `set(why, on)`; `awakeWhilePicking(input)` (§15.5). |
 | `js/import/inbox.js` | Phones and tablets only: `class Inbox` with `add(file, seconds)`, `open(entry)`, `update(entry)`, `remove(id)`, `list()` over `inbox/` (§4.2). |
 | `js/ui/library-view.js` | Renders `store.library` into `#library-rows` from `#tpl-library-row`; filter (`#library-filter`); Play (→ `ctx.services.session.open(songId)` and route the Play view; disabled with a reason until the song is ready, or `mixReady` as one full mix), Delete (confirm → cancels the song's job, then `songs.delete`); Resume, on a song that was not separated "Separate anyway", on one without bars "Try again" (→ `importer.continueJob(songId)`; when `mix.s16` is missing it asks for the file again with `#song-file` and checks its SHA-256 against `songId`); `#library-continue` with what waits for a tap, first "Continue with <title>" from `ctx.services.restore`; renders running jobs from `store.imports` with `#tpl-import-job`; storage meter `#storage-use`, and in WebKit without `navigator.storage.persisted()` the advice to keep the original files. |
+| `js/ui/song-file-view.js` | `ctx.services.songFile` with `save(songId)` and `open(file)`; the button "Save as file" of a row, which `library-view.js` shows on a separated song that is ready, is in its set `analysed` and has no job; the file handler for `.zip`; a card for each file in `#import-jobs`; on a phone or tablet one line under the form (§15.13). |
 
 **Pipeline details.**
 - `cancel(jobId)`, `cancelSong(songId)` and `cancelAll()` return Promises that resolve once the job's RPCs have settled, its workers are terminated and the song is no longer busy (a worker that never answers is terminated after 20 s, or after 120 s where the page gets no second one, §15.5); `cancel()` of a failed job dismisses its card. A new job for a song dismisses that song's failed job cards.
@@ -647,6 +654,10 @@ io-worker (module Worker, page lifetime)
   io/load-stems: OPFS (read-only handles) → stem Pcm SABs
   io/write: files above 1 MB → OPFS (mix.s16, the inbox)
 
+song-file-worker (module Worker, per file)
+  file/write: a song in OPFS → export/<songId>.zip
+  file/read: a picked file → export/open (§15.13)
+
 follower-worker (module Worker, page lifetime)
   drains capture SlotRing (SAB) every 10 ms → Framer → FeatureExtractor ×2 → ActivityGate
   → FineTracker (OLTW) → CoarseTier → FollowerUpdate (postMessage, 50 Hz)
@@ -731,6 +742,8 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 | `an/stage-b`, `an/regrid` | `modelId: 'mix'`, `stem: null`, `stemPaths: {mix}` | chords and jump points from the full mix (§6.3) |
 | `an/throttle` | `{paused}` → `{}` | the running op waits before its next model run, until it is let go or cancelled |
 | `io/write` | `{path, buffer}` or `{path, file}` → `{bytes}` | writes a large file through `<name>.tmp`; one write per path at a time; a short count or an `InvalidStateError` from a write fails with a `QuotaExceededError` |
+| `file/write` | `{songId}` → `{path, name, bytes}` | song-file-worker: writes `export/<songId>.zip`; `name` is the name to offer it under. Events `file/progress {value, max}` in bytes |
+| `file/read` | `{file}` → `{songId, manifest, path, files}` | song-file-worker: checks the file and unpacks it below `path`; `files` are relative to the song's folder, and the caller moves them and writes the manifest last. Events `file/progress`. A file or a song that is not right fails with `name: 'SongFileError'` and a sentence for the user (§15.13) |
 
 The analysis worker is the only writer of `analysis.json`; the main thread's SongStore is the only writer of `manifest.json` and patches `followerRefs` and `analysis.stageB` from these results.
 
@@ -832,7 +845,9 @@ session/v1/
   songs/<songId>/analysis/a<ANALYSIS_VERSION>/beat-logits.f32     interleaved [beatL, downL] × T, for an/regrid
   songs/<songId>/analysis/a<ANALYSIS_VERSION>/follower-44100-f<FEATURE_VERSION>-<modelId>-<stem>.bin
   inbox/<id>  inbox/<id>.json                        a picked file until its song exists, and {id, name, size, type, at, seconds, decoding?, died?} (phones and tablets, §15.5)
-  export/                                            files on their way out; removed at the next start
+  export/<songId>.zip                                a song saved as a file, until its card is closed (§15.13)
+  export/open/                                       the files of a song that is being opened, as below songs/<songId>/
+                                                     (what an earlier page left in export/ is removed at the start)
   takes/<takeId>/meta.json  mic.f32  back.f32  engine.json  follower.json  control.json  controller.json  cues.json  score.json
 ```
 
@@ -1618,7 +1633,7 @@ Session Musician is the first tab of the host page, `<wa-tab-group id="tabs" act
 
 | View (hash) | Cards (`wa-card`) |
 |---|---|
-| Songs (`#session/library`) | Your songs (what waits for a tap, filter, table with Play/Resume/Delete in the second column, Add a song with a native file input and the selected instrument, storage meter; the whole card is the drop target), then running import jobs |
+| Songs (`#session/library`) | Your songs (what waits for a tap, filter, table with Play/Resume/Save as file/Delete in the second column, Add a song with a native file input and the selected instrument, storage meter; the whole card is the drop target), then running import jobs and song files |
 | Play (`#session/play`) | Left: Transport (timeline canvas, position slider, buttons, sections strip), Cues, "Tempo, count-in and loop" (with the beat grid tools, the keyboard shortcuts and what the cues do in closed `wa-details`). Right: Stems, Follow mode |
 | Footswitch (`#session/footswitch`) | Set up a pedal (while a finger is the main pointer), Connect a pedal, Devices (with the raw input monitor in a closed `wa-details`), Pedal mapping |
 | Test bench (`#session/bench`) | Latency calibration, Record a take, Results, and a closed "Developer tools" `wa-details` with the Self-tests card |
@@ -1645,7 +1660,7 @@ Rules: the markup is static, in `#tpl-session` and `#tpl-session-gate`; no view 
 | Shell | `#session-root`, `#session-loading`, `#session-overlays`, `#announcer`, `#tpl-session`, `#tpl-session-gate`, `#session-dialogs`, `#app` (`data-wa-preload` lists the tags that occur only in row templates or are made by JS), `#session-views` | host `app.js`, `boot.js`, `router.js` |
 | Gate | `#gate` (`wa-callout`), `#gate-title` (`h2`), `#gate-reason`, `#gate-other-tabs`, `#gate-missing` (in a `wa-details`), `#gate-get-browser-row` (class-less wrapper) around `#gate-get-browser` (Get Chrome / Get Edge link buttons), `wa-button[data-action]` `take-over` and `reload`, each in a class-less wrapper | `boot.js` |
 | Global | `#alerts` (`wa-callout[role=alert]` cards), `#mini-play` (`wa-button`, hidden), `#open-settings` (`data-dialog="open settings"`), `#about`, `#debug-overlay` (`<pre hidden>`) | `errors.js`, `play-view.js` (`#mini-play`, overlay), `settings-view.js` |
-| Songs | `#library-title`; `#library-card` (the drop target too), `#import-form`, `#song-file` (native `<input type="file">`, no `multiple`), `#song-file-help`, `#import-instrument`; `#import-jobs` + `#tpl-import-job` (`wa-card` with an `h3` holding `cite[data-field=title]`, `li[data-stage=hash\|decode\|model\|separate\|analyze-a\|analyze-b\|save]` (the §5.1 stage ids, in order) each with `[data-field=label]`, `[data-field=state]` and a `wa-progress-bar`, then `[data-field=question\|note\|keep-open\|error]`, and `wa-button[data-action=go-on\|cancel-import]`); `#library-continue` (class-less wrapper) + `#tpl-library-continue` (`[data-field=text]`, `wa-button[data-action=continue\|discard]`); `#library-list-title`, `#library-filter` (`wa-input` in `<search>`); `#library-table` (with explicit table roles, because the cells stack on a phone), `#library-rows` + `#tpl-library-row` (`[data-field=title\|length\|tempo\|stems\|size]`, a `wa-button-group` of `wa-button[data-action=open\|resume\|delete]`); `#library-empty`; `#storage-use` (`meter.level.level-row`), `#storage-use-label`, `#storage-use-text`, `#storage-advice` | `library-view.js` |
+| Songs | `#library-title`; `#library-card` (the drop target too), `#import-form`, `#song-file` (native `<input type="file">`, no `multiple`), `#song-file-help`, `#import-instrument`; `#import-jobs` + `#tpl-import-job` (`wa-card` with an `h3` holding `cite[data-field=title]`, `li[data-stage=hash\|decode\|model\|separate\|analyze-a\|analyze-b\|save]` (the §5.1 stage ids, in order) each with `[data-field=label]`, `[data-field=state]` and a `wa-progress-bar`, then `[data-field=question\|note\|keep-open\|error]`, and `wa-button[data-action=go-on\|cancel-import]`); `#library-continue` (class-less wrapper) + `#tpl-library-continue` (`[data-field=text]`, `wa-button[data-action=continue\|discard]`); `#library-list-title`, `#library-filter` (`wa-input` in `<search>`); `#library-table` (with explicit table roles, because the cells stack on a phone), `#library-rows` + `#tpl-library-row` (`[data-field=title\|length\|tempo\|stems\|size]`, a `wa-button-group` of `wa-button[data-action=open\|resume\|save-file\|delete]`); `#library-empty`; `#storage-use` (`meter.level.level-row`), `#storage-use-label`, `#storage-use-text`, `#storage-advice` | `library-view.js` |
 | Play: header | `#play-title`, `#play-song-title`, `#play-empty` (shown with no song), `#play-status` (`<output>`), `#play-main` with exactly `#play-left`, `#play-right` | `play-view.js` |
 | Play: Transport | `#transport`; `#timeline` (canvas), `#chord-strip`, `#position` (`wa-slider`), `#position-readout`; `#bar-steps` with `#bar-back`, `#bar-forward`; `#play-pause`, `#stop`, `#to-start` (`wa-button`); `#quick-keys` with `#loop-here`, `#part-mute` and `wa-button[data-cue=previous\|tap-tempo]`; `#song-sections` (nav), `#section-list` (ol) + `#tpl-section-item` (a `wa-button[data-section]` with a `wa-tooltip`; the current one `aria-current` on its inner button, the queued one `data-queued`) | `play-view.js` |
 | Play: Tempo, count-in and loop | `#practice`, `#practice-title`; `#transport-settings` with `#tempo` (`wa-slider`), `#tempo-readout`, `#tempo-warning` (in the slider's hint slot), `#tempo-steps` with `wa-button[data-tempo=-5\|-1\|1\|5]`, `#count-in` (`wa-switch`), `#count-in-bars`, `#loop` (`wa-switch`), `#loop-from`, `#loop-to` (`wa-select`); `#grid-tools` (`wa-details`) with `wa-button[data-grid=double\|half\|shift-back\|shift-forward]`, `#meter-select`, `#grid-uncertain` | `play-view.js`, `grid-tools.js` |
@@ -1781,7 +1796,7 @@ The "Touch" parts at the end of the file, one for all tabs and one per area, hol
 
 **Fakes** (`test/browser/fakes.js`). `installFakes(profile)` runs before the page's own scripts, in the page and in its workers. The profiles `'ios'`, `'android'`, `'android-small'` (2 GB) and `'firefox-android'` remove the APIs that browser lacks and answer as it does: on iOS every file handle is exclusive, a busy file is an `InvalidStateError`, `audioSession` exists and there is no WebGPU adapter. `globalThis.__fakes` holds `missed` (what could not be removed; must be empty), `setAudioState(state)` and `settleResume()` (an interruption covers every audio context, new ones too), `hide()`, `show()`, `failDirectory()`, `refuseWakeLock()` (the next request) and `loseLock()` (another tab takes the page's lock).
 
-**Engine runner** (`tools/run-engine-tests.mjs --engine webkit|firefox [parts]`). It runs `flow` (`test/browser/flow.js`) and the pages `smoke`, `storage`, `capture`, `engine-offline`, `analysis-a`, `follower-worker` and `separation`, or the parts named, one browser at a time under the lock of §13.1.
+**Engine runner** (`tools/run-engine-tests.mjs --engine webkit|firefox [parts]`). It runs `flow` (`test/browser/flow.js`) and the pages `smoke`, `storage`, `capture`, `engine-offline`, `analysis-a`, `follower-worker` and `separation`, or the parts named, one browser at a time under the lock of §13.1. The part `song-file-engine` runs only when it is named; it opens the file that the spec `song-file` left in `$SESSION_TESTSONGS`.
 - The server sends COEP `require-corp`, whatever its default, because WebKit does not know `credentialless`.
 - WebKit is an off-screen `WKWebView` in a small program, `tools/engine-host.swift`, compiled with the installed `swiftc` into `$S/engine-host`. It keeps its storage in a data store of its own, which is deleted after the run, is never treated as covered (a covered web view is slowed down) and stops when its standard input closes, so it ends with the runner however the runner ends. Firefox is the installed one, headless, with its volume at 0 and a fresh profile in `$S/pw-profiles/engine-firefox`.
 - An injected script posts the state of the page to `/_report` once a second. A part fails on a failed test, a killed page, a browser that ended, its timeout, or a minute of silence, which is how a hung page shows.
@@ -1882,6 +1897,7 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Host page and shell | `shell`, `index-contract`, `dom-rules`, `tabs`, `chain-store`, `wa-adapter`, `wake-lock`, `kit-recipe` | `shell`, `host`, `kit-style`, `touch-shell`, `touch-chain` |
 | Browser check and one-tab lock | `gate` | `gate` |
 | Storage | `model-cache` | `storage` |
+| Songs as files | `song-file` | `song-file`, and the page `song-file-engine` for the other engines |
 | DSP | `dsp` | — |
 | Separation | `separation-dsp`, `onnx-rewrite`, `split-ladder` | `separation` |
 | Stage A | `beatthis`, `dbn`, `grid-tempo`, `structure`, `analysis-light` | `analysis-a` |
@@ -1985,7 +2001,7 @@ A repeatable check of the whole pipeline on real multitrack songs, which are lic
 
 ### 14.2 Simplifications in this version
 
-One instrument at a time: guitar, bass, keys (the piano stem on HTDemucs), vocals or drums (played into an audio input, no MIDI; no per-song choice of the stem that holds your part), one open song, one tab, local files only, no following of the player’s own section jumps (the backing never seeks by more than a bar; footswitch cues cover deliberate jumps), `decodeAudioData` of the whole file (no streaming decode), songs ≤ 10 minutes, no stem export, no section renaming (labels and group letters are automatic), no running metronome, no expression pedals or Web Serial, Arzt tempo adaptation off, BTC chord model not implemented, no mobile-specific layout beyond Web Awesome's defaults, no offline/PWA install, English only, separation only at import time.
+One instrument at a time: guitar, bass, keys (the piano stem on HTDemucs), vocals or drums (played into an audio input, no MIDI; no per-song choice of the stem that holds your part), one open song, one tab, local files only, no following of the player’s own section jumps (the backing never seeks by more than a bar; footswitch cues cover deliberate jumps), `decodeAudioData` of the whole file (no streaming decode), songs ≤ 10 minutes, stems leave only in the file of a song (§15.13), no section renaming (labels and group letters are automatic), no running metronome, no expression pedals or Web Serial, Arzt tempo adaptation off, BTC chord model not implemented, no mobile-specific layout beyond Web Awesome's defaults, no offline/PWA install, English only, separation only at import time.
 
 ### 14.3 Decision log (deviations from the research files)
 
@@ -2243,6 +2259,28 @@ A song plays as one full mix (`session.mixOnly`, §2.10) as soon as its bars and
 
 - **During an import.** The row in Songs has Play from then on. While the full mix is open but stands, the separation goes on beside it, unless the mix takes more than 64 MB (about 6 minutes): then the note in the Stems card says that the stems wait. While it plays, the job waits as for any song (§15.5). The grid tools work meanwhile. When the stems are done, `#stems-ready` in the Stems card offers "Load them". Nothing loads them by itself, because the player may be in the middle of something.
 - **Without a separation.** `separation.status` becomes `'skipped'` when the question is answered with "Practise with the full mix", when `startRung()` gives nothing (§15.3), and when the last rung ran out of memory. The Stems card says why and what still works, and the row in Songs offers "Separate anyway", which starts with `cpu4` where no rung is left; after a closed page or a failed download Resume goes on with it. A skipped song is a finished import: it does not wait in `#library-continue`. An import that finds no chords goes on to the separation; without one it fails with the reason.
+
+**A song as a file.** Only a finished song can be saved: the statuses of its separation and of its analysis are both `done`. After a cancel in the last step of an import the analysis is still `stage-a`; a computer plays such a song and finishes it then, a phone does not play it. `<title>.session.zip` is a ZIP without Zip64 whose entries are stored, so any reader opens it, and one above 4 GB is refused. Six stems and the mix take about 75 MB per minute.
+
+| Entry | Content |
+|---|---|
+| `song.json`, always first | `{format: 1, manifest, analysis, files: [{name, bytes, crc32}]}`, the CRC as eight hex digits |
+| `stems/<stem>.wav` | 16-bit stereo at 44.1 kHz with a header of 44 bytes. The numbers are those of the `.s16` file (§4.3), so the way back is exact, and in the Mixer all tracks play 6 dB quieter |
+| `mix.s16.bin` | `mix.s16` as it is; its name keeps it out of the Mixer |
+| `references/<name>.bin` | the follower references (§4.4) |
+
+`beat-logits.f32` is not in it, so a grid edit after opening finds the beats again from `mix.s16` and may download that model. Takes are not in it either.
+
+**Save.** The worker streams the song into `export/<songId>.zip` through a sync access handle, 1 MB at a time, and writes `song.json` and the headers again at the end, when the CRCs are known. The card then offers a download, and on an iPhone or iPad whose `canShare()` takes the file also Share. Chromium answers yes there for a ZIP and refuses it in `share()`, so Android has the download only. Whether Safari on an iPhone shares or downloads 250 MB is not proven on a device. The export goes with "Close", before the same song is saved again, or at the next start. A song that is deleted meanwhile ends the save with a sentence.
+
+**Open.** The picker and the drop target of Songs take `.zip`. No model and no runtime is loaded, and a song of four minutes takes about 40 MB of memory and 1.3 s on a desktop. The file is not trusted:
+- `song.json` must be there; the manifest and the analysis pass `schema.js`. `songParts()` makes the list of entries from the manifest, and the ZIP must hold exactly those. A name in it is only compared and never becomes a path.
+- Every entry is stored, not encrypted, as long as the song's frames ask for, and listed with the same size and CRC in `song.json`. All together may not be longer than the file, so entries that share bytes do not unpack to more than was read.
+- The CRC of each part, the header of each WAV file and the length of each reference are checked while it is copied.
+
+What does not match ends with one sentence, and the unpacked files go. A ZIP without `song.json` is "not a Session Musician song"; one that was unpacked and packed again is told apart, because Safari on a Mac unpacks downloads and Finder compresses. The free space is only a hint on the card, since browsers estimate it; a full disk ends the work, and the message names the size.
+
+**Into the library.** The worker unpacks below `export/open`. A song with the same id is replaced only after a question, with its settings, and keeps its takes. Then the page moves the files into `songs/<songId>/`, stems first, and the SongStore writes the manifest last. Before the first file moves, the manifest of a song that is replaced goes back to `none` for separation and analysis. So after a failure, or when the page ends in between, that song is still in Songs as one whose import is not finished, with its takes, and it can be opened again from its file. A new song has no manifest until then: a failure removes its files, and the next start removes stems without a manifest, which an import never leaves. When another tab takes over (`onLockAsked`), the work ends and leaves nothing.
 
 ### 15.14 Tests
 

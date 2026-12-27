@@ -302,6 +302,7 @@ class LibraryView {
     resume.hidden = !resumable;
     setText(resume, noBars ? 'Try again' : fullMix && r.skipped ? 'Separate anyway' : 'Resume');
     if (resume.hidden && resume === document.activeElement) open.focus();
+    /** @type {HTMLElement} */ (tr.querySelector('wa-button[data-action="save-file"]')).hidden = !(/** @type {any} */ (this.ctx.services).songFile?.analysed.has(r.songId) && r.modelId && r.status === 'ready' && !job);
   }
 
   /** @param {MouseEvent} e */

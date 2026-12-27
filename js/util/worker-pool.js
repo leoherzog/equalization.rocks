@@ -8,6 +8,7 @@
 //   heap to 2.4 GB). Jobs that need these workers run one at a time (the import pipeline's queue).
 // - `import` does the work of both on a phone or tablet, in one heap. It lives for one import, or on iOS before
 //   Safari 27.3 for the page, because there an ended worker may keep its memory (js/import/pipeline.js).
+// - `song-file` lives for one file that is saved or opened (js/ui/song-file-view.js).
 // - `io` and `follower` live for the page.
 // At most one instance of each name exists at a time.
 // Pure module: `Worker` is touched only inside getWorker().
