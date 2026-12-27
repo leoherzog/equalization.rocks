@@ -1533,6 +1533,18 @@ describe('an import on a phone', { concurrency: false }, () => {
     input.dispatchEvent(new Event('change'));
     await pause();
     assert.deepEqual([got, p.job()], [['x.zip'], undefined]);
+    // A picker that the browser refuses keeps no screen on.
+    let locks = 0;
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { locks += 1; return Object.assign(new EventTarget(), { release: async () => { locks -= 1; } }); } } });
+    Object.assign(input, { focus() {}, showPicker() { throw new DOMException('no tap', 'NotAllowedError'); } });
+    p.importer.askForFile('a song');
+    await pause();
+    assert.equal(locks, 0);
+    input.showPicker = () => {};
+    p.importer.askForFile('a song');
+    await pause();
+    assert.equal(locks, 1);
+    delete navigator.wakeLock;
     // Also while Resume waits for the original file of a song.
     p.importer.askForFile('a song');
     input.dispatchEvent(new Event('change'));

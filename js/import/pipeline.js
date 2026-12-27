@@ -288,7 +288,7 @@ export class ImportPipeline extends EventTarget {
   #refreshAgain = false;
   /** @type {any} */ #refreshTimer = null;
   /** @type {{ songId: string, fileName: string, title: string } | null} */ #fileRequest = null;
-  /** @type {{ input: HTMLInputElement|null, help: HTMLElement|null, card: HTMLElement|null, helpText: string, stayAwake?: () => void }} */
+  /** @type {{ input: HTMLInputElement|null, help: HTMLElement|null, card: HTMLElement|null, helpText: string, stayAwake?: () => () => void }} */
   #dom = { input: null, help: null, card: null, helpText: '' };
 
   /**
@@ -577,10 +577,11 @@ export class ImportPipeline extends EventTarget {
     const { input, help } = this.#dom;
     if (help) help.textContent = `To finish importing “${row?.title ?? 'this song'}”, choose ${row?.fileName ? `“${row.fileName}”` : 'its file'} again.`;
     input?.removeAttribute('aria-invalid');
-    this.#dom.stayAwake?.();
+    const letSleep = this.#dom.stayAwake?.();
     try {
       input?.showPicker();
     } catch {
+      letSleep?.();
       input?.focus(); // no user activation left: the helper text says what to do
     }
   }

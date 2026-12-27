@@ -247,14 +247,17 @@ const aborted = (signal) => new Promise((resolve) => {
 /**
  * Keep the screen on from the tap on a file input: WebKit wants a fresh tap for a wake lock, and the picker uses it up.
  * @param {HTMLInputElement} input
- * @returns {() => void} the same for a picker that opens without a tap on the input
+ * @returns {() => () => void} the same for a picker that opens without a tap on the input; it returns the release
  */
 export function awakeWhilePicking(input) {
   /** @type {(() => void)|null} */ let release = null;
-  const hold = () => { release ??= holdAwake('file picker'); };
   const end = () => {
     release?.();
     release = null;
+  };
+  const hold = () => {
+    release ??= holdAwake('file picker');
+    return end;
   };
   input.addEventListener('click', hold);
   input.addEventListener('cancel', end);
