@@ -36,7 +36,7 @@
 import { audioAccept } from '../../shared/accept.js';
 import { clearKills, lastKill } from '../../shared/attempts.js';
 import { getDevice, LIMITS } from '../../shared/device.js';
-import { withHeavyLock } from '../../shared/heavy-lock.js';
+import { heapOwner, setHeapOwner, withHeavyLock } from '../../shared/heavy-lock.js';
 import { LS, SAMPLE_RATE } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 import { MODELS, modelSource } from '../contracts/models.js';
@@ -728,6 +728,11 @@ export class ImportPipeline extends EventTarget {
   async recover() {
     if (!this.#life && !this.#device.handheld) return;
     const kill = lastKill('import');
+    const rows = await this.#songs.list();
+    for (const r of rows) {
+      const m = await this.#songs.get(r.songId).catch(() => null);
+      if (m?.analysis.again) await this.#endAgain(r.songId, r.mixReady);
+    }
     for (const entry of await this.#inbox.list()) {
       if (entry.decoding) {
         entry.decoding = false;
@@ -740,7 +745,6 @@ export class ImportPipeline extends EventTarget {
     else if (kill) {
       const died = (/** @type {SongManifest} */ m) => (kill.step === 'separation' ? m.separation.status === 'running'
         : m.analysis.status === 'running' || m.analysis.stageB === 'running');
-      const rows = await this.#songs.list();
       const songs = (await Promise.all(rows.map((/** @type {any} */ r) => this.#songs.get(r.songId).catch(() => null)))).filter((m) => m && died(m));
       const song = songs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
       if (song) this.#killed = { songId: song.songId, step: kill.step };
@@ -753,6 +757,11 @@ export class ImportPipeline extends EventTarget {
         await this.#skip(song.songId);
       }
     }
+  }
+
+  /** "Try again" for the bars is over, or its page was closed in it. Without them the song plays as before. @param {string} songId @param {boolean} found */
+  async #endAgain(songId, found) {
+    await this.#songs.patch(songId, { analysis: { again: undefined, ...(found ? {} : { error: NO_ANALYSIS }) } }).catch(() => {});
   }
 
   /** A song comes into the memory: a phone's import saves its segment and gives up its model first. */
@@ -881,9 +890,8 @@ export class ImportPipeline extends EventTarget {
       else result = await this.#runImport(job);
     } catch (e) {
       error = e;
-      // The song goes on without its bars, as before.
-      if (job.again) await this.#songs.patch(/** @type {string} */ (job.songId), { analysis: { error: NO_ANALYSIS } }).catch(() => {});
     }
+    if (job.again) await this.#endAgain(/** @type {string} */ (job.songId), error === null);
     // Clean up before anything is announced: workers gone, song released, library current.
     if (job === this.#current) await this.#lent;
     this.#terminate(job);
@@ -982,7 +990,9 @@ export class ImportPipeline extends EventTarget {
     if (this.#heapFull) throw new Error(this.#heapFull);
     const { beforeSafari273 } = this.#device;
     const worker = this.#importWorker;
-    if (worker?.closed && beforeSafari273) throw new Error(NEW_TAB);
+    // The other heap may be one of the Mixer.
+    if ((worker?.closed && beforeSafari273) || (threads && heapOwner() === 'mixer')) throw new Error(NEW_TAB);
+    if (threads) setHeapOwner('import');
     if (worker && !worker.closed) {
       this.#threads ??= threads;
       if (beforeSafari273 || !threads || threads === this.#threads) return worker;
@@ -1244,7 +1254,7 @@ export class ImportPipeline extends EventTarget {
     let manifest = await songs.get(songId);
     if (job.again) {
       const status = await songs.loadAnalysis(songId) ? 'stage-a' : 'none';
-      manifest = await songs.patch(songId, { analysis: { status, stageB: 'pending', error: undefined } });
+      manifest = await songs.patch(songId, { analysis: { status, stageB: 'pending', error: undefined, again: true } });
     }
     if (manifest) {
       job.title = manifest.title;

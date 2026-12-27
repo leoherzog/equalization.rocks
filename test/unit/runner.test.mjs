@@ -17,7 +17,7 @@ import {
   DEFAULT_TIMEOUT_S, classifyConsole, discoverTests, groupRuns,
   pageTimeoutS, parseArgs, profileName, readSpec, skippedTests,
 } from '../../tools/run-browser-tests.mjs';
-import { PARTS, parseArgs as parseEngineArgs } from '../../tools/run-engine-tests.mjs';
+import { PARTS, emptyFolder, parseArgs as parseEngineArgs } from '../../tools/run-engine-tests.mjs';
 import { DEVICES, REPO_ROOT, isInsideRepo, launch, startServer } from '../../tools/pw.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -451,6 +451,26 @@ describe('tools/run-engine-tests.mjs (no browser is started)', () => {
     for (const part of PARTS) parseEngineArgs(['--engine', 'webkit', part]);
   });
 
+  test('what a web view leaves is deleted when none runs, and nothing beside it', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'f3-left-'));
+    try {
+      const [ours, other] = ['com.apple.WebKit.Networking+session-engine-host', 'com.apple.WebKit.Networking+com.apple.Safari'].map((n) => path.join(tmp, n));
+      for (const dir of [ours, other]) {
+        fs.mkdirSync(path.join(dir, 'folder'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'BlobRegistryFiles-abc'), 'x');
+      }
+      const left = () => [ours, other].map((dir) => fs.readdirSync(dir).length);
+      emptyFolder(ours, null);
+      emptyFolder(ours, ['/sbin/launchd', '/x/engine-host/session-engine-host']);
+      assert.deepEqual(left(), [2, 2]);
+      emptyFolder(ours, ['/sbin/launchd', '/x/session-engine-host/node']);
+      assert.deepEqual(left(), [0, 2]);
+      emptyFolder(path.join(tmp, 'none'), []);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   /**
    * Run the parts flow and smoke in WebKit where the shell script `swiftc` is the only one, or where there is none.
    * @param {string|null} swiftc
@@ -462,7 +482,7 @@ describe('tools/run-engine-tests.mjs (no browser is started)', () => {
       fs.symlinkSync(python, path.join(tmp, 'python3'));
       if (swiftc) fs.writeFileSync(path.join(tmp, 'swiftc'), `#!/bin/sh\n${swiftc}\n`, { mode: 0o755 });
       const r = spawnSync(process.execPath, [path.join(REPO_ROOT, 'tools', 'run-engine-tests.mjs'), '--engine', 'webkit', 'flow', 'smoke'], {
-        cwd: tmp, encoding: 'utf8', env: { ...process.env, PATH: tmp, S: tmp, SESSION_BROWSER_LOCK: path.join(tmp, 'browser.lock') },
+        cwd: tmp, encoding: 'utf8', env: { ...process.env, PATH: tmp, S: tmp, TMPDIR: tmp, SESSION_BROWSER_LOCK: path.join(tmp, 'browser.lock') },
       });
       const lines = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
       return { status: r.status, stderr: r.stderr, parts: lines.slice(0, -1), summary: lines.at(-1) };

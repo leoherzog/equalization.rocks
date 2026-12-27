@@ -8,12 +8,14 @@
 // separation reads exactly what a fresh one read). A phone or tablet gets the int16 planes only.
 //
 // A song that is too long is refused before the decode, which needs about 75 MB of memory for a minute: by the length
-// that a WAV or AIFF header states, or on a phone or tablet by what the browser says when that is above twice the limit.
+// that a WAV or AIFF header states, or on a phone or tablet by the frames of an MP3 or AAC file, or by what the browser says
+// when that is above twice the limit.
 //
 // Web Audio exists only on the main thread, so decodeFile() runs there. The other exports are pure and
 // import nothing from the browser at module scope.
 
 import { getDevice } from '../../shared/device.js';
+import { ADTS_RATES, MP3_RATES, framesAt, mpegSeconds } from '../../shared/mpeg-length.js';
 import { MAX_SONG_SECONDS, PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 import { createPcm, pcmViews } from '../contracts/sab-layouts.js';
 import { encodeS16, quantizeS16, s16Bytes } from '../storage/pcm-file.js';
@@ -79,9 +81,6 @@ export function isAudioFile(file) {
 // rate, so the manifest's `source.sampleRate` comes from the container header. `seconds` is the length that the
 // header states.
 // ---------------------------------------------------------------------------------------------
-
-const MP3_RATES = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
-const ADTS_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
 
 /** @param {Uint8Array} b @param {number} at @param {string} s */
 function hasAscii(b, at, s) {
@@ -209,13 +208,6 @@ function sniffMp4(b, v) {
   return out;
 }
 
-/** Where the frames of an MP3 or AAC file begin: after its ID3 tag. @param {Uint8Array} b */
-function framesAt(b) {
-  if (!hasAscii(b, 0, 'ID3') || b.length < 10) return 0;
-  const size = ((b[6] & 0x7f) << 21) | ((b[7] & 0x7f) << 14) | ((b[8] & 0x7f) << 7) | (b[9] & 0x7f);
-  return 10 + size + (b[5] & 0x10 ? 10 : 0);
-}
-
 /** @param {Uint8Array} b */
 function sniffMpegAudio(b) {
   const at = framesAt(b);
@@ -333,17 +325,6 @@ async function downmixToStereo(buf) {
   return off.startRendering();
 }
 
-/**
- * Whether the browser can know the length of a file. For an MP3 or AAC file without a tag about it the browser guesses from
- * the bit rate of the first frame, which gives several times too much when a variable bit rate begins in silence.
- * @param {Blob} file @param {Uint8Array} head its first bytes @param {string|null} container
- */
-async function statesLength(file, head, container) {
-  if (container !== 'mp3' && container !== 'adts' && !hasAscii(head, 0, 'ID3')) return true;
-  const at = framesAt(head);
-  return /Xing|Info|VBRI/.test(new TextDecoder('latin1').decode(await file.slice(at, at + 2048).arrayBuffer()));
-}
-
 /** An <audio> element's estimate of a file's length, or null when it cannot read the format or does not say in time. @param {Blob} file */
 function mediaSeconds(file) {
   if (typeof Audio === 'undefined') return Promise.resolve(null);
@@ -376,10 +357,12 @@ function mediaSeconds(file) {
 export async function checkLength(file, estimate = mediaSeconds) {
   const head = new Uint8Array(await file.slice(0, 1 << 16).arrayBuffer());
   const { container, seconds } = sniffSource(head, file.size);
-  const exact = (container === 'wav' || container === 'aiff') && seconds !== undefined;
-  if (!exact && (getDevice().tier === 'desktop' || !(await statesLength(file, head, container)))) return null;
-  const length = exact ? seconds : await estimate(file);
-  if (length !== null && length > (exact ? 1 : 2) * MAX_SONG_SECONDS) throw new SongTooLongError(length, file.name);
+  const stated = (container === 'wav' || container === 'aiff') && seconds !== undefined;
+  if (!stated && getDevice().tier === 'desktop') return null;
+  // Without a tag the browser guesses the length of an MP3 or AAC file from its first frame, so its frames are counted.
+  const framed = container === 'mp3' || container === 'adts' || hasAscii(head, 0, 'ID3');
+  const length = stated ? seconds : framed ? await mpegSeconds(file) : await estimate(file);
+  if (length !== null && length > (stated || framed ? 1 : 2) * MAX_SONG_SECONDS) throw new SongTooLongError(length, file.name);
   return length;
 }
 

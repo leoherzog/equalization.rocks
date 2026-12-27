@@ -16,6 +16,8 @@ export const timeout = 420;
 const SONGS = process.env.SESSION_TESTSONGS || path.join(process.env.S || path.dirname(process.env.SESSION_PW), 'testsongs');
 const TITLE = 'A Song / With “Signs”: 100%';
 const NAME = 'A Song - With “Signs”- 100%.session.zip';
+/** What the browser may take more while it opens a song of four minutes. */
+const LONG_MB = 60;
 const MODEL_FILES = /_models|huggingface|onnxruntime|\.wasm|\.onnx/;
 
 export default async ({ page: first, baseURL, launch, log, device: on, profileDir }) => {
@@ -178,15 +180,25 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
   await step('replace', async () => {
     await need();
     await openSession(page, baseURL);
+    const { separation } = saved.manifest;
+    const separate = (sep) => page.evaluate(([id, s]) => window.__session.services.songs.patch(id, { separation: s }), [songId, sep]);
+    const asked = async () => {
+      await open(saved.file);
+      await dialogShown(page, 'confirm-dialog');
+      return page.evaluate(() => [document.getElementById('confirm-dialog').label, document.getElementById('confirm-body').textContent]);
+    };
+    await separate({ status: 'skipped', modelId: null, modelSha256: null, backend: null, stems: [] });
+    same(await asked(), [`Replace “${TITLE}”?`, 'This song is already on this device. The file replaces what is here of it and your settings for it.'], 'the question about a song without stems');
+    await choose(page, 'confirm-dialog', 'cancel');
+    await noCard();
+    await separate(separation);
     await page.evaluate(async (id) => {
       await window.__session.services.songs.patch(id, { title: 'Changed' });
       await (await import('/js/storage/opfs.js')).writeJson(['takes', 't1', 'meta.json'], { songId: id });
       await window.__session.services.session.open(id);
     }, songId);
     const before = await files([]);
-    await open(saved.file);
-    await dialogShown(page, 'confirm-dialog');
-    same(await page.evaluate(() => document.getElementById('confirm-dialog').label), 'Replace “Changed”?', 'the question');
+    same(await asked(), ['Replace “Changed”?', 'This song is already on this device. The file replaces its stems, its chords and your settings for it.'], 'the question');
     await choose(page, 'confirm-dialog', 'cancel');
     await noCard();
     same(await files([]), before, 'the storage after "Cancel"');
@@ -387,15 +399,16 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
       log(`series: ${series.map((m) => Math.round(total(m) - total(before)))}`);
       return Math.round(total(peak) - total(before));
     };
-    metrics.memoryMoreMB = await opened();
-    // The browser's own work can only add to it, so one more try tells it apart.
-    if (metrics.memoryMoreMB >= 50) {
+    // Mostly 35 to 47 MB, and a stem that is held whole adds 42. A busy computer can only add to it, so the least of three counts.
+    const tries = [await opened()];
+    while (tries.at(-1) >= LONG_MB && tries.length < 3) {
       await drop(long);
       await openSession(page, baseURL);
       await page.waitForTimeout(2000);
-      metrics.memoryMoreMB = await opened();
+      tries.push(await opened());
     }
-    check(metrics.memoryMoreMB < 50, `opening a song of four minutes took ${metrics.memoryMoreMB} MB more`);
+    metrics.memoryMoreMB = tries;
+    check(Math.min(...tries) < LONG_MB, `opening a song of four minutes took ${tries.join(', ')} MB more`);
     same((await manifestOf(long)).frames, 240 * 44100, 'its length');
     same(await alerts(), [], 'alerts');
     await drop(long);

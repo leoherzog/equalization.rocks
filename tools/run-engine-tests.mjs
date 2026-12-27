@@ -15,11 +15,14 @@
 // - Without swiftc, a private WebKit call or Firefox it reports a skip with the reason and exits 0. An engine-host.swift
 //   that does not compile is a failure.
 // - When it is stopped, also with SIGKILL, the browser and the server end: both watch a pipe from this process.
+// - At the end of a WebKit run it deletes the files that the network process of our web view leaves in its temporary folder,
+//   up to several GB, unless another of our web views runs.
 // - Prints one JSON line per part and a summary line on stdout, writes $S/results/<part>.<engine>.json, exits 1 on a failure.
 // It is a Mac's web view, not an iPhone: no memory limit of a phone, no Safari around it.
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { LS } from '../js/contracts/constants.js';
@@ -39,6 +42,10 @@ const SILENT_MS = 60000;
 const USAGE = `usage: node tools/run-engine-tests.mjs --engine ${ENGINES.join('|')} [part …]
   part  ${PARTS.join(', ')} (all of these by default), or another page of test/browser/
 env: SESSION_PW or S (scratch root), SESSION_MODELS, SESSION_TESTSONGS, SESSION_REFDATA`;
+
+/** The program that shows the web view. macOS names the folder of its network process after it. */
+const HOST = 'session-engine-host';
+const LEFT = path.join(os.tmpdir(), `com.apple.WebKit.Networking+${HOST}`);
 
 const pageFile = (part) => path.join(REPO_ROOT, 'test', 'browser', `${part}.html`);
 
@@ -94,12 +101,24 @@ function inject(modelSourceKey) {
   }, 1000);
 }
 
+/** The paths of all programs that run, or null. */
+function running() {
+  const r = spawnSync('/bin/ps', ['-axo', 'comm='], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim().split('\n') : null;
+}
+
+/** Delete what is in the folder that WebKit's network process leaves, but not while a web view of ours may use it. */
+export function emptyFolder(folder = LEFT, programs = running()) {
+  if (!programs || programs.some((p) => path.basename(p) === HOST) || !fs.existsSync(folder)) return;
+  for (const name of fs.readdirSync(folder)) fs.rmSync(path.join(folder, name), { recursive: true, force: true });
+}
+
 /** Starts the pages of one engine. `open` gives a child process whose browser lives as long as its stdin is open. */
 const engines = {
   webkit: {
     /** @returns {string|null} why this engine cannot run here; throws when our own program does not compile */
     prepare(scratch) {
-      this.host = path.join(scratch, 'engine-host', 'session-engine-host');
+      this.host = path.join(scratch, 'engine-host', HOST);
       fs.mkdirSync(path.dirname(this.host), { recursive: true });
       const swiftc = (...args) => spawnSync('swiftc', args, { encoding: 'utf8' });
       const start = (r) => r.stderr.trim().split('\n').slice(0, 5).join(' ');
@@ -117,6 +136,7 @@ const engines = {
     finish() {
       const r = spawnSync(this.host, ['--forget'], { encoding: 'utf8', timeout: 20000 });
       if (r.status !== 0) info(`the web view's data store was not deleted: ${r.stdout.trim() || r.signal}`);
+      emptyFolder();
     },
   },
   firefox: {

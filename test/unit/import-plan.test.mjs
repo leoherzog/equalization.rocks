@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { LIMITS, setDevice } from '../../shared/device.js';
-import { holdPlaying, withHeavyLock } from '../../shared/heavy-lock.js';
+import { heapOwner, holdPlaying, setHeapOwner, withHeavyLock } from '../../shared/heavy-lock.js';
 import { LS, MAX_SONG_SECONDS } from '../../js/contracts/constants.js';
 import { OP } from '../../js/contracts/messages.js';
 import { MODELS } from '../../js/contracts/models.js';
@@ -60,23 +60,39 @@ describe('what a file must be', () => {
     assert.deepEqual([sniffSource(m4a(63)).sampleRate, sniffSource(m4a(63)).seconds], [48000, 63]);
   });
 
-  test('too long: exactly from a WAV header, on a phone from an estimate above twice the limit', async (t) => {
+  test('too long: exactly from a WAV header, on a phone by the frames of an MP3 or AAC file, else from an estimate above twice the limit', async (t) => {
     t.after(() => setDevice(null));
     setDevice(device('low'));
     const long = (s) => fileOf(wavHeader(s), { size: s * 176400 + 44 });
     assert.equal(await checkLength(long(MAX_SONG_SECONDS)), MAX_SONG_SECONDS);
     await assert.rejects(checkLength(long(MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
-    /** An MP3 whose first frame has 32 kbit/s, as a variable bit rate that begins in silence. */
-    const mp3 = (tag, id3 = []) => fileOf(bytes(id3, [0xff, 0xfb, 0x10, 0x64], Array(32).fill(0), tag, Array(400).fill(0)), { name: 'a.mp3' });
-    const estimate = (seconds) => async () => seconds;
-    for (const file of [mp3('Xing'), mp3('Info'), mp3('VBRI'), mp3('Xing', ['ID3', [4, 0, 0, 0, 0, 0x02, 0], Array(256).fill(0xff)].flat()), fileOf(m4a(10))]) {
-      assert.equal(await checkLength(file, estimate(2 * MAX_SONG_SECONDS)), 2 * MAX_SONG_SECONDS);
-      assert.equal(await checkLength(file, estimate(null)), null);
-      await assert.rejects(checkLength(file, estimate(2 * MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
+    /** A file of frames that together last `seconds`. @param {(k: number) => ArrayLike<number>} frame @param {number} samples in each */
+    const framed = (frame, samples, seconds, { before = new Uint8Array(0), between = new Uint8Array(0) } = {}) => {
+      const n = Math.ceil(seconds * 44100 / samples);
+      const parts = [before, ...Array.from({ length: n }, (_, k) => frame(k))];
+      parts.splice(n >> 1, 0, between);
+      return new File(parts, 'a.mp3');
+    };
+    /** 32 kbit/s for a second, as a variable bit rate that begins in silence, then 64. */
+    const mp3 = (k) => { const b = new Uint8Array(k < 40 ? 104 : 208 + (k & 1)); b.set([0xff, 0xfb, k < 40 ? 0x10 : 0x50 | (k & 1) << 1, 0x64]); return b; };
+    const aac = () => { const b = new Uint8Array(100); b.set([0xff, 0xf1, 0x50, 0x80, 100 >> 3, (100 & 7) << 5, 0]); return b; };
+    const id3 = new Uint8Array(100_010).fill(0xff);
+    id3.set(bytes('ID3', [4, 0, 0, 0, 6, 0x0d, 0x20]));
+    const files = [
+      (s) => framed(mp3, 1152, s), (s) => framed(mp3, 1152, s, { before: id3 }), (s) => framed(mp3, 1152, s, { between: new Uint8Array(5000).fill(0xff) }), (s) => framed(aac, 1024, s),
+    ];
+    const guess = async () => assert.fail('the browser would guess');
+    for (const [i, file] of files.entries()) {
+      assert.equal(await checkLength(file(MAX_SONG_SECONDS), guess), MAX_SONG_SECONDS, `file ${i}`);
+      await assert.rejects(checkLength(file(MAX_SONG_SECONDS + 1), guess), { name: 'SongTooLongError' }, `file ${i}`);
     }
-    assert.equal(await checkLength(mp3('LAME'), estimate(3 * MAX_SONG_SECONDS)), null, 'a guess from the first frame');
+    assert.equal(await checkLength(fileOf(id3), guess), null, 'no frames: the decode tells');
+    const estimate = (seconds) => async () => seconds;
+    assert.equal(await checkLength(fileOf(m4a(10)), estimate(2 * MAX_SONG_SECONDS)), 2 * MAX_SONG_SECONDS);
+    assert.equal(await checkLength(fileOf(m4a(10)), estimate(null)), null);
+    await assert.rejects(checkLength(fileOf(m4a(10)), estimate(2 * MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
     setDevice(device('desktop'));
-    assert.equal(await checkLength(mp3('Xing'), estimate(3 * MAX_SONG_SECONDS)), null, 'a desktop decodes it to know');
+    assert.equal(await checkLength(files[0](MAX_SONG_SECONDS + 1), estimate(3 * MAX_SONG_SECONDS)), null, 'a desktop decodes it to know');
     await assert.rejects(checkLength(long(MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
   });
 
@@ -204,6 +220,7 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
   globalThis.document = Object.assign(listeners, { visibilityState: 'visible' });
   globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: (k) => stored.delete(k) };
   globalThis.OfflineAudioContext = class { async decodeAudioData() { return { length: 44100, numberOfChannels: 1, getChannelData: () => new Float32Array(44100) }; } };
+  for (const last = Date.now(); Date.now() === last;) await pause(1); // no two attempts begin in the same millisecond
   // A death of the last page counts from the first look of the next one, which a module of its own takes here.
   (await import(`../../shared/attempts.js?page=${Math.random()}`)).lastKill('import');
 
@@ -1009,6 +1026,20 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.equal((await next.songs.get(p.row().songId)).separation.modelId, 'scnet4');
   });
 
+  test('in Safari before 27.3 only one of the import and the Mixer gives a model its memory in a page', async (t) => {
+    const p = await page({ over: { beforeSafari273: true } });
+    t.after(() => { setDevice(device('low', { beforeSafari273: true })); setHeapOwner(null); setDevice(null); });
+    setHeapOwner('mixer');
+    p.importer.importFile(song());
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.equal(p.job().error, 'Close this tab and open the site again, then press Resume.');
+    assert.deepEqual([p.w.inits, heapOwner()], [[], 'mixer']);
+    setHeapOwner(null);
+    await p.importer.continueJob(p.row().songId);
+    await p.importer.whenIdle();
+    assert.deepEqual([p.row().status, heapOwner()], ['ready', 'import']);
+  });
+
   /** Let the page die: what is stored stays as it is now. */
   const die = async (p) => {
     const files = new Map(p.files);
@@ -1099,6 +1130,23 @@ describe('an import on a phone', { concurrency: false }, () => {
     await next.importer.continueJob(next.row().songId);
     await next.importer.whenIdle();
     assert.deepEqual([next.row().status, next.killed(), next.importer.canSplit], ['ready', undefined, true]);
+  });
+
+  test('the page dies in the last way to separate: Resume of another song that was cancelled does not take it', async () => {
+    const p = await page({ stored: new Map([[LS.rung, 'cpu4']]) });
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    const { songId } = p.row();
+    await p.importer.cancelSong(songId);
+    await p.importer.whenIdle();
+    const n = p.w.segments.length;
+    p.importer.importFile(song('b.wav', 2));
+    await until('segment 1 of the other song', () => p.w.segments.length === n + 1);
+    const next = await page(await die(p));
+    assert.deepEqual([next.row().songId, next.row().status, next.row().skipped, next.importer.canSplit], [songId, 'cancelled', false, false]);
+    await next.importer.continueJob(songId);
+    await next.importer.whenIdle();
+    assert.deepEqual([next.w.segments, next.row().skipped, next.row().mixReady, next.killed()?.rung], [[], true, true, 'cpu4']);
   });
 
   test('the page dies in the analysis: once more with less, then the song stays without', async () => {
@@ -1223,6 +1271,80 @@ describe('an import on a phone', { concurrency: false }, () => {
     await p.importer.whenIdle();
     assert.equal(p.w.inits[0].numThreads, 1);
     assert.deepEqual([p.row().skipped, p.row().mixReady, p.row().error, p.killed()], [true, true, undefined, undefined]);
+  });
+
+  test('a page closed in "Try again" leaves what plays without its bars playable, wherever it was', async () => {
+    const hang = () => new Promise(() => {});
+    for (const [tier, status] of [['mini', 'incomplete'], ['low', 'ready']]) {
+      let p = await page({ tier });
+      p.w.hooks.stageA = hang;
+      p.importer.importFile(song());
+      for (let deaths = 0; deaths < 2; deaths++) {
+        await until('stage A', () => p.w.ops.includes('an/stage-a'));
+        p = await page({ tier, ...await die(p) });
+        p.w.hooks.stageA = hang;
+        await p.importer.continueJob(p.row().songId);
+      }
+      await p.importer.whenIdle();
+      const { songId } = p.row();
+      const plays = (when) => assert.deepEqual([p.row().skipped, p.row().mixReady, p.row().error], [tier === 'mini', true, NO_ANALYSIS], `${tier}, ${when}`);
+      plays('at first');
+      const load = Promise.withResolvers();
+      const mixer = withHeavyLock('mixer-load', () => load.promise);
+      await p.importer.continueJob(songId);
+      await until('the wait', () => p.label() === 'Waiting for the Mixer');
+      let left = await die(p);
+      load.resolve();
+      await mixer;
+      p = await page({ tier, ...left });
+      plays('closed before its turn');
+      p.w.hooks.stageA = hang;
+      await p.importer.continueJob(songId);
+      await until('stage A', () => p.w.ops.includes('an/stage-a'));
+      p.importer.importFile(song('waits.wav', 2));
+      await until('the inbox', () => inbox(p.files).length > 1);
+      left = await die(p);
+      left.stored.delete('equalization.attempts'); // another song went well since the page died
+      const full = async () => { throw new DOMException('full', 'QuotaExceededError'); };
+      p = await page({ tier, files: new Map(left.files), stored: new Map(left.stored), before: ({ songs }) => { songs.patch = full; } });
+      assert.deepEqual(p.importer.resumable().map((r) => r.title), ['waits', 'a'], `${tier}, on a full disk`);
+      p = await page({ tier, ...left });
+      plays('closed in it');
+      p.w.hooks.stageB = hang;
+      await p.importer.continueJob(songId);
+      await until('stage B', () => p.w.ops.includes('an/stage-b'));
+      p = await page({ tier, ...await die(p) });
+      plays('closed after its bars were found');
+      await p.importer.continueJob(songId);
+      await p.importer.whenIdle();
+      assert.deepEqual([p.row().status, p.row().mixReady, p.row().error], [status, true, undefined], tier);
+    }
+  });
+
+  test('a page closed in any other analysis of a separated song leaves it to do', async () => {
+    const hang = () => new Promise(() => {});
+    const closed = async (p) => {
+      const left = await die(p);
+      left.stored.delete('equalization.attempts');
+      const next = await page(left);
+      assert.deepEqual([next.row().status, next.row().error], ['incomplete', undefined]);
+      return (await next.importer.repair(next.row().songId)).ran;
+    };
+    let p = await page();
+    let runs = 0;
+    p.w.hooks.stageB = () => { if (!runs++) throw new Error('x'); return hang(); };
+    p.importer.importFile(song());
+    await until('stage B after none from the full mix', () => runs === 2);
+    assert.deepEqual(await closed(p), ['stage-b']);
+    p = await page();
+    await finish(p);
+    const { songId } = p.row();
+    p.files.delete(p.songs.paths(songId).analysis.join('/')); // or one of an earlier version
+    p.w.hooks.stageA = hang;
+    const ops = p.w.ops.length;
+    p.importer.repair(songId).catch(() => {});
+    await until('stage A', () => p.w.ops.slice(ops).includes('an/stage-a'));
+    assert.deepEqual(await closed(p), ['stage-a', 'stage-b']);
   });
 
   test('the page dies in the separation of one song: the analysis of another one does not forget that', async () => {

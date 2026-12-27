@@ -80,6 +80,20 @@ export async function freeHeavyLock(name) {
   if (pageOf(LOCK_NAME) && pageOf(LOCK_NAME) === pageOf(name)) await locks.request(LOCK_NAME, { steal: true }, () => {});
 }
 
+/** @type {'import'|'mixer'|null} */
+let heapOf = null;
+
+/**
+ * Whose model has had its memory in this page. On iOS before Safari 27.3 the memory of a worker that has ended can stay until
+ * the tab is closed, and a second one beside it would be too much, so a page there gives it only once. Null elsewhere.
+ */
+export const heapOwner = () => heapOf;
+
+/** @param {'import'|'mixer'|null} who null: its model never got that far */
+export function setHeapOwner(who) {
+  if (getDevice().beforeSafari273) heapOf = who;
+}
+
 /** An open song of this size may stay beside an import or a split. */
 export const SMALL_SONG = 64 * 2 ** 20;
 

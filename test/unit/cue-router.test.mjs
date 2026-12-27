@@ -596,6 +596,10 @@ describe('CueRouter on analysis-basic.json (fake engine around the real planner)
     const none = new CueRouter({ session: { engine: null, grid: null, analysis: null, loaded: false }, announce: (m) => said.push(m), bus });
     assert.equal((await none.handle({ cue: 'again', phase: 'tap', time: 0 })).reason, 'no-song');
     assert.deepEqual([none.status, said, rejected.map((d) => d.reason)], ['', [], ['no-song']]);
+    // A song whose bars are not known: the session has no analysis, and a pedal says why nothing happens.
+    const bare = new CueRouter({ session: { engine: r.engine, grid: r.session.grid, analysis: null, loaded: true, noBars: true }, announce: (m) => said.push(m), bus });
+    for (const cue of ['next', 'vamp', 'out']) assert.equal((await bare.handle({ cue, phase: 'tap', time: 0 })).reason, 'no-bars', cue);
+    assert.deepEqual([bare.status, said], ['The bars of this song are not known.', Array(3).fill('The bars of this song are not known.')]);
     // Messages leave #cue-status after NOTE_MS (fake timers).
     const timers = { q: [], setTimeout(fn, ms) { this.q.push({ fn, ms }); return this.q.length; }, clearTimeout(id) { if (this.q[id - 1]) this.q[id - 1].fn = null; } };
     const stopped = new CueRouter({ session: r.session, timers });

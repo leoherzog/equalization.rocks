@@ -192,7 +192,7 @@
  *             modelSha256: string|null, backend: Backend|null, stems: { name: StemName, file: string }[],
  *             segmentsDone: number, segments: number, seconds: number|null, rtf: number|null, error?: string }} SeparationState
  */
-/** @typedef {{ status: 'none'|'running'|'stage-a'|'done'|'failed', version: number, dir: string, stageB: 'pending'|'running'|'done'|'failed', error?: string }} AnalysisState */
+/** @typedef {{ status: 'none'|'running'|'stage-a'|'done'|'failed', version: number, dir: string, stageB: 'pending'|'running'|'done'|'failed', error?: string, again?: boolean }} AnalysisState  again: "Try again" for its bars runs, or its page was closed */
 /**
  * @typedef {{ meter: 3|4|null, tempoScale: 1|2|0.5, downbeatShift: number, tempoPct: number,
  *             mix: Partial<Record<StemName, StemMix>>|null, lastX: number, countIn: CountIn|null,

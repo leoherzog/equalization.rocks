@@ -11,8 +11,9 @@ import { audioAccept, splitAccepted } from './shared/accept.js';
 import { beginAttempt, clearKills, lastKill } from './shared/attempts.js';
 import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from './shared/audio-session.js';
 import { getDevice, isCoarse } from './shared/device.js';
-import { closeLargeSong, holdPlaying, onPlaying, SMALL_SONG, withHeavyLock } from './shared/heavy-lock.js';
+import { closeLargeSong, heapOwner, holdPlaying, onPlaying, setHeapOwner, SMALL_SONG, withHeavyLock } from './shared/heavy-lock.js';
 import { lastInput } from './shared/input-mode.js';
+import { mpegSeconds } from './shared/mpeg-length.js';
 import { isSliderDragging } from './shared/touch-sliders.js';
 import { holdAwake } from './shared/wake-lock.js';
 
@@ -41,7 +42,7 @@ const SPLIT_ACCEPT = audioAccept({ extra: ['.wave', '.aifc'] });
 const MIX_KEY = 'equalization.mix';
 const DESK_SAVE_MS = 500;
 const PLACE_SAVE_S = 5;
-const { handheld, limits, beforeSafari273 } = getDevice();
+const { handheld, limits } = getDevice();
 // Bounds main's copies of the decoded song and the separation worker's copy of the whole song. The length is read
 // before the decode too, since decodeAudioData holds the whole song as floats before it reports one. 0 = no splits.
 const SPLIT_MAX_SECONDS = limits.splitMinutes * 60;
@@ -109,7 +110,8 @@ const SPLIT_ERRORS = {
   failed: 'Splitting stopped because of a graphics processor error.',
   crash: 'The stem splitter stopped unexpectedly. Reload the page and try again.',
   'song-open': 'The split stopped because a song was opened in Session Musician.',
-  'heap-left': 'In this version of iOS a tab can split only once. Close this tab and open the site again.',
+  'heap-mixer': 'In this version of iOS a tab can split only once. Close this tab and open the site again.',
+  'heap-import': 'In this version of iOS a tab cannot split a song after an import. Close this tab and open the site again.',
 };
 // The same for a split on the processor, where they differ.
 const PROCESSOR_ERRORS = {
@@ -935,15 +937,12 @@ function closeSession() {
 // separation-worker.js splits the song and posts each finished range of stems straight to mixer-worker.js over a
 // MessagePort, which stores them as streaming tracks. Main only decodes the song and relays control messages.
 
-// On iOS before Safari 27.3 the memory of a worker that has ended can stay until the tab is closed, and a second split
-// beside it would be too much. So once the engine of a split has had its memory, a page there splits no more.
-let heapLeft = false;
-
 /** How this device splits a song: splitWay() of separation-runtime.js, which a browser too old for it cannot load. */
 async function findWay(options) {
   let way;
   try {
     way = await (await import('./separation-runtime.js')).splitWay(getDevice(), options);
+    if (limits.askDownload) await import('./separation-model.js'); // for wayToSplit(): here a lost connection is told
   } catch (err) {
     way = { code: 'runtime', detail: err };
   }
@@ -959,7 +958,8 @@ async function findWay(options) {
  */
 async function wayToSplit(pick, options) {
   removeRefusal();
-  const way = heapLeft ? { code: 'heap-left' } : await findWay(options);
+  const owner = heapOwner();
+  const way = owner ? { code: `heap-${owner}` } : await findWay(options);
   if (pick !== pickId) return null;
   if (way.code) {
     refuse(SPLIT_ERRORS[way.code]);
@@ -993,7 +993,7 @@ function startSplit(m, way, phase, decoding = false) {
     loaded: 0, total: 0, segment: 0, segments: 0, rate: 0, stems: null, adapter: null,
     downloadNotice: null, caughtUpNotice: null, warmNotice: null,
     // On the processor: the times of the segments and the time left, the record of the split, and the rest of a hidden page.
-    pace: { at: 0, first: 0, last: [] }, left: '', attempt: null, restTimer: 0, rests: false, turn: 'here',
+    pace: { at: 0, first: 0, last: [] }, left: '', attempt: null, restTimer: 0, rests: false, pauses: 0, turn: 'here',
     supported: new Promise((resolve) => { supported = resolve; }),
   };
   m.split.resolveSupported = supported;
@@ -1008,6 +1008,10 @@ function startSplit(m, way, phase, decoding = false) {
 async function splitTurn(m) {
   if (handheld && limits.whilePlaying !== 'pause') await closeLargeSong();
   if (!await takeTurn(m, 'mixer-split')) return false;
+  if (heapOwner()) { // of an import that had its turn first
+    splitFailed(m, 'heap-import', '');
+    return false;
+  }
   if (handheld) m.split.attempt = beginAttempt('split', { step: 'decode' });
   showSplitStatus(m);
   return true;
@@ -1141,7 +1145,7 @@ async function rest(m, rests) {
     }
     showSplitStatus(m);
   }
-  if (s.turn === 'here') m.separator?.postMessage({ type: 'pause', paused: rests });
+  if (s.turn === 'here') m.separator?.postMessage({ type: 'pause', paused: rests && ++s.pauses });
 }
 
 /** Nothing of a split runs, so another tab may work. */
@@ -1155,10 +1159,10 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /**
- * The song's length in seconds, read without decoding it: mixer-worker parses a WAV or AIFF header, and any other
- * format loads only its metadata into an <audio> element.
- * @returns {Promise<{seconds: number|null, exact: boolean}>} `seconds` is null when neither can tell. Only a header's
- *   length is `exact`: a media element estimates some, such as a VBR MP3's without a Xing header, from the first frames.
+ * The song's length in seconds, read without decoding it: mixer-worker parses a WAV or AIFF header, a phone or tablet counts
+ * the frames of an MP3 or AAC file, and any other loads only its metadata into an <audio> element.
+ * @returns {Promise<{seconds: number|null, exact: boolean}>} `seconds` is null when none can tell. What a media element
+ *   says is not `exact`: it estimates some lengths, such as a VBR MP3's without a Xing header, from the first frames.
  */
 async function songSeconds(file) {
   const worker = new Worker('mixer-worker.js', { type: 'module' });
@@ -1169,6 +1173,8 @@ async function songSeconds(file) {
   });
   worker.terminate();
   if (header !== null) return { seconds: header, exact: true };
+  const counted = handheld && /\.(mp3|aac)$/i.test(file.name) ? await mpegSeconds(file).catch(() => null) : null;
+  if (counted !== null) return { seconds: counted, exact: true };
   return { seconds: await mediaSeconds(file).catch(() => null), exact: false };
 }
 
@@ -1286,7 +1292,7 @@ function onSeparatorMessage(m, msg) {
     s.resolveSupported(true);
   } else if (msg.type === 'progress') {
     s.phase = msg.phase;
-    if (beforeSafari273) heapLeft = msg.phase !== 'download';
+    setHeapOwner(msg.phase === 'download' ? null : 'mixer');
     if (msg.phase === 'download') {
       Object.assign(s, { loaded: msg.loaded, total: msg.total });
       s.downloadNotice ??= notice('brand', 'Downloading the stem model, 216 MB, from Hugging Face. This happens once; the browser keeps it for later splits. Your song stays on this device.', 'cloud-arrow-down');
@@ -1299,8 +1305,8 @@ function onSeparatorMessage(m, msg) {
     }
     showSplitStatus(m);
   } else if (msg.type === 'resting') {
-    // The page may have been shown again meanwhile.
-    if (s.rests) turnOver(m);
+    // The page may have been shown again meanwhile, and hidden once more: then a later pause is on its way.
+    if (s.rests && msg.pause === s.pauses) turnOver(m);
   } else if (msg.type === 'notice' && msg.code === 'model-not-saved') {
     console.warn('Stem model not saved', msg.detail);
     notice('warning', 'This browser could not keep the stem model, so the next split downloads it again.');
@@ -1380,7 +1386,7 @@ function splitFailed(m, code, detail) {
   s.failed = true;
   console.warn('Stem split failed', code, detail);
   // These come before the engine has its memory.
-  if (['runtime', 'download', 'integrity'].includes(code)) heapLeft = false;
+  if (['runtime', 'download', 'integrity'].includes(code)) setHeapOwner(null);
   s.resolveSupported(false);
   stopSplit(m);
   const kept = m.frontier > 0 ? ' What is already split still plays.' : '';

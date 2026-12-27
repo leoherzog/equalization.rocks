@@ -420,6 +420,9 @@ export default async ({ page, baseURL, launch, log }) => {
     same([await innerAttr(page, '#cue-buttons [data-cue="next"]', 'aria-description'), ...await page.evaluate(() => ['count-in', 'improvise'].map((i) => document.getElementById(i).hint))],
       [NO_BARS, NO_BARS, NO_BARS], 'the reasons');
     check(await page.evaluate(() => document.getElementById('improvise').disabled), 'Improvise can be switched on');
+    await page.keyboard.press('PageDown');
+    await page.waitForTimeout(200);
+    same(await text('#cue-status'), NO_BARS, 'what a pedal shows in the Cues card');
     await setValue(page, '#tempo', 80);
     await tap(page, '#play-pause');
     await moving();

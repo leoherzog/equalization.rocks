@@ -1,11 +1,11 @@
 // The Mixer splits a song without WebGPU: node tools/run-browser-tests.mjs touch-split
 //
-//  - The pickers name what a finger can do, and a phone asks before it downloads the model.
+//  - The pickers name what a finger can do, and a phone asks before it downloads the model. Without a connection it says so.
 //  - A split waits for the segment of an import that runs, and the import goes on after the split.
-//  - It rests while the page is hidden, and another tab can work meanwhile. After the system ended the page, after a reload and after a lost connection it goes on
+//  - It rests while the page is hidden, and only then another tab can work. After the system ended the page, after a reload and after a lost connection it goes on
 //    at the next segment and gives the same audio. So it does after a full disk.
 //  - It closes a large song that is open in Session Musician, and one that is opened later stops it.
-//  - Before Safari 27.3 a page splits one song. An Android phone says that it is on mobile data and that it is warm.
+//  - Before Safari 27.3 a page splits one song, and none after an import. An Android phone says that it is on mobile data and that it is warm.
 //  - The stems are those of WebGPU, within what ONNX Runtime's two backends differ by.
 //  - A computer without an adapter splits on the processor too, and a phone with too little memory says so.
 //
@@ -93,6 +93,13 @@ const LONG_SONG = (() => {
   return { name: 'long.wav', mimeType: 'audio/wav', buffer: wav };
 })();
 
+/** Six minutes and 50 seconds of MP3 frames, 32 kbit/s, and no tag that says how many. */
+const LONG_MP3 = (() => {
+  const frame = Buffer.alloc(104);
+  frame.writeUInt32BE(0xfffb1064, 0);
+  return { name: 'long.mp3', mimeType: 'audio/mpeg', buffer: Buffer.concat(Array(Math.ceil(410 * 44100 / 1152)).fill(frame)) };
+})();
+
 export default async ({ page, baseURL, launch, log }) => {
   const failures = [];
   const metrics = {};
@@ -144,6 +151,7 @@ export default async ({ page, baseURL, launch, log }) => {
             window.__split.segments.push(data.segment);
             window.__split.times.push(performance.now());
           }
+          if (data.type === 'resting') window.__split.rested?.();
           if (data.type === 'done') window.__split.done = true;
         });
         return worker;
@@ -224,9 +232,27 @@ export default async ({ page, baseURL, launch, log }) => {
     await tap(page, `${ANSWER}:text-is("Cancel")`);
     await page.waitForTimeout(200);
     same([await notices(), await page.isVisible('#mx-empty'), downloads, await focused()], [[], true, [], 'mx-split'], 'after Cancel');
+    // Without a connection this module, which is loaded only now, does not come. A script that throws logs no error.
+    await page.route('**/separation-model.js', (route) => route.fulfill({ contentType: 'text/javascript', body: 'throw 0;' }));
+    await open();
+    await pick();
+    await page.waitForSelector('#mx-empty wa-callout', { timeout: 10000 });
+    same(await notices(), [ENGINE_LOST], 'without a connection');
+    await page.unroute('**/separation-model.js');
+    await open();
     await page.setInputFiles('#mx-split input[type=file]', LONG_SONG);
     await page.waitForSelector('#mx-empty wa-callout', { timeout: 10000 });
     same(await notices(), ['Songs up to 6 minutes long can be split. This one is 6:40.'], 'a long song');
+    await page.setInputFiles('#mx-split input[type=file]', LONG_MP3);
+    await page.waitForFunction(() => document.querySelector('#mx-empty wa-callout')?.textContent.includes('6:50'), null, { timeout: 10000 });
+    // One that cannot be read, as from a cloud folder without a connection: the decode tells, after the question.
+    await page.evaluate(() => { Blob.prototype.arrayBuffer = async () => { throw new DOMException('no', 'NotReadableError'); }; });
+    await page.setInputFiles('#mx-split input[type=file]', LONG_MP3);
+    await page.waitForSelector(ANSWER, { timeout: 10000 });
+    await tap(page, `${ANSWER}:text-is("Download")`);
+    const refused = page.locator('#mx-notices [variant="danger"]');
+    await refused.waitFor({ timeout: 30000 });
+    same((await refused.textContent()).trim(), 'This browser cannot read this song’s format.', 'a song that cannot be read');
   });
 
   await step('ended while it read the song', async () => {
@@ -350,6 +376,33 @@ export default async ({ page, baseURL, launch, log }) => {
     same((await page.textContent('#mx-reopen')).trim(), 'Open the last mix', 'the offer once the song is split');
   });
 
+  await step('shown for a moment', async () => {
+    await open();
+    await split();
+    await segment(0);
+    // The page is shown and hidden again before it hears that its split rests, so the split runs one more segment.
+    await page.evaluate(() => {
+      const log = window.__split.log = [];
+      const held = async () => (await navigator.locks.query()).held.some((lock) => lock.name === 'equalization-heavy-work');
+      window.__split.rested = async () => {
+        const { segments } = window.__split;
+        if (!log.length) {
+          window.__fakes.show();
+          window.__fakes.hide();
+        }
+        const n = segments.length;
+        log.push(null);
+        const at = log.length - 1;
+        await new Promise((r) => { setTimeout(r, 100); });
+        log[at] = { held: await held(), segments: n };
+      };
+      window.__fakes.hide();
+    });
+    await page.waitForFunction(() => window.__split.log[1], null, { timeout: 60000 });
+    const [first, second] = await page.evaluate(() => window.__split.log);
+    same([first.held, second.held, second.segments - first.segments], [true, false, 1], 'the turn of the split at the first pause and at the second, and the segments between them');
+  });
+
   await step('a song in Session Musician', async () => {
     await open();
     /** Opens a song of so many MB, as js/play/session.js does it. */
@@ -430,6 +483,12 @@ export default async ({ page, baseURL, launch, log }) => {
       const p = context.pages()[0] ?? await context.newPage();
       await p.addInitScript(() => { WebAssembly.validate = () => false; });
       await open(p);
+      const heapOf = (who) => p.evaluate(async (w) => (await import('/shared/heavy-lock.js')).setHeapOwner(w), who);
+      await heapOf('import');
+      await pick(p);
+      await p.waitForSelector('#mx-empty wa-callout', { timeout: 10000 });
+      same(await notices(p), ['In this version of iOS a tab cannot split a song after an import. Close this tab and open the site again.'], 'after an import');
+      await heapOf(null);
       await loseEngine(p);
       await split(p);
       await p.waitForSelector(GO_ON, { timeout: 30000 });

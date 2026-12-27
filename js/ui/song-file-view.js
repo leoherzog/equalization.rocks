@@ -162,7 +162,7 @@ class SongFiles {
         const old = await songs.get(songId);
         if (old && !(await confirmDialog({
           title: `Replace “${old.title}”?`,
-          body: 'This song is already on this device. The file replaces its stems, its chords and your settings for it.',
+          body: `This song is already on this device. The file replaces ${old.separation.status === 'done' ? 'its stems, its chords' : 'what is here of it'} and your settings for it.`,
           confirmLabel: 'Replace',
         }))) return null;
         signal.throwIfAborted();
