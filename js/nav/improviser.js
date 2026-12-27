@@ -51,7 +51,7 @@ import { settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, NAV_CUES, NAV_EDGE_KINDS, on } from '../contracts/events.js';
 import { navRates } from '../contracts/instruments.js';
 import { percentile } from '../dsp/stats.js';
-import { NEEDS_STEMS } from '../play/bare-grid.js';
+import { NEEDS_STEMS, NO_BARS } from '../play/bare-grid.js';
 import { BarGraph, PHRASE_BARS, MIN_JUMP_BARS, xfadeFor } from './bar-graph.js';
 import { IntensityFollower } from './intensity-follow.js';
 
@@ -899,10 +899,16 @@ export function mount(ctx) {
     el.hidden = false;
   }
   const intensity = /** @type {any} */ (doc.getElementById('intensity-follow'));
+  const improvise = /** @type {any} */ (doc.getElementById('improvise'));
+  const row = doc.getElementById('band-intensity-row');
   const onSong = (/** @type {any} */ song) => {
-    if (!intensity) return;
-    intensity.disabled = song?.mixOnly === true;
-    intensity.hint = intensity.disabled ? NEEDS_STEMS : '';
+    const noStems = song?.mixOnly === true;
+    const noBars = /** @type {any} */ (ctx.services).session?.noBars === true;
+    for (const [el, why] of [[improvise, noBars ? NO_BARS : ''], [intensity, noStems ? NEEDS_STEMS : '']]) {
+      if (el) Object.assign(el, { disabled: Boolean(why), hint: why });
+    }
+    // The meter sits in a class-less wrapper with its label; the wrapper is what hides.
+    if (row) row.hidden = noStems;
   };
   store.subscribe('song', onSong);
   onSong(store.get('song'));
@@ -921,8 +927,5 @@ export function mount(ctx) {
     };
     store.subscribe('improv', render);
     render();
-    // The meter sits in a class-less wrapper with its label; the wrapper is what hides.
-    const row = doc.getElementById('band-intensity-row');
-    if (row) row.hidden = false;
   }
 }

@@ -195,7 +195,8 @@ export default async ({ page, baseURL, launch, log }) => {
     await openSong(page, id);
     same(await stems(), { rows: ['Full mix'], note: 'This song is not separated. You can still loop, slow down and see the chords. “Separate anyway” under Songs splits it.', ready: false }, 'the Stems card');
     check(/^Only a Mix · 0:32 · 120 BPM · 4\/4 · C major$/.test(await text('#play-song-title')), `the title: ${await text('#play-song-title')}`);
-    same(await page.evaluate(() => ['part-mute', 'intensity-follow'].map((i) => document.getElementById(i).disabled)), [true, true], 'what needs the stems is off');
+    same(await page.evaluate(() => ['part-mute', 'intensity-follow', 'improvise'].map((i) => document.getElementById(i).disabled)), [true, true, false], 'what needs the stems is off');
+    check(!(await page.isVisible('#band-intensity-row')), 'the intensity of the band shows without a band');
     same([await innerAttr(page, '#part-mute', 'aria-description'), await page.evaluate(() => document.getElementById('intensity-follow').hint), await text('#follow-warning-text')],
       [NEEDS_STEMS, NEEDS_STEMS, NEEDS_STEMS], 'the reasons');
     check(await noSidewaysScroll(page), 'the page scrolls sideways');
@@ -402,7 +403,9 @@ export default async ({ page, baseURL, launch, log }) => {
     const off = await page.evaluate(() => ['#cue-buttons [data-cue]', '#bar-steps > *', '#quick-keys [data-cue]', '#count-in', '#count-in-bars', '#grid-tools [data-grid]']
       .map((s) => [...document.querySelectorAll(s)].every((el) => el.disabled)));
     same(off, [true, true, true, true, true, true], 'the cues, the steps, the count-in and the grid are off');
-    same([await innerAttr(page, '#cue-buttons [data-cue="next"]', 'aria-description'), await page.evaluate(() => document.getElementById('count-in').hint)], [NO_BARS, NO_BARS], 'the reasons');
+    same([await innerAttr(page, '#cue-buttons [data-cue="next"]', 'aria-description'), ...await page.evaluate(() => ['count-in', 'improvise'].map((i) => document.getElementById(i).hint))],
+      [NO_BARS, NO_BARS, NO_BARS], 'the reasons');
+    check(await page.evaluate(() => document.getElementById('improvise').disabled), 'Improvise can be switched on');
     await setValue(page, '#tempo', 80);
     await tap(page, '#play-pause');
     await moving();
@@ -412,7 +415,7 @@ export default async ({ page, baseURL, launch, log }) => {
     await pause();
     // The next song has all of it again.
     await openSong(page, await seed('With Bars', 'mix-only'));
-    same(await page.evaluate(() => [...document.querySelectorAll('#cue-buttons [data-cue], #count-in, #count-in-bars')].filter((el) => el.disabled).length), 0, 'controls that stay off');
+    same(await page.evaluate(() => [...document.querySelectorAll('#cue-buttons [data-cue], #count-in, #count-in-bars, #improvise')].filter((el) => el.disabled).length), 0, 'controls that stay off');
     same(await innerAttr(page, '#cue-buttons [data-cue="next"]', 'aria-description'), null, 'the reason that stays');
   });
 
