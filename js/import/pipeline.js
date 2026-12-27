@@ -728,6 +728,12 @@ export class ImportPipeline extends EventTarget {
   async recover() {
     if (!this.#life && !this.#device.handheld) return;
     const kill = lastKill('import');
+    const rows = await this.#songs.list();
+    for (const r of rows) {
+      // "Try again" for the bars ended with the page. The song plays without them, as before.
+      const again = r.skipped || (this.#life && r.modelId && r.status !== 'ready');
+      if (again && !r.mixReady) await this.#songs.patch(r.songId, { analysis: { error: NO_ANALYSIS } });
+    }
     for (const entry of await this.#inbox.list()) {
       if (entry.decoding) {
         entry.decoding = false;
@@ -740,7 +746,6 @@ export class ImportPipeline extends EventTarget {
     else if (kill) {
       const died = (/** @type {SongManifest} */ m) => (kill.step === 'separation' ? m.separation.status === 'running'
         : m.analysis.status === 'running' || m.analysis.stageB === 'running');
-      const rows = await this.#songs.list();
       const songs = (await Promise.all(rows.map((/** @type {any} */ r) => this.#songs.get(r.songId).catch(() => null)))).filter((m) => m && died(m));
       const song = songs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
       if (song) this.#killed = { songId: song.songId, step: kill.step };

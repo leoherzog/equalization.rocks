@@ -1131,6 +1131,23 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual([next.row().status, next.killed(), next.importer.canSplit], ['ready', undefined, true]);
   });
 
+  test('the page dies in the last way to separate: Resume of another song that was cancelled does not take it', async () => {
+    const p = await page({ stored: new Map([[LS.rung, 'cpu4']]) });
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    const { songId } = p.row();
+    await p.importer.cancelSong(songId);
+    await p.importer.whenIdle();
+    const n = p.w.segments.length;
+    p.importer.importFile(song('b.wav', 2));
+    await until('segment 1 of the other song', () => p.w.segments.length === n + 1);
+    const next = await page(await die(p));
+    assert.deepEqual([next.row().songId, next.row().status, next.row().skipped, next.importer.canSplit], [songId, 'cancelled', false, false]);
+    await next.importer.continueJob(songId);
+    await next.importer.whenIdle();
+    assert.deepEqual([next.w.segments, next.row().skipped, next.row().mixReady, next.killed()?.rung], [[], true, true, 'cpu4']);
+  });
+
   test('the page dies in the analysis: once more with less, then the song stays without', async () => {
     const p = await page();
     const hang = () => new Promise(() => {});
@@ -1253,6 +1270,44 @@ describe('an import on a phone', { concurrency: false }, () => {
     await p.importer.whenIdle();
     assert.equal(p.w.inits[0].numThreads, 1);
     assert.deepEqual([p.row().skipped, p.row().mixReady, p.row().error, p.killed()], [true, true, undefined, undefined]);
+  });
+
+  test('a page closed in "Try again" leaves what plays without its bars playable, wherever it was', async () => {
+    const hang = () => new Promise(() => {});
+    for (const [tier, status] of [['mini', 'incomplete'], ['low', 'ready']]) {
+      let p = await page({ tier });
+      p.w.hooks.stageA = hang;
+      p.importer.importFile(song());
+      for (let deaths = 0; deaths < 2; deaths++) {
+        await until('stage A', () => p.w.ops.includes('an/stage-a'));
+        p = await page({ tier, ...await die(p) });
+        p.w.hooks.stageA = hang;
+        await p.importer.continueJob(p.row().songId);
+      }
+      await p.importer.whenIdle();
+      const { songId } = p.row();
+      const plays = (when) => assert.deepEqual([p.row().skipped, p.row().mixReady, p.row().error], [tier === 'mini', true, NO_ANALYSIS], `${tier}, ${when}`);
+      plays('at first');
+      const load = Promise.withResolvers();
+      const mixer = withHeavyLock('mixer-load', () => load.promise);
+      await p.importer.continueJob(songId);
+      await until('the wait', () => p.label() === 'Waiting for the Mixer');
+      let left = await die(p);
+      load.resolve();
+      await mixer;
+      p = await page({ tier, ...left });
+      plays('closed before its turn');
+      p.w.hooks.stageA = hang;
+      await p.importer.continueJob(songId);
+      await until('stage A', () => p.w.ops.includes('an/stage-a'));
+      left = await die(p);
+      left.stored.delete('equalization.attempts'); // another song went well since the page died
+      p = await page({ tier, ...left });
+      plays('closed in it');
+      await p.importer.continueJob(songId);
+      await p.importer.whenIdle();
+      assert.deepEqual([p.row().status, p.row().mixReady, p.row().error], [status, true, undefined], tier);
+    }
   });
 
   test('the page dies in the separation of one song: the analysis of another one does not forget that', async () => {
