@@ -995,7 +995,7 @@ td wa-button-group::part(button-group) {
   #mx-toolbar {
     position: sticky;
     inset-block-start: var(--header-top, 0px);
-    z-index: 2;
+    z-index: 3;
     gap: var(--wa-space-2xs);
     padding-block: var(--wa-space-2xs);
     background: var(--wa-color-surface-default);

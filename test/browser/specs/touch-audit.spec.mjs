@@ -6,6 +6,7 @@
 //    cuts its text without a "…", and joined buttons stand in one row.
 //  - On the Play view the transport and the dock are in the window together when a song opens, and the dock stays there at
 //    every scroll position, whatever is open.
+//  - In the Mixer no strip that scrolls below the toolbar takes its taps.
 //
 // The states are those of a musician at work: songs in all conditions, an import with its question and its progress, a song
 // with six stems and one without, a full chain, six tracks in the Mixer, every dialog and every open list. Each is measured
@@ -432,11 +433,31 @@ export default async ({ page, baseURL, launch, log }) => {
     await setValue(page, '#mx-1-fader', 6);
     await setValue(page, '#mx-2-fader', -60);
     await audit('mixer');
-    await audit('mixer-track', {
-      ready: async () => {
-        if (await page.isVisible('#mx-0-open') && !(await page.isVisible('#mx-panel'))) await tap(page, '#mx-0-open');
-      },
-    });
+    const ready = async () => {
+      if (await page.isVisible('#mx-0-open') && !(await page.isVisible('#mx-panel'))) await tap(page, '#mx-0-open');
+    };
+    await audit('mixer-track', { ready });
+    // With a track open the strips scroll below the toolbar.
+    for (const size of SIZES) {
+      await sizeTo(size);
+      await ready();
+      const over = await page.evaluate(async () => {
+        const bar = document.getElementById('mx-toolbar');
+        const found = new Set();
+        for (let y = 0; ; y += 20) {
+          scrollTo({ top: y, behavior: 'instant' });
+          await new Promise(requestAnimationFrame);
+          for (const el of bar.querySelectorAll('wa-button, wa-slider, wa-file-input')) {
+            const box = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            if (hit && !bar.contains(hit)) found.add(hit.id || hit.localName);
+          }
+          if (scrollY < y) break;
+        }
+        return [...found];
+      });
+      check(!over.length, `mixer-track, ${size.join('x')}: over the toolbar: ${over}`);
+    }
   });
 
   await step('a small Android phone', async () => {
