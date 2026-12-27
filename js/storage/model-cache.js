@@ -25,8 +25,7 @@
 // Progress events `onProgress(loaded, total)` never go backwards within one call: after a restart
 // from offset 0 the reported value holds at its high-water mark until the new download passes it.
 // Pure module: fetch and OPFS are reached only through the injectable `fetchImpl` and `opfs`.
-// The Mixer's separation-model.js makes the same requests and resumes in the same way, but its count never starts again
-// and it does not wait for a device that is offline; change what they share together.
+// The Mixer's separation-model.js makes the same requests and resumes in the same way; change what they share together.
 
 import { MODELS, modelOpfsPath, modelUrl } from '../contracts/models.js';
 import { sha256Hex } from './hash.js';
