@@ -525,8 +525,9 @@ td wa-button-group::part(button-group) {
 
 /* === Touch: Songs === */
 
-/* Six columns are wider than a phone: each song becomes a block, its buttons below its title. */
-@media (pointer: coarse) and (width < 40rem) {
+/* Six columns with up to four buttons are wider than an upright tablet: each song becomes a block, its buttons below its
+   title. */
+@media (pointer: coarse) and (width < 56rem) {
   #library-table,
   #library-table :is(tbody, tr, th, td) {
     display: block;
@@ -554,6 +555,16 @@ td wa-button-group::part(button-group) {
 
   #library-table wa-button-group::part(button-group) {
     flex-wrap: wrap;
+    gap: var(--wa-space-2xs);
+  }
+
+  /* A group cuts the inner edges, also of a button that begins the second line. */
+  #library-table wa-button {
+    margin-inline-start: 0;
+  }
+
+  #library-table wa-button::part(button) {
+    border-radius: var(--wa-form-control-border-radius);
   }
 
   #library-table td[data-field] {

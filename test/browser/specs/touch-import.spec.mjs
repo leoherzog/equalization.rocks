@@ -406,7 +406,7 @@ export default async ({ page, baseURL, launch, log }) => {
       return seedSong(window.__session, { title });
     }, SEEDED);
     await page.evaluate((id) => localStorage.setItem('session.open.v1', JSON.stringify({ songId: id, x: 4, at: Date.now() })), songId);
-    for (const width of [320, 390]) {
+    for (const width of [320, 390, 744, 844]) {
       await page.setViewportSize({ width, height: 700 });
       for (const route of ['', '#session', '#session/library']) {
         const what = `${width} px, ${route || '/'}`;
@@ -429,9 +429,10 @@ export default async ({ page, baseURL, launch, log }) => {
             outside: things.filter((el) => box(el).width === 0 || box(el).left < 0 || box(el).right > document.documentElement.clientWidth).map((el) => el.textContent),
             scrollers: [...card.querySelectorAll('wa-scroller')].filter((s) => { const c = s.shadowRoot.querySelector('#content'); return c.scrollWidth > c.clientWidth; }).length,
             under: [...card.querySelectorAll('#library-rows tr')].every((tr) => box(tr.querySelector('wa-button')).top >= box(tr.querySelector('th')).bottom),
+            cut: [...card.querySelectorAll('#library-rows tr')].some((tr) => [...tr.querySelectorAll('wa-button:not([hidden])')].some((b) => box(b).left < box(tr).left)),
           };
         });
-        same([r.first, r.above, r.outside, r.scrollers, r.under], [`Continue with “${SEEDED}”`, true, [], 0, true], what);
+        same([r.first, r.above, r.outside, r.scrollers, r.under, r.cut], [`Continue with “${SEEDED}”`, true, [], 0, true, false], what);
         check(r.count >= 8, `${what}: only ${r.count} things`);
         check(await noSidewaysScroll(page), `${what}: the page scrolls sideways`);
       }
