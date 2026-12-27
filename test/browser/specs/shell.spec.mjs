@@ -938,8 +938,8 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
     });
     await page.setViewportSize({ width: 1280, height: 900 });
 
-    // Home on a focused range: the browser moves the slider, no command. (The Transport card is shown here
-    // as play-view.js's mount would.)
+    // Home on a focused range: the browser moves the slider, no command. (#practice is shown here, as play-view.js does for
+    // an open song.)
     await go('play');
     await page.evaluate(() => { document.getElementById('practice').hidden = false; });
     await page.evaluate(() => { document.getElementById('tempo').value = 120; });
