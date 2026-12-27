@@ -11,7 +11,7 @@ import { audioAccept, splitAccepted } from './shared/accept.js';
 import { beginAttempt, clearKills, lastKill } from './shared/attempts.js';
 import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from './shared/audio-session.js';
 import { getDevice, isCoarse } from './shared/device.js';
-import { holdPlaying, withHeavyLock } from './shared/heavy-lock.js';
+import { closeLargeSong, holdPlaying, onPlaying, SMALL_SONG, withHeavyLock } from './shared/heavy-lock.js';
 import { lastInput } from './shared/input-mode.js';
 import { isSliderDragging } from './shared/touch-sliders.js';
 import { holdAwake } from './shared/wake-lock.js';
@@ -108,6 +108,7 @@ const SPLIT_ERRORS = {
   nan: 'The graphics processor returned invalid audio, so splitting stopped.',
   failed: 'Splitting stopped because of a graphics processor error.',
   crash: 'The stem splitter stopped unexpectedly. Reload the page and try again.',
+  'song-open': 'The split stopped because a song was opened in Session Musician.',
   'heap-left': 'In this version of iOS a tab can split only once. Close this tab and open the site again.',
 };
 // The same for a split on the processor, where they differ.
@@ -1000,8 +1001,12 @@ function startSplit(m, way, phase, decoding = false) {
   showSplitStatus(m);
 }
 
-/** Waits for the turn of a split, which lasts until endLoad(). A phone that ends the page during it is remembered. */
+/**
+ * Waits for the turn of a split, which lasts until endLoad(). A phone has no memory for the open song of Session Musician
+ * beside it. One that ends the page during the split is remembered.
+ */
 async function splitTurn(m) {
+  if (handheld && limits.whilePlaying !== 'pause') await closeLargeSong();
   if (!await takeTurn(m, 'mixer-split')) return false;
   if (handheld) m.split.attempt = beginAttempt('split', { step: 'decode' });
   showSplitStatus(m);
@@ -1083,6 +1088,13 @@ async function split(file) {
   m.split.decoding = false;
   showSplitStatus(m);
 }
+
+// A song that is opened later stops the split, except on iOS before Safari 27.3, where that would free nothing.
+onPlaying((list) => {
+  if (limits.whilePlaying === 'end' && mix?.separator && !mix.done && list.some((p) => p.who === 'session' && p.bytes > SMALL_SONG)) {
+    splitFailed(mix, 'song-open', '');
+  }
+});
 
 /** Goes on with a split that did not end, from what mixer-worker found of it. */
 async function continueSplit(m, { tracks, rate }) {

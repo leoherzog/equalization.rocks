@@ -61,6 +61,13 @@ export async function withHeavyLock(name, fn, { onWait, onAsked, signal } = {}) 
   }
 }
 
+/** Does the Mixer of this page, or another tab, hold the lock? It may take long. @returns {Promise<boolean>} */
+export async function heldElsewhere() {
+  if (holder) return holder.name.startsWith('mixer');
+  const { held = [] } = await globalThis.navigator?.locks?.query() ?? {};
+  return held.some((l) => l.name === LOCK_NAME);
+}
+
 /**
  * Take the heavy lock from a page that the phone has stopped, before the Web Lock `name` that it also holds is taken from
  * it: it would hold both for ever. The next in line has the heavy lock then.
@@ -73,7 +80,10 @@ export async function freeHeavyLock(name) {
   if (pageOf(LOCK_NAME) && pageOf(LOCK_NAME) === pageOf(name)) await locks.request(LOCK_NAME, { steal: true }, () => {});
 }
 
-/** @typedef {{ who: 'session'|'mixer', bytes: number }} Playing */
+/** An open song of this size may stay beside an import or a split. */
+export const SMALL_SONG = 64 * 2 ** 20;
+
+/** @typedef {{ who: 'session'|'mixer', bytes: number, close?: () => Promise<unknown> }} Playing */
 /** @type {Set<Playing>} */
 const playing = new Set();
 /** @type {Set<(list: Playing[]) => void>} */
@@ -86,11 +96,12 @@ const announce = () => { for (const fn of [...listeners]) fn([...playing]); };
  * `limits.whilePlaying`. Records nothing on a device that is not a phone or tablet.
  * @param {'session'|'mixer'} who
  * @param {number} bytes
+ * @param {() => Promise<unknown>} [close] gives the memory back
  * @returns {() => void} release, safe to call twice
  */
-export function holdPlaying(who, bytes) {
+export function holdPlaying(who, bytes, close) {
   if (!getDevice().handheld) return () => {};
-  const entry = { who, bytes };
+  const entry = { who, bytes, ...(close && { close }) };
   playing.add(entry);
   announce();
   return () => {
@@ -106,4 +117,9 @@ export function onPlaying(fn) {
   listeners.add(fn);
   fn([...playing]);
   return () => { listeners.delete(fn); };
+}
+
+/** Close the open song unless it is small: a phone has no memory for it beside a split. */
+export async function closeLargeSong() {
+  await Promise.allSettled([...playing].map(({ who, bytes, close }) => who === 'session' && bytes > SMALL_SONG && close?.()));
 }

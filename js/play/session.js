@@ -40,7 +40,7 @@
 
 import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from '../../shared/audio-session.js';
 import { getDevice } from '../../shared/device.js';
-import { holdPlaying } from '../../shared/heavy-lock.js';
+import { heldElsewhere, holdPlaying } from '../../shared/heavy-lock.js';
 import { closeSharedContext, sinkSwitching, sleepSharedContext, wakeSharedContext } from '../audio/context.js';
 import { PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 import { ENGINE_EV, EV, TRANSPORT_CUES, emit, on } from '../contracts/events.js';
@@ -855,24 +855,31 @@ export class SongSession extends EventTarget {
 
     try {
       // The analysis: a song without a usable one is repaired before it can play. A phone or tablet has no memory for a
-      // repair beside the stems, so there every repair comes first. While the importer works it waits for the next open.
+      // repair beside the stems, so there every repair comes first. While the importer or the Mixer works it waits for the
+      // next open.
       let analysis = /** @type {Analysis|null} */ (await songs.loadAnalysis(songId));
       if (stale()) return;
       const noBars = !analysis && manifest.analysis?.error === NO_ANALYSIS;
       if (noBars) analysis = bareAnalysis(songId, manifest.durationS);
       const { light } = getDevice().limits;
-      const before = instrument && analysis && !noBars && light && importer?.repair && !activeJobs(importer).length;
+      const before = instrument && analysis && !noBars && light && importer?.repair && !activeJobs(importer).length
+        && !await heldElsewhere();
+      if (stale()) return;
+      const bytes = stems.length * 2 * manifest.frames * Int16Array.BYTES_PER_ELEMENT;
       const needs = before ? repairNeeds(manifest, analysis, instrument) : null;
       if (!analysis || needs?.regrid || needs?.stageB || needs?.followerRef) {
         if (!importer?.repair) throw new Error('the analysis is missing and cannot be repaired here');
         if (light) {
           await this.#release();
           if (stale()) return;
+          this.#hold(bytes);
           this.#cancelRepair = () => importer.cancelSong(songId);
         }
-        this.#setStatus(analysis ? 'Finishing analysis…' : `Analysing “${manifest.title}”…`);
+        const status = analysis ? 'Finishing analysis…' : `Analysing “${manifest.title}”…`;
+        this.#setStatus(status);
+        const onWait = (/** @type {string|null} */ why) => { if (!stale()) this.#setStatus(why ?? status); };
         try {
-          await (needs?.regrid ? importer.regrid(songId, { stem: instrument }) : importer.repair(songId, { stem: instrument }));
+          await (needs?.regrid ? importer.regrid(songId, { stem: instrument }) : importer.repair(songId, { stem: instrument, onWait }));
         } catch (e) {
           // Without the repair the song still plays with the analysis that it has.
           if (!analysis) throw e;
@@ -898,7 +905,7 @@ export class SongSession extends EventTarget {
       if (!pcm) {
         await this.#release();
         if (stale()) return;
-        this.#hold(stems.length * 2 * manifest.frames * Int16Array.BYTES_PER_ELEMENT);
+        this.#hold(bytes);
         await importer?.makeRoom?.();
         if (stale()) return;
         /** @type {Partial<Record<StemName, Pcm>>} */
@@ -991,11 +998,11 @@ export class SongSession extends EventTarget {
     this.#hold(0);
   }
 
-  /** Say how much memory the stems take: an import makes room for them (§15.1). @param {number} bytes 0: none */
+  /** Say how much memory the stems take: an import and a split make room for them (§15.1). @param {number} bytes 0: none */
   #hold(bytes) {
     this.#letGo();
     this.#heldBytes = bytes;
-    this.#letGo = bytes ? holdPlaying('session', bytes) : () => {};
+    this.#letGo = bytes ? holdPlaying('session', bytes, () => this.close()) : () => {};
   }
 
   /** `#release` after a failed open: an unload that fails is logged, so the alert names the open's own error. */

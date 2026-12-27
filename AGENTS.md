@@ -132,7 +132,9 @@ The file is named `mixer-<uuid>.pcm`, after a Web Lock that its worker holds unt
 
 Where OPFS is unavailable, as in a Firefox private window, pieces stay in worker memory. They cannot be opened again. `mixer.js` warns once the session comes to more than 1.5 GB; a decoded track counts when its length is known. A disk is full when a write throws `QuotaExceededError` or, in WebKit, `InvalidStateError`, or writes less than it got: `storageFull()` stops unpacking, and what is already unpacked stays playable. Any other failed write and every failed read means that the file is gone, as after the death of WebKit's network process: `audioLost()` ends the session with "The mixer lost its audio. Load the session again."
 
-On a phone or tablet, unpacking and decoding run inside `withHeavyLock('mixer-load')`. While an import of Session Musician holds the lock, the status line says "Waiting for the import to pause". The screen stays on until `endLoad()`. A split does the same as `mixer-split`, from before its decode until its worker is gone.
+On a phone or tablet, unpacking and decoding run inside `withHeavyLock('mixer-load')`. While an import of Session Musician holds the lock, the status line says "Waiting for the import to pause", and "Waiting for another tab" when that one has it. The screen stays on until `endLoad()`. A split does the same as `mixer-split`, from before its decode until its worker is gone, except for its rest in a hidden page.
+
+A phone has no memory for a split beside an open song of Session Musician above 64 MB. So `splitTurn()` closes that song first (`closeLargeSong()`), and one that is opened later stops the split with a notice that offers to go on. On an iPad with room for both (`whilePlaying: 'pause'`) neither happens. On iOS before Safari 27.3 a later song does not stop the split, since the memory of its worker would stay.
 
 ### Transport and Sync
 

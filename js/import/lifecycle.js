@@ -5,7 +5,7 @@
 
 import { beginAttempt } from '../../shared/attempts.js';
 import { note } from '../../shared/flight-log.js';
-import { onPlaying, withHeavyLock } from '../../shared/heavy-lock.js';
+import { onPlaying, SMALL_SONG, withHeavyLock } from '../../shared/heavy-lock.js';
 import { holdAwake } from '../../shared/wake-lock.js';
 
 /** @typedef {import('../../shared/device.js').Device} Device */
@@ -21,8 +21,6 @@ const REASONS = Object.freeze(['lock', 'repair', 'asked', 'playing', 'open', 'hi
 export const PLAYING = new Set(['count-in', 'playing']);
 /** How long it must be quiet before an import that gave up its model loads it again. */
 const QUIET_MS = 10000;
-/** An open song of this size may stay beside an import. */
-const SMALL_SONG = 64 * 2 ** 20;
 
 /**
  * One heavy step.

@@ -661,6 +661,7 @@ function fakeLocks() {
   };
   return {
     stats,
+    query: async () => ({ held: held ? [{ name: 'equalization-heavy-work' }] : [] }),
     async request(/** @type {string} */ name, /** @type {any} */ { ifAvailable = false, signal }, /** @type {any} */ callback) {
       stats.requests += 1;
       assert.equal(name, 'equalization-heavy-work');
@@ -745,6 +746,36 @@ describe('heavy-lock.js', () => {
     assert.deepEqual(log, ['waits for null']);
     a.end(1);
     assert.deepEqual([await first, await second], [1, 2]);
+  });
+
+  test('who works elsewhere: the Mixer or another tab, not an import of this page', async () => {
+    stub({ navigator: { locks: fakeLocks() } });
+    setDevice(readDevice(DEVICES.iphone));
+    const [one, two] = [await load('heavy-lock.js'), await load('heavy-lock.js')];
+    assert.equal(await one.heldElsewhere(), false);
+    for (const [name, here] of [['import', false], ['mixer-split', true]]) {
+      const a = job();
+      const work = one.withHeavyLock(name, a.fn);
+      await settle();
+      assert.deepEqual([await one.heldElsewhere(), await two.heldElsewhere()], [here, true], String(name));
+      a.end();
+      await work;
+    }
+    stub({ navigator: {} });
+    assert.equal(await one.heldElsewhere(), false, 'without Web Locks');
+  });
+
+  test('a split closes the open song, not a small one', async () => {
+    setDevice(readDevice(DEVICES.iphone));
+    const { closeLargeSong, holdPlaying, SMALL_SONG } = await load('heavy-lock.js');
+    /** @type {string[]} */ const closed = [];
+    holdPlaying('mixer', 2 * SMALL_SONG);
+    const small = holdPlaying('session', SMALL_SONG, async () => closed.push('small'));
+    await closeLargeSong();
+    small();
+    holdPlaying('session', SMALL_SONG + 1, async () => { closed.push('large'); throw new Error('x'); });
+    await closeLargeSong();
+    assert.deepEqual(closed, ['large']);
   });
 
   test('two tools that play', async () => {

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 
-import { onPlaying } from '../../shared/heavy-lock.js';
+import { closeLargeSong, onPlaying, withHeavyLock } from '../../shared/heavy-lock.js';
 import { readDevice, setDevice } from '../../shared/device.js';
 import {
   closeSharedContext, getSharedContext, peekSharedContext, setSink, sleepSharedContext, wakeSharedContext,
@@ -1027,6 +1027,55 @@ describe('memory', () => {
     rig.manifests.get('b').analysis.stageB = 'pending';
     await rig.session.open('b');
     assert.deepEqual(log, ['stems', 'load']);
+  });
+
+  test('while the Mixer splits a song opens without its repair, also with another part', async (t) => {
+    const rig = await sessionRig(t);
+    const split = Promise.withResolvers();
+    const mixer = withHeavyLock('mixer-split', () => split.promise);
+    await rig.session.open('a');
+    rig.settings.set('instrument', 'bass');
+    await settle();
+    assert.deepEqual([log, rig.session.loaded, rig.store.get('song').instrumentStem], [['stems', 'load', 'load'], true, 'bass']);
+    split.resolve();
+    await mixer;
+    rig.settings.set('instrument', 'keys');
+    await settle();
+    assert.deepEqual(log.slice(3), ['unload', 'repair'], 'afterwards the repair comes first again');
+    rig.repair?.finish();
+  });
+
+  test('a song without an analysis says that it waits for the Mixer, and counts so that a split can make room', async (t) => {
+    /** @type {number[]} */ let held = [];
+    t.after(onPlaying((list) => { held = list.map((p) => p.bytes); }));
+    const rig = await sessionRig(t);
+    let analysed = false;
+    rig.services.songs.loadAnalysis = async () => (analysed ? structuredClone(BASIC) : null);
+    const { repair } = rig.services.importer;
+    /** @type {(why: string|null) => void} */ let tell = () => {};
+    rig.services.importer.repair = (/** @type {string} */ songId, /** @type {any} */ { onWait }) => {
+      tell = onWait;
+      return repair(songId);
+    };
+    const opened = rig.session.open('a');
+    await settle();
+    assert.deepEqual([rig.session.status, held], ['Analysing “Song a”…', [STEM_BYTES]]);
+    tell('Waiting for the Mixer');
+    assert.equal(rig.session.status, 'Waiting for the Mixer');
+    tell(null);
+    assert.equal(rig.session.status, 'Analysing “Song a”…');
+    analysed = true;
+    rig.repair?.finish();
+    await opened;
+    assert.deepEqual([rig.session.loaded, held], [true, [STEM_BYTES]]);
+  });
+
+  test('a split closes the open song', async (t) => {
+    const rig = await sessionRig(t);
+    rig.manifests.get('a').frames = 3e6; // 72 MB
+    await rig.session.open('a');
+    await closeLargeSong();
+    assert.deepEqual([rig.session.songId, rig.session.heldBytes()], [null, 0]);
   });
 
   test('a computer repairs beside the song', async (t) => {

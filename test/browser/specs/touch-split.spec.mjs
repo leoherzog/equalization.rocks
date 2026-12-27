@@ -4,6 +4,7 @@
 //  - A split waits for the segment of an import that runs, and the import goes on after the split.
 //  - It rests while the page is hidden, and another tab can work meanwhile. After the system ended the page, after a reload and after a lost connection it goes on
 //    at the next segment and gives the same audio. So it does after a full disk.
+//  - It closes a large song that is open in Session Musician, and one that is opened later stops it.
 //  - Before Safari 27.3 a page splits one song. An Android phone says that it is on mobile data and that it is warm.
 //  - The stems are those of WebGPU, within what ONNX Runtime's two backends differ by.
 //  - A computer without an adapter splits on the processor too, and a phone with too little memory says so.
@@ -347,6 +348,30 @@ export default async ({ page, baseURL, launch, log }) => {
     await open();
     await page.waitForSelector('#mx-last', { timeout: 5000 });
     same((await page.textContent('#mx-reopen')).trim(), 'Open the last mix', 'the offer once the song is split');
+  });
+
+  await step('a song in Session Musician', async () => {
+    await open();
+    /** Opens a song of so many MB, as js/play/session.js does it. */
+    const openSong = (mb) => page.evaluate(async (bytes) => {
+      const { holdPlaying } = await import('/shared/heavy-lock.js');
+      const song = window.__song = { closed: 0 };
+      song.letGo = holdPlaying('session', bytes, async () => { song.closed++; song.letGo(); });
+    }, mb * 2 ** 20);
+    const closed = () => page.evaluate(() => window.__song.closed);
+    await openSong(80);
+    await split();
+    await segment(0);
+    same(await closed(), 1, 'how often the split closed the song');
+    await openSong(40);
+    await page.waitForFunction(() => !document.getElementById('mx-start').disabled, null, { timeout: 60000 });
+    await openSong(80);
+    await page.waitForSelector(GO_ON, { timeout: 5000 });
+    same([await notices(), await closed()], [['The split stopped because a song was opened in Session Musician. What is already split still plays.'], 0], 'after a large song was opened');
+    const n = (await segments()).length;
+    await tap(page, GO_ON);
+    await page.waitForFunction((k) => window.__split.segments.length > k, n, { timeout: 60000 });
+    same([await notices(), await closed()], [[], 1], 'after "Continue the split"');
   });
 
   await step('a full disk', async () => {
