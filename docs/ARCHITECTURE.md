@@ -432,7 +432,7 @@ All OPFS paths are relative to `STORAGE_ROOT` (§4.2). Sync access handles exist
 | `js/import/lifecycle.js` | Phones and tablets only: `class Lifecycle` with `heavy(step, {signal, serves, onWait, onPause, onGo})`, which runs one heavy step under `withHeavyLock('import')` with as many pauses as it takes and keeps the attempt record, `goOn()`, `save()`, `makeRoom()`, `set(why, on)`; `awakeWhilePicking(input)` (§15.5). |
 | `js/import/inbox.js` | Phones and tablets only: `class Inbox` with `add(file, seconds)`, `open(entry)`, `update(entry)`, `remove(id)`, `list()` over `inbox/` (§4.2). |
 | `js/ui/library-view.js` | Renders `store.library` into `#library-rows` from `#tpl-library-row`; filter (`#library-filter`); Play (→ `ctx.services.session.open(songId)` and route the Play view; disabled with a reason while the song's import is running), Delete (confirm → cancels the song's job, then `songs.delete`); Resume (→ `importer.continueJob(songId)`; when `mix.s16` is missing it asks for the file again with `#song-file` and checks its SHA-256 against `songId`); `#library-continue` with what waits for a tap, first "Continue with <title>" from `ctx.services.restore`; renders running jobs from `store.imports` with `#tpl-import-job`; storage meter `#storage-use`, and in WebKit without `navigator.storage.persisted()` the advice to keep the original files. |
-| `js/ui/song-file-view.js` | `ctx.services.songFile` with `save(songId)` and `open(file)`; the button "Save as file" of a row, which `library-view.js` shows on a separated song that is ready and has no job; the file handler for `.zip`; a card for each file in `#import-jobs`; on a phone or tablet one line under the form (§15.13). |
+| `js/ui/song-file-view.js` | `ctx.services.songFile` with `save(songId)` and `open(file)`; the button "Save as file" of a row, which `library-view.js` shows on a separated song that is ready, is in its set `analysed` and has no job; the file handler for `.zip`; a card for each file in `#import-jobs`; on a phone or tablet one line under the form (§15.13). |
 
 **Pipeline details.**
 - `cancel(jobId)`, `cancelSong(songId)` and `cancelAll()` return Promises that resolve once the job's RPCs have settled, its workers are terminated and the song is no longer busy (a worker that never answers is terminated after 20 s, or after 120 s where the page gets no second one, §15.5); `cancel()` of a failed job dismisses its card. A new job for a song dismisses that song's failed job cards.
@@ -2245,7 +2245,7 @@ The chain is stored as `localStorage['equalization.chain'] = {v: 1, chain: [{typ
 
 `separation.status: 'skipped'` and `inputs.stemsModelId: 'mix'` (§4.5) describe a song that plays as one full mix, with chords and jump points from it.
 
-**A song as a file.** Only a separated song can be saved. `<title>.session.zip` is a ZIP without Zip64 whose entries are stored, so any reader opens it, and one above 4 GB is refused. Six stems and the mix take about 75 MB per minute.
+**A song as a file.** Only a finished song can be saved: the statuses of its separation and of its analysis are both `done`. After a cancel in the last step of an import the analysis is still `stage-a`; a computer plays such a song and finishes it then, a phone does not play it. `<title>.session.zip` is a ZIP without Zip64 whose entries are stored, so any reader opens it, and one above 4 GB is refused. Six stems and the mix take about 75 MB per minute.
 
 | Entry | Content |
 |---|---|

@@ -52,15 +52,15 @@ export class SongFileError extends Error {
 // ---- the parts of a song ------------------------------------------------------------------------------------
 
 /**
- * What the file of a song holds beside song.json, in this order. Null when the manifest is not that of a finished song or
- * the analysis is not its own; paths that differ from those of js/storage/song-store.js count as such.
+ * What the file of a song holds beside song.json, in this order. Null when the manifest is not that of a finished song, with
+ * its stems and chords, or the analysis is not its own; paths that differ from those of js/storage/song-store.js count as such.
  * @param {any} manifest @param {any} analysis
  * @returns {{ name: string, file: string, bytes: number|null }[]|null} bytes: null for a reference, whose header tells
  */
 export function songParts(manifest, analysis) {
   if (validateManifest(manifest).length || validateAnalysis(analysis).length || analysis.songId !== manifest.songId) return null;
   const { separation, frames, mix, followerRefs } = /** @type {SongManifest} */ (manifest);
-  if (separation.status !== 'done' || mix.file !== 'mix.s16') return null;
+  if (separation.status !== 'done' || manifest.analysis.status !== 'done' || mix.file !== 'mix.s16') return null;
   const { modelId, stems } = /** @type {any} */ (separation);
   const names = stemsForModel(modelId);
   const file = (/** @type {string} */ stem) => `stems/${modelId}/${stem}.s16`;

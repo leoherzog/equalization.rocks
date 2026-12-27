@@ -99,14 +99,25 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
   await step('button', async () => {
     const ids = [];
     for (const state of ['ready', 'stage-a', 'mix-only']) ids.push(await seed({ title: `Button ${state}`, state }));
+    // Separated, and cancelled while the import looked for the chords.
+    const late = await seed({ title: 'Button chords' });
+    ids.push(late);
+    const chords = (analysis) => page.evaluate(([id, a]) => window.__session.services.songs.patch(id, { analysis: a }), [late, analysis]);
+    await chords({ status: 'stage-a', stageB: 'pending' });
+    await page.waitForSelector(button(late), { state: 'hidden' });
     const shown = () => Promise.all(ids.map((id) => page.locator(button(id)).isVisible()));
     await page.waitForSelector(button(ids[0]));
-    same(await shown(), [true, false, false], 'the button on a finished song, one that is only analysed, one that plays as a full mix');
+    same(await shown(), [true, false, false, false], 'the button on a finished song, one that is only analysed, one that plays as a full mix, one without its chords');
     same(await page.textContent(button(ids[0])), 'Save as file', 'its text');
     await page.evaluate((id) => window.__session.store.set('imports', { 'job-99': { jobId: 'job-99', songId: id, status: 'running', kind: 'repair', title: 'x', stages: {} } }), ids[0]);
     await page.waitForSelector(button(ids[0]), { state: 'hidden' });
     same(await shown(), [false, false, false], 'the button while a job runs');
     await page.evaluate(() => window.__session.store.set('imports', {}));
+    await openSession(page, baseURL);
+    await page.waitForSelector(button(ids[0]));
+    same(await shown(), [true, false, false, false], 'the button after a new start');
+    await chords({ status: 'done', stageB: 'done' });
+    await page.waitForSelector(button(late));
     if (phone) check(await noSidewaysScroll(page), 'Songs scrolls sideways');
     same((await page.getAttribute('#song-file', 'accept')).endsWith(',.zip'), true, 'the picker offers ZIP files');
     same(await page.getByText('Separated on a computer? Save the song as a file there and open it here.').count(), phone ? 1 : 0, 'the line under the form');

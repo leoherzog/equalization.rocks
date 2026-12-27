@@ -224,6 +224,19 @@ describe('saving', () => {
     await assert.rejects(save({ analysis: null }), { message: INCOMPLETE });
     await assert.rejects(save({ manifest: { ...song.manifest, separation: { ...song.manifest.separation, status: 'cancelled' } } }), { message: INCOMPLETE });
   });
+    // An import that was cancelled while it looked for the chords.
+    await assert.rejects(save({ manifest: { ...song.manifest, analysis: { ...song.manifest.analysis, status: 'stage-a', stageB: 'pending' } } }), { message: INCOMPLETE });
+  });
+
+  test('a song whose files go while they are copied is not saved', async () => {
+    for (const name of ['NotFoundError', 'NotReadableError']) {
+      const open = async (file) => {
+        const blob = await opener(song.files)(file);
+        const gone = { arrayBuffer: async () => { throw new DOMException('technical', name); } };
+        return { size: blob.size, slice: (from, to) => (from < 2 ** 21 ? blob.slice(from, to) : gone) };
+      };
+      await assert.rejects(writeSongFile(song, open, new Handle()), { name: 'SongFileError', message: CHANGED });
+    }
 
   test('more than 4 GB is refused before a byte is written', async () => {
     const out = new Handle();
@@ -340,7 +353,8 @@ describe('a file from elsewhere is refused with one sentence', () => {
       'a song id that is a path': (s) => { s.manifest.songId = '../../songs'; s.analysis.songId = '../../songs'; },
       'an analysis that is not valid': (s) => { s.analysis.beats[1] = -1; },
       'the analysis of another song': (s) => { s.analysis.songId = '0'.repeat(64); },
-      'a song that is not finished': (s) => { s.manifest.separation.status = 'running'; },
+      'a song that is not separated': (s) => { s.manifest.separation.status = 'running'; },
+      'a song without its chords': (s) => { s.manifest.analysis.status = 'stage-a'; },
       'a stem that leaves its folder': (s) => { s.manifest.separation.stems[1].file = '../../../inbox/bass.s16'; },
       'a mix that leaves its folder': (s) => { s.manifest.mix.file = '../x'; },
       'a reference that leaves its folder': (s) => { s.manifest.followerRefs[0].file = '../../x.bin'; },

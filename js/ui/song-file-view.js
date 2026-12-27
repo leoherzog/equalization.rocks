@@ -83,6 +83,7 @@ class Card {
 }
 
 class SongFiles {
+  /** Songs whose analysis is done: on a computer a song is 'ready' before that. @type {Set<string>} */ analysed = new Set();
   /** Settles when the last file is done. */ #turn = Promise.resolve();
   /** @type {Set<AbortController>} */ #stops = new Set();
   /** Songs that are being saved, or whose file waits in its card. @type {Map<string, { card: Card, close?: () => Promise<unknown> }>} */ #saved = new Map();
@@ -91,10 +92,17 @@ class SongFiles {
   constructor(ctx) {
     this.ctx = ctx;
     this.services = /** @type {any} */ (ctx.services);
+    this.services.songs.addEventListener('change', (/** @type {CustomEvent} */ e) => this.note(e.detail.songId, e.detail.manifest));
     onLockAsked(() => {
       for (const stop of this.#stops) stop.abort();
       return this.#turn;
     });
+  }
+
+  /** @param {string} songId @param {any} manifest */
+  note(songId, manifest) {
+    if (manifest?.analysis?.status === 'done') this.analysed.add(songId);
+    else this.analysed.delete(songId);
   }
 
   /**
@@ -242,13 +250,14 @@ class SongFiles {
 export async function install(ctx) {
   const services = /** @type {any} */ (ctx.services);
   services.songFile = new SongFiles(ctx);
-  // Stems without a manifest: the page ended while the files of a song moved to their place. An import has its manifest first.
   for (const { songId, status } of ctx.store.get('library')) {
     const paths = songPaths(songId);
     if (status !== 'failed' || await opfs.exists(paths.manifest) || !await opfs.exists([...paths.dir, 'stems'])) continue;
     await opfs.remove(paths.dir, { recursive: true });
     await services.songs.refreshLibrary();
   }
+    services.songFile.note(songId, await services.songs.get(songId));
+    // Stems without a manifest: the page ended while the files of a new song moved to their place. An import has its manifest first.
 }
 
 /** @param {AppContext} ctx */
