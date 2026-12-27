@@ -891,6 +891,17 @@ describe('attempts.js', () => {
     assert.equal(kill(await openPage()), null);
   });
 
+  test('a damaged record counts as none', async () => {
+    for (const damaged of ['x', 'null', '1', '[]', '{"running":null,"kills":null}', '{"running":{"import":null},"kills":{"import":"x"}}']) {
+      localStorage.data.set('equalization.attempts', damaged);
+      const page = await openPage();
+      assert.equal(page.lastKill('import'), null, damaged);
+      page.beginAttempt('import', { step: 'decode' });
+      assert.deepEqual(kill(await openPage()), ['decode', null, 1], damaged);
+      page.clearKills('import');
+    }
+  });
+
   test('a page that starts its job while hidden, and one that comes back from the page cache', async () => {
     localStorage.data.clear();
     let page = await openPage('hidden');

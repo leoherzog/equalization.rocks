@@ -16,14 +16,16 @@ const KEY = 'equalization.attempts';
 const own = new Map();
 let started = false;
 
+/** The entries of `v` that are objects, so that a damaged record stops no import. @param {any} v */
+const objects = (v) => Object.fromEntries(Object.entries(v ?? {}).filter(([, entry]) => entry && typeof entry === 'object'));
+
 /** @returns {State} */
 function read() {
-  const empty = { running: {}, kills: {} };
+  let stored = null;
   try {
-    return { ...empty, ...JSON.parse(globalThis.localStorage?.getItem(KEY) ?? '{}') };
-  } catch {
-    return empty;
-  }
+    stored = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? 'null');
+  } catch { /* storage is blocked, or the text is no JSON */ }
+  return { running: objects(stored?.running), kills: objects(stored?.kills) };
 }
 
 /** Let `change` work on the record and store it. @param {(state: State) => void} change */
