@@ -211,7 +211,7 @@ export default async ({ page, baseURL, log, device: on }) => {
       const out = await page.evaluate((dock) => [...document.querySelectorAll(dock)].map((b) => b.getBoundingClientRect())
         .filter((b) => b.top < 0 || b.bottom > innerHeight).map((b) => [Math.round(b.top), Math.round(b.bottom)]), DOCK);
       check(!out.length, `${name}: dock buttons outside the window at the top of the page: ${JSON.stringify(out)}`);
-      for (const [key, from] of [['Tab', '#play-title'], ['Shift+Tab', '#follow-toggle']]) {
+      for (const [key, from] of [['Tab', '#play-title'], ['Shift+Tab', '#follow-lead']]) {
         await page.keyboard.press('Shift');
         await page.locator(from).evaluate((el) => { el.scrollIntoView({ block: 'center', behavior: 'instant' }); el.focus({ preventScroll: true }); });
         const covered = [];
