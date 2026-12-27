@@ -93,6 +93,13 @@ const LONG_SONG = (() => {
   return { name: 'long.wav', mimeType: 'audio/wav', buffer: wav };
 })();
 
+/** Six minutes and 50 seconds of MP3 frames, 32 kbit/s, and no tag that says how many. */
+const LONG_MP3 = (() => {
+  const frame = Buffer.alloc(104);
+  frame.writeUInt32BE(0xfffb1064, 0);
+  return { name: 'long.mp3', mimeType: 'audio/mpeg', buffer: Buffer.concat(Array(Math.ceil(410 * 44100 / 1152)).fill(frame)) };
+})();
+
 export default async ({ page, baseURL, launch, log }) => {
   const failures = [];
   const metrics = {};
@@ -236,6 +243,8 @@ export default async ({ page, baseURL, launch, log }) => {
     await page.setInputFiles('#mx-split input[type=file]', LONG_SONG);
     await page.waitForSelector('#mx-empty wa-callout', { timeout: 10000 });
     same(await notices(), ['Songs up to 6 minutes long can be split. This one is 6:40.'], 'a long song');
+    await page.setInputFiles('#mx-split input[type=file]', LONG_MP3);
+    await page.waitForFunction(() => document.querySelector('#mx-empty wa-callout')?.textContent.includes('6:50'), null, { timeout: 10000 });
   });
 
   await step('ended while it read the song', async () => {
