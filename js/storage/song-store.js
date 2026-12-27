@@ -401,9 +401,9 @@ export class SongStore extends EventTarget {
 
   /**
    * Summaries of every song directory, sorted by title: `{songId, title, durationS, bpm, modelId,
-   * bytes, status, mixReady}`. `bpm` comes from analysis.json (`tempo.songBpm`), `bytes` is the size of the
+   * bytes, status, mixReady, skipped}`. `bpm` comes from analysis.json (`tempo.songBpm`), `bytes` is the size of the
    * song directory, `status` is 'importing' (busy), 'ready', 'failed', 'cancelled' or 'incomplete'; for `mixReady` see
-   * mixReady().
+   * mixReady(), and `skipped` says that nothing separates it.
    * A directory with no readable manifest is listed as 'failed' (or 'importing' while busy) so it
    * can still be deleted.
    * @returns {Promise<SongSummary[]>}
@@ -422,7 +422,7 @@ export class SongStore extends EventTarget {
     const [m, bytes] = await Promise.all([this.#load(songId), this.#opfs.dirSize(p.dir).catch(() => 0)]);
     const busy = this.#busy.has(songId);
     if (!m) {
-      return { songId, title: songId.slice(0, 12), durationS: 0, bpm: null, modelId: null, bytes, status: busy ? 'importing' : 'failed', mixReady: false };
+      return { songId, title: songId.slice(0, 12), durationS: 0, bpm: null, modelId: null, bytes, status: busy ? 'importing' : 'failed', mixReady: false, skipped: false };
     }
     /** @type {any} */ let analysis = null;
     if (m.analysis?.status === 'stage-a' || m.analysis?.status === 'done') {
@@ -441,7 +441,14 @@ export class SongStore extends EventTarget {
       bytes,
       status: statusOf(m, busy),
       mixReady: mixReady(m, { analysis, mixBytes }),
+      skipped: m.separation?.status === 'skipped',
     };
+  }
+
+  /** Whether the song can play as one full mix (`mixReady`). @param {string} songId */
+  async mixReady(songId) {
+    checkSongId(songId);
+    return (await this.#summary(songId)).mixReady;
   }
 
   /**

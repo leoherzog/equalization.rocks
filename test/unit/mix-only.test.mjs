@@ -6,8 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { runStageB, mixJump } from '../../js/analysis/stage-b.js';
+import { Grid } from '../../js/contracts/grid.js';
 import { MODELS, localModelPath } from '../../js/contracts/models.js';
 import { validateAnalysis } from '../../js/contracts/schema.js';
+import { createFollowService } from '../../js/follow/follow-service.js';
+import { NEEDS_STEMS, NO_BARS, bareAnalysis } from '../../js/play/bare-grid.js';
+import { createSettings } from '../../js/state/settings.js';
+import { createStore } from '../../js/state/store.js';
 import { NO_ANALYSIS, analysisProblems, mixReady } from '../../js/storage/song-store.js';
 import { ORT_BUILDS, importOrt } from '../../js/util/ort.js';
 import { makeSeed } from '../browser/seed.js';
@@ -44,6 +49,42 @@ describe('mixReady', () => {
     const m = { ...manifest({}, { status: 'done', modelId: 'scnet4' }), songId: analysis.songId };
     assert.deepEqual(analysisProblems(analysis, m), []);
     assert.equal(analysisProblems({ ...analysis, inputs: { ...analysis.inputs, stemsModelId: 'htdemucs6s' } }, m).length, 1);
+  });
+});
+
+describe('the bare grid', () => {
+  test('equal parts of 16 s over the whole song, which a Grid takes and nothing shows as beats', () => {
+    for (const durationS of [2, 16, 100.3, 247]) {
+      const a = bareAnalysis('x', durationS);
+      assert.deepEqual(validateAnalysis(a).filter((p) => !/^(gridFlags|sectionsSource|inputs|tempo)/.test(p)), [], `${durationS} s`);
+      assert.deepEqual([a.sections[0].start, a.sections.at(-1).end, a.bars.at(-1).end], [0, durationS, durationS]);
+      for (const [i, s] of a.sections.entries()) {
+        assert.equal(s.name, `Part ${i + 1}`);
+        if (i < a.sections.length - 1) assert.equal(s.end - s.start, 16);
+      }
+      assert.deepEqual([a.chords, a.key, a.jump, a.tempo], [null, null, null, undefined]);
+      const grid = new Grid(a);
+      assert.equal(grid.nBars, a.bars.length);
+      assert.equal(grid.sectionAt(durationS - 0.01), a.sections.length - 1);
+    }
+  });
+});
+
+describe('Follow mode', () => {
+  test('says why it is off, before it looks at the analysis', () => {
+    const session = { songId: 's', loaded: true, engine: { song: {} }, analysis: { stageB: 'pending' }, instrument: 'guitar', mixOnly: true, noBars: false, addEventListener() {} };
+    const ctx = { store: createStore(), settings: createSettings({ storage: null }), bus: new EventTarget(), announce() {}, services: { session } };
+    const follow = createFollowService(/** @type {any} */ (ctx));
+    const answer = () => {
+      follow.refresh();
+      const { available, code, reason } = follow.status;
+      return [available, code, reason];
+    };
+    assert.deepEqual(answer(), [false, 'mix-only', NEEDS_STEMS]);
+    Object.assign(session, { mixOnly: false, noBars: true });
+    assert.deepEqual(answer(), [false, 'no-bars', NO_BARS]);
+    session.noBars = false;
+    assert.equal(answer()[1], 'no-analysis');
   });
 });
 

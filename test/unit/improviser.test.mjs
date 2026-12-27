@@ -645,6 +645,14 @@ describe('explicit cues, R4 and the switch', () => {
   });
 });
 
+test('a song without its stems: the run is improvised, and its one track keeps its level', async () => {
+  const q = rig({ a: soloSong(), x0: 8, I: null, instrumentStem: null, settings: { intensityFollow: true } });
+  assert.equal(q.improviser.intensityFollower, null);
+  await q.run(30);
+  assert.ok(q.bars.length > 10, `${q.bars.length} bars`);
+  assert.deepEqual([q.targets, q.improviser.intensity], [[], 0.5]);
+});
+
 describe('R1 driven by the real IntensityFollower (§9.5 → §9.4)', () => {
   // SOLO song: reference rate 4/s in the verses, 8/s in the solo (twice the song's median density). The player follows
   // the recording at 2.5× the reference rate (the live picker counts strums 2.5–3.5× as often) at their usual

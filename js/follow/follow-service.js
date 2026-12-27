@@ -41,6 +41,7 @@ import { createCapture } from './capture.js';
 import { BLUETOOTH_LATENCY_S, outputLooksBluetooth } from '../audio/context.js';
 import { OUTPUT_LATENCY_TOL_S, followConfigureArgs, partCalibration, wake } from '../audio/calibrate.js';
 import { inputErrorText } from '../audio/input-service.js';
+import { NEEDS_STEMS, NO_BARS } from '../play/bare-grid.js';
 import { TempoController, CONTROL, knobParams } from './controller.js';
 import { SETUP_TEXT, createFollowSetup } from './setup.js';
 
@@ -59,6 +60,8 @@ import { SETUP_TEXT, createFollowSetup } from './setup.js';
 export const FOLLOW_TEXT = Object.freeze({
   'no-song': 'Open a song to use Follow mode.',
   loading: 'The song is still loading.',
+  'mix-only': NEEDS_STEMS,
+  'no-bars': NO_BARS,
   'no-analysis': 'Follow mode needs the song’s full analysis. Session Musician is finishing it; this takes a few seconds.',
   'analysis-failed': 'Follow mode needs the song’s full analysis, which could not be completed. Reopen the song to try again.',
   'no-reference': 'Follow mode needs the song’s guitar reference, which is not ready yet. Reopen the song to prepare it.',
@@ -402,6 +405,8 @@ export function createFollowService(ctx, deps = {}) {
     const no = (/** @type {string} */ code) => ({ ok: false, code, reason: followText(code, instrument), warning: null, warningCodes: [] });
     if (!s || !s.songId) return no('no-song');
     if (!s.loaded || !s.engine?.song) return no('loading');
+    if (s.mixOnly) return no('mix-only');
+    if (s.noBars) return no('no-bars');
     const stageB = s.analysis?.stageB;
     if (stageB !== 'done') return no(stageB === 'failed' ? 'analysis-failed' : 'no-analysis');
     const m = s.manifest;
