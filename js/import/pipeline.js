@@ -105,7 +105,8 @@ const NO_LINKSEG = Object.freeze({ whole: 0, window: 0, hop: 0 });
 
 /** Why an import on a phone waits (js/import/lifecycle.js). */
 const PAUSED = Object.freeze({
-  lock: 'Paused', repair: 'Paused for the open song', asked: 'Waiting for the Mixer', playing: 'Paused while you play',
+  lock: 'Paused', repair: 'Paused for the open song', asked: 'Waiting for the Mixer',
+  tab: 'Waiting for another tab. Close it to go on here.', playing: 'Paused while you play',
   open: 'Paused while a song is open', hidden: 'Paused in the background',
 });
 const PLAY_MIX = 'You can play the full mix now: press Play beside the song.';
@@ -1044,9 +1045,10 @@ export class ImportPipeline extends EventTarget {
   /** @param {Job} job */
   #snapshot(job) {
     return {
-      // 'paused' lets the screen go off (js/ui/wake-lock.js); while a song plays, that holds it.
+      // 'paused' lets the screen go off (js/ui/wake-lock.js); while a song plays, that holds it. A tab that the phone has
+      // stopped can keep the lock for ever.
       jobId: job.id, kind: job.kind,
-      status: job.status === 'running' && (job.question || ['playing', 'open'].includes(job.waiting ?? '')) ? 'paused' : job.status,
+      status: job.status === 'running' && (job.question || ['playing', 'open', 'tab'].includes(job.waiting ?? '')) ? 'paused' : job.status,
       fileName: job.fileName, title: job.title, songId: job.songId, inboxId: job.inbox?.id ?? null,
       stage: job.stage, value: job.value ?? 0, max: job.max ?? 1, label: job.label ?? '',
       stages: Object.fromEntries(STAGES.map((s) => [s, { ...job.stages[s] }])),
@@ -1522,7 +1524,7 @@ export class ImportPipeline extends EventTarget {
    * @returns {import('./lifecycle.js').HeavyOptions}
    */
   #turns(job, stageId, serves = false) {
-    const wait = (/** @type {import('./lifecycle.js').Why} */ why) => {
+    const wait = (/** @type {import('./lifecycle.js').Why|'tab'} */ why) => {
       job.waiting = why;
       if (job.pace) job.pace.at = 0;
       this.#stage(job, stageId(), { state: 'paused', label: PAUSED[why] });
@@ -1532,7 +1534,7 @@ export class ImportPipeline extends EventTarget {
     return {
       signal: job.ctrl.signal,
       serves,
-      onWait: () => wait('asked'),
+      onWait: (holder) => wait(holder ? 'asked' : 'tab'),
       onPause: wait,
       onGo: () => {
         if (!job.waiting) return;

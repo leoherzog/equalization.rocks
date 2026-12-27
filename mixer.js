@@ -539,16 +539,24 @@ async function onTracks(m, tracks, saved = null) {
  */
 function takeTurn(m, name) {
   const { signal } = m.loading;
+  let dark = false;
   return new Promise((resolve) => {
     const start = () => {
       resolve(!signal.aborted);
-      return signal.aborted ? undefined : new Promise((end) => { m.unpacked = end; });
+      if (signal.aborted) return undefined;
+      if (dark) m.awake = holdAwake(name);
+      return new Promise((end) => { m.unpacked = end; });
     };
     const onWait = (holder) => {
       if (signal.aborted) return;
-      const text = holder ? 'Waiting for the import to pause' : 'Waiting for another tab';
+      const text = holder ? 'Waiting for the import to pause' : 'Waiting for another tab: close it';
       setStatus(m.split ? 'Splitting' : 'Unpacking', text, null);
       announce(text);
+      if (holder) return;
+      // A tab that the phone has stopped can keep the lock for ever, so the screen may go dark.
+      dark = true;
+      m.awake();
+      endPicking();
     };
     // Refused when the session ended meanwhile or the browser blocks the site's storage. Taken away, once it has begun, by
     // another tab that runs Session Musician instead of this one.

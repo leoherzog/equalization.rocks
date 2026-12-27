@@ -325,11 +325,13 @@ export default async ({ page, baseURL, launch, log }) => {
       });
     })), 'a split that rests keeps another tab waiting');
     await page.evaluate(() => window.__fakes.show());
-    await page.waitForFunction(() => document.getElementById('mx-status').textContent === 'Waiting for another tab', null, { timeout: 5000 });
+    await page.waitForFunction(() => document.getElementById('mx-status').textContent === 'Waiting for another tab: close it', null, { timeout: 5000 });
     await page.waitForTimeout(ms);
-    same((await segments()).at(-1), 2, 'the last segment while another tab works');
+    same([(await segments()).at(-1), await page.evaluate(() => window.__fakes.awake())], [2, 0], 'the last segment and the wake locks while another tab works');
+    check(await page.evaluate(() => { const el = document.getElementById('mx-status'); return el.scrollWidth <= el.clientWidth; }), 'the status line is cut while another tab works');
     await page.evaluate(() => window.__otherTab());
     await segment(3);
+    same(await page.evaluate(() => window.__fakes.awake()), 1, 'wake locks when it goes on');
     await page.waitForTimeout(300);
     // A page that the system ends hears nothing: keep the record that `pagehide` would take back.
     const record = await page.evaluate(() => localStorage.getItem('equalization.attempts'));

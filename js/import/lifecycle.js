@@ -35,8 +35,9 @@ const QUIET_MS = 10000;
  *  or go on; a step without it runs to its end once it has begun; drop: give up the model, and with 'end' the worker
  */
 /**
- * @typedef {{ signal: AbortSignal, serves?: boolean, onWait?: () => void, onPause?: (why: Why) => void, onGo?: () => void }} HeavyOptions
- *  serves: the step works for the open song, so an open or playing song does not stop it; onWait: another tool holds the lock
+ * @typedef {{ signal: AbortSignal, serves?: boolean, onWait?: (holder: string|null) => void, onPause?: (why: Why) => void, onGo?: () => void }} HeavyOptions
+ *  serves: the step works for the open song, so an open or playing song does not stop it; onWait: another tool holds the lock, null in
+ *  another tab
  */
 
 /** @param {Promise<any>} promise */
@@ -200,7 +201,7 @@ export class Lifecycle {
       return how === 'pause' ? done : drop(how);
     };
     const wait = (/** @type {string|null} */ holder) => {
-      onWait?.();
+      onWait?.(holder);
       const how = this.#how('asked');
       if (holder === 'import' || how === 'pause' || dropped) return;
       leaving = this.#track(drop(how));
