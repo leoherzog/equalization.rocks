@@ -538,6 +538,13 @@
               <div id="play-right" class="wa-stack wa-gap-l">
                 <wa-card id="mixer-card" hidden>
                   <h3 slot="header" id="mixer-title" class="wa-heading-m">Stems</h3>
+                  <wa-callout id="stems-ready" variant="success" size="s" hidden>
+                    <div class="wa-split wa-gap-s">
+                      <p>The stems are ready.</p>
+                      <wa-button size="s" appearance="accent">Load them</wa-button>
+                    </div>
+                  </wa-callout>
+                  <p id="mix-only-note" class="wa-caption-s" hidden></p>
                   <form id="stems">
                     <wa-scroller>
                       <table class="wa-tabular-nums wa-font-size-s" aria-labelledby="mixer-title">

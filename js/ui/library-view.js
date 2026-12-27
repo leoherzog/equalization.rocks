@@ -2,9 +2,10 @@
 //
 // - Renders `store.library` into `#library-rows` from `#tpl-library-row`, filtered by `#library-filter`
 //   (title or file name). Play → `ctx.services.session.open(songId)` and `#play`; it is disabled, with
-//   the reason in the row, while a job holds the song or the song is not separated yet. Delete →
-//   confirm → cancel the song's jobs (waiting until they have closed their files) → `songs.delete`.
-//   Resume → `importer.continueJob(songId)`, which asks for the original file when `mix.s16` is missing.
+//   the reason in the row, while a job holds the song or the song is not separated yet, but for a song that can
+//   play as the full mix (`mixReady`). Delete → confirm → cancel the song's jobs (waiting until they have closed
+//   their files) → `songs.delete`. Resume, or "Separate anyway" → `importer.continueJob(songId)`, which asks for
+//   the original file when `mix.s16` is missing.
 // - Puts first what waits for a tap (`#library-continue`): "Continue with <title>" while `ctx.services.restore` has a song of
 //   a closed page, files that were not imported yet, and what to do after the page died in an import (§15.3).
 // - Renders `store.imports` (queued, running and failed jobs) into `#import-jobs` from `#tpl-import-job`:
@@ -251,6 +252,16 @@ class LibraryView {
       noteText = NO_ANALYSIS;
       resumable = true;
     }
+    // Before its stems are done, or without them, the song plays as the full mix; without its bars, on a grid that is made up.
+    const canPlay = r.mixReady && !['repair', 'regrid'].includes(job?.kind);
+    const importing = Boolean(job) || r.status === 'importing';
+    const fullMix = canPlay && !playable && (importing || !r.modelId);
+    if (fullMix) {
+      if (!importing && r.error === NO_ANALYSIS) noteText = NO_ANALYSIS;
+      else if (!importing && r.skipped) noteText = 'Not separated.';
+      noteText = `${noteText.replace(/\.?$/, '.')} You can play the full mix.`;
+    }
+    playable ||= canPlay;
     note.textContent = noteText;
     tr.dataset.status = job ? 'importing' : r.status;
 
@@ -289,7 +300,7 @@ class LibraryView {
     }
     const resume = /** @type {any} */ (tr.querySelector('wa-button[data-action="resume"]'));
     resume.hidden = !resumable;
-    setText(resume, noBars ? 'Try again' : 'Resume');
+    setText(resume, noBars ? 'Try again' : fullMix && r.skipped ? 'Separate anyway' : 'Resume');
     if (resume.hidden && resume === document.activeElement) open.focus();
   }
 
@@ -310,7 +321,6 @@ class LibraryView {
 
   /** @param {string} songId */
   async play(songId) {
-    if (this.importer?.busy(songId)) return;
     route('play');
     await /** @type {any} */ (this.ctx.services).session?.open?.(songId);
   }

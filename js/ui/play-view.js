@@ -26,12 +26,16 @@
 //   of 1:54 · B♭m7", with a spoken copy for screen readers; not during the count-in) and to the scrubber's
 //   spoken value ("…, chord B flat minor seven"). The header line under "Play" ends with the detected key
 //   ("· C major"), whatever its confidence.
+// - What a song cannot do is off, with the reason in its description: your part without the stems (`session.mixOnly`);
+//   the cues, the bar steps and the count-in without bars (`session.noBars`), where the readout names the part instead of
+//   the bar.
 // Every action goes through `ctx.services.session`. No DOM access at import time.
 
 import { isCoarse, onCoarseChange } from '../../shared/device.js';
 import { lastInput } from '../../shared/input-mode.js';
 import { EV, emit, on } from '../contracts/events.js';
 import { snapToGrid } from '../engine/planner.js';
+import { NEEDS_STEMS, NO_BARS } from '../play/bare-grid.js';
 import { AUDIO_TEXT, TEMPO_WARN_PCT } from '../play/session.js';
 import { chordAt, chordLane, keyName, spokenNotes } from './chord-names.js';
 import { barBeat, fmtBpm, fmtIsoDuration, fmtTime } from './format.js';
@@ -154,6 +158,8 @@ class PlayView {
     /** wa-button @type {any} */ this.partMute = $('part-mute');
     /** The buttons for fingers: wa-buttons. @type {any[]} */
     this.touchBtns = [...document.querySelectorAll('#cue-play, #bar-steps > *, #quick-keys > *, #tempo-steps > *')];
+    /** What works by bars: wa-buttons. @type {any[]} */
+    this.barBtns = [...document.querySelectorAll('#bar-steps > *, #quick-keys > [data-cue], #cue-buttons [data-cue]')];
     /** wa-button @type {any} */ this.stopBtn = $('stop');
     /** wa-button @type {any} */ this.startBtn = $('to-start');
     this.sectionList = $('section-list');
@@ -382,15 +388,18 @@ class PlayView {
   renderKeys() {
     const { session } = this;
     const { store } = this.ctx;
-    const part = session.instrumentStem;
-    const noPart = !part || session.guideForced;
-    for (const btn of this.touchBtns) {
-      btn.disabled = !session.loaded || (btn === this.partMute && noPart)
+    const noPart = !session.canMutePart || session.guideForced;
+    for (const btn of new Set([...this.touchBtns, ...this.barBtns])) {
+      const why = session.noBars && this.barBtns.includes(btn) ? NO_BARS : session.mixOnly && btn === this.partMute ? NEEDS_STEMS : '';
+      btn.disabled = Boolean(why) || (this.touchBtns.includes(btn) && !session.loaded) || (btn === this.partMute && noPart)
         || (btn.dataset.cue === 'tap-tempo' && Boolean(store.get('follow').enabled));
+      if ((btn.dataset.reason ?? '') === why) continue;
+      btn.dataset.reason = why;
+      void setInnerAria(btn, { 'aria-description': why || null });
     }
     this.press(this.loopHere, store.get('loop').enabled);
     // Pressed while you hear your part.
-    this.press(this.partMute, !noPart && store.get('mix')[part]?.mute === false);
+    this.press(this.partMute, !noPart && store.get('mix')[/** @type {string} */ (session.instrumentStem)]?.mute === false);
   }
 
   /** Show a toggle's state; nothing on no change, since the button would render again. @param {any} btn @param {boolean} on */
@@ -508,7 +517,7 @@ class PlayView {
     if (!this.titleEl || !song) return;
     const meta = [fmtTime(song.durationS ?? grid?.duration ?? 0, 0)];
     if (a?.tempo?.songBpm) meta.push(fmtBpm(a.tempo.songBpm, 0));
-    if (grid) meta.push(`${grid.meter}/4`);
+    if (grid && !this.session.noBars) meta.push(`${grid.meter}/4`);
     const small = document.createElement('small');
     small.textContent = ` · ${meta.join(' · ')}`;
     // The detected key, not gated on key.conf (on real songs a right key can come with a confidence near 0); none
@@ -523,6 +532,7 @@ class PlayView {
     const grid = this.session.grid;
     if (!grid) return;
     const sections = grid.sections;
+    const range = this.session.noBars ? (/** @type {{ start: number, end: number }} */ sec) => `${fmtTime(sec.start, 0)}–${fmtTime(sec.end, 0)}` : barsText;
     /** @type {any[]} */
     const buttons = [];
     const items = sections.map((sec, i) => {
@@ -534,13 +544,13 @@ class PlayView {
       btn.textContent = sec.name;
       const tip = /** @type {HTMLElement} */ (li.querySelector('wa-tooltip'));
       tip.setAttribute('for', btn.id);
-      tip.textContent = barsText(sec);
+      tip.textContent = range(sec);
       buttons.push(btn);
       return li;
     });
     this.sectionList?.replaceChildren(...items);
     // A tooltip is not read with the button: the bar range is its description too.
-    buttons.forEach((btn, i) => { void setInnerAria(btn, { 'aria-description': barsText(sections[i]) }); });
+    buttons.forEach((btn, i) => { void setInnerAria(btn, { 'aria-description': range(sections[i]) }); });
     this.currentSection = -2;
     void this.fillLoopSelects(sections);
     if (this.position) this.position.max = grid.duration;
@@ -610,6 +620,9 @@ class PlayView {
     if (!c) return;
     if (this.countIn) this.countIn.checked = Boolean(c.enabled);
     if (this.countInBars) this.countInBars.value = String(c.bars);
+    const { noBars } = this.session;
+    for (const el of [this.countIn, this.countInBars]) if (el && noBars) el.disabled = true;
+    if (this.countIn) this.countIn.hint = noBars ? NO_BARS : '';
   }
 
   /** @param {{ enabled: boolean, fromSection: number|null, toSection: number|null }} l */
@@ -754,7 +767,7 @@ class PlayView {
     const mp = o.bar === undefined ? grid.musicalPos(x) : { bar: o.bar, beat: o.beat ?? 0 };
     const D = grid.duration;
     const prefix = o.state === 'count-in' ? 'Counting in · ' : '';
-    const pos = barBeat(mp.bar, mp.beat);
+    const pos = this.session.noBars ? grid.section(grid.sectionAt(x)).name : barBeat(mp.bar, mp.beat);
     const chord = chordAt(this.chords, x)?.name ?? null;
     // Not during the count-in: with its prefix and a long symbol the line would wrap at 390 px and move the buttons.
     const shownChord = prefix ? null : chord;
@@ -782,11 +795,12 @@ class PlayView {
     const grid = this.session.grid;
     if (!grid) return spokenTime(x);
     if (this.scrubbing) x = this.landing(x);
-    const bar = grid.musicalPos(x).bar;
+    const { noBars } = this.session;
+    const bar = noBars ? grid.sectionAt(x) : grid.musicalPos(x).bar;
     if (this.playingNow && !this.scrubbing && bar === this.lastBar && this.lastValueText) return this.lastValueText;
     this.lastBar = bar;
     const chord = chordAt(this.chords, x)?.name ?? null;
-    const barText = bar < 0 ? 'Pickup' : `Bar ${bar + 1} of ${grid.nBars}`;
+    const barText = noBars ? grid.section(bar).name : bar < 0 ? 'Pickup' : `Bar ${bar + 1} of ${grid.nBars}`;
     this.lastValueText = `${barText}, ${spokenTime(x)}${chord ? `, chord ${chord.spoken}` : ''}`;
     return this.lastValueText;
   }

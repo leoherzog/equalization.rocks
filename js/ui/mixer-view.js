@@ -22,12 +22,16 @@
 //   synth bass too, the drums stem the percussion (a tambourine 88–97 %), the vocals stem every voice (harmonies
 //   76–93 %). A part that is almost absent from its stem (`partMissing`) gets the empty-part note
 //   instead.
+// - Without its stems (`song.mixOnly`) a song has one row, "Full mix", and `#mix-only-note` says why. Once the stems of the
+//   open song are done, `#stems-ready` offers to load them; nothing loads them by itself.
 // - Level meters read the engine's per-stem analysers in requestAnimationFrame while the Play view shows.
 // The footer's intensity controls belong to the improviser. No DOM access at import time.
 
+import { EV, emit } from '../contracts/events.js';
 import { STEM_LABELS } from '../contracts/stems.js';
 import { MODELS } from '../contracts/models.js';
 import { partMissing, partPresence } from '../contracts/instruments.js';
+import { CANNOT_SPLIT, wasReported } from '../import/pipeline.js';
 import { fmtDb } from './format.js';
 import { onViewChange } from './router.js';
 import { setInnerAria, setText } from './wa.js';
@@ -41,6 +45,17 @@ import { setInnerAria, setText } from './wa.js';
 const METER_MIN_DB = -60;
 /** Text of the forced-mute hint (§2.10). */
 export const FORCED_HINT = 'Muted while following without headphones';
+
+/**
+ * Why a song has no stems, and what works all the same.
+ * @param {{ waiting: boolean, canSplit: boolean, chords: boolean }} o
+ */
+export function mixOnlyText({ waiting, canSplit, chords }) {
+  if (waiting) return 'The stems are not ready yet. Until then the song plays as one full mix, and your part cannot be muted.';
+  const still = chords ? 'You can still loop, slow down and see the chords.' : 'You can still loop and slow down.';
+  return canSplit ? `This song is not separated. ${still} “Separate anyway” under Songs splits it.`
+    : `${CANNOT_SPLIT} ${still} A computer can split it: save the song there as a file and open it here.`;
+}
 
 /** Separation models by the name the Settings dialog uses for them. */
 const MODEL_NAMES = Object.freeze({ htdemucs6s: 'HTDemucs', htdemucs6s_full: 'HTDemucs', scnet4: 'SCNet' });
@@ -151,6 +166,8 @@ class MixerView {
     this.body = $('mixer-rows');
     /** @type {HTMLTemplateElement} */ this.tpl = $('tpl-mixer-row');
     this.view = $('play');
+    this.ready = $('stems-ready');
+    this.note = $('mix-only-note');
   }
 
   mount() {
@@ -164,6 +181,9 @@ class MixerView {
     store.subscribe('transport', () => this.kick());
     settings.subscribe('headphones', () => this.sync());
     settings.subscribe('instrument', () => this.render());
+    store.subscribe('library', () => this.renderMixOnly());
+    store.subscribe('imports', () => this.renderMixOnly());
+    this.ready?.querySelector('wa-button')?.addEventListener('click', () => this.loadStems());
     this.session.addEventListener('closed', () => this.render());
     onViewChange(() => this.kick());
     this.render();
@@ -187,26 +207,54 @@ class MixerView {
       this.rows.clear();
       this.observer.disconnect();
       this.shown.clear();
-      const trs = order.map((stem) => this.buildRow(stem, stem === song.instrumentStem, note));
+      const trs = order.map((stem) => this.buildRow(stem, song.mixOnly ? 'Full mix' : STEM_LABELS[stem] ?? stem, stem === song.instrumentStem, note));
       this.body.replaceChildren(...trs);
       for (const { meter } of this.rows.values()) this.observer.observe(meter);
     }
     this.card.hidden = false;
+    this.renderMixOnly();
     this.sync();
     this.kick();
   }
 
+  /** Why the open song plays as one full mix, or that its stems are ready now. */
+  renderMixOnly() {
+    const { store } = this.ctx;
+    const { importer } = /** @type {any} */ (this.ctx.services);
+    const song = store.get('song');
+    const row = song?.mixOnly && (store.get('library') ?? []).find((/** @type {any} */ r) => r.songId === song.songId);
+    const ready = Boolean(row) && row.status === 'ready' && !importer?.busy(song.songId);
+    if (this.ready) this.ready.hidden = !ready;
+    if (!this.note) return;
+    this.note.hidden = !row || ready;
+    if (row) {
+      setText(this.note, mixOnlyText({
+        waiting: !row.skipped || importer?.busy(song.songId), canSplit: Boolean(importer?.canSplit), chords: !this.session.noBars,
+      }));
+    }
+  }
+
+  async loadStems() {
+    try {
+      await this.session.loadStems();
+      // The button goes with its message.
+      document.getElementById('play-pause')?.focus({ preventScroll: true });
+    } catch (e) {
+      if (!wasReported(e)) emit(this.ctx.bus, EV.ERROR, { message: `Could not load the stems: ${e instanceof Error ? e.message : String(e)}`, fatal: false });
+    }
+  }
+
   /**
    * @param {StemName} stem
+   * @param {string} label
    * @param {boolean} isInstrument
    * @param {string} [noteText] what muting "your part" also mutes (`partNote`)
    */
-  buildRow(stem, isInstrument, noteText = '') {
+  buildRow(stem, label, isInstrument, noteText = '') {
     // importNode, not cloneNode: the row's components are created in this document and upgraded at once, so the
     // properties set below (label, valueFormatter) land on the components themselves.
     const tr = /** @type {HTMLTableRowElement} */ (document.importNode(this.tpl.content, true).firstElementChild);
     tr.dataset.stem = stem;
-    const label = STEM_LABELS[stem] ?? stem;
     const th = /** @type {HTMLElement} */ (tr.querySelector('[data-field="name"]'));
     const name = document.createElement('span');
     name.id = `mix-name-${stem}`;

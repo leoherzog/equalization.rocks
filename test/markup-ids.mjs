@@ -25,7 +25,7 @@ export const IDS = {
     'practice', 'practice-title', 'transport-settings', 'tempo', 'tempo-readout', 'tempo-warning', 'count-in', 'count-in-bars',
     'loop', 'loop-from', 'loop-to', 'tempo-steps', 'grid-tools', 'meter-select', 'grid-uncertain',
     // stems
-    'mixer-card', 'mixer-title', 'stems', 'mixer-rows', 'tpl-mixer-row', 'mixer-footer', 'intensity-follow', 'band-intensity-row',
+    'mixer-card', 'mixer-title', 'stems-ready', 'mix-only-note', 'stems', 'mixer-rows', 'tpl-mixer-row', 'mixer-footer', 'intensity-follow', 'band-intensity-row',
     'band-intensity-label', 'band-intensity', 'improvise',
     // cues
     'cues', 'cues-title', 'cue-play', 'cue-buttons', 'cue-status',
