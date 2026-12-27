@@ -105,7 +105,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 
 - **Do:** Under **Split a song into stems** choose the song of 4 minutes. If the page asks about the 216 MB model, press **Download**. At about 30% close the tab, open the address again, go to **Mixer** and press **Continue the split**.
 - **Expect:** The status counts, for example "Splitting 40%", with the time that is left beside it. After the return it goes on near the number where it was, not at 0. At the end there are six tracks: Drums, Bass, Guitar, Piano, Vocals and Other. The long song is refused with "Songs up to 6 minutes long can be split."
-- **Write down:** the minutes until the end, and the numbers before and after the closed tab. Before iOS 27.3 a tab has the memory for one of the two only. After an import it says "In this version of iOS a tab cannot split a song after an import. Close this tab and open the site again.", and a second split "In this version of iOS a tab can split only once. Close this tab and open the site again." An import after a split ends with "Close this tab and open the site again, then press Resume." Do what the sentence says and go on.
+- **Write down:** the minutes until the end, and the numbers before and after the closed tab. Before iOS 27.3 one tab can import songs or split one song, not both. After an import the Mixer says "In this version of iOS a tab cannot split a song after an import. Close this tab and open the site again.", for a second split "In this version of iOS a tab can split only once. Close this tab and open the site again.", and an import after a split ends with "Close this tab and open the site again, then press Resume." Do what the sentence says and go on.
 
 ### 14. A song file from a computer
 
