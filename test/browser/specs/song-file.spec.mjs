@@ -244,10 +244,13 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
     const before = await files(['songs']);
     for (const [what, name, act] of [['saving', TITLE, () => press(button(songId))], ['opening', path.basename(saved.file), () => open(saved.file)]]) {
       await limit(true);
-      await act();
-      await page.waitForFunction((n) => [...document.querySelectorAll('#alerts > wa-callout')].some((c) => c.dataset.message.startsWith(`“${n}”`)), name, { timeout: 60000 });
-      await noCard();
-      await limit(false);
+      try {
+        await act();
+        await page.waitForFunction((n) => [...document.querySelectorAll('#alerts > wa-callout')].some((c) => c.dataset.message.startsWith(`“${n}”`)), name, { timeout: 60000 });
+        await noCard();
+      } finally {
+        await limit(false);
+      }
       same((await alerts()).filter((m) => m.startsWith(`“${name}”`)), [`“${name}”: Not enough storage: this needs ${size}. Delete a song and try again.`], `the alert after ${what}`);
       same([await files(['songs']), await files(['export'])], [before, {}], `the storage after ${what}`);
     }
