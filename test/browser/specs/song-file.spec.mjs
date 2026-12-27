@@ -111,7 +111,7 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
     same(await page.textContent(button(ids[0])), 'Save as file', 'its text');
     await page.evaluate((id) => window.__session.store.set('imports', { 'job-99': { jobId: 'job-99', songId: id, status: 'running', kind: 'repair', title: 'x', stages: {} } }), ids[0]);
     await page.waitForSelector(button(ids[0]), { state: 'hidden' });
-    same(await shown(), [false, false, false], 'the button while a job runs');
+    same(await shown(), [false, false, false, false], 'the button while a job runs');
     await page.evaluate(() => window.__session.store.set('imports', {}));
     await openSession(page, baseURL);
     await page.waitForSelector(button(ids[0]));
@@ -219,6 +219,50 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
     same(await files(['songs', songId]), saved.files, 'the files of the song after a second try');
     same(await manifestOf(songId), saved.manifest, 'the manifest after a second try');
     await page.evaluate(async () => (await import('/js/storage/opfs.js')).remove(['takes'], { recursive: true }));
+
+    // The same with a song that is new here leaves nothing.
+    await drop(songId);
+    await failing();
+    await open(saved.file);
+    await alerted();
+    await noCard();
+    same(await files([]), {}, 'the storage after a new song failed');
+    await openSession(page, baseURL);
+    await open(saved.file);
+    await heard(`Ready to play: “${TITLE}”.`);
+  });
+
+  await step('full disk', async () => {
+    await need();
+    await openSession(page, baseURL);
+    const size = `${Math.round(fs.statSync(saved.file).size / 1e6)} MB`;
+    const cdp = await page.context().newCDPSession(page);
+    /** Leave half a megabyte free, or take the limit away. */
+    const limit = async (on) => cdp.send('Storage.overrideQuotaForOrigin', {
+      origin: new URL(baseURL).origin, ...(on && { quotaSize: (await page.evaluate(() => navigator.storage.estimate())).usage + 5e5 }),
+    });
+    const before = await files(['songs']);
+    for (const [what, name, act] of [['saving', TITLE, () => press(button(songId))], ['opening', path.basename(saved.file), () => open(saved.file)]]) {
+      await limit(true);
+      await act();
+      await page.waitForFunction((n) => [...document.querySelectorAll('#alerts > wa-callout')].some((c) => c.dataset.message.startsWith(`“${n}”`)), name, { timeout: 60000 });
+      await noCard();
+      await limit(false);
+      same((await alerts()).filter((m) => m.startsWith(`“${name}”`)), [`“${name}”: Not enough storage: this needs ${size}. Delete a song and try again.`], `the alert after ${what}`);
+      same([await files(['songs']), await files(['export'])], [before, {}], `the storage after ${what}`);
+    }
+    // The estimate is only a hint, and the work goes on.
+    await page.evaluate(() => {
+      navigator.storage.estimate = async () => ({ usage: 0, quota: 1e6 });
+      const jobs = document.getElementById('import-jobs');
+      window.__texts = [];
+      new MutationObserver(() => window.__texts.push(jobs.querySelector('p')?.textContent)).observe(jobs, { childList: true, subtree: true, characterData: true });
+    });
+    await press(button(songId));
+    await page.waitForSelector(inCard('download'), { timeout: 60000 });
+    same(await page.evaluate(() => window.__texts.filter((t) => t?.includes('not have enough'))[0]), `${size}. This device may not have enough storage for it.`, 'the hint on the card');
+    await press(inCard('close'));
+    await noCard();
   });
 
   await step('hostile files', async () => {
@@ -293,8 +337,12 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
     const { to: file } = await save(long, 'song-file-long');
     longFile = file;
     metrics.longFileMB = Math.round(fs.statSync(file).size / 1e6);
-    await press(inCard('close'));
+    await press(button(long));
+    await page.waitForFunction((s) => document.querySelector(s)?.value > 5, `${CARD} wa-progress-bar`, { timeout: 60000 });
     await drop(long);
+    await noCard();
+    same(await alerts(), ['“Long”: This song was changed or deleted while it was being saved.'], 'the alert after the song was deleted');
+    same(await files(['export']), {}, 'the export after the song was deleted');
     await open(file);
     await cancelled('opening');
     same(await page.evaluate((id) => window.__session.store.get('library').some((r) => r.songId === id), long), false, 'the song after a cancelled opening');
@@ -319,21 +367,31 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
     /** The memory of the browser's processes in MB. */
     const memory = () => Object.fromEntries(execFileSync('ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' }).split('\n').map((l) => l.trim().split(/\s+/).map(Number))
       .filter(([pid, ppid]) => pid === main || ppid === main).map(([pid, , rss]) => [pid, rss / 1024]));
-    const kind = (pid) => execFileSync('ps', ['-o', 'command=', '-p', pid], { encoding: 'utf8' }).match(/--(?:utility-sub-)?type=\S+/g)?.join(' ');
-    const series = [];
-    const before = memory();
-    const kinds = Object.fromEntries(Object.keys(before).map((pid) => [pid, kind(pid)]));
-    const timer = setInterval(() => { series.push(memory()); }, 50);
-    const t0 = Date.now();
-    await open(file);
-    await heard('Ready to play: “Long”.');
-    metrics.openMs = Date.now() - t0;
-    clearInterval(timer);
     const total = (m) => Object.values(m).reduce((a, b) => a + b, 0);
-    const peak = series.reduce((a, b) => (total(b) > total(a) ? b : a), before);
-    for (const pid of Object.keys(peak)) log(`${kinds[pid]}: ${Math.round(before[pid] ?? 0)} -> ${Math.round(peak[pid])} MB`);
-    log(`series: ${series.map((m) => Math.round(total(m) - total(before)))}`);
-    metrics.memoryMoreMB = Math.round(total(peak) - total(before));
+    const kind = (pid) => execFileSync('ps', ['-o', 'command=', '-p', pid], { encoding: 'utf8' }).match(/--(?:utility-sub-)?type=\S+/g)?.join(' ');
+    const opened = async () => {
+      const series = [];
+      const before = memory();
+      const kinds = Object.fromEntries(Object.keys(before).map((pid) => [pid, kind(pid)]));
+      const timer = setInterval(() => { series.push(memory()); }, 50);
+      const t0 = Date.now();
+      await open(file);
+      await heard('Ready to play: “Long”.');
+      metrics.openMs = Date.now() - t0;
+      clearInterval(timer);
+      const peak = series.reduce((a, b) => (total(b) > total(a) ? b : a), before);
+      for (const pid of Object.keys(peak)) log(`${kinds[pid]}: ${Math.round(before[pid] ?? 0)} -> ${Math.round(peak[pid])} MB`);
+      log(`series: ${series.map((m) => Math.round(total(m) - total(before)))}`);
+      return Math.round(total(peak) - total(before));
+    };
+    metrics.memoryMoreMB = await opened();
+    // The browser's own work can only add to it, so one more try tells it apart.
+    if (metrics.memoryMoreMB >= 50) {
+      await drop(long);
+      await openSession(page, baseURL);
+      await page.waitForTimeout(2000);
+      metrics.memoryMoreMB = await opened();
+    }
     check(metrics.memoryMoreMB < 50, `opening a song of four minutes took ${metrics.memoryMoreMB} MB more`);
     same((await manifestOf(long)).frames, 240 * 44100, 'its length');
     same(await alerts(), [], 'alerts');

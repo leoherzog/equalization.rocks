@@ -16,6 +16,7 @@ const PACKED_AGAIN = 'This song was unpacked and packed again, so it cannot be o
 const DAMAGED = 'This file is incomplete, or it was changed after it was saved.';
 const OTHER_VERSION = 'This file comes from another version of Session Musician.';
 const INCOMPLETE = 'This song cannot be saved because a part of it is missing: play it once, then try again.';
+const CHANGED = 'This song was changed or deleted while it was being saved.';
 
 /** A FileSystemSyncAccessHandle in memory. */
 class Handle {
@@ -223,7 +224,6 @@ describe('saving', () => {
     await assert.rejects(save({ files: new Map(song.files).set('mix.s16', new Uint8Array(4)) }), { message: INCOMPLETE });
     await assert.rejects(save({ analysis: null }), { message: INCOMPLETE });
     await assert.rejects(save({ manifest: { ...song.manifest, separation: { ...song.manifest.separation, status: 'cancelled' } } }), { message: INCOMPLETE });
-  });
     // An import that was cancelled while it looked for the chords.
     await assert.rejects(save({ manifest: { ...song.manifest, analysis: { ...song.manifest.analysis, status: 'stage-a', stageB: 'pending' } } }), { message: INCOMPLETE });
   });
@@ -237,6 +237,7 @@ describe('saving', () => {
       };
       await assert.rejects(writeSongFile(song, open, new Handle()), { name: 'SongFileError', message: CHANGED });
     }
+  });
 
   test('more than 4 GB is refused before a byte is written', async () => {
     const out = new Handle();
@@ -245,10 +246,12 @@ describe('saving', () => {
     assert.equal(out.size, 0);
   });
 
-  test('a full disk is a QuotaExceededError', async () => {
+  test('a full disk is a QuotaExceededError, and the size is known by then', async () => {
     const out = new Handle();
+    const seen = [];
     out.write = () => 0;
-    await assert.rejects(writeSongFile(song, opener(song.files), out), { name: 'QuotaExceededError' });
+    await assert.rejects(writeSongFile(song, opener(song.files), out, { onProgress: (...p) => seen.push(p) }), { name: 'QuotaExceededError' });
+    assert.deepEqual(seen, [[0, saved.length]]);
   });
 
   test('the name of the file', () => {
@@ -308,6 +311,9 @@ describe('a file from elsewhere is refused with one sentence', () => {
       bytes[at] ^= 1;
       await refused(bytes, DAMAGED);
     }
+    const title = Buffer.from(saved);
+    title[title.indexOf('Größe')] = 'g'.charCodeAt(0);
+    await refused(title, DAMAGED);
   });
 
   test('packed again', async () => {

@@ -38,6 +38,7 @@ const PACKED_AGAIN = 'This song was unpacked and packed again, so it cannot be o
 const DAMAGED = 'This file is incomplete, or it was changed after it was saved.';
 const OTHER_VERSION = 'This file comes from another version of Session Musician.';
 const INCOMPLETE = 'This song cannot be saved because a part of it is missing: play it once, then try again.';
+const CHANGED = 'This song was changed or deleted while it was being saved.';
 const TOO_LARGE = 'This song is too large for one file.';
 
 /** What is wrong with a file or a song, as a sentence for the user. */
@@ -209,10 +210,11 @@ function endRecord(entries, bytes, at) {
  * @param {{ manifest: any, analysis: any }} song
  * @param {(file: string) => Promise<Blob>} open a file of the song, named relative to its folder
  * @param {SyncHandle} out
- * @param {{ signal?: AbortSignal, onProgress?: (value: number, max: number) => void, date?: Date }} [o]
+ * @param {{ signal?: AbortSignal, onProgress?: (value: number, max: number) => void }} [o] onProgress: before the first byte, then
+ *   after each block
  * @returns {Promise<number>} bytes
  */
-export async function writeSongFile({ manifest, analysis }, open, out, { signal, onProgress = () => {}, date = new Date() } = {}) {
+export async function writeSongFile({ manifest, analysis }, open, out, { signal, onProgress = () => {} } = {}) {
   const parts = songParts(manifest, analysis);
   if (!parts) throw new SongFileError(INCOMPLETE);
   /** @type {Blob[]} */ const sources = [];
@@ -236,18 +238,24 @@ export async function writeSongFile({ manifest, analysis }, open, out, { signal,
   if (total > MAX_FILE) throw new SongFileError(TOO_LARGE);
 
   const write = (/** @type {Uint8Array} */ bytes, /** @type {number} */ where) => onDisk(() => out.write(bytes, { at: where }), bytes.length);
+  onProgress(0, total);
   onDisk(() => out.truncate(0));
-  for (const [i, e] of entries.entries()) {
-    let to = e.at;
-    for await (const block of isWav(e.name) ? wavBlocks(sources[i]) : blocks(sources[i])) {
-      signal?.throwIfAborted();
-      write(block, to);
-      e.crc = crc32(block, e.crc);
-      to += block.length;
-      onProgress(to, total);
+  try {
+    for (const [i, e] of entries.entries()) {
+      let to = e.at;
+      for await (const block of isWav(e.name) ? wavBlocks(sources[i]) : blocks(sources[i])) {
+        signal?.throwIfAborted();
+        write(block, to);
+        e.crc = crc32(block, e.crc);
+        to += block.length;
+        onProgress(to, total);
+      }
     }
+  } catch (/** @type {any} */ e) {
+    throw ['NotFoundError', 'NotReadableError'].includes(e?.name) ? new SongFileError(CHANGED, e) : e;
   }
   const text = songJson();
+  const date = new Date();
   json.crc = crc32(text);
   write(text, json.at);
   for (const e of all) write(localHeader(e, date), e.at - LOCAL_BYTES - e.name.length);

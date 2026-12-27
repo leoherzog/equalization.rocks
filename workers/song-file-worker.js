@@ -44,6 +44,7 @@ async function read({ file }, { signal, emit }) {
   const { manifest, analysis, parts } = await openSongFile(file);
   const max = parts.reduce((sum, p) => sum + p.bytes, 0);
   let value = 0;
+  emit(EVT.FILE_PROGRESS, { value, max });
   await remove(UNPACKED, { recursive: true });
   try {
     for (const part of parts) {
