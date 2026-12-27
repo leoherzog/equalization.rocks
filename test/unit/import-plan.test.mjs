@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { LIMITS, setDevice } from '../../shared/device.js';
-import { holdPlaying, withHeavyLock } from '../../shared/heavy-lock.js';
+import { heapOwner, holdPlaying, setHeapOwner, withHeavyLock } from '../../shared/heavy-lock.js';
 import { LS, MAX_SONG_SECONDS } from '../../js/contracts/constants.js';
 import { OP } from '../../js/contracts/messages.js';
 import { MODELS } from '../../js/contracts/models.js';
@@ -1023,6 +1023,20 @@ describe('an import on a phone', { concurrency: false }, () => {
     await pause();
     await next.importer.whenIdle();
     assert.equal((await next.songs.get(p.row().songId)).separation.modelId, 'scnet4');
+  });
+
+  test('in Safari before 27.3 only one of the import and the Mixer gives a model its memory in a page', async (t) => {
+    const p = await page({ over: { beforeSafari273: true } });
+    t.after(() => { setDevice(device('low', { beforeSafari273: true })); setHeapOwner(null); setDevice(null); });
+    setHeapOwner('mixer');
+    p.importer.importFile(song());
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.equal(p.job().error, 'Close this tab and open the site again, then press Resume.');
+    assert.deepEqual([p.w.inits, heapOwner()], [[], 'mixer']);
+    setHeapOwner(null);
+    await p.importer.continueJob(p.row().songId);
+    await p.importer.whenIdle();
+    assert.deepEqual([p.row().status, heapOwner()], ['ready', 'import']);
   });
 
   /** Let the page die: what is stored stays as it is now. */

@@ -36,7 +36,7 @@
 import { audioAccept } from '../../shared/accept.js';
 import { clearKills, lastKill } from '../../shared/attempts.js';
 import { getDevice, LIMITS } from '../../shared/device.js';
-import { withHeavyLock } from '../../shared/heavy-lock.js';
+import { heapOwner, setHeapOwner, withHeavyLock } from '../../shared/heavy-lock.js';
 import { LS, SAMPLE_RATE } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 import { MODELS, modelSource } from '../contracts/models.js';
@@ -982,7 +982,9 @@ export class ImportPipeline extends EventTarget {
     if (this.#heapFull) throw new Error(this.#heapFull);
     const { beforeSafari273 } = this.#device;
     const worker = this.#importWorker;
-    if (worker?.closed && beforeSafari273) throw new Error(NEW_TAB);
+    // The other heap may be one of the Mixer.
+    if ((worker?.closed && beforeSafari273) || (threads && heapOwner() === 'mixer')) throw new Error(NEW_TAB);
+    if (threads) setHeapOwner('import');
     if (worker && !worker.closed) {
       this.#threads ??= threads;
       if (beforeSafari273 || !threads || threads === this.#threads) return worker;

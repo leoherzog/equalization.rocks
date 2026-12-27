@@ -5,7 +5,7 @@
 //  - It rests while the page is hidden, and only then another tab can work. After the system ended the page, after a reload and after a lost connection it goes on
 //    at the next segment and gives the same audio. So it does after a full disk.
 //  - It closes a large song that is open in Session Musician, and one that is opened later stops it.
-//  - Before Safari 27.3 a page splits one song. An Android phone says that it is on mobile data and that it is warm.
+//  - Before Safari 27.3 a page splits one song, and none after an import. An Android phone says that it is on mobile data and that it is warm.
 //  - The stems are those of WebGPU, within what ONNX Runtime's two backends differ by.
 //  - A computer without an adapter splits on the processor too, and a phone with too little memory says so.
 //
@@ -458,6 +458,12 @@ export default async ({ page, baseURL, launch, log }) => {
       const p = context.pages()[0] ?? await context.newPage();
       await p.addInitScript(() => { WebAssembly.validate = () => false; });
       await open(p);
+      const heapOf = (who) => p.evaluate(async (w) => (await import('/shared/heavy-lock.js')).setHeapOwner(w), who);
+      await heapOf('import');
+      await pick(p);
+      await p.waitForSelector('#mx-empty wa-callout', { timeout: 10000 });
+      same(await notices(p), ['In this version of iOS a tab cannot split a song after an import. Close this tab and open the site again.'], 'after an import');
+      await heapOf(null);
       await loseEngine(p);
       await split(p);
       await p.waitForSelector(GO_ON, { timeout: 30000 });

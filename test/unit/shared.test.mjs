@@ -778,6 +778,17 @@ describe('heavy-lock.js', () => {
     assert.deepEqual(closed, ['large']);
   });
 
+  test('before Safari 27.3 a page knows whose model has had its memory; elsewhere nobody asks', async () => {
+    const { heapOwner, setHeapOwner } = await load('heavy-lock.js');
+    for (const [name, on] of [['iphone', true], ['windowsTouch', false]]) {
+      setDevice({ ...readDevice(DEVICES[name]), beforeSafari273: on });
+      setHeapOwner('import');
+      assert.equal(heapOwner(), on ? 'import' : null, name);
+      setHeapOwner(null);
+      assert.equal(heapOwner(), null);
+    }
+  });
+
   test('two tools that play', async () => {
     setDevice(readDevice(DEVICES.iphone));
     const { holdPlaying, onPlaying } = await load('heavy-lock.js');
