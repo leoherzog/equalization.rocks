@@ -8,8 +8,9 @@
 //  - "Practise with the full mix" instead of a model, and "Separate anyway" later.
 //  - A song without bars has equal parts, and a phone that cannot split songs says what to do.
 //
-// Seeded songs, and a stand-in for the import worker that writes real files without a model.
+// Seeded songs, and a stand-in for the import worker that writes real files without a model. The last step runs the real one.
 
+import path from 'node:path';
 import { noSidewaysScroll, tap } from '../touch.mjs';
 import { enabled, innerAttr, openSession, openSong, selectView, setChecked, setValue, toggleDetails, wantStep } from '../wa.mjs';
 
@@ -21,6 +22,8 @@ const SEGMENTS = 12;
 const SEGMENT_MS = 250;
 const NEEDS_STEMS = 'This needs the separated song.';
 const NO_BARS = 'The bars of this song are not known.';
+const NO_ANALYSIS = 'This device could not find the bars and chords of this song.';
+const SONGS = process.env.SESSION_TESTSONGS || path.join(process.env.S || path.dirname(process.env.SESSION_PW), 'testsongs');
 
 /** The import worker of the tests. It says on a channel what it ran. */
 const standIn = (base) => `
@@ -104,8 +107,8 @@ export default async ({ page, baseURL, launch, log }) => {
     log(`${name}: ${Date.now() - t0} ms`);
   };
 
-  /** Open Songs with the stand-in and a library of its own songs. */
-  const open = async (p = page) => {
+  /** Open Songs with the stand-in, or null for the real import worker, and a library of its own songs. */
+  const open = async (p = page, importWorker = standIn(baseURL)) => {
     await openSession(p, baseURL);
     await p.evaluate(async (source) => {
       const { setWorkerFactory } = await import('/js/util/worker-pool.js');
@@ -123,7 +126,7 @@ export default async ({ page, baseURL, launch, log }) => {
       new BroadcastChannel('mix-first').onmessage = (e) => { window.__ran.push(e.data); };
       window.__workers = { alive: 0, most: 0 };
       setWorkerFactory((name, url) => {
-        const code = name === 'import' ? source : `await import('${url}');`;
+        const code = name === 'import' && source ? source : `await import('${url}');`;
         const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), { type: 'module', name });
         if (!['import', 'separation', 'analysis'].includes(name)) return worker;
         const w = window.__workers;
@@ -134,18 +137,32 @@ export default async ({ page, baseURL, launch, log }) => {
       });
       window.__edges = [];
       ctx.bus.addEventListener('edge-committed', (e) => window.__edges.push(e.detail.edge.kind));
-    }, standIn(baseURL));
+    }, importWorker);
   };
   const seed = (title, state, p = page) => p.evaluate(async (o) => {
     const { seedSong } = await import('/test/browser/seed.js');
     return seedSong(window.__session, o);
   }, { title, state });
+  /** A song whose analysis ended the page twice. */
+  const seedWithoutBars = async (title, state) => {
+    const id = await seed(title, state);
+    await page.evaluate(async ([songId, error]) => {
+      const { songs, importer } = window.__session.services;
+      await (await import('/js/storage/opfs.js')).remove(songs.paths(songId).analysis);
+      await songs.patch(songId, { analysis: { status: 'failed', stageB: 'failed', error } });
+      await importer.refreshLibrary();
+    }, [id, NO_ANALYSIS]);
+    return id;
+  };
   const text = (selector, p = page) => p.evaluate((s) => document.querySelector(s).textContent.trim(), selector);
   const row = (id) => `#library-rows tr[data-song-id="${id}"]`;
   const rowText = (id, p = page) => p.evaluate((s) => {
     const tr = document.querySelector(s);
     return [tr.querySelector('th').lastElementChild.textContent, ...[...tr.querySelectorAll('wa-button:not([hidden])')].filter((b) => !b.disabled).map((b) => b.textContent.trim())];
   }, row(id));
+  const toSongs = async () => {
+    if (!(await page.evaluate(() => location.hash === '#session/library'))) await selectView(page, 'library');
+  };
   const place = () => page.evaluate(() => {
     const at = window.__session.services.session.position();
     return { x: at.x, state: at.state, bar: at.bar, section: at.section };
@@ -263,7 +280,7 @@ export default async ({ page, baseURL, launch, log }) => {
 
   await step('the chords come first, then the stems of the open song', async () => {
     const id = await seed('Soon a Band', 'stage-a');
-    await selectView(page, 'library');
+    await toSongs();
     same(await rowText(id), ['Import not finished. Resume to finish it.', 'Resume', 'Delete'], 'the row before');
     await page.evaluate(() => { localStorage.setItem('session.rung.v1', 'cpu6'); window.__ran.length = 0; });
     await tap(page, `${row(id)} wa-button[data-action="resume"]`);
@@ -273,6 +290,13 @@ export default async ({ page, baseURL, launch, log }) => {
     await openSong(page, id);
     const open_ = await stems();
     same([open_.rows, open_.ready, /^The stems are not ready yet\./.test(open_.note)], [['Full mix'], false, true], 'the Stems card while the song is separated');
+
+    // A long song lets no job go on beside it, and Play says so.
+    await page.evaluate(async () => { window.__letGo = (await import('/shared/heavy-lock.js')).holdPlaying('session', 80 * 2 ** 20); });
+    await page.waitForFunction(() => /^The stems wait while this song is open\. “Continue the import” under Songs /.test(document.getElementById('mix-only-note').textContent), null, { timeout: 5000 });
+    same(await page.evaluate(() => document.querySelector('#import-jobs wa-button[data-action="go-on"]:not([hidden])')?.textContent), 'Continue the import', 'the button that the note names');
+    await page.evaluate(() => window.__letGo());
+    await page.waitForFunction(() => /^The stems are not ready yet\./.test(document.getElementById('mix-only-note').textContent), null, { timeout: 5000 });
 
     // The song stands: the job goes on beside it. It plays: the worker goes.
     const at = await page.evaluate(() => window.__ran.length);
@@ -324,7 +348,7 @@ export default async ({ page, baseURL, launch, log }) => {
   await step('the full mix instead of a model', async () => {
     const id = await seed('No Model', 'stage-a');
     await page.evaluate(() => localStorage.removeItem('session.rung.v1'));
-    await selectView(page, 'library');
+    await toSongs();
     await tap(page, `${row(id)} wa-button[data-action="resume"]`);
     await page.waitForSelector('#import-jobs [data-field="question"] wa-button', { timeout: 20000 });
     const answers = await page.evaluate(() => [...document.querySelectorAll('#import-jobs [data-field="question"] wa-button')].map((b) => b.textContent.trim().replace(/ \(.*\)/, '')));
@@ -344,16 +368,10 @@ export default async ({ page, baseURL, launch, log }) => {
   });
 
   await step('a song without bars', async () => {
-    const id = await seed('No Bars', 'mix-only');
-    await page.evaluate(async (songId) => {
-      const { songs } = window.__session.services;
-      const { NO_ANALYSIS, songPaths } = await import('/js/storage/song-store.js');
-      const { remove } = await import('/js/storage/opfs.js');
-      await remove(songPaths(songId).analysis);
-      await songs.patch(songId, { analysis: { status: 'failed', stageB: 'failed', error: NO_ANALYSIS } });
-      await songs.refreshLibrary();
-    }, id);
+    const id = await seedWithoutBars('No Bars', 'mix-only');
+    same(await rowText(id), [`${NO_ANALYSIS} You can play the full mix.`, 'Play', 'Try again', 'Delete'], 'the row');
     await openSong(page, id);
+    same((await stems()).note, 'This song is not separated. You can still loop and slow down. “Try again” under Songs looks for its bars and chords.', 'the note');
     same(await page.evaluate(() => [...document.querySelectorAll('#section-list wa-button')].map((b) => b.textContent.trim())), ['Part 1', 'Part 2'], 'the parts');
     same([await text('#play-song-title'), await text('#play-status')], ['No Bars · 0:32', NO_BARS], 'the title and the status');
     check(/^Part 1 · 0:00\.0 of 0:32$/.test(await text('#position-readout')), `the readout: ${await text('#position-readout')}`);
@@ -373,6 +391,20 @@ export default async ({ page, baseURL, launch, log }) => {
     await openSong(page, await seed('With Bars', 'mix-only'));
     same(await page.evaluate(() => [...document.querySelectorAll('#cue-buttons [data-cue], #count-in, #count-in-bars')].filter((el) => el.disabled).length), 0, 'controls that stay off');
     same(await innerAttr(page, '#cue-buttons [data-cue="next"]', 'aria-description'), null, 'the reason that stays');
+  });
+
+  await step('the stems of a song without bars', async () => {
+    const id = await seedWithoutBars('Stems without Bars', 'stage-a');
+    await page.evaluate(() => localStorage.setItem('session.rung.v1', 'cpu6'));
+    await openSong(page, id);
+    await toSongs();
+    await tap(page, `${row(id)} wa-button[data-action="resume"]`);
+    await page.evaluate(() => window.__session.services.importer.whenIdle());
+    await selectView(page, 'play');
+    same(await stems(), { rows: ['Full mix'], note: '', ready: true }, 'the Stems card when the stems are done');
+    await tap(page, '#stems-ready wa-button');
+    await page.waitForFunction(() => window.__session.services.session.loaded && !window.__session.services.session.mixOnly, null, { timeout: 30000 });
+    same([(await stems()).rows.length, await page.evaluate(() => window.__session.services.session.noBars)], [6, true], 'the song with its stems');
   });
 
   await step('a phone that cannot split songs', async () => {
@@ -395,6 +427,41 @@ export default async ({ page, baseURL, launch, log }) => {
         ready: false,
       }, 'the Stems card');
       check(await noSidewaysScroll(p), 'the page scrolls sideways');
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step('real models', async () => {
+    const context = await launch();
+    try {
+      const p = await context.newPage();
+      await open(p, null);
+      const t0 = Date.now();
+      await p.setInputFiles('#song-file', path.join(SONGS, 'short', 'mix.wav'));
+      await p.waitForSelector('#import-jobs [data-field="question"] wa-button', { timeout: 30000 });
+      await tap(p, '#import-jobs wa-button[data-rung="cpu4"]');
+      await p.waitForFunction(() => window.__session.store.get('library')[0]?.mixReady, null, { timeout: 120000 });
+      metrics.realMixS = Math.round((Date.now() - t0) / 1000);
+      const early = await p.evaluate(async () => {
+        const { songs } = window.__session.services;
+        const [r] = window.__session.store.get('library');
+        const a = await songs.loadAnalysis(r.songId);
+        return { id: r.songId, status: r.status, modelId: r.modelId, chords: new Set(a.chords.beatChord).size > 2, jump: Boolean(a.jump), from: a.inputs.stemsModelId, stageB: a.stageB };
+      });
+      const { id, ...mix } = early;
+      same(mix, { status: 'importing', modelId: null, chords: true, jump: true, from: 'mix', stageB: 'pending' }, 'the analysis before the separation');
+      await openSong(p, id);
+      await tap(p, '#loop-here');
+      await tap(p, '#tempo-steps [data-tempo="-5"]');
+      await p.waitForFunction(() => !document.getElementById('stems-ready').hidden, null, { timeout: 180000 });
+      await tap(p, '#stems-ready wa-button');
+      await p.waitForFunction(() => window.__session.services.session.loaded && !window.__session.services.session.mixOnly, null, { timeout: 30000 });
+      same(await p.evaluate(() => {
+        const { session } = window.__session.services;
+        const { inputs, stageB } = session.analysis;
+        return [session.stems.length, inputs.stemsModelId, stageB, window.__session.store.get('loop').enabled, window.__session.store.get('transport').tempoPct, window.__workers.most];
+      }), [4, 'scnet4', 'done', true, 95, 1], 'the song with its stems');
     } finally {
       await context.close();
     }
