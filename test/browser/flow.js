@@ -34,7 +34,8 @@ export async function runFlow() {
       assert(!broken.length, `features that did not load: ${broken.join(', ')}`);
       assert(crossOriginIsolated, 'the page is not isolated');
       // The rule for .wa-cluster is in a sheet that the kit only imports, so it stands for the sheets that index.html links itself.
-      assert(getComputedStyle(document.querySelector('.wa-cluster')).columnGap !== 'normal', 'the kit does not style the page');
+      // It comes from another host than the app and can be later.
+      await until('the style of the kit', 5000, () => getComputedStyle(document.querySelector('.wa-cluster')).columnGap !== 'normal');
       metric('userAgent', navigator.userAgent);
     },
     async seed() {
