@@ -2260,7 +2260,7 @@ A song plays as one full mix (`session.mixOnly`, §2.10) as soon as its bars and
 - **During an import.** The row in Songs has Play from then on. While the full mix is open but stands, the separation goes on beside it, unless the mix takes more than 64 MB (about 6 minutes): then the note in the Stems card says that the stems wait. While it plays, the job waits as for any song (§15.5). The grid tools work meanwhile. When the stems are done, `#stems-ready` in the Stems card offers "Load them". Nothing loads them by itself, because the player may be in the middle of something.
 - **Without a separation.** `separation.status` becomes `'skipped'` when the question is answered with "Practise with the full mix", when `startRung()` gives nothing (§15.3), and when the last rung ran out of memory. The Stems card says why and what still works, and the row in Songs offers "Separate anyway", which starts with `cpu4` where no rung is left; after a closed page or a failed download Resume goes on with it. A skipped song is a finished import: it does not wait in `#library-continue`. An import that finds no chords goes on to the separation; without one it fails with the reason.
 
-**A song as a file.** Only a finished song can be saved: the statuses of its separation and of its analysis are both `done`. After a cancel in the last step of an import the analysis is still `stage-a`; a computer plays such a song and finishes it then, a phone does not play it. `<title>.session.zip` is a ZIP without Zip64 whose entries are stored, so any reader opens it, and one above 4 GB is refused. Six stems and the mix take about 75 MB per minute.
+**A song as a file.** Only a finished song can be saved: the statuses of its separation and of its analysis are both `done`. After a cancel in the last step of an import the analysis is still `stage-a`; Play finishes such a song, on a phone or tablet only when it has the chords from its mix (§2.10). `<title>.session.zip` is a ZIP without Zip64 whose entries are stored, so any reader opens it, and one above 4 GB is refused. Six stems and the mix take about 75 MB per minute.
 
 | Entry | Content |
 |---|---|
@@ -2269,7 +2269,7 @@ A song plays as one full mix (`session.mixOnly`, §2.10) as soon as its bars and
 | `mix.s16.bin` | `mix.s16` as it is; its name keeps it out of the Mixer |
 | `references/<name>.bin` | the follower references (§4.4) |
 
-`beat-logits.f32` is not in it, so a grid edit after opening finds the beats again from `mix.s16` and may download that model. Takes are not in it either.
+`beat-logits.f32` is not in it, so a grid edit after opening finds the beats again from `mix.s16` and may download that model. Takes are not in it either. An `analysis.error` is left out on opening, because it is about the device that saved the song: a song whose chords failed there gets them here.
 
 **Save.** The worker streams the song into `export/<songId>.zip` through a sync access handle, 1 MB at a time, and writes `song.json` and the headers again at the end, when the CRCs are known. The card then offers a download, and on an iPhone or iPad whose `canShare()` takes the file also Share. Chromium answers yes there for a ZIP and refuses it in `share()`, so Android has the download only. Whether Safari on an iPhone shares or downloads 250 MB is not proven on a device. The export goes with "Close", before the same song is saved again, or at the next start. A song that is deleted meanwhile ends the save with a sentence.
 

@@ -353,6 +353,7 @@ export async function openSongFile(file) {
       || listed?.bytes !== e.bytes || listed.crc32 !== hex(e.crc)) throw new SongFileError(DAMAGED);
     parts.push({ name, file: target, bytes: e.bytes, crc: e.crc, at: await dataStart(file, e) });
   }
+  delete manifest.analysis.error; // it is about the device that saved the song: this one tries again
   return { manifest, analysis, parts };
 }
 

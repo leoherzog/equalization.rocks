@@ -270,6 +270,12 @@ describe('opening', () => {
     for (const [file, bytes] of song.files) assert.ok(Buffer.compare(files.get(file), bytes) === 0, file);
   });
 
+  test('what failed on the device that saved the song is tried again', async () => {
+    const analysis = { ...song.manifest.analysis, stageB: 'failed', error: 'This device could not find the bars and chords of this song.' };
+    const { manifest } = await unpack(await save({ manifest: { ...song.manifest, analysis } }));
+    assert.deepEqual(manifest.analysis, { ...song.manifest.analysis, stageB: 'failed' });
+  });
+
   test('takes a file with the same entries from another ZIP writer', async () => {
     assert.equal((await unpack(forged())).size, song.files.size);
     assert.equal((await unpack(zip([...entries].reverse().map((e) => ({ ...e, extra: 'more' })), { comment: 'by hand' }))).size, song.files.size);
