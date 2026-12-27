@@ -4,7 +4,9 @@
 //
 // A phone or tablet (`limits.light`) does one heavy thing at a time, in one worker with one heap: `importPlan()` gives the
 // order, and js/import/lifecycle.js says when a step may run. There the song goes through `mix.s16`, never as floats
-// between threads, and a picked file is first copied to the inbox (js/import/inbox.js).
+// between threads, and a picked file is first copied to the inbox (js/import/inbox.js). There the chords come from the full
+// mix first, so that the song can be played while it is separated, or without its stems when nothing separates it
+// (`separation.status: 'skipped'`).
 //
 // Every job that needs a separation or analysis worker runs from one FIFO queue, one at a time, because
 // each job gets fresh worker instances (ORT fixes its WASM thread count once per worker and WASM memory
@@ -14,7 +16,7 @@
 // - `resume`  (resume): continue a song from `mix.s16` and `progress.json`; the original file is needed
 //             only when `mix.s16` is missing (it is then checked against the song id).
 // - `repair`  (repair): stage B and/or the follower reference of a separated song (SongSession calls it on open).
-// - `regrid`  (regrid): `an/regrid` with the manifest's grid edits.
+// - `regrid`  (regrid): `an/regrid` with the manifest's grid edits; also of a song that plays as one full mix.
 // - `task`    (exclusive): any other worker job (self-tests, benchmarks) that must not overlap an import.
 // Stage B, `an/regrid` and `an/follower-ref` build the follower reference and part rates of one stem, the
 // player's (D28): the job's `stem` when the caller gives one the model has, otherwise the stem of
@@ -47,6 +49,7 @@ import { sha256Hex } from '../storage/hash.js';
 import { isNoFile, missingModels } from '../storage/model-cache.js';
 import * as realOpfs from '../storage/opfs.js';
 import { s16Bytes } from '../storage/pcm-file.js';
+import { NO_ANALYSIS } from '../storage/song-store.js';
 import { freshWorker, getWorker, terminateWorker } from '../util/worker-pool.js';
 import { fmtBpm, fmtBytes, fmtPct } from '../ui/format.js';
 import { checkLength, decodeFile, isAudioFile, pcmFromS16 } from './decode.js';
@@ -104,8 +107,8 @@ const PAUSED = Object.freeze({
   lock: 'Paused', repair: 'Paused for the open song', asked: 'Waiting for the Mixer', playing: 'Paused while you play',
   open: 'Paused while a song is open', hidden: 'Paused in the background',
 });
-const CANNOT_SPLIT = 'This device cannot split songs.';
-export const NO_ANALYSIS = 'This device could not find the bars and chords of this song.';
+export const CANNOT_SPLIT = 'This device cannot split songs.';
+export { NO_ANALYSIS };
 const OUT_OF_MEMORY = 'This device ran out of memory while splitting.';
 const NEW_TAB = 'Close this tab and open the site again, then press Resume.';
 
@@ -155,14 +158,14 @@ export class FileMismatchError extends Error {
 /**
  * The steps of an import, in order; the names are those of the functions in `#runImport`. A desktop separates and analyses
  * side by side in two workers. A device with little memory does one thing after the other, so that all of it fits into
- * the heap of one worker; only a download runs beside stage A.
+ * the heap of one worker; only a download runs beside the analysis.
  * @param {{ tier: import('../../shared/device.js').Tier, needSep: boolean, needA: boolean }} o
  * @returns {string[]}
  */
 export function importPlan({ tier, needSep, needA }) {
   const both = needSep && needA;
   const steps = LIMITS[tier].light
-    ? ['decode', 'ask-download', needA && (both ? 'fetch+stage-a' : 'stage-a'), needSep && 'separate', 'stage-b']
+    ? ['decode', 'ask-download', needA && (both ? 'fetch+stage-a' : 'stage-a'), needSep && 'mix-chords', needSep && 'separate', 'stage-b']
     : ['decode', needSep && 'model', 'analysis-worker', both ? 'separate+stage-a' : needSep ? 'separate' : needA && 'stage-a', 'stage-b'];
   return /** @type {string[]} */ (steps.filter(Boolean));
 }
@@ -185,7 +188,8 @@ export function downloadQuestion({ missing, rung, ways, modelForRung }) {
   if (ways.includes(rung) && !missingBytes(missing, rung, modelForRung)) return null;
   return ways.map((way) => {
     const bytes = missingBytes(missing, way, modelForRung);
-    const label = `${!way ? 'Continue' : way === 'cpu6' ? 'Six stems' : 'Four stems'}${bytes ? ` (${fmtBytes(bytes)})` : ''}`;
+    const name = way === 'cpu6' ? 'Six stems' : way === 'cpu4' ? 'Four stems' : rung ? 'Practise with the full mix' : 'Continue';
+    const label = `${name}${bytes ? ` (${fmtBytes(bytes)})` : ''}`;
     return { rung: way, bytes, label, ...(way === 'cpu4' && { hint: 'Guitar and piano stay together in Other.' }) };
   });
 }
@@ -249,8 +253,10 @@ export const wasReported = (e) => e instanceof Object && reported.has(e);
  * @typedef {{
  *   songId: string, policy: string, mixOk: boolean, manifest: SongManifest|null, frames: number, pcm: Pcm|null, init: any,
  *   rung: SepRung|null, needSep: boolean, needA: boolean, fetched: Promise<void>|null, separated: any, stageB: string|null,
+ *   stop: AbortController, noChords: unknown, skipped: boolean,
  * }} ImportState
- *  mixOk: `mix.s16` was there already; pcm, init: desktop only; rung, fetched: phone or tablet only
+ *  mixOk: `mix.s16` was there already; pcm, init: desktop only. Phone or tablet only: rung; fetched, and stop that ends it;
+ *  noChords: why the full mix gave none; skipped: nothing separates the song
  */
 
 export class ImportPipeline extends EventTarget {
@@ -266,7 +272,7 @@ export class ImportPipeline extends EventTarget {
   /** On a phone or tablet: when a heavy step may run. @type {Lifecycle|null} */ #life = null;
   /** The worker of a phone or tablet. @type {RpcClient|null} */ #importWorker = null;
   /** @type {number|null} */ #threads = null;
-  /** Its heap is full, and this page may not make another one. */ #heapFull = false;
+  /** Its heap is full, and this page may not make another one: what the user reads then. @type {string|null} */ #heapFull = null;
   /** @type {Inbox} */ #inbox;
   /** Files that an earlier page, or a failed import, left in the inbox. @type {Map<string, InboxEntry>} */ #left = new Map();
   /** The song in whose import an earlier page died. @type {{ songId: string, step: string }|null} */ #killed = null;
@@ -313,7 +319,14 @@ export class ImportPipeline extends EventTarget {
     this.#paused = this.#wantPaused();
     ctx.store.subscribe('transport', () => this.#onTransport());
     ctx.settings.subscribe?.('pauseSeparationWhilePlaying', () => this.#onTransport());
-    ctx.settings.subscribe?.('modelPolicy', () => this.#choose(null)); // the newer choice counts
+    ctx.settings.subscribe?.('modelPolicy', () => {
+      // The newer choice counts, also after a death in the separation.
+      this.#choose(null);
+      if (lastKill('import')?.step !== 'separation') return;
+      clearKills('import');
+      if (this.#killed?.step === 'separation') this.#killed = null;
+      this.refreshLibrary();
+    });
     this.#songs.addEventListener?.('change', (/** @type {CustomEvent} */ e) => {
       if (e.detail?.kind === 'patch') this.#scheduleRefresh();
       else this.refreshLibrary();
@@ -333,8 +346,14 @@ export class ImportPipeline extends EventTarget {
     return this.#enqueue(this.#newJob('import', { file, fileName: file.name, title: titleOf(file.name) })).id;
   }
 
+  /** Whether this device can separate songs. */
+  get canSplit() {
+    return !this.#life || this.#rung() !== null;
+  }
+
   /**
-   * Imports that wait for a tap: files in the inbox of a phone or tablet, and songs that are not finished.
+   * Imports that wait for a tap: files in the inbox of a phone or tablet, and songs that are not finished. One that plays as
+   * the full mix, because nothing separates it, is.
    * @returns {{ songId: string|null, inboxId: string|null, title: string, stage: string, killed: string|null, seconds?: number|null, lighter?: boolean }[]}
    *  stage: what comes next; killed: the step in which the page died; lighter: a lighter way to separate is left
    */
@@ -342,7 +361,8 @@ export class ImportPipeline extends EventTarget {
     const files = [...this.#left.values()].filter((e) => ![...this.#jobs.values()].some((j) => j.inbox?.id === e.id && j.status !== 'failed'))
       .map((e) => ({ songId: null, inboxId: e.id, title: titleOf(e.name), stage: 'decode', killed: e.died ? 'decode' : null, seconds: e.seconds }));
     const songs = (this.#ctx.store.get('library') ?? [])
-      .filter((/** @type {any} */ r) => (['failed', 'cancelled', 'incomplete'].includes(r.status) || r.error === NO_ANALYSIS) && !this.busy(r.songId))
+      .filter((/** @type {any} */ r) => (['failed', 'cancelled', 'incomplete'].includes(r.status) || r.error === NO_ANALYSIS)
+        && !(r.skipped && r.mixReady) && !this.busy(r.songId))
       .map((/** @type {any} */ r) => ({
         songId: r.songId, inboxId: null, title: r.title, stage: r.stage, killed: this.#killed?.songId === r.songId ? this.#killed?.step ?? null : null,
         lighter: this.#killed?.songId === r.songId && this.#killed?.step === 'separation' && this.#rung() !== null,
@@ -352,7 +372,8 @@ export class ImportPipeline extends EventTarget {
 
   /**
    * Go on with an import: a file in the inbox, a song that is not finished (with the lighter model after a death in the
-   * separation), or a job that waits because a song is open, which is then closed. Call from a user gesture.
+   * separation) or that was not separated, or a job that waits because a song is open, which is then closed. Call from a
+   * user gesture.
    * @param {string} id songId, inboxId or jobId
    */
   async continueJob(id) {
@@ -373,7 +394,9 @@ export class ImportPipeline extends EventTarget {
       if (m.separation.status === 'done' && m.analysis.error === NO_ANALYSIS) {
         const status = await this.#songs.loadAnalysis(id) ? 'stage-a' : 'none';
         await this.#songs.patch(id, { analysis: { status, stageB: 'pending', error: undefined } });
-      } else if (this.#killed?.songId === id && this.#killed.step === 'separation' && !this.#rung()) clearKills('import');
+      } else if ((m.separation.status === 'skipped' || (this.#killed?.songId === id && this.#killed.step === 'separation')) && !this.#rung()) {
+        clearKills('import');
+      }
       this.#killed = null;
       this.resume(id);
     }
@@ -723,6 +746,10 @@ export class ImportPipeline extends EventTarget {
         const status = await this.#songs.loadAnalysis(song.songId) ? 'done' : 'failed';
         await this.#songs.patch(song.songId, { analysis: { status, stageB: 'failed', error: NO_ANALYSIS } });
       }
+      if (song && kill.step === 'separation' && !this.#rung() && await this.#songs.mixReady(song.songId)) {
+        this.#killed = null;
+        await this.#skip(song.songId);
+      }
     }
   }
 
@@ -773,8 +800,10 @@ export class ImportPipeline extends EventTarget {
     }
     this.#publish(job, 'hash');
     if (isWhole(job)) {
-      // The song and an import do not fit into a phone together.
-      if (this.#life && this.#device.limits.whilePlaying !== 'pause') void this.#closeSong();
+      // The song and an import do not fit into a phone together, but for the full mix of the same song.
+      const open = this.#ctx.store.get('song');
+      if (open?.mixOnly && open.songId === job.songId) this.#life?.goOn();
+      else if (this.#life && this.#device.limits.whilePlaying !== 'pause') void this.#closeSong();
     } else if (job.kind !== 'task') this.#askTurn();
     if (job.songId) this.#scheduleRefresh(0);
     queueMicrotask(() => this.#pump());
@@ -854,8 +883,10 @@ export class ImportPipeline extends EventTarget {
     // Clean up before anything is announced: workers gone, song released, library current.
     if (job === this.#current) await this.#lent;
     this.#terminate(job);
-    // After a death of the page the next import starts in the normal way again, unless this one left out the analysis that died.
-    if (this.#life && isWhole(job) && error === null && !(result.warning === NO_ANALYSIS && lastKill('import')?.step === 'analysis')) clearKills('import');
+    // After a death of the page the next import starts in the normal way again, unless this one left out what died.
+    const left = { analysis: result?.warning === NO_ANALYSIS, separation: result?.skipped, decode: false };
+    const died = lastKill('import')?.step;
+    if (this.#life && isWhole(job) && error === null && !(died && left[died])) clearKills('import');
     this.#release(job);
     if (job.kind !== 'task') await this.refreshLibrary();
     const cancelled = error !== null && job.ctrl.signal.aborted && isAbort(error);
@@ -867,7 +898,7 @@ export class ImportPipeline extends EventTarget {
       this.#drop(job);
       if (job.kind !== 'task') {
         emit(this.#ctx.bus, EV.IMPORT_DONE, { jobId: job.id, songId: job.songId, kind: job.kind, ...result });
-        if (isWhole(job) && result.warning === NO_ANALYSIS && this.#libraryRow(result.songId)?.status !== 'ready') {
+        if (isWhole(job) && result.warning === NO_ANALYSIS && !result.skipped && this.#libraryRow(result.songId)?.status !== 'ready') {
           this.#ctx.announce(`The stems of “${job.title}” are ready, but this device could not find its bars and chords.`);
         } else if (isWhole(job)) this.#ctx.announce(result.warning ? `Ready to play: “${job.title}” (${result.warning}).` : `Ready to play: “${job.title}”.`);
       }
@@ -944,7 +975,7 @@ export class ImportPipeline extends EventTarget {
    * @returns {RpcClient}
    */
   #lightWorker(threads = null) {
-    if (this.#heapFull) throw new Error(`${OUT_OF_MEMORY} ${NEW_TAB} It goes on with the lighter model.`);
+    if (this.#heapFull) throw new Error(this.#heapFull);
     const { beforeSafari273 } = this.#device;
     const worker = this.#importWorker;
     if (worker?.closed && beforeSafari273) throw new Error(NEW_TAB);
@@ -988,7 +1019,8 @@ export class ImportPipeline extends EventTarget {
   #release(job) {
     if (!job.held || !job.songId) return;
     job.held = false;
-    this.#songs.setBusy(job.songId, false);
+    // The beat grid of the open full mix can be rebuilt while the import of that song waits.
+    if (![...this.#jobs.values()].some((j) => j.held && j.songId === job.songId)) this.#songs.setBusy(job.songId, false);
   }
 
   // ---- publishing ------------------------------------------------------------------------------------
@@ -1228,7 +1260,7 @@ export class ImportPipeline extends EventTarget {
       songId, policy, mixOk, manifest, frames: manifest?.frames ?? 0, pcm: null, init: null, rung: null, separated: null,
       needSep: !(mixOk && this.#stemsValid(manifest, policy) && await this.#stemFilesOk(manifest)),
       needA: !(mixOk && await songs.loadAnalysis(songId)),
-      fetched: null, stageB: null,
+      fetched: null, stageB: null, stop: new AbortController(), noChords: null, skipped: false,
     };
     // The page died twice in this analysis. The rest of the song goes on without it.
     const noAnalysis = !!this.#life && s.needSep && manifest?.analysis.error === NO_ANALYSIS;
@@ -1242,12 +1274,14 @@ export class ImportPipeline extends EventTarget {
       separate: () => (this.#life ? this.#separateLight(job, s) : this.#besides(job, [this.#separate(job, s)], s)),
       'stage-a': () => (this.#life ? this.#stageA(job, s) : this.#besides(job, [this.#stageA(job, s)], s)),
       'ask-download': () => this.#askDownload(job, s),
-      'fetch+stage-a': () => this.#stageABesideFetch(job, s),
+      'fetch+stage-a': () => this.#besideFetch(job, s, () => this.#stageA(job, s)),
+      'mix-chords': () => this.#besideFetch(job, s, () => this.#mixChords(job, s)),
       'stage-b': () => this.#stageBIfNeeded(job, s),
     };
     const { tier } = this.#device;
     for (const step of importPlan({ tier, needSep: s.needSep, needA: s.needA && !noAnalysis })) {
-      if (noAnalysis && step === 'stage-b') continue;
+      if (noAnalysis && step === 'mix-chords') continue;
+      if ((noAnalysis || s.skipped) && step === 'stage-b') continue;
       await steps[step]();
       signal.throwIfAborted();
       if (step === 'decode') {
@@ -1268,7 +1302,9 @@ export class ImportPipeline extends EventTarget {
     return {
       songId,
       stageB: s.stageB ?? 'pending',
-      ...(noAnalysis ? { warning: NO_ANALYSIS } : s.stageB === 'failed' ? { warning: 'chords and jump points are missing' } : {}),
+      ...(s.skipped ? { skipped: true } : {}),
+      ...(noAnalysis ? { warning: NO_ANALYSIS } : s.skipped ? { warning: 'full mix only' }
+        : s.stageB === 'failed' ? { warning: 'chords and jump points are missing' } : {}),
       separation: sep ? {
         modelId: sep.modelId, backend: sep.backend, segments: sep.segments, segmentsRun: sep.segmentsRun,
         firstSegment: sep.firstSegment, resumed: sep.resumed, rtf: sep.rtf, seconds: sep.seconds,
@@ -1519,6 +1555,8 @@ export class ImportPipeline extends EventTarget {
    */
   async #askDownload(job, s) {
     if (s.needSep) s.rung = this.#rung();
+    // "Separate anyway" in Songs
+    if (s.needSep && job.kind === 'resume' && s.manifest?.separation.status === 'skipped') s.rung ??= 'cpu4';
     if (!this.#device.limits.askDownload) return;
     const { rung } = s;
     const { modelForRung } = this.#policy;
@@ -1527,11 +1565,14 @@ export class ImportPipeline extends EventTarget {
       ...(s.needA ? ANALYSIS_MODELS : CHORD_MODELS),
     ]);
     const choice = rung && this.#choice();
-    const ways = await this.#waysThatFit(s, missing, !rung ? [null] : choice === 'cpu4' ? [choice] : ['cpu6', 'cpu4']);
+    const small = choice === 'cpu4' || this.#device.tier === 'mini';
+    const ways = await this.#waysThatFit(s, missing, !rung ? [null] : small ? ['cpu4', null] : ['cpu6', 'cpu4', null]);
     const options = downloadQuestion({ missing, rung, ways, modelForRung });
     if (!options || (choice && ways.includes(rung))) return;
-    s.rung = await this.#ask(job, options, rung && !ways.includes('cpu6') ? 'There is not enough storage for six stems.' : '');
-    if (s.rung && ways.length > 1) this.#choose(s.rung);
+    const why = !s.needSep ? '' : !rung ? CANNOT_SPLIT : ways[0] === null ? 'There is not enough storage for the stems.'
+      : !small && !ways.includes('cpu6') ? 'There is not enough storage for six stems.' : '';
+    s.rung = await this.#ask(job, options, why);
+    if (s.rung && ways.includes('cpu6') && ways.includes('cpu4')) this.#choose(s.rung);
   }
 
   /**
@@ -1584,16 +1625,23 @@ export class ImportPipeline extends EventTarget {
     job.question = { text, options };
     this.#stage(job, 'model', { state: 'paused', value: 0, label: 'Waiting for your answer' });
     this.#ctx.announce(`“${job.title}” waits for your answer. ${text}`);
-    // The open song may use the device meanwhile.
+    try {
+      return await this.#idle(job, answer.promise);
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      job.question = null;
+      this.#stage(job, 'model', before);
+    }
+  }
+
+  /** Wait for something that needs little of the device: the open song may use it meanwhile. @template T @param {Job} job @param {Promise<T>} wait */
+  async #idle(job, wait) {
     job.idle = true;
     if (this.#queue.some((j) => j.kind === 'repair' || j.kind === 'regrid')) this.#lend();
     try {
-      return await answer.promise;
+      return await wait;
     } finally {
-      signal.removeEventListener('abort', cancel);
       job.idle = false;
-      job.question = null;
-      this.#stage(job, 'model', before);
     }
   }
 
@@ -1618,23 +1666,58 @@ export class ImportPipeline extends EventTarget {
     this.#stage(job, 'model', { state: 'done', label: `${downloaded ? 'Downloaded' : 'Ready'}: ${modelName(this.#policy.modelForRung(rung))}` });
   }
 
-  /** Stage A with the download of the separation model beside it. @param {Job} job @param {ImportState} s */
-  async #stageABesideFetch(job, s) {
-    const stop = new AbortController();
-    if (s.rung) s.fetched = this.#fetch(job, s.rung, AbortSignal.any([job.ctrl.signal, stop.signal]));
+  /** An analysis step with the download of the separation model beside it. @param {Job} job @param {ImportState} s @param {() => Promise<unknown>} step */
+  async #besideFetch(job, s, step) {
+    if (s.rung) s.fetched ??= this.#fetch(job, s.rung, AbortSignal.any([job.ctrl.signal, s.stop.signal]));
     s.fetched?.catch(() => {}); // the separation reports it
     try {
-      await this.#stageA(job, s);
+      await step();
     } catch (e) {
-      stop.abort();
+      s.stop.abort();
       await s.fetched?.catch(() => {});
       throw e;
     }
   }
 
   /**
+   * The chords, key and jump points of the full mix: with them the song can be played before it is separated. Without them
+   * the separation goes on, and stage B tries again.
+   * @param {Job} job @param {ImportState} s
+   */
+  async #mixChords(job, s) {
+    if ((await this.#songs.loadAnalysis(s.songId))?.chords) return;
+    const { stageB, error } = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(s.songId)), true);
+    s.noChords = error;
+    if (stageB !== 'failed') {
+      await this.refreshLibrary();
+      this.#ctx.announce(`“${job.title}” can be played now, as the full mix.`);
+    }
+    job.stages['analyze-b'] = { state: 'waiting', value: 0, max: 1, label: '' };
+    this.#stage(job, 'model', {});
+  }
+
+  /** Nothing separates the song. @param {string} songId */
+  #skip(songId) {
+    return this.#songs.patch(songId, {
+      separation: { status: 'skipped', modelId: null, modelSha256: null, backend: null, stems: [], segmentsDone: 0, segments: 0, seconds: null, rtf: null, error: undefined },
+    });
+  }
+
+  /**
+   * Wait for the separation model that is downloaded beside the analysis. When only that is left to do, the memory of the
+   * analysis goes.
+   * @param {Job} job @param {Promise<void>} fetched
+   */
+  async #arrival(job, fetched) {
+    const { whilePlaying } = this.#device.limits;
+    const onTheWay = await Promise.race([fetched, true]);
+    if (onTheWay && whilePlaying !== 'pause') await this.#dropModel(/** @type {'release'|'end'} */ (whilePlaying));
+    await this.#idle(job, fetched);
+  }
+
+  /**
    * The separation on a phone or tablet, from `mix.s16` on the disk. When the memory runs out it goes on with the next way of
-   * the ladder: in a new worker, or, where that cannot be had, in a new page.
+   * the ladder: in a new worker, or, where that cannot be had, in a new page. Without a way the song stays one full mix.
    * @param {Job} job @param {ImportState} s
    */
   async #separateLight(job, s) {
@@ -1645,10 +1728,17 @@ export class ImportPipeline extends EventTarget {
     try {
       for (;;) {
         const { rung } = s;
-        if (!rung) throw new Error(CANNOT_SPLIT);
+        if (!rung) {
+          if (!(await this.#songs.mixReady(songId))) throw s.noChords ?? new Error(CANNOT_SPLIT);
+          await this.#skip(songId);
+          s.skipped = true;
+          for (const id of ['model', 'separate']) this.#stage(job, id, { state: 'skipped', label: 'Not separated' });
+          this.#stage(job, 'analyze-b', { state: 'skipped', label: 'From the full mix' });
+          return;
+        }
         const modelId = this.#policy.modelForRung(rung);
         try {
-          await (s.fetched ?? this.#fetch(job, rung));
+          await (s.fetched ? this.#arrival(job, s.fetched) : this.#fetch(job, rung));
           await this.#startsSeparation(s, { modelId, backend: 'wasm' });
           await this.#removeOtherStems(songId, modelId);
           this.#stage(job, 'separate', { state: 'running', value: 0, max: 1, label: 'Starting' });
@@ -1674,7 +1764,7 @@ export class ImportPipeline extends EventTarget {
           if (/** @type {any} */ (e)?.name !== 'LowMemoryError') throw e;
           const next = this.#policy.afterLowMemory(rung, this.#device);
           const spent = /** @type {any} */ (e).workerSpent !== false; // false: only the download was too large for it
-          this.#heapFull = spent && next.needs === 'page';
+          this.#heapFull = spent && next.needs === 'page' ? `${OUT_OF_MEMORY} ${NEW_TAB}${next.rung ? ' It goes on with the lighter model.' : ''}` : null;
           if (spent && !this.#heapFull) this.#endImportWorker(true);
           Object.assign(s, { rung: next.rung, fetched: null });
           job.pace = null;
@@ -1889,34 +1979,35 @@ export class ImportPipeline extends EventTarget {
    * an/stage-b for the job's stem. A failure does not fail the job (playback works; navigation and Follow
    * degrade, §5.1), but for a model file that did not arrive in an import on a phone or tablet: Resume gets it.
    * @param {Job} job @param {SongManifest} m
-   * @returns {Promise<{ stageB: string, followerRef: any }>}
+   * @param {boolean} [mix] from the full mix, before the stems or without them: stage B is still to do then
+   * @returns {Promise<{ stageB: string, followerRef: any, error?: unknown }>}
    */
-  async #stageB(job, m) {
+  async #stageB(job, m, mix = false) {
     const { signal } = job.ctrl;
     const songId = m.songId;
-    const modelId = /** @type {any} */ (m.separation.modelId);
-    const paths = this.#songs.paths(songId);
-    const stem = this.#jobStem(job, modelId);
+    const source = this.#stageBSource(job, m, mix);
+    const done = mix ? { status: 'stage-a', stageB: 'pending' } : { status: 'done', stageB: 'done' };
     job.anStage = 'analyze-b';
     this.#stage(job, 'analyze-b', { state: 'running', value: 0, max: 1, label: '' });
     await this.#songs.patch(songId, { analysis: { stageB: 'running' } });
     try {
-      const r = await this.#analyse(job, OP.AN_STAGE_B, {
-        songId, modelId, stem, stemPaths: paths.stems(modelId), frames: m.frames, dir: paths.analysisDir,
-      }, 'analyze-b');
+      const r = await this.#analyse(job, OP.AN_STAGE_B, { songId, ...source, frames: m.frames, dir: this.#songs.paths(songId).analysisDir }, 'analyze-b');
       await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({
-        analysis: { status: 'done', stageB: 'done', error: undefined },
+        analysis: { ...done, error: undefined },
         followerRefs: mergeFollowerRefs(cur.followerRefs, r?.followerRef ?? null),
       }));
       const key = r?.key ? `${['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][r.key.tonic]} ${r.key.mode}` : '';
       this.#stage(job, 'analyze-b', { state: 'done', label: key ? `Key: ${key}` : '' });
-      return { stageB: 'done', followerRef: r?.followerRef ?? null };
+      return { stageB: done.stageB, followerRef: r?.followerRef ?? null };
     } catch (e) {
       const cancelled = isAbort(e) && signal.aborted;
-      if (cancelled || (this.#life && isWhole(job) && isNoFile(e))) {
+      const over = cancelled || (this.#life && isWhole(job) && isNoFile(e));
+      if (over || mix) {
         await this.#songs.patch(songId, { analysis: { status: 'stage-a', stageB: 'pending' } }).catch(() => {});
         this.#stage(job, 'analyze-b', { state: cancelled ? 'cancelled' : 'failed', label: cancelled ? 'Cancelled' : messageOf(e) });
-        throw e;
+        if (over) throw e;
+        console.warn('import: no chords from the full mix', e);
+        return { stageB: 'failed', followerRef: null, error: e };
       }
       console.warn('import: stage B failed; the song plays without chords and jump points', e);
       await this.#songs.patch(songId, { analysis: { status: 'done', stageB: 'failed', error: messageOf(e) } })
@@ -1931,11 +2022,23 @@ export class ImportPipeline extends EventTarget {
     }
   }
 
+  /**
+   * What the chords, the jump points and the player's reference come from: the stems, or without them the full mix, which
+   * has no part of the player.
+   * @param {Job} job @param {SongManifest} m @param {boolean} mix
+   */
+  #stageBSource(job, m, mix) {
+    const paths = this.#songs.paths(m.songId);
+    if (mix) return { modelId: 'mix', stem: null, stemPaths: { mix: paths.mix } };
+    const modelId = /** @type {any} */ (m.separation.modelId);
+    return { modelId, stem: this.#jobStem(job, modelId), stemPaths: paths.stems(modelId) };
+  }
+
   // ---- repair and regrid -----------------------------------------------------------------------------
 
   /**
-   * Common start of repair/regrid: hold the song, check it is separated, start a 4-thread analysis worker (on a phone or
-   * tablet the import worker does it, `#analyse`).
+   * Common start of repair/regrid: hold the song, check it is separated (a regrid also takes one that plays as the full
+   * mix), start a 4-thread analysis worker (on a phone or tablet the import worker does it, `#analyse`).
    * @param {Job} job
    */
   async #analysisJobStart(job) {
@@ -1945,7 +2048,9 @@ export class ImportPipeline extends EventTarget {
     const m = await this.#songs.get(songId);
     if (!m) throw Object.assign(new Error(`song ${songId} does not exist`), { name: 'NotFoundError' });
     job.title = m.title;
-    if (m.separation.status !== 'done' || !m.separation.modelId) throw new Error('the song is not separated yet; resume its import first');
+    if (m.separation.status !== 'done' && !(job.kind === 'regrid' && await this.#songs.mixReady(songId))) {
+      throw new Error('the song is not separated yet; resume its import first');
+    }
     for (const s of ['hash', 'decode', 'model', 'separate']) this.#stage(job, s, { state: 'skipped', label: 'Not needed' });
     if (!this.#life) {
       job.an = this.#workers.freshWorker('analysis');
@@ -2019,7 +2124,7 @@ export class ImportPipeline extends EventTarget {
     const { signal } = job.ctrl;
     const m = await this.#analysisJobStart(job);
     const songId = m.songId;
-    const modelId = /** @type {any} */ (m.separation.modelId);
+    const mix = m.separation.status !== 'done';
     const paths = this.#songs.paths(songId);
     if (!(await this.#mixOk(m))) throw new NeedsFileError(songId, m.fileName);
     const noBeats = await this.#opfs.fileSize(paths.beatLogits) === null;
@@ -2027,7 +2132,7 @@ export class ImportPipeline extends EventTarget {
     if (noBeats) {
       // No cached logits (stage A never finished): a full stage A with the user's grid edits, then stage B.
       const a = await this.#stageA(job, { songId, manifest: m, pcm: await this.#savedMix(job, m), frames: m.frames });
-      const b = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(songId)));
+      const b = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(songId)), mix);
       this.#stage(job, 'save', { state: 'done', label: '' });
       return { songId, stageB: b.stageB, followerRef: b.followerRef, beats: a.beats.length };
     }
@@ -2038,21 +2143,22 @@ export class ImportPipeline extends EventTarget {
     /** @type {any} */ let r;
     try {
       r = await this.#analyse(job, OP.AN_REGRID, {
-        songId, dir: paths.analysisDir, modelId, stem: this.#jobStem(job, modelId), stemPaths: paths.stems(modelId), frames: m.frames, mixPath: paths.mix, user: m.user,
+        songId, dir: paths.analysisDir, ...this.#stageBSource(job, m, mix), frames: m.frames, mixPath: paths.mix, user: m.user,
       }, null);
     } catch (e) {
       const cancelled = isAbort(e) && signal.aborted;
       this.#stage(job, job.anStage, { state: cancelled ? 'cancelled' : 'failed', label: cancelled ? 'Cancelled' : messageOf(e) });
       throw e;
     }
+    const stageB = mix ? 'pending' : 'done';
     await this.#songs.patch(songId, (/** @type {SongManifest} */ cur) => ({
-      analysis: { status: 'done', stageB: 'done', error: undefined },
+      analysis: { status: mix ? 'stage-a' : 'done', stageB, error: undefined },
       followerRefs: mergeFollowerRefs(cur.followerRefs, r.followerRef ?? null),
     }));
     this.#stage(job, 'analyze-a', { state: 'done', label: `${r.beats?.length ?? 0} beats` });
     this.#stage(job, 'analyze-b', { state: 'done', label: '' });
     this.#stage(job, 'save', { state: 'done', label: '' });
-    return { songId, stageB: 'done', followerRef: r.followerRef ?? null, beats: r.beats?.length ?? 0 };
+    return { songId, stageB, followerRef: r.followerRef ?? null, beats: r.beats?.length ?? 0 };
   }
 }
 

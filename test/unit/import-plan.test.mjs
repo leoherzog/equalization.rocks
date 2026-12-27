@@ -128,8 +128,8 @@ describe('importPlan and downloadQuestion', () => {
     assert.equal(plan('desktop', false, true), 'decode analysis-worker stage-a stage-b');
     assert.equal(plan('desktop', false, false), 'decode analysis-worker stage-b');
     for (const tier of ['mid', 'low', 'mini']) {
-      assert.equal(plan(tier, true, true), 'decode ask-download fetch+stage-a separate stage-b');
-      assert.equal(plan(tier, true, false), 'decode ask-download separate stage-b');
+      assert.equal(plan(tier, true, true), 'decode ask-download fetch+stage-a mix-chords separate stage-b');
+      assert.equal(plan(tier, true, false), 'decode ask-download mix-chords separate stage-b');
       assert.equal(plan(tier, false, true), 'decode ask-download stage-a stage-b');
       assert.equal(plan(tier, false, false), 'decode ask-download stage-b');
     }
@@ -243,7 +243,7 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
     const run = {
       async [OP.SEP_INIT](args) { models = 1; w.inits.push(args); return {}; },
       async [OP.AN_INIT](args) { w.inits.push(args); return {}; },
-      async [OP.SEP_FETCH](args, { onEvent }) { w.hooks.fetch?.(args.rung); onEvent({ phase: 'download', loaded: 1, total: 2 }); await pause(2); return {}; },
+      async [OP.SEP_FETCH](args, { onEvent }) { w.hooks.fetch?.(args.rung); onEvent({ phase: 'download', loaded: 1, total: 2 }); await pause(2); await w.hooks.fetched?.(); return {}; },
       async [OP.SEP_SEPARATE]({ modelId, paths, frames, mixPath }, { signal, onEvent }) {
         assert.equal((await opfs.fileSize(mixPath)), frames * 4);
         assert.equal(models, 1, 'the model is loaded');
@@ -269,12 +269,19 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
         assert.equal((await opfs.fileSize(mixPath)), frames * 4);
         await analyse(w.hooks.stageA, signal);
         await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'pending'));
+        put(songs.paths(songId).beatLogits, 8);
         return { tempo: { songBpm: 120 }, sections: [] };
       },
       async [OP.AN_STAGE_B]({ songId, dir, modelId }, { signal }) {
         await analyse(w.hooks.stageB, signal);
-        await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'done', modelId));
+        await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, modelId === 'mix' ? 'pending' : 'done', modelId));
         return { followerRef: null };
+      },
+      async [OP.AN_REGRID]({ songId, dir, modelId, stem }) {
+        assert.ok(modelId !== 'mix' || stem === null);
+        const a = analysis(songId, modelId === 'mix' ? 'pending' : 'done', modelId);
+        await opfs.writeJson([...dir, 'analysis.json'], a);
+        return { ...a, followerRef: null };
       },
       async [OP.AN_FOLLOWER_REF]({ stem, modelId }) { w.hooks.followerRef?.(); return { followerRef: { sr: 44100, featureVersion: 1, modelId, stem, file: 'x' } }; },
     };
@@ -331,7 +338,8 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
 const FIXTURE = JSON.parse(readFileSync(new URL('../fixtures/analysis-basic.json', import.meta.url), 'utf8'));
 /** An analysis that the song store takes. */
 const analysis = (songId, stageB, modelId = null) => ({
-  ...FIXTURE, songId, stageB, inputs: { ...FIXTURE.inputs, stemsModelId: modelId }, ...(stageB === 'pending' && { chords: null, key: null, jump: null, intensity: null }),
+  ...FIXTURE, songId, stageB, inputs: { ...FIXTURE.inputs, stemsModelId: modelId }, ...(!modelId && { chords: null, key: null, jump: null }),
+  ...(stageB === 'pending' && { intensity: null }),
 });
 const song = (name = 'a.wav', salt = 1) => new File([wavHeader(1), new Uint8Array(400).fill(salt)], name, { type: 'audio/wav' });
 const inbox = (files) => [...files.keys()].filter((f) => f.startsWith('inbox/'));
@@ -351,15 +359,15 @@ describe('an import on a phone', { concurrency: false }, () => {
     p.w.hooks.write = async (path) => { if (path.at(-1) === 'mix.s16') kept = inbox(p.files).length; };
     await finish(p);
     assert.deepEqual(p.w.alerts, []);
-    assert.deepEqual(p.w.ops, ['sep/fetch', 'an/throttle', 'an/init', 'an/stage-a', 'sep/throttle', 'sep/init', 'sep/separate',
-      'an/throttle', 'an/init', 'an/stage-b', 'end']);
+    assert.deepEqual(p.w.ops, ['sep/fetch', 'an/throttle', 'an/init', 'an/stage-a', 'an/throttle', 'an/init', 'an/stage-b',
+      'sep/throttle', 'sep/init', 'sep/separate', 'an/throttle', 'an/init', 'an/stage-b', 'end']);
     assert.equal(p.w.made, 1);
     assert.deepEqual([kept, inbox(p.files).length], [2, 0], 'the file and its JSON, then neither');
     assert.deepEqual(p.w.writes.map((f) => f.split('/').at(0)), ['inbox', 'songs']);
     assert.equal(p.row().status, 'ready');
     assert.equal(p.attempt(), undefined);
     assert.equal(await p.locked(), false);
-    const { profile, rung, numThreads, maxPages } = p.w.inits[1];
+    const { profile, rung, numThreads, maxPages } = p.w.inits[2];
     assert.deepEqual({ profile, rung, numThreads, maxPages }, { profile: 'light', rung: 'cpu6', numThreads: 2, maxPages: 16384 });
     assert.deepEqual(p.w.inits[0], { modelSource: p.w.inits[0].modelSource, numThreads: 2, profile: 'light', maxPages: 16384, beatFrames: 750, linkseg: LIMITS.low.linkseg });
     // The same file again finds everything done.
@@ -373,7 +381,7 @@ describe('an import on a phone', { concurrency: false }, () => {
     await until('the question', () => p.job()?.question);
     assert.deepEqual([p.w.ops, p.attempt()], [[], undefined], 'the decode is over: a page that ends here did not die in it');
     const { options, text } = p.job().question;
-    assert.deepEqual([options.map((o) => o.rung), text], [['cpu6', 'cpu4'], 'Session Musician has to download its models once.']);
+    assert.deepEqual([options.map((o) => o.rung), text], [['cpu6', 'cpu4', null], 'Session Musician has to download its models once.']);
     assert.equal(p.job().status, 'paused', 'the screen may go off');
     p.importer.answer(p.job().jobId, 'cpu4');
     await p.importer.whenIdle();
@@ -427,12 +435,90 @@ describe('an import on a phone', { concurrency: false }, () => {
     const p = await page({ tier: 'mini', missing: ALL });
     p.importer.importFile(song());
     await until('the question', () => p.job()?.question);
-    assert.deepEqual(p.job().question.options.map((o) => o.rung), [null]);
+    const { options, text } = p.job().question;
+    assert.deepEqual([options.map((o) => o.label), text],
+      [['Continue (29 MB)'], 'This device cannot split songs. Session Musician has to download its models once.']);
     p.importer.answer(p.job().jobId, null);
-    await until('the end', () => p.job()?.status === 'failed');
-    assert.equal(p.job().error, 'This device cannot split songs.');
-    assert.ok(await p.songs.loadAnalysis(p.row().songId));
+    await p.importer.whenIdle();
+    const { songId, status, mixReady, skipped } = p.row();
+    assert.deepEqual([status, mixReady, skipped, p.importer.canSplit, p.importer.resumable()], ['incomplete', true, true, false, []]);
+    assert.equal((await p.songs.loadAnalysis(songId)).inputs.stemsModelId, 'mix');
+    assert.equal(p.w.said.at(-1), 'Ready to play: “a” (full mix only).');
     assert.ok(!p.w.ops.includes('sep/fetch') && !p.w.ops.includes('sep/init'));
+  });
+
+  test('"Practise with the full mix": the song is not separated, until the user wants it', async () => {
+    const missing = [...ALL];
+    const p = await page({ missing });
+    p.importer.importFile(song());
+    await until('the question', () => p.job()?.question);
+    assert.equal(p.job().question.options.at(-1).label, 'Practise with the full mix (29 MB)');
+    p.importer.answer(p.job().jobId, null);
+    await p.importer.whenIdle();
+    const { songId } = p.row();
+    const { separation, analysis: a } = await p.songs.get(songId);
+    assert.deepEqual([separation.status, a.status, a.stageB, p.row().mixReady, p.importer.canSplit], ['skipped', 'stage-a', 'pending', true, true]);
+    assert.equal(p.stored.get(LS.rung), undefined, 'the next song is asked for again');
+    // "Separate anyway": the open mix stays open.
+    missing.length = 0;
+    p.store.set('song', { songId, mixOnly: true });
+    const ops = p.w.ops.length;
+    await p.importer.continueJob(songId);
+    await p.importer.whenIdle();
+    assert.deepEqual([p.row().status, p.row().skipped, p.w.closed], ['ready', false, 0]);
+    assert.deepEqual(p.w.ops.slice(ops).filter((op) => /stage|separate/.test(op)), ['sep/separate', 'an/stage-b']);
+    assert.equal((await p.songs.loadAnalysis(songId)).inputs.stemsModelId, 'htdemucs6s');
+  });
+
+  test('the full mix can be played before the separation, and its beat grid rebuilt while the import waits', async () => {
+    const p = await page();
+    p.w.hooks.segment = () => pause(15);
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    assert.deepEqual([p.row().status, p.row().mixReady], ['importing', true]);
+    assert.ok(p.w.said.includes('“a” can be played now, as the full mix.'));
+    const { songId } = p.row();
+    const letGo = holdPlaying('session', 42 * 2 ** 20);
+    await until('segment 3', () => p.w.segments.length === 3); // a small song that is open stops nothing
+    assert.equal(p.w.alive, 1);
+    const r = await p.importer.regrid(songId, { stem: null });
+    assert.deepEqual([r.stageB, (await p.songs.get(songId)).analysis.stageB], ['pending', 'pending']);
+    assert.deepEqual(await p.songs.delete(songId), { ok: false, reason: 'busy' }, 'the import still holds the song');
+    await p.importer.whenIdle();
+    letGo();
+    assert.deepEqual([p.w.segments, p.row().status, (await p.songs.get(songId)).analysis.stageB], [[0, 1, 2, 3, 4, 5], 'ready', 'done']);
+  });
+
+  test('the full mix gives no chords: the separation goes on; without it the import fails with the reason', async () => {
+    const fail = async (o) => {
+      const p = await page(o);
+      p.w.hooks.stageB = () => { p.w.hooks.stageB = null; throw new Error('x'); };
+      p.importer.importFile(song());
+      await until('the end', () => p.w.ops.length && (!p.job() || p.job().status === 'failed'));
+      return p;
+    };
+    const low = await fail();
+    assert.deepEqual([low.row().status, (await low.songs.get(low.row().songId)).analysis.stageB, low.w.alerts], ['ready', 'done', []]);
+    const mini = await fail({ tier: 'mini' });
+    assert.deepEqual([mini.job().error, mini.row().status, mini.row().mixReady], ['x', 'failed', false]);
+    mini.importer.resume(mini.row().songId);
+    await until('the song', () => mini.row().skipped);
+    assert.equal(mini.row().mixReady, true);
+  });
+
+  test('only the download is left: the memory of the analysis goes, and the download goes on in a new worker', async () => {
+    for (const [over, ops] of [[{}, ['sep/release', 'end', 'sep/fetch']], [{ beforeSafari273: true, limits: { ...LIMITS.low, hiddenPauseMs: 0, whilePlaying: 'release' } }, ['sep/release']]]) {
+      const p = await page({ over });
+      const arrived = Promise.withResolvers();
+      p.w.hooks.fetched = () => arrived.promise;
+      p.importer.importFile(song());
+      await until('the end of the analysis', () => p.w.ops.includes('sep/release') && p.w.ops.at(-1) === ops.at(-1));
+      assert.deepEqual(p.w.ops.slice(p.w.ops.indexOf('sep/release')), ops);
+      assert.deepEqual([p.row().mixReady, p.w.alive, p.job().stage], [true, 1, 'model']);
+      arrived.resolve();
+      await p.importer.whenIdle();
+      assert.equal(p.row().status, 'ready');
+    }
   });
 
   test('a hidden page saves its segment and lets the lock go; shown again, the same worker goes on', async () => {
@@ -491,7 +577,7 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual([p.w.runs, p.w.segments.length, await p.locked()], [1, 0, false]);
     p.show('visible');
     await p.importer.whenIdle();
-    assert.deepEqual([p.w.runs, p.w.made, p.row().status], [2 * RUNS, 1, 'ready'], 'no run twice');
+    assert.deepEqual([p.w.runs, p.w.made, p.row().status], [3 * RUNS, 1, 'ready'], 'no run twice');
   });
 
   for (const [name, over] of [['', {}], [', Safari before 27.3', { beforeSafari273: true, limits: { ...LIMITS.low, hiddenPauseMs: 0, whilePlaying: 'release' } }]]) {
@@ -507,7 +593,7 @@ describe('an import on a phone', { concurrency: false }, () => {
       assert.deepEqual([p.w.alive, p.w.ops.at(-1), p.w.runs], over.beforeSafari273 ? [1, 'sep/release', RUNS] : [0, 'end', RUNS]);
       p.store.set('transport', { state: 'stopped' });
       await p.importer.whenIdle();
-      assert.deepEqual([p.w.runs, p.row().status], [2 * RUNS, 'ready']);
+      assert.deepEqual([p.w.runs, p.row().status], [3 * RUNS, 'ready']);
     });
   }
 
@@ -817,9 +903,17 @@ describe('an import on a phone', { concurrency: false }, () => {
     p.w.hooks.segment = () => { throw Object.assign(new Error('low'), { name: 'LowMemoryError' }); };
     p.importer.importFile(song());
     await until('the end', () => p.job()?.status === 'failed');
-    assert.equal(p.job().error, 'This device ran out of memory while splitting. Close this tab and open the site again, then press Resume. '
-      + 'It goes on with the lighter model.');
+    const full = 'This device ran out of memory while splitting. Close this tab and open the site again, then press Resume.';
+    assert.equal(p.job().error, `${full} It goes on with the lighter model.`);
     assert.deepEqual([p.w.made, p.stored.get(LS.rung)], [1, 'cpu4']);
+    // Without a lighter model the song stays one full mix, and a later import does not promise one.
+    const last = await page({ over: { beforeSafari273: true }, stored: new Map([[LS.rung, 'cpu4']]) });
+    last.w.hooks.segment = p.w.hooks.segment;
+    await finish(last);
+    assert.deepEqual([last.row().skipped, last.row().mixReady], [true, true]);
+    last.importer.importFile(song('b.wav', 2));
+    await until('the end', () => last.job()?.status === 'failed');
+    assert.equal(last.job().error, full);
     const next = await page({ over: { beforeSafari273: true }, files: p.files, stored: p.stored });
     next.importer.resume(p.row().songId);
     await pause();
@@ -890,6 +984,35 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.ok(!next.w.ops.includes('an/stage-a'), 'stage A was done');
   });
 
+  test('six stems in Settings after a death with them: they are tried again, at once and for good', async () => {
+    const p = await page();
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    const next = await page(await die(p));
+    const { songId } = next.row();
+    next.set('modelPolicy', 'htdemucs6s');
+    await next.importer.refreshLibrary();
+    assert.deepEqual([next.killed(), next.importer.resumable()[0].killed], [undefined, null]);
+    await next.importer.continueJob(songId);
+    await next.importer.whenIdle();
+    assert.deepEqual([(await next.songs.get(songId)).separation.modelId, next.stored.get(LS.rung)], ['htdemucs6s', undefined]);
+  });
+
+  test('the page dies in the last way to separate: the song stays one full mix, and so does the next one', async () => {
+    const p = await page({ stored: new Map([[LS.rung, 'cpu4']]) });
+    p.importer.importFile(song());
+    await until('segment 1', () => p.w.segments.length === 1);
+    assert.equal(p.attempt().rung, 'cpu4');
+    const next = await page(await die(p));
+    assert.deepEqual([next.row().skipped, next.row().mixReady, next.importer.canSplit, next.importer.resumable()], [true, true, false, []]);
+    await finish(next, song('b.wav', 2));
+    assert.deepEqual([next.w.segments, next.store.get('library').map((r) => r.skipped), next.killed()?.rung], [[], [true, true], 'cpu4']);
+    // "Separate anyway"
+    await next.importer.continueJob(next.row().songId);
+    await next.importer.whenIdle();
+    assert.deepEqual([next.row().status, next.killed(), next.importer.canSplit], ['ready', undefined, true]);
+  });
+
   test('the page dies in the analysis: once more with less, then the song stays without', async () => {
     const p = await page();
     const hang = () => new Promise(() => {});
@@ -942,7 +1065,7 @@ describe('an import on a phone', { concurrency: false }, () => {
     const next = await page(await die(p));
     await next.importer.continueJob(next.row().songId);
     await next.importer.whenIdle();
-    assert.deepEqual(next.w.inits.map((a) => a.numThreads), [1, 2, 2]);
+    assert.deepEqual(next.w.inits.map((a) => a.numThreads), [1, 2, 2, 2]);
     assert.deepEqual([next.w.made, next.w.alive, next.row().status], [2, 0, 'ready']);
   });
 
@@ -987,17 +1110,19 @@ describe('an import on a phone', { concurrency: false }, () => {
     const all = 'Session Musician has to download its models once.';
     // Six stems of a second need 247 MB, four 43 MB.
     const { p, ...four } = await asked({ over, quota: 150e6 });
-    assert.deepEqual(four, { error: undefined, options: ['cpu4'], text: `There is not enough storage for six stems. ${all}` });
+    assert.deepEqual(four, { error: undefined, options: ['cpu4', null], text: `There is not enough storage for six stems. ${all}` });
     p.importer.answer(p.job().jobId, 'cpu4');
     await p.importer.whenIdle();
     assert.deepEqual([(await p.songs.get(p.row().songId)).separation.modelId, p.stored.get(LS.rung)], ['scnet4', undefined], 'no choice to keep');
     const six = new Map([[LS.rung, 'cpu6']]);
-    assert.deepEqual((await asked({ over, quota: 150e6, stored: six })).options, ['cpu4'], 'also with an older answer');
-    assert.deepEqual((await asked({ over, quota: 300e6 })).options, ['cpu6', 'cpu4']);
-    assert.deepEqual((await asked({ over, quota: 30e6 })).error,
-      'Not enough storage: this song needs 43 MB, and 30 MB are free. Delete a song and press Resume.');
-    const safari = await asked({ quota: 30e6 });
-    assert.deepEqual([safari.options, safari.text], [['cpu6', 'cpu4'], all]);
+    assert.deepEqual((await asked({ over, quota: 150e6, stored: six })).options, ['cpu4', null], 'also with an older answer');
+    assert.deepEqual((await asked({ over, quota: 300e6 })).options, ['cpu6', 'cpu4', null]);
+    const mix = await asked({ over, quota: 35e6 });
+    assert.deepEqual([mix.options, mix.text], [[null], `There is not enough storage for the stems. ${all}`]);
+    assert.deepEqual((await asked({ over, quota: 20e6 })).error,
+      'Not enough storage: this song needs 29 MB, and 20 MB are free. Delete a song and press Resume.');
+    const safari = await asked({ quota: 20e6 });
+    assert.deepEqual([safari.options, safari.text], [['cpu6', 'cpu4', null], all]);
   });
 
   test('another tab takes over: the segment is saved, and nothing of the import is removed', async () => {
