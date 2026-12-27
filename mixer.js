@@ -1,14 +1,16 @@
 // Mixer tab: loads a multitrack session into one channel strip per track and plays it with one shared transport.
 // mixer-worker.js unpacks and serves the audio, and each track plays through a `track-player` node from
 // mixer-worklet.js; every node starts on the same context frame, so the tracks stay sample-aligned. A split session
-// instead takes one finished song, which separation-worker.js splits into six stems on the GPU while they play.
-// The last complete session can be opened again with its desk after the tab was closed.
+// instead takes one finished song, which separation-worker.js splits into six stems while they play, on the graphics
+// processor or, where there is none that it can use, on the processor. The last complete session can be opened again with
+// its desk after the tab was closed, and a split on the processor goes on where it was.
 
 import { EFFECTS, makeImpulseResponse, makeDistortionCurve, signedDb } from './effects.js';
 import { activeTab, onRoute } from './tabs.js';
 import { audioAccept, splitAccepted } from './shared/accept.js';
+import { beginAttempt, clearKills, lastKill } from './shared/attempts.js';
 import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from './shared/audio-session.js';
-import { isCoarse } from './shared/device.js';
+import { getDevice, isCoarse } from './shared/device.js';
 import { holdPlaying, withHeavyLock } from './shared/heavy-lock.js';
 import { lastInput } from './shared/input-mode.js';
 import { isSliderDragging } from './shared/touch-sliders.js';
@@ -39,9 +41,10 @@ const SPLIT_ACCEPT = audioAccept({ extra: ['.wave', '.aifc'] });
 const MIX_KEY = 'equalization.mix';
 const DESK_SAVE_MS = 500;
 const PLACE_SAVE_S = 5;
+const { handheld, limits } = getDevice();
 // Bounds main's copies of the decoded song and the separation worker's copy of the whole song. The length is read
-// before the decode too, since decodeAudioData holds the whole song as floats before it reports one.
-const SPLIT_MAX_SECONDS = 15 * 60;
+// before the decode too, since decodeAudioData holds the whole song as floats before it reports one. 0 = no splits.
+const SPLIT_MAX_SECONDS = limits.splitMinutes * 60;
 const SPLIT_MAX_BYTES = 2 ** 30;
 // How long an <audio> element may take to report a song's length before the decode is left to check it.
 const METADATA_TIMEOUT_MS = 3000;
@@ -86,17 +89,14 @@ const TIPS = {
   resplit: 'Choose or drop one finished song to split into stems. The current session closes.',
 };
 
-// Every other reason a split cannot run needs the worker's async adapter probe, so it shows only after a pick.
-const HAS_WEBGPU = 'gpu' in navigator;
-const NO_WEBGPU = 'Splitting a song needs WebGPU, which this browser does not offer. Try a current version of Chrome, Edge, or Safari.';
-if (!HAS_WEBGPU) TIPS.resplit = NO_WEBGPU;
+const LITTLE_MEMORY = 'This device has too little memory to split songs. Split it on a computer and open the ZIP here.';
+const LONGEST = `Songs up to ${limits.splitMinutes} minutes long can be split.`;
+const MOBILE_DATA = ' You are on mobile data.';
+if (!SPLIT_MAX_SECONDS) TIPS.resplit = LITTLE_MEMORY;
 
 // Keyed by the separation worker's error code, plus `crash` for the worker failing outright.
 const SPLIT_ERRORS = {
-  'no-webgpu': 'Splitting a song uses the graphics processor through WebGPU, which this browser does not offer. Try a current version of Chrome, Edge, or Safari.',
   'no-shared-memory': 'This browser blocks a WebAssembly feature that the stem splitter needs on this site. Try a current version of Chrome or Edge.',
-  'no-adapter': 'This browser found no graphics processor it can use for WebGPU, so the song cannot be split here. Turning on hardware acceleration in the browser’s settings may help.',
-  'fallback-adapter': 'This browser only offers a software stand-in for a graphics processor, which is far too slow to split a song.',
   'gpu-limits': 'This graphics processor cannot hold the model’s largest step, so the song cannot be split here.',
   runtime: 'The stem splitter’s engine could not be loaded. Check your connection and try again.',
   download: 'The stem model could not be downloaded from Hugging Face. Check your connection and try again.',
@@ -106,6 +106,12 @@ const SPLIT_ERRORS = {
   nan: 'The graphics processor returned invalid audio, so splitting stopped.',
   failed: 'Splitting stopped because of a graphics processor error.',
   crash: 'The stem splitter stopped unexpectedly. Reload the page and try again.',
+};
+// The same for a split on the processor, where they differ.
+const PROCESSOR_ERRORS = {
+  session: handheld ? LITTLE_MEMORY : 'There was too little memory to split this song. Closing other tabs and apps may free enough.',
+  nan: 'The stem splitter returned invalid audio, so splitting stopped.',
+  failed: 'Splitting stopped because of an error in the stem splitter.',
 };
 
 const percent = (v) => `${v}%`;
@@ -190,10 +196,10 @@ root.innerHTML = `
         </div>
       </div>
       <wa-file-input id="mx-load" label="Load a session" hint="A .zip of WAV or AIFF files, or several audio files." multiple accept="${ACCEPT}">
-        ${dropzoneHtml('Load a session', 'Drop files here or click to browse')}
+        ${dropzoneHtml('Load a session', isCoarse() ? 'Choose files' : 'Drop files here or click to browse')}
       </wa-file-input>
-      <wa-file-input id="mx-split" label="Split a song into stems" hint="${escapeHtml(HAS_WEBGPU ? 'One finished song, split on this device into drums, bass, guitar, piano, vocals, and everything else. The first split downloads a 216 MB model from Hugging Face; your song is never uploaded.' : NO_WEBGPU)}" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}>
-        ${dropzoneHtml('Split a song into stems', 'Drop a file here or click to browse')}
+      <wa-file-input id="mx-split" label="Split a song into stems" hint="${escapeHtml(SPLIT_MAX_SECONDS ? 'One finished song, split on this device into drums, bass, guitar, piano, vocals, and everything else. The first split downloads a 216 MB model from Hugging Face; your song is never uploaded.' : LITTLE_MEMORY)}" accept="${SPLIT_ACCEPT}"${SPLIT_MAX_SECONDS ? '' : ' disabled'}>
+        ${dropzoneHtml('Split a song into stems', isCoarse() ? 'Choose a file' : 'Drop a file here or click to browse')}
       </wa-file-input>
       <div id="mx-empty-notices" aria-live="polite"></div>
     </div>
@@ -224,7 +230,7 @@ root.innerHTML = `
               <span slot="dropzone" class="wa-cluster wa-gap-xs wa-caption-m"><wa-icon name="folder-open"></wa-icon><span>Load another session</span></span>
             </wa-file-input>
             <wa-tooltip id="mx-reload-tip" for="mx-reload">${TIPS.reload}</wa-tooltip>
-            <wa-file-input id="mx-resplit" size="xs" accept="${SPLIT_ACCEPT}"${HAS_WEBGPU ? '' : ' disabled'}>
+            <wa-file-input id="mx-resplit" size="xs" accept="${SPLIT_ACCEPT}"${SPLIT_MAX_SECONDS ? '' : ' disabled'}>
               <span slot="dropzone" class="wa-cluster wa-gap-xs wa-caption-m"><wa-icon name="scissors"></wa-icon><span>Split a song</span></span>
             </wa-file-input>
             <wa-tooltip for="mx-resplit">${TIPS.resplit}</wa-tooltip>
@@ -260,6 +266,8 @@ const stripsEl = document.getElementById('mx-strips');
 const masterSlot = document.getElementById('mx-master');
 const panelEl = document.getElementById('mx-panel');
 const lastEl = document.getElementById('mx-last');
+const reopenButton = document.getElementById('mx-reopen');
+const splitInput = document.getElementById('mx-split');
 
 seek.valueFormatter = clock;
 
@@ -310,7 +318,7 @@ function announce(text) {
 // --- Session ---
 
 let loadId = 0;
-// Counts picks apart from loadId: a split checks the GPU before it opens a session, and only the latest pick goes on.
+// Counts picks apart from loadId: a split checks the device before it opens a session, and only the latest pick goes on.
 let pickId = 0;
 let refusal = null;
 let mix = null;
@@ -371,6 +379,7 @@ function startSession(title) {
 /** Nothing more is unpacked, so the screen may go dark and an import may go on. Idempotent. */
 function endLoad(m) {
   m.awake();
+  m.split?.attempt?.end();
   m.loading.abort();
   m.unpacked?.();
 }
@@ -399,6 +408,7 @@ function teardown() {
   if (!m) return;
   if (m.deskTimer) saveDesk(m);
   endLoad(m);
+  clearTimeout(m.split?.restTimer);
   releasePlay(m);
   m.media?.release();
   m.unwatch?.();
@@ -419,10 +429,12 @@ function teardown() {
 
 function onWorkerMessage(m, msg) {
   if (msg.type === 'tracks') onTracks(m, msg.tracks);
+  else if (msg.type === 'reopened' && msg.half) continueSplit(m, msg);
   else if (msg.type === 'reopened') onTracks(m, msg.tracks, msg.rate);
   else if (msg.type === 'format') onFormat(m, msg.id, msg.channels, msg.frames);
   else if (msg.type === 'progress') onProgress(m, msg);
   else if (msg.type === 'saved') onSaved(m, msg.name);
+  else if (msg.type === 'song') onSong(m, msg);
   else if (msg.type === 'decode') onDecode(m, msg.id, msg.blob);
   else if (msg.type === 'as-wav') m.asWav?.(msg.blob);
   else if (msg.type === 'length') m.songLength?.(msg.seconds);
@@ -492,35 +504,41 @@ async function onTracks(m, tracks, saved = null) {
   }
   offerSplit(m, tracks);
   m.state = 'stopped';
-  // A split runs without the lock, and a reopened session has nothing to unpack.
-  if (m.split || saved) m.worker.postMessage({ type: 'extract', sampleRate: m.rate });
-  else unpack(m);
+  // A split has had its turn since before the decode, and a reopened session has nothing to unpack.
+  const extract = () => m.worker.postMessage({ type: 'extract', sampleRate: m.rate });
+  if (m.split || saved) extract();
+  else {
+    takeTurn(m, 'mixer-load').then((mine) => {
+      if (!mine) return;
+      setStatus('Unpacking', 'Unpacking', null);
+      extract();
+    });
+  }
   scheduleSuspend(m);
   updateTransport();
 }
 
 /**
- * Has the worker unpack the session. On a phone or tablet this first waits for an import of Session Musician to pause,
- * and the import then waits until endLoad().
+ * Waits, on a phone or tablet, for an import of Session Musician to pause. The import then waits until endLoad().
+ * @param {'mixer-load'|'mixer-split'} name
+ * @returns {Promise<boolean>} false when the session ended meanwhile
  */
-function unpack(m) {
+function takeTurn(m, name) {
   const { signal } = m.loading;
-  let begun = false;
-  const start = () => {
-    if (signal.aborted || begun) return undefined;
-    begun = true;
-    setStatus('Unpacking', 'Unpacking', null);
-    m.worker.postMessage({ type: 'extract', sampleRate: m.rate });
-    return new Promise((resolve) => { m.unpacked = resolve; });
-  };
-  const onWait = () => {
-    if (signal.aborted) return;
-    setStatus('Unpacking', 'Waiting for the import to pause', null);
-    announce('Waiting for the import to pause');
-  };
-  // Refused when the session ended meanwhile or the browser blocks the site's storage. Taken away, once it has begun, by
-  // another tab that runs Session Musician instead of this one.
-  withHeavyLock('mixer-load', start, { onWait, signal }).catch(start);
+  return new Promise((resolve) => {
+    const start = () => {
+      resolve(!signal.aborted);
+      return signal.aborted ? undefined : new Promise((end) => { m.unpacked = end; });
+    };
+    const onWait = () => {
+      if (signal.aborted) return;
+      setStatus(m.split ? 'Splitting' : 'Unpacking', 'Waiting for the import to pause', null);
+      announce('Waiting for the import to pause');
+    };
+    // Refused when the session ended meanwhile or the browser blocks the site's storage. Taken away, once it has begun, by
+    // another tab that runs Session Musician instead of this one.
+    withHeavyLock(name, start, { onWait, signal }).catch(start);
+  });
 }
 
 /** Adds a track's stored size, two bytes a sample. A track that the browser decodes tells its length only then. */
@@ -537,7 +555,7 @@ function warnStorage(m) {
 // One loose song was probably meant to be split; splitting is never chosen for the user.
 function offerSplit(m, tracks) {
   const one = m.files?.length === 1 && !/\.zip$/i.test(m.files[0].name);
-  if (!HAS_WEBGPU || !one || tracks.length !== 1 || tracks[0].kind === 'error') return;
+  if (!SPLIT_MAX_SECONDS || !one || tracks.length !== 1 || tracks[0].kind === 'error') return;
   noticesEl.insertAdjacentHTML('beforeend', `
     <wa-callout variant="brand" size="s">
       <wa-icon slot="icon" name="scissors"></wa-icon>
@@ -568,14 +586,16 @@ function onFormat(m, id, channels, frames) {
 
 function onProgress(m, { frontier, done, memory }) {
   Object.assign(m, { frontier, done, memory });
-  if (done) endLoad(m);
   // The split status owns the bar while the song splits. A grown frontier moves the stop at its edge.
   if (m.split) {
+    if (m.desk) seekTo(m, m.desk.place);
+    m.desk = null;
     if (done) endSplit(m);
     if (m.state === 'playing') scheduleAutoStop(m);
     updateTransport();
     return;
   }
+  if (done) endLoad(m);
   // Decode-path strips show their own progress, so the bar hides once every streaming track is unpacked.
   if (done || (m.duration && frontier >= m.duration)) {
     unpackEl.hidden = true;
@@ -680,12 +700,26 @@ for (const input of [document.getElementById('mx-load'), reloadInput]) {
   });
 }
 
-for (const input of [document.getElementById('mx-split'), document.getElementById('mx-resplit')]) {
+// The screen stays on from the tap that opens the picker of a song: iOS can take long to hand the file over.
+let picking = null;
+function endPicking() {
+  picking?.();
+  picking = null;
+}
+
+for (const input of [splitInput, document.getElementById('mx-resplit')]) {
+  input.addEventListener('click', (e) => {
+    const inner = e.composedPath()[0];
+    if (inner.type !== 'file') return;
+    picking ??= holdAwake('file picker');
+    // This event does not leave the component.
+    inner.addEventListener('cancel', endPicking);
+  });
   input.addEventListener('change', () => {
     const file = input.files[0];
     if (!file) return;
     input.files = [];
-    split(file);
+    split(file).finally(endPicking);
   });
 }
 
@@ -767,7 +801,7 @@ function deskChanged(m) {
   if (m.saved) m.deskTimer ||= setTimeout(() => saveDesk(m), DESK_SAVE_MS);
 }
 
-/** The worker has the whole session stored under this name. */
+/** The worker has the whole session stored under this name, or what a split needs to go on. */
 function onSaved(m, name) {
   m.saved = name;
   saveDesk(m);
@@ -779,8 +813,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /**
- * Offers the last mix if its files are still there, and has the files of closed tabs removed. Runs once, when the Mixer
- * first shows.
+ * Offers the last mix, or the split that did not end, if its files are still there, and has the files of closed tabs
+ * removed. Says so when the last split was too much for this device. Runs once, when the Mixer first shows.
  */
 function offerLastMix() {
   const last = lastMix();
@@ -788,14 +822,37 @@ function offerLastMix() {
   worker.onmessage = ({ data }) => {
     worker.terminate();
     // A session may have been loaded meanwhile.
-    if (!data.kept || lastMix()?.name !== last.name) return;
-    document.getElementById('mx-last-title').textContent = last.desk.title;
-    lastEl.hidden = false;
+    if (data.kept && lastMix()?.name === last.name) {
+      document.getElementById('mx-last-title').textContent = last.desk.title;
+      if (data.half) reopenButton.lastChild.textContent = 'Continue the split';
+      lastEl.hidden = false;
+    }
+    if (!mix && lastKill('split')) offerRetry(data.half);
   };
   worker.postMessage({ type: 'clean', keep: last?.name ?? null });
 }
 
-document.getElementById('mx-reopen').addEventListener('click', () => {
+/** Tells that the device ended the page during a split. @param {boolean} half The split can go on. */
+function offerRetry(half) {
+  refusal = notice('warning', LITTLE_MEMORY);
+  addButtons(refusal, 'Try again').then(() => {
+    clearKills('split');
+    refusal.remove();
+    if (half) reopenButton.click();
+    else splitInput.input.click();
+  });
+}
+
+/** Adds buttons to a notice. @returns {Promise<string>} the text of the one that is pressed */
+function addButtons(callout, ...texts) {
+  callout.insertAdjacentHTML('beforeend', `<div class="wa-cluster wa-gap-xs">${texts.map((text) => `
+    <wa-button size="xs" appearance="outlined">${text}</wa-button>`).join('')}</div>`);
+  return new Promise((resolve) => {
+    for (const button of callout.querySelectorAll('wa-button')) button.addEventListener('click', () => resolve(button.textContent.trim()));
+  });
+}
+
+reopenButton.addEventListener('click', () => {
   const last = lastMix();
   if (!last) {
     forgetMix();
@@ -823,42 +880,50 @@ function closeSession() {
 // separation-worker.js splits the song and posts each finished range of stems straight to mixer-worker.js over a
 // MessagePort, which stores them as streaming tracks. Main only decodes the song and relays control messages.
 
+/** How this device splits a song: splitWay() of separation-runtime.js, which a browser too old for it cannot load. */
+async function findWay(options) {
+  let way;
+  try {
+    way = await (await import('./separation-runtime.js')).splitWay(getDevice(), options);
+  } catch (err) {
+    way = { code: 'runtime', detail: err };
+  }
+  if (way.code) console.warn('Stem split refused', way.code, way.detail);
+  return way;
+}
+
 /**
- * Checks the file size and the GPU before the current session closes, and shows why a song is refused.
- * @returns {Promise<boolean>} false too when a newer pick has replaced this one.
+ * Checks the file size and the device before the current session closes, and shows why a song is refused. A phone or tablet
+ * asks before it downloads the model.
+ * @returns {Promise<object|null>} How the song is split, or null, also when a newer pick has replaced this one.
  */
 async function canSplit(file) {
   const pick = ++pickId;
   refusal?.remove();
-  let message = null;
   if (file.size > SPLIT_MAX_BYTES) {
-    message = 'This file is too large to split. Songs up to 15 minutes long can be split.';
-  } else {
-    let gpu;
-    try {
-      gpu = await (await import('./separation-runtime.js')).probe();
-    } catch (err) {
-      gpu = { ok: false, code: 'runtime', detail: err };
-    }
-    if (pick !== pickId) return false;
-    if (!gpu.ok) {
-      console.warn('Stem split refused', gpu.code, gpu.detail);
-      message = SPLIT_ERRORS[gpu.code] ?? SPLIT_ERRORS.failed;
-    }
+    refuse(`This file is too large to split. ${LONGEST}`);
+    return null;
   }
-  if (message) refuse(message);
-  return !message;
+  const way = await findWay();
+  if (pick !== pickId) return null;
+  if (way.code) {
+    refuse(SPLIT_ERRORS[way.code]);
+    return null;
+  }
+  if (!limits.askDownload || await (await import('./separation-model.js')).hasModel()) return pick === pickId ? way : null;
+  if (pick !== pickId) return null;
+  endPicking();
+  const cellular = navigator.connection?.type === 'cellular';
+  refusal = notice('brand', `Splitting a song needs a 216 MB model from Hugging Face. It is downloaded once and stays on this device. Your song is never uploaded.${cellular ? MOBILE_DATA : ''}`, 'cloud-arrow-down');
+  reveal(refusal);
+  const answer = await addButtons(refusal, 'Download', 'Cancel');
+  if (pick !== pickId) return null;
+  refusal.remove();
+  return answer === 'Download' ? way : null;
 }
 
-/**
- * Opens a split session once the song passes canSplit(): decodes it at the model's rate, then connects the separation
- * worker to mixer-worker, which answers with six stem tracks. Playback can start once the first ranges are stored.
- * @param {File} file One finished song.
- */
-async function split(file) {
-  if (!await canSplit(file)) return;
-  const m = startSession(baseName(file));
-  refuseUnread();
+/** Starts the separation worker of a session. */
+function startSplit(m, way, phase, decoding = false) {
   const separator = new Worker('separation-worker.js', { type: 'module' });
   m.separator = separator;
   separator.onmessage = (e) => {
@@ -869,14 +934,39 @@ async function split(file) {
   };
   let supported;
   m.split = {
-    file, phase: 'check', decoding: false, failed: false, stopped: false, caughtUp: false,
+    way, phase, decoding, failed: false, stopped: false, caughtUp: false,
     loaded: 0, total: 0, segment: 0, segments: 0, rate: 0, stems: null, adapter: null,
-    downloadNotice: null, caughtUpNotice: null,
+    downloadNotice: null, caughtUpNotice: null, warmNotice: null,
+    // On the processor: the times of the segments and the time left, the record of the split, and the rest of a hidden page.
+    pace: { at: 0, first: 0, last: [] }, left: '', attempt: null, restTimer: 0,
     supported: new Promise((resolve) => { supported = resolve; }),
   };
   m.split.resolveSupported = supported;
-  separator.postMessage({ type: 'init', ...splitOverrides() });
+  separator.postMessage({ type: 'init', ...way, ...splitOverrides() });
   showSplitStatus(m);
+}
+
+/** Waits for the turn of a split, which lasts until endLoad(). A phone that ends the page during it is remembered. */
+async function splitTurn(m) {
+  if (!await takeTurn(m, 'mixer-split')) return false;
+  if (handheld) m.split.attempt = beginAttempt('split', { step: 'decode' });
+  showSplitStatus(m);
+  return true;
+}
+
+/**
+ * Opens a split session once the song passes canSplit(): decodes it at the model's rate, then connects the separation
+ * worker to mixer-worker, which answers with six stem tracks. Playback can start once the first ranges are stored. On the
+ * processor mixer-worker stores the song first, and onSong() hands it on.
+ * @param {File} file One finished song.
+ */
+async function split(file) {
+  const way = await canSplit(file);
+  if (!way) return;
+  const m = startSession(baseName(file));
+  refuseUnread();
+  startSplit(m, way, way.light ? 'load' : 'check', way.light);
+  if (!await splitTurn(m)) return;
 
   // The length is read while the worker probes the GPU, so a song far too long to split stops before decodeAudioData
   // holds it whole as floats. An estimated length refuses a song only past twice the limit, so a wrong estimate cannot
@@ -884,7 +974,7 @@ async function split(file) {
   const { seconds, exact } = await songSeconds(m, file);
   if (m.id !== loadId || m.split.stopped) return;
   if (seconds !== null && seconds > (exact ? 1 : 2) * SPLIT_MAX_SECONDS) {
-    failSession(m, `Songs up to 15 minutes long can be split. This one is ${clock(seconds)}.`);
+    failSession(m, `${LONGEST} This one is ${clock(seconds)}.`);
     return;
   }
   // The probe runs before any download, so an unusable GPU costs no time and no bandwidth.
@@ -906,13 +996,13 @@ async function split(file) {
     failSession(m, 'This browser cannot read this song’s format.');
     return;
   }
-  const { channels, frames, peak } = song;
+  const { channels, planes, unit, frames, peak } = song;
   if (frames === Infinity) {
-    failSession(m, 'This file is too large to split. Songs up to 15 minutes long can be split.');
+    failSession(m, `This file is too large to split. ${LONGEST}`);
     return;
   }
   if (frames > SPLIT_MAX_SECONDS * rate) {
-    failSession(m, `Songs up to 15 minutes long can be split. This one is ${clock(frames / rate)}.`);
+    failSession(m, `${LONGEST} This one is ${clock(frames / rate)}.`);
     return;
   }
   if (!frames || !peak) {
@@ -924,12 +1014,54 @@ async function split(file) {
     splitFailed(m, 'crash', `Unexpected stem names: ${m.split.stems.join(', ')}`);
     return;
   }
-  const { port1, port2 } = new MessageChannel();
-  m.worker.postMessage({ type: 'split', rate, frames, peak, stems, port: port2 }, [port2]);
-  m.separator.postMessage({ type: 'separate', channels, frames, port: port1 }, [channels[0].buffer, channels[1].buffer, port1]);
+  if (way.light) {
+    m.worker.postMessage({ type: 'split', rate, frames, peak, stems, planes, unit }, [planes.buffer]);
+  } else {
+    const { port1, port2 } = new MessageChannel();
+    m.worker.postMessage({ type: 'split', rate, frames, peak, stems, port: port2 }, [port2]);
+    m.separator.postMessage({ type: 'separate', channels, frames, port: port1 }, [channels[0].buffer, channels[1].buffer, port1]);
+  }
   m.split.decoding = false;
   showSplitStatus(m);
 }
+
+/** Goes on with a split that did not end, from what mixer-worker found of it. */
+async function continueSplit(m, { tracks, rate }) {
+  const way = await findWay({ gpu: false });
+  if (m.id !== loadId) return;
+  if (way.code) {
+    failSession(m, SPLIT_ERRORS[way.code]);
+    return;
+  }
+  startSplit(m, way, 'load');
+  if (await splitTurn(m)) onTracks(m, tracks, rate);
+}
+
+/** mixer-worker hands over the song of a split on the processor, with the checkpoint that it begins at. */
+function onSong(m, { planes, unit, frames, from, port }) {
+  if (!m.separator) return;
+  m.split.attempt?.step('separation', 'cpu6');
+  m.separator.postMessage({ type: 'separate', planes, unit, frames, from, port }, [planes.buffer, from.overlap.buffer, port]);
+  restHidden(m);
+}
+
+/** A phone stops a hidden page, or ends one that works on, so there a split rests after the segment that runs. */
+function restHidden(m) {
+  const s = m.split;
+  clearTimeout(s.restTimer);
+  if (limits.hiddenPauseMs === null || !m.separator) return;
+  const rest = (paused) => {
+    m.separator?.postMessage({ type: 'pause', paused });
+    s.pace.at = 0;
+  };
+  if (!document.hidden) rest(false);
+  else if (limits.hiddenPauseMs === 0) rest(true);
+  else s.restTimer = setTimeout(rest, limits.hiddenPauseMs, true);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (mix?.split) restHidden(mix);
+});
 
 /**
  * The song's length in seconds, read without decoding it: mixer-worker parses a WAV or AIFF header, and any other
@@ -973,7 +1105,7 @@ function mediaSeconds(file) {
 /**
  * Decodes the song at the model's rate and folds it to two finite channels, the way mixer-worker folds tracks.
  * @returns {Promise<{channels: Float32Array[]|null, frames: number, peak: number}|null>} null when the browser cannot
- *   read it. A song too long to split comes back with its length only.
+ *   read it. A song too long to split comes back with its length only, and one for the processor as songPlanes().
  */
 async function decodeMix(m, file) {
   const rate = m.split.rate;
@@ -997,6 +1129,7 @@ async function decodeMix(m, file) {
   const n = buffer.numberOfChannels;
   const frames = buffer.length;
   if (frames > SPLIT_MAX_SECONDS * rate) return { channels: null, frames, peak: 0 };
+  if (m.split.way.light) return songPlanes(buffer);
   const channels = [new Float32Array(frames), new Float32Array(frames)];
   if (n === 1) {
     buffer.copyFromChannel(channels[0], 0);
@@ -1026,6 +1159,32 @@ async function decodeMix(m, file) {
   return { channels, frames, peak };
 }
 
+/**
+ * A decoded song in 16 bits, a quarter of the bytes that decodeMix() needs beside the AudioBuffer: the left channel, then
+ * the right one, in units that bring the peak to full scale. More than two channels fold as there.
+ * @param {AudioBuffer} buffer
+ * @returns {{planes: Int16Array, unit: number, frames: number, peak: number}}
+ */
+export function songPlanes(buffer) {
+  const { length: frames, numberOfChannels: n } = buffer;
+  const sources = Array.from({ length: n }, (_, c) => buffer.getChannelData(c));
+  const sides = n === 1 ? [sources, sources] : [0, 1].map((side) => sources.filter((_, c) => c % 2 === side));
+  const gain = n > 2 ? 1 / Math.sqrt(Math.ceil(n / 2)) : 1;
+  const sample = (side, i) => {
+    let v = 0;
+    for (const source of side) v += source[i];
+    return v - v === 0 ? v * gain : 0;
+  };
+  let peak = 0;
+  for (const side of sides) for (let i = 0; i < frames; i++) peak = Math.max(peak, Math.abs(sample(side, i)));
+  const unit = peak / 32767 || 1;
+  const planes = new Int16Array(frames * 2);
+  sides.forEach((side, c) => {
+    for (let i = 0, q = c * frames; i < frames; i++) planes[q++] = Math.round(sample(side, i) / unit);
+  });
+  return { planes, unit, frames, peak };
+}
+
 function onSeparatorMessage(m, msg) {
   const s = m.split;
   if (s.stopped) return;
@@ -1039,7 +1198,10 @@ function onSeparatorMessage(m, msg) {
       s.downloadNotice ??= notice('brand', 'Downloading the stem model, 216 MB, from Hugging Face. This happens once; the browser keeps it for later splits. Your song stays on this device.', 'cloud-arrow-down');
     } else {
       removeDownloadNotice(s);
-      if (msg.phase === 'separate') Object.assign(s, { segment: msg.segment, segments: msg.segments });
+      if (msg.phase === 'separate') {
+        Object.assign(s, { segment: msg.segment, segments: msg.segments });
+        if (s.way.light) paceSplit(s);
+      }
     }
     showSplitStatus(m);
   } else if (msg.type === 'notice' && msg.code === 'model-not-saved') {
@@ -1050,9 +1212,26 @@ function onSeparatorMessage(m, msg) {
     console.info('Stems split', msg);
     m.separator?.terminate();
     m.separator = null;
+    if (m.done) splitOver(m);
   } else if (msg.type === 'error') {
     splitFailed(m, msg.code, msg.detail);
   }
+}
+
+/** The time left, from the last five segments. A phone that gets warm slows down, and is told so once. */
+function paceSplit(s) {
+  const { pace } = s;
+  const now = performance.now();
+  const ms = pace.at && now - pace.at;
+  pace.at = now;
+  if (ms) {
+    pace.first ||= ms;
+    pace.last = [...pace.last, ms].slice(-5);
+    if (ms > 2 * pace.first) s.warmNotice ??= notice('brand', 'This takes longer now because the device is warm.', 'circle-info');
+  }
+  if (!pace.last.length) return;
+  const seconds = (pace.last.reduce((sum, v) => sum + v, 0) / pace.last.length / 1000) * (s.segments - s.segment);
+  s.left = ` · about ${seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${Math.max(1, Math.round(seconds))} s`} left`;
 }
 
 /**
@@ -1076,7 +1255,7 @@ function showSplitStatus(m) {
   } else if (s.phase === 'separate') {
     phase = 'Splitting';
     value = s.segments ? Math.floor((s.segment / s.segments) * 100) : 0;
-    detail = ` ${value}%`;
+    detail = ` ${value}%${s.left}`;
   }
   unpackEl.hidden = false;
   setStatus(phase, phase + detail, value);
@@ -1093,6 +1272,8 @@ function removeSplitNotices(s) {
   removeDownloadNotice(s);
   s.caughtUpNotice?.remove();
   s.caughtUpNotice = null;
+  s.warmNotice?.remove();
+  s.warmNotice = null;
 }
 
 /** Ends a split with the copy for `code`. Idempotent: only the first failure shows. */
@@ -1104,7 +1285,8 @@ function splitFailed(m, code, detail) {
   s.resolveSupported(false);
   stopSplit(m);
   const kept = m.frontier > 0 ? ' What is already split still plays.' : '';
-  notice('danger', (SPLIT_ERRORS[code] ?? SPLIT_ERRORS.failed) + kept);
+  const errors = s.way.light ? { ...SPLIT_ERRORS, ...PROCESSOR_ERRORS } : SPLIT_ERRORS;
+  notice('danger', (errors[code] ?? errors.failed) + kept);
   updateTransport();
 }
 
@@ -1128,6 +1310,13 @@ function endSplit(m) {
   removeSplitNotices(m.split);
   // A split that stopped early has a notice saying what still plays.
   if (!m.split.stopped) announce('All six stems are ready.');
+  if (!m.separator) splitOver(m);
+}
+
+/** The stems are stored and the separation worker is gone with its memory, so an import may go on. */
+function splitOver(m) {
+  m.split.attempt?.done();
+  endLoad(m);
 }
 
 // Test hook: lets a harness fetch the model or ONNX Runtime's wasm from another URL. The worker still checks the

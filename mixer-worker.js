@@ -3,7 +3,7 @@
 // file system, and serves chunks to each track's AudioWorklet node over that track's own MessagePort. One worker per
 // loaded session, and a short one that clears old files when the Mixer first shows. In a split session the tracks are
 // stems, which separation-worker.js posts here over a MessagePort as it finishes each range of the song. A complete
-// session can be opened again from its files, after the tab was closed.
+// session can be opened again from its files, after the tab was closed, and a split on the processor goes on where it was.
 
 const AUDIO_EXT = /\.(wav|wave|aif|aiff|aifc|flac|mp3|m4a|aac|ogg|oga|opus|qta)$/i;
 const PIECE_SECONDS = 5;
@@ -26,6 +26,8 @@ const HEADROOM = 8;
 // How long `reopen` waits for the page before this one to let go of the files.
 const REOPEN_MS = 2000;
 const REOPEN_RETRY_MS = 100;
+// Written in turn, so that one of them is always whole.
+const CHECKPOINTS = ['a', 'b'];
 const SAMPLE_BYTES = { uint8: 1, int8: 1, int16: 2, int24: 3, int32: 4, float32: 4, float64: 8 };
 
 let tracks = [];
@@ -45,6 +47,10 @@ let reopened = false;
 // A split session's port from the separation worker, and the power-of-two storage scale of its stems.
 let splitPort = null;
 let splitScale = 2;
+// A split on the processor also has the song as { planes, unit, frames, from, stored }, until the separation worker gets it,
+// and then what its checkpoints need: { unit, frames, files }.
+let song = null;
+let half = null;
 
 self.onmessage = ({ data }) => {
   if (data.type === 'open') open(data.files);
@@ -649,11 +655,9 @@ async function extract(sampleRate) {
     progress();
     return;
   }
-  // This removes the last mix, which stays when there is nothing to replace it.
-  if (tracks.some((t) => t.kind !== 'error')) await openStore();
-  rate = sampleRate;
-  blockFrames = Math.round(rate);
-  pieceFrames = PIECE_SECONDS * blockFrames;
+  // This removes the last mix, which stays when there is nothing to replace it. A split that goes on has its store.
+  if (!store && tracks.some((t) => t.kind !== 'error')) await openStore();
+  setRate(sampleRate);
   const streaming = [];
   const decoding = [];
   for (const t of tracks) {
@@ -668,8 +672,15 @@ async function extract(sampleRate) {
   progress();
   // Ranges queue on the port until now, when the store is open and the piece size is known.
   if (splitPort) splitPort.onmessage = ({ data }) => receiveSplit(data);
+  if (song) handSong();
   unpackAll(streaming.filter((t) => !t.split));
   decodeAll(decoding);
+}
+
+function setRate(sampleRate) {
+  rate = sampleRate;
+  blockFrames = Math.round(rate);
+  pieceFrames = PIECE_SECONDS * blockFrames;
 }
 
 /** Stored layout of a streaming track: at most two channels, scaled down where samples can exceed full scale. */
@@ -687,7 +698,6 @@ function storage(t) {
 function stemStorage(t) {
   return {
     k: 1, total: t.frames, streaming: true, inChannels: 2, channels: 2, gain: 1 / splitScale, unit: INT16 * splitScale,
-    stage: null, staged: 0, received: 0,
   };
 }
 
@@ -741,15 +751,18 @@ function hold(name, signal) {
   });
 }
 
+/** The name of a file beside a session's PCM file. */
+const beside = (name, extension) => name.replace(/pcm$/, extension);
+
 /** The index beside a session's PCM file. It is written last, so a session that has one is complete. */
-const indexName = (name) => name.replace(/pcm$/, 'json');
+const indexName = (name) => beside(name, 'json');
 
 /**
  * Removes the files of ended sessions. Only a PCM file's name is a lock, so each `mixer-` file goes with the PCM file
  * that it belongs to.
  * @param {FileSystemDirectoryHandle} root
- * @param {string|null} [keep] The PCM file of a session to spare, if it is complete.
- * @returns {Promise<boolean>} Whether `keep` is there.
+ * @param {string|null} [keep] The PCM file of a session to spare, if it is complete or its split can go on.
+ * @returns {Promise<'whole'|'half'|null>} What is there of `keep`.
  */
 async function removeEnded(root, keep = null) {
   const sessions = new Map();
@@ -758,7 +771,8 @@ async function removeEnded(root, keep = null) {
     const name = key.replace(/\.\w+$/, '.pcm');
     sessions.set(name, [...sessions.get(name) ?? [], key]);
   }
-  const kept = keep !== null && Boolean(sessions.get(keep)?.includes(indexName(keep)));
+  const has = (extension) => keep !== null && Boolean(sessions.get(keep)?.includes(beside(keep, extension)));
+  const kept = has('json') ? 'whole' : has('song') && CHECKPOINTS.some(has) ? 'half' : null;
   if (kept) sessions.delete(keep);
   await Promise.all([...sessions].map(([name, keys]) => navigator.locks.request(name, { ifAvailable: true }, (lock) => (
     lock && Promise.all(keys.map((key) => root.removeEntry(key).catch(() => {})))))));
@@ -767,13 +781,13 @@ async function removeEnded(root, keep = null) {
 
 /** Main asks for this at the start of a page: the files of closed tabs go, except the mix that can be opened again. */
 async function tidy(keep) {
-  let kept = false;
+  let kept = null;
   try {
     kept = await removeEnded(await navigator.storage.getDirectory(), keep);
   } catch {
     // Expected where OPFS is unavailable, as in openStore().
   }
-  postMessage({ type: 'cleaned', kept });
+  postMessage({ type: 'cleaned', kept: kept !== null, half: kept === 'half' });
 }
 
 /**
@@ -799,6 +813,8 @@ async function openStore() {
 async function saveIndex() {
   if (!store || !tracks.some((t) => t.finished)) return;
   if (!reopened) {
+    // A split that is complete needs its song and its checkpoints no more, whether the index can be written or not.
+    half?.files.forEach((file) => file.close());
     const index = {
       v: 1, rate, blockFrames, pieceFrames, bytes: storeEnd,
       tracks: tracks.map(({ name, path, stem, finished, error, channels, total, unit, pieces }) => (
@@ -813,6 +829,7 @@ async function saveIndex() {
       } finally {
         file.close();
       }
+      if (half) await Promise.all(['song', ...CHECKPOINTS].map((extension) => root.removeEntry(beside(storeName, extension)).catch(() => {})));
     } catch (err) {
       console.warn('This mix cannot be opened again', err);
       return;
@@ -822,8 +839,8 @@ async function saveIndex() {
 }
 
 /**
- * Opens a complete session again in place of `open`: its tracks are finished from the start, and `extract` has nothing
- * to unpack.
+ * Opens a session again in place of `open`. The tracks of a complete one are finished from the start, and `extract` has
+ * nothing to unpack. A split that ended early goes on at `extract`, from its last checkpoint.
  * @param {string} name The PCM file's name, from `saved`.
  */
 async function reopen(name) {
@@ -832,17 +849,26 @@ async function reopen(name) {
     const root = await navigator.storage.getDirectory();
     await hold(name, AbortSignal.timeout(REOPEN_MS));
     held = true;
-    const index = JSON.parse(await (await (await root.getFileHandle(indexName(name))).getFile()).text());
+    const read = async (extension) => (await root.getFileHandle(beside(name, extension))).getFile();
+    const index = await read('json').then(async (file) => JSON.parse(await file.text()), () => null);
+    const last = index ?? await lastCheckpoint(read);
     const file = await openAgain(await root.getFileHandle(name));
-    if (file.getSize() < index.bytes) throw new Error('The audio data ends early.');
-    ({ rate, blockFrames, pieceFrames } = index);
-    tracks = index.tracks.map((t, id) => ({
-      ...t, id, kind: t.finished ? 'pcm' : 'error', outDone: t.total ?? 0, failed: !t.finished,
-      queue: [], generation: -Infinity,
-    }));
+    if (file.getSize() < last.bytes) throw new Error('The audio data ends early.');
+    if (index) {
+      ({ rate, blockFrames, pieceFrames } = index);
+      tracks = index.tracks.map((t, id) => ({
+        ...t, id, kind: t.finished ? 'pcm' : 'error', outDone: t.total ?? 0, failed: !t.finished,
+        queue: [], generation: -Infinity,
+      }));
+      reopened = true;
+    } else {
+      const planes = new Int16Array(await (await read('song')).arrayBuffer());
+      if (planes.length !== last.frames * 2) throw new Error('The song ends early.');
+      setRate(last.rate);
+      restoreSplit(last, planes);
+    }
     store = file;
     storeName = name;
-    reopened = true;
   } catch (err) {
     console.warn('The last mix did not open', err);
     // Another tab holds the lock, or the page before this one still has the file.
@@ -854,9 +880,10 @@ async function reopen(name) {
     return;
   }
   postMessage({
-    type: 'reopened', rate, frames: tracks.reduce((longest, t) => Math.max(longest, t.outDone), 0),
+    type: 'reopened', half: !reopened, rate, frames: tracks.reduce((longest, t) => Math.max(longest, t.outDone), 0),
     tracks: tracks.map((t) => ({
-      id: t.id, name: t.name, path: t.path, stem: t.stem, kind: t.kind, rate, channels: t.channels ?? null, frames: t.total ?? null,
+      id: t.id, name: t.name, path: t.path, stem: t.stem, kind: t.kind, rate, channels: t.channels ?? null,
+      frames: t.total ?? t.frames ?? null,
       error: t.error ?? null,
     })),
   });
@@ -874,14 +901,20 @@ async function openAgain(file) {
   }
 }
 
+function writeAll(file, data, at) {
+  if (file.write(data, { at }) !== data.byteLength) throw new DOMException('A write came up short.', 'QuotaExceededError');
+}
+
+/** On a full disk WebKit can throw an InvalidStateError or write less, where others throw a QuotaExceededError. */
+const isFull = (err) => err.name === 'QuotaExceededError' || err.name === 'InvalidStateError';
+
 /** Appends a piece to the session's OPFS file and records its offset, or keeps the piece in memory without OPFS. */
 function storePiece(t, int16, frames) {
   if (store) {
     try {
-      if (store.write(int16, { at: storeEnd }) !== int16.byteLength) throw new DOMException('A write came up short.', 'QuotaExceededError');
+      writeAll(store, int16, storeEnd);
     } catch (err) {
-      // On a full disk WebKit can throw an InvalidStateError or write less, where others throw a QuotaExceededError.
-      if (err.name === 'QuotaExceededError' || err.name === 'InvalidStateError') storageFull(err);
+      if (isFull(err)) storageFull(err);
       else audioLost(err);
       return;
     }
@@ -923,8 +956,8 @@ function closeReader(t) {
 function storageFull(err) {
   if (stopped) return;
   stopStoring();
-  const message = splitPort
-    ? 'The browser ran out of storage space for the split stems, so splitting stopped. What is already split still plays.'
+  const message = isSplit()
+    ? `The browser ran out of storage space for the split stems, so splitting stopped.${storeEnd ? ' What is already split still plays.' : ''}`
     : 'The browser ran out of storage space for unpacked audio, so unpacking stopped. What is already unpacked still plays.';
   postMessage({ type: 'error', id: null, storage: true, message: `${message} (${err.name})` });
   progress(true);
@@ -1099,19 +1132,27 @@ async function songLength(file) {
 // Each stem is a streaming track with k = 1 and a fixed scale, so it gets its format and player at extract and fills
 // in as ranges arrive, the way an unpacking track does. Ranges come in order, the same for every stem.
 
+const isSplit = () => tracks.some((t) => t.split);
+
+const stemTracks = (stems, stemRate, frames) => stems.map(({ name, path, stem }, id) => ({
+  id, name, path, stem, split: true, kind: 'pcm', rate: stemRate, channels: 2, frames,
+  queue: [], generation: -Infinity, pieces: [], outDone: 0, finished: false, failed: false,
+  stage: null, staged: 0, received: 0,
+}));
+
 /**
  * Opens a split session in place of `open`: one 2-channel track per stem, at the song's length and the model's rate.
- * @param {{rate: number, frames: number, peak: number, stems: {name: string, path: string, stem: number}[], port: MessagePort}} msg
- *   `peak` is the song's largest sample, and `stem` is the stem's index in the separation worker's output.
+ * @param {{rate: number, frames: number, peak: number, stems: {name: string, path: string, stem: number}[],
+ *   port?: MessagePort, planes?: Int16Array, unit?: number}} msg
+ *   `peak` is the song's largest sample, and `stem` is the stem's index in the separation worker's output. A split on the
+ *   processor has the song in `planes`, left then right in units of `unit`, in place of `port`.
  */
-function split({ rate: stemRate, frames, peak, stems, port }) {
+function split({ rate: stemRate, frames, peak, stems, port = null, planes, unit }) {
   splitPort = port;
+  if (planes) song = { planes, unit, frames, from: { segment: 0, overlap: new Float32Array(0) }, stored: false };
   // The stems sum to the song, so one can reach about twice the song's peak: 6 dB of headroom above it, at least ×2.
   splitScale = 2 ** Math.max(1, peak > 0 ? Math.ceil(Math.log2(peak)) + 1 : 1);
-  tracks = stems.map((s, id) => ({
-    id, name: s.name, path: s.path, stem: s.stem, split: true, kind: 'pcm', rate: stemRate, channels: 2, frames,
-    queue: [], generation: -Infinity, pieces: [], outDone: 0, finished: false, failed: false,
-  }));
+  tracks = stemTracks(stems, stemRate, frames);
   postMessage({
     type: 'tracks',
     tracks: tracks.map((t) => ({
@@ -1131,7 +1172,9 @@ function receiveSplit(msg) {
     haltSplit();
     return;
   }
-  if (stopped || msg.type !== 'stems') return;
+  if (stopped) return;
+  if (msg.type === 'checkpoint') saveCheckpoint(msg);
+  if (msg.type !== 'stems') return;
   const { start, frames, data } = msg;
   const live = tracks.filter((t) => t.split && !t.finished);
   const valid = Number.isInteger(frames) && frames > 0 && Array.isArray(data) && live.every((t) => start === t.received
@@ -1188,7 +1231,7 @@ function storeStage(t) {
  * stored playable: the frontier clamps seeking, and requests past it are dropped. Idempotent.
  */
 function haltSplit() {
-  if (!splitPort || stopped) return;
+  if (!isSplit() || stopped) return;
   // A stage only holds frames once extract has run and ranges have arrived.
   for (const t of tracks) {
     if (stopped) break;
@@ -1197,6 +1240,113 @@ function haltSplit() {
   stopped = true;
   for (const t of tracks) drain(t);
   progress(true);
+}
+
+// --- Going on with a split ---
+// A split on the processor takes minutes, and a phone may end the page meanwhile. So the song stays beside the PCM file,
+// and after each segment one of two checkpoint files takes what the next segment needs.
+
+/**
+ * Stores the song with a first checkpoint, unless it comes from there, and hands it to the separation worker by way of
+ * main. Without OPFS the split runs all the same.
+ */
+async function handSong() {
+  const { planes, unit, frames, from, stored } = song;
+  song = null;
+  if (store) {
+    try {
+      const root = await navigator.storage.getDirectory();
+      const open = async (extension) => openAgain(await root.getFileHandle(beside(storeName, extension), { create: true }));
+      if (!stored) {
+        const file = await open('song');
+        try {
+          writeAll(file, planes, 0);
+        } finally {
+          file.close();
+        }
+      }
+      half = { unit, frames, files: await Promise.all(CHECKPOINTS.map(open)) };
+      if (!stored) saveCheckpoint(from);
+    } catch (err) {
+      if (isFull(err)) storageFull(err);
+      else console.warn('This split cannot go on after this page', err);
+    }
+    if (stopped) return;
+    if (half) postMessage({ type: 'saved', name: storeName });
+  }
+  const { port1, port2 } = new MessageChannel();
+  splitPort = port1;
+  splitPort.onmessage = ({ data }) => receiveSplit(data);
+  postMessage({ type: 'song', planes, unit, frames, from, port: port2 }, [planes.buffer, from.overlap.buffer, port2]);
+}
+
+/**
+ * Writes a checkpoint: the length of its JSON and of the whole file, the JSON, the overlap, and the stage of every stem.
+ * @param {{segment: number, overlap: Float32Array}} from The next segment, and what the segments before it add to it.
+ */
+function saveCheckpoint({ segment, overlap }) {
+  if (!half) return;
+  const { unit, frames, files } = half;
+  const { staged } = tracks[0];
+  const json = new TextEncoder().encode(`${JSON.stringify({
+    v: 1, rate, frames, unit, scale: splitScale, segment, bytes: storeEnd, overlap: overlap.length, staged,
+    stems: tracks.map(({ name, path, stem, pieces }) => ({ name, path, stem, pieces })),
+  })}   `);
+  // The numbers after it need an offset that four divides.
+  const text = json.subarray(0, json.length - (json.length % 4));
+  const parts = [text, overlap, ...staged ? tracks.map((t) => t.stage.subarray(0, staged * 2)) : []];
+  const size = parts.reduce((sum, part) => sum + part.byteLength, 8);
+  const file = files[segment % 2];
+  try {
+    file.truncate(0);
+    let at = 0;
+    for (const part of [new Uint32Array([text.length, size]), ...parts]) {
+      writeAll(file, part, at);
+      at += part.byteLength;
+    }
+  } catch (err) {
+    if (isFull(err)) storageFull(err);
+    else audioLost(err);
+  }
+}
+
+/** The later one of the two checkpoints that are whole. @param {(extension: string) => Promise<File>} read */
+async function lastCheckpoint(read) {
+  let last = null;
+  for (const extension of CHECKPOINTS) {
+    try {
+      const bytes = await (await read(extension)).arrayBuffer();
+      const [length, size] = new Uint32Array(bytes, 0, 2);
+      if (size !== bytes.byteLength) continue;
+      const checkpoint = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, length)));
+      if (checkpoint.v !== 1 || last?.segment > checkpoint.segment) continue;
+      last = {
+        ...checkpoint, overlap: new Float32Array(bytes, 8 + length, checkpoint.overlap).slice(),
+        stages: new Int16Array(bytes, 8 + length + checkpoint.overlap * 4),
+      };
+    } catch {
+      // This one was never written, or the page ended while it was.
+    }
+  }
+  if (!last) throw new DOMException('There is no checkpoint.', 'NotFoundError');
+  return last;
+}
+
+/** Puts the tracks back as they were at a checkpoint. The rate is set. */
+function restoreSplit({ frames, unit, scale, segment, bytes, overlap, staged, stages, stems }, planes) {
+  splitScale = scale;
+  storeEnd = bytes;
+  tracks = stemTracks(stems, rate, frames);
+  tracks.forEach((t, i) => {
+    t.pieces = stems[i].pieces;
+    t.outDone = t.pieces.length * pieceFrames;
+    t.received = t.outDone + staged;
+    if (!staged) return;
+    t.stage = new Int16Array(pieceFrames * 2);
+    t.stage.set(stages.subarray(i * staged * 2, (i + 1) * staged * 2));
+    t.staged = staged;
+  });
+  song = { planes, unit, frames, from: { segment, overlap }, stored: true };
 }
 
 // --- Progress ---
