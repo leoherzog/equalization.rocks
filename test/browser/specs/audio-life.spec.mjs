@@ -94,12 +94,15 @@ export default async ({ page, baseURL, log }) => {
     metrics.blockedAfterMs = { value: waited, unit: 'ms' };
     check(waited > 2500 && waited < 4500, `the sentence came after ${waited} ms`);
     same([(await now()).transport, (await now()).life], ['paused', 'blocked'], 'Play during the call');
+    const live = () => page.evaluate(() => document.getElementById('play-status').getAttribute('aria-live'));
+    same([await page.textContent('#announcer'), await live()], [BLOCKED, 'off'], 'the sentence is announced once');
 
     await page.evaluate(() => window.__fakes.settleResume());
     await contextIs('running');
     await sleep(1000);
     const after = await now();
     same([after.transport, after.life, after.status, after.starts], ['paused', 'running', '', starts], 'the call is over');
+    same(await live(), 'polite', 'the status line afterwards');
     check(Math.abs(after.x - during.x) < 0.01, `the place moved from ${during.x} to ${after.x}`);
     await pressPlay();
     await reach(during.x + 0.5);

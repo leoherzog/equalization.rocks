@@ -36,7 +36,7 @@ import { lastInput } from '../../shared/input-mode.js';
 import { EV, emit, on } from '../contracts/events.js';
 import { snapToGrid } from '../engine/planner.js';
 import { NEEDS_STEMS, NO_BARS } from '../play/bare-grid.js';
-import { AUDIO_TEXT, TEMPO_WARN_PCT } from '../play/session.js';
+import { ANNOUNCED, AUDIO_TEXT, TEMPO_WARN_PCT } from '../play/session.js';
 import { chordAt, chordLane, keyName, spokenNotes } from './chord-names.js';
 import { barBeat, fmtBpm, fmtIsoDuration, fmtTime } from './format.js';
 import { sessionActive } from './host-tab.js';
@@ -372,7 +372,10 @@ class PlayView {
   renderStatus() {
     const { state } = this.ctx.store.get('audioLife');
     const stopped = this.session.loaded ? AUDIO_TEXT[/** @type {keyof typeof AUDIO_TEXT} */ (state)] : '';
-    if (this.statusEl) setText(this.statusEl, stopped || this.status);
+    const text = stopped || this.status;
+    if (!this.statusEl) return;
+    this.statusEl.setAttribute('aria-live', ANNOUNCED.includes(text) ? 'off' : 'polite'); // never said twice
+    setText(this.statusEl, text);
   }
 
   /** The offer to go on with the song of the last visit. */

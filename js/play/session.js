@@ -97,6 +97,8 @@ export const AUDIO_TEXT = Object.freeze({
 /** Status lines about the audio; the next Play clears them. */
 const BLOCKED = AUDIO_TEXT.blocked;
 const RESTARTED = 'The audio was restarted. If the sound is still late, close this tab and open the page in a new one.';
+/** The status lines that are announced as well, for the other views and tabs. */
+export const ANNOUNCED = Object.freeze([BLOCKED, RESTARTED]);
 /** Android: more underruns than this within the time count as a sound that crackles. */
 const CRACKLE = Object.freeze({ underruns: 3, withinMs: 10000 });
 
