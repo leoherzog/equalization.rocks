@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="test-timeout" content="300">
+  <link rel="icon" href="data:,">
+  <title>Mixer test: split a song on the processor</title>
+  <style>iframe { inline-size: 390px; block-size: 844px; border: 0; }</style>
+</head>
+<body>
+  <h1>Mixer test: split a song on the processor</h1>
+  <p>Splits the song of 30 s in the real Mixer as on a phone, closes the page during a second split and goes on with it. It is
+    for the engine of iPhones and for Firefox:
+    <code>node tools/run-engine-tests.mjs --engine webkit mixer-split</code>. In Chromium the spec touch-split does more.</p>
+  <iframe></iframe>
+  <script type="module">
+    import { test, assert, approx, metric, finish, isChromium } from './harness.js';
+    import { ORT_BUILDS } from '../../js/util/ort.js';
+    import { localModelPath } from '../../js/contracts/models.js';
+    import { decodeWav } from '../../js/dsp/wav.js';
+    import { MODEL } from '../../separation-model.js';
+
+    const skip = isChromium && 'touch-split does this';
+    const frame = document.querySelector('iframe');
+    const $ = (id) => frame.contentDocument.getElementById(id);
+    const messages = () => [...frame.contentDocument.querySelectorAll('#mx-root wa-callout')];
+
+    /** The value of `fn` as soon as it is true, or an error after `ms`. */
+    async function until(what, ms, fn) {
+      const end = performance.now() + ms;
+      for (;;) {
+        const v = await fn();
+        if (v) return v;
+        if (performance.now() > end) throw new Error(`${what}: not within ${ms / 1000} s; status ${$('mx-status')?.textContent}; messages: ${messages().map((c) => c.textContent.trim()).join(' | ')}`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+
+    async function open() {
+      frame.src = 'about:blank';
+      await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+      frame.src = '/#mixer';
+      await until('the page', 30000, () => frame.contentWindow.customElements.get('wa-file-input') && $('tabs')?.active === 'mixer' && $('mx-split').updateComplete);
+    }
+
+    let song;
+    async function split() {
+      await open();
+      const input = $('mx-split');
+      input.files = [new File([song], 'mix.wav', { type: 'audio/wav' })];
+      input.dispatchEvent(new Event('change'));
+    }
+
+    const root = await navigator.storage.getDirectory();
+    const read = async (name) => (await root.getFileHandle(name)).getFile();
+
+    /** The files of the split once it is complete. */
+    async function stems() {
+      const { name } = await until('the split', 180000, async () => {
+        assert(!messages().some((c) => c.variant === 'danger'), messages().map((c) => c.textContent.trim()).join(' | '));
+        const last = JSON.parse(localStorage.getItem('equalization.mix'));
+        return $('mx-unpack').hidden && last && await read(last.name.replace('pcm', 'json')).then(() => last, () => null);
+      });
+      return { index: JSON.parse(await (await read(name.replace('pcm', 'json'))).text()), pcm: new Int16Array(await (await read(name)).arrayBuffer()) };
+    }
+
+    let whole;
+
+    test('a split', async () => {
+      localStorage.setItem('equalization.device', 'phone');
+      localStorage.setItem('equalization.rocks:model-url', `/_models/${localModelPath(MODEL)}`);
+      localStorage.setItem('equalization.rocks:ort-wasm-url', `/_models/${ORT_BUILDS.wasm.localPath}`);
+      song = await (await fetch('/_testsongs/short/mix.wav')).arrayBuffer();
+      const t0 = performance.now();
+      await split();
+      (await until('the question', 10000, () => $('mx-empty-notices').querySelector('wa-button'))).click();
+      whole = await stems();
+      metric('splitS', (performance.now() - t0) / 1000, 's');
+      const { tracks, pieceFrames } = whole.index;
+      assert(tracks.map((t) => t.name).join() === 'Drums,Bass,Guitar,Piano,Vocals,Other', `the stems are ${tracks.map((t) => t.name)}`);
+      const mix = decodeWav(song).channels;
+      let signal = 0;
+      let error = 0;
+      for (let i = 0; i < tracks[0].total; i++) {
+        for (const c of [0, 1]) {
+          const at = (i % pieceFrames) * 2 + c;
+          const sum = tracks.reduce((v, t) => v + whole.pcm[t.pieces[Math.floor(i / pieceFrames)] / 2 + at] * t.unit, 0);
+          signal += mix[c][i] ** 2;
+          error += (mix[c][i] - sum) ** 2;
+        }
+      }
+      // The model leaves this much of the song out of its stems, the same in every engine.
+      approx(10 * Math.log10(signal / error), 15.84, 0.05, 'the song over what its stems leave out, in dB');
+    }, { skip });
+
+    test('one that goes on in a new page', async () => {
+      await split();
+      await until('a part of it', 120000, () => /^Splitting [4-8]0%/.test($('mx-status').textContent));
+      await open();
+      await until('the offer', 5000, () => $('mx-reopen').checkVisibility());
+      assert($('mx-reopen').textContent.trim() === 'Continue the split', `the offer is "${$('mx-reopen').textContent.trim()}"`);
+      $('mx-reopen').click();
+      await until('the first segment here', 60000, () => /^Splitting [2-8]0%/.test($('mx-status').textContent));
+      const { pcm } = await stems();
+      assert(pcm.length === whole.pcm.length && pcm.every((v, i) => v === whole.pcm[i]), 'the stems differ from those of one run');
+    }, { skip });
+
+    await finish();
+  </script>
+</body>
+</html>

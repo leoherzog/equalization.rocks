@@ -1769,7 +1769,7 @@ The "Touch" parts at the end of the file, one for all tabs and one per area, hol
 
 **Fakes** (`test/browser/fakes.js`). `installFakes(profile)` runs before the page's own scripts, in the page and in its workers. The profiles `'ios'`, `'android'`, `'android-small'` (2 GB) and `'firefox-android'` remove the APIs that browser lacks and answer as it does: on iOS every file handle is exclusive, a busy file is an `InvalidStateError`, `audioSession` exists and there is no WebGPU adapter. `globalThis.__fakes` holds `missed` (what could not be removed; must be empty), `setAudioState(state)` and `settleResume()` (an interruption covers every audio context, new ones too), `hide()`, `show()`, `failDirectory()`, `refuseWakeLock()` (the next request) and `loseLock()` (another tab takes the page's lock).
 
-**Engine runner** (`tools/run-engine-tests.mjs --engine webkit|firefox [parts]`). It runs `flow` (`test/browser/flow.js`) and the pages `smoke`, `storage`, `capture`, `engine-offline`, `analysis-a`, `follower-worker`, `separation` and `mixer`, or the parts named, one browser at a time under the lock of §13.1.
+**Engine runner** (`tools/run-engine-tests.mjs --engine webkit|firefox [parts]`). It runs `flow` (`test/browser/flow.js`) and the pages `smoke`, `storage`, `capture`, `engine-offline`, `analysis-a`, `follower-worker`, `separation`, `mixer` and `mixer-split`, or the parts named, one browser at a time under the lock of §13.1.
 - The server sends COEP `require-corp`, whatever its default, because WebKit does not know `credentialless`.
 - WebKit is an off-screen `WKWebView` in a small program, `tools/engine-host.swift`, compiled with the installed `swiftc` into `$S/engine-host`. It keeps its storage in a data store of its own, which is deleted after the run, is never treated as covered (a covered web view is slowed down) and stops when its standard input closes, so it ends with the runner however the runner ends. Firefox is the installed one, headless, with its volume at 0 and a fresh profile in `$S/pw-profiles/engine-firefox`.
 - An injected script posts the state of the page to `/_report` once a second. A part fails on a failed test, a killed page, a browser that ended, its timeout, or a minute of silence, which is how a hung page shows.
@@ -1821,7 +1821,7 @@ node tools/run-browser-tests.mjs                       # every browser page and 
 node tools/run-browser-tests.mjs separation            # one test (substring filter; profile 'separation')
 node tools/run-browser-tests.mjs smoke --chrome-beta --headed
 SESSION_STEPS='mixer restores' node tools/run-browser-tests.mjs host   # only the matching steps of a spec
-node tools/run-engine-tests.mjs --engine webkit        # the flow and eight pages in macOS's WebKit
+node tools/run-engine-tests.mjs --engine webkit        # the flow and nine pages in macOS's WebKit
 node tools/run-engine-tests.mjs --engine firefox flow  # one part in the installed Firefox
 python3 tools/serve.py                                 # dev: http://localhost:8642/ (the whole site; use localhost, not 127.0.0.1)
 python3 tools/serve.py --models-dir $S/models          # dev with the local model mirror; open /?models=local
@@ -1866,7 +1866,7 @@ python3 tools/serve.py --models-dir $S/models          # dev with the local mode
 | Dev server, runners, browser lock | `runner`, `pw-lock` | `smoke` |
 | Seeded songs, fakes | `seed` | `ios-paths` |
 | Deployment | `deploy` (§1 Deployment) | — |
-| Mixer | `mixer-restore`, `mixer-split` | `touch-mixer`, `touch-split`, `mixer`, `host` |
+| Mixer | `mixer-restore`, `mixer-split` | `touch-mixer`, `touch-split`, `mixer`, `mixer-split` (WebKit and Firefox), `host` |
 | Host page and shell | `shell`, `index-contract`, `dom-rules`, `tabs`, `chain-store`, `wa-adapter`, `wake-lock`, `kit-recipe` | `shell`, `host`, `kit-style`, `touch-shell`, `touch-chain` |
 | Browser check and one-tab lock | `gate` | `gate` |
 | Storage | `model-cache` | `storage` |
