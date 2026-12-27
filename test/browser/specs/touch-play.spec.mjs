@@ -695,6 +695,7 @@ export default async ({ page, baseURL, log, device: on }) => {
     check((await text('#play-empty wa-button')) === 'Continue with On the Stand', `the offer: "${await text('#play-empty')}"`);
     await tap(page, '#play-empty wa-button');
     check((await page.evaluate(() => window.__opened)) === 1, 'the offer did not open the song');
+    check(await page.evaluate(() => document.activeElement.id === 'play-title'), 'the focus is not on the title after the offer');
   });
 
   await page.evaluate(async (ids) => {

@@ -251,7 +251,10 @@ class PlayView {
       const btn = /** @type {any} */ (/** @type {HTMLElement} */ (e.target)?.closest?.('wa-button[data-tempo]'));
       if (btn && !btn.disabled) this.stepTempo(Number(btn.dataset.tempo));
     });
-    this.resumeBtn.addEventListener('click', () => /** @type {any} */ (this.ctx.services).restore.open());
+    this.resumeBtn.addEventListener('click', () => {
+      $('play-title')?.focus(); // the button goes as soon as a song opens
+      /** @type {any} */ (this.ctx.services).restore.open();
+    });
 
     // `scroll-padding` in styles.css keeps the focus above the dock, but WebKit does not scroll for a wa-select. Not after a
     // touch: when the page moves under the finger, the tap misses.
