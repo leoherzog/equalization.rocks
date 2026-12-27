@@ -13,7 +13,8 @@
 /**
  * @typedef {{ tier: Tier, ios: boolean, android: boolean, handheld: boolean, webkit: boolean, phone: boolean,
  *             cores: number, beforeSafari273: boolean, limits: Limits }} Device
- *  handheld = ios or android, whatever the tier; webkit only for the text about deleted site data
+ *  handheld = ios or android, whatever the tier; webkit, for what only Safari does: it deletes the data of a site, may read
+ *  only part of an MP4 file, and only estimates the free space
  */
 
 /** An import on a hidden page: iOS stops hidden pages at once, Android freezes them after about a minute. @type {Record<string, number>} */
@@ -23,7 +24,8 @@ const HIDDEN_PAUSE = Object.freeze({ ios: 0, android: 45000 });
  * One row per tier. `readDevice()` turns a row into `device.limits`: `threads` never exceeds the cores,
  * `hiddenPauseMs` becomes the number of the platform, and `whilePlaying` 'end' becomes 'release' on iOS before 27.3.
  * - `light`: the rewritten model, the plain runtime and one worker for everything
- * - `maxPages`: hard maximum of the WebAssembly heap in pages of 64 KiB; `threads`, `maxPages` null = today's rule
+ * - `maxPages`: hard maximum of the WebAssembly heap in pages of 64 KiB, null = that of the runtime; `threads` null = one
+ *   per core, at most 4
  * - `firstRung`: the first way to separate; 'low' starts bass, drums and vocals at 'cpu4' (`startRung()`)
  * - `whilePlaying`: what an import does while a song or a mix plays, always after saving its segment. 'setting': the
  *   user's setting; 'pause': the worker waits; 'release': it also drops its model; 'end': then it ends as well
