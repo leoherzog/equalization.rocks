@@ -309,6 +309,7 @@ export default async ({ page, baseURL, log, device: on }) => {
   });
 
   await step('Play three times, and beside Settings only while another view shows', async () => {
+    check(await page.getByRole('heading', { name: 'Cues', exact: true }).count() === 1, 'no heading leads to the dock');
     await size(upright);
     await stand(2);
     check(!(await page.evaluate(() => document.getElementById('mini-play').checkVisibility())), 'Play beside Settings shows on the Play view');

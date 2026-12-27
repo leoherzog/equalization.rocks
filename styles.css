@@ -623,10 +623,7 @@ td wa-button-group::part(button-group) {
 
 /* On a phone held sideways the Position slider stands above the dock when a song opens. */
 @media (pointer: coarse) and (height < 30rem) {
-  #transport::part(header) {
-    display: none;
-  }
-
+  #transport::part(header),
   #position::part(label) {
     position: absolute;
     clip-path: inset(50%);
@@ -645,8 +642,10 @@ td wa-button-group::part(button-group) {
     --spacing: var(--wa-space-s);
   }
 
+  /* Out of sight, but the way to the dock for who moves by headings. */
   #cues::part(header) {
-    display: none;
+    position: absolute;
+    clip-path: inset(50%);
   }
 
   /* One line for the status at all times, so that the buttons never move. */
