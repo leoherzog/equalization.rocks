@@ -106,7 +106,7 @@ describe('what the Mixer says', () => {
     }
     const { hint, disabled, html } = await mixerOn('mini', true);
     assert.equal(disabled, true);
-    assert.equal(hint, 'This device has too little memory to split songs. Split it on a computer and open the ZIP here.');
+    assert.equal(hint, 'This device has too little memory to split songs. To mix the stems of a song, use a computer: add the song in Session Musician there, choose “Save as file” and open that ZIP here.');
     assert.match(html, /id="mx-resplit"[^>]* disabled>/);
   });
 

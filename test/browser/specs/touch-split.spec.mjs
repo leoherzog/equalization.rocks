@@ -25,7 +25,9 @@ const SONGS = process.env.SESSION_TESTSONGS || path.join(process.env.S || path.d
 const SONG = path.join(SONGS, 'short', 'mix.wav');
 const SEGMENTS = 5;
 const QUESTION = 'Splitting a song needs a 216 MB model from Hugging Face. It is downloaded once and stays on this device. Your song is never uploaded.';
-const LITTLE_MEMORY = 'This device has too little memory to split songs. Split it on a computer and open the ZIP here.';
+const FROM_COMPUTER = 'use a computer: add the song in Session Musician there, choose “Save as file” and open that ZIP here.';
+const LITTLE_MEMORY = `This device has too little memory to split songs. To mix the stems of a song, ${FROM_COMPUTER}`;
+const OUT_OF_MEMORY = `This device ran out of memory while splitting. If that happens again, ${FROM_COMPUTER}`;
 /**
  * How far below the mix the difference between the stems of WebGPU and of the processor stays, in dB. The processor's side is
  * the noisier one, by −60 to −80 dB (js/separation/policy.js), so a quiet stem cannot agree by 60 dB of its own level.
@@ -206,7 +208,7 @@ export default async ({ page, baseURL, launch, log }) => {
     await page.evaluate(() => localStorage.setItem('equalization.attempts', JSON.stringify({ running: { split: { step: 'decode', rung: null, at: Date.now(), hidden: false } }, kills: {} })));
     await open();
     await page.waitForSelector(ANSWER, { timeout: 5000 });
-    same([await notices(), await page.isVisible('#mx-last')], [[LITTLE_MEMORY], false], 'the message without a split to go on with');
+    same([await notices(), await page.isVisible('#mx-last')], [[OUT_OF_MEMORY], false], 'the message without a split to go on with');
     const chooser = page.waitForEvent('filechooser', { timeout: 5000 });
     await tap(page, ANSWER);
     await chooser;
@@ -273,7 +275,7 @@ export default async ({ page, baseURL, launch, log }) => {
     await open();
     await page.waitForSelector(ANSWER, { timeout: 5000 });
     await page.waitForTimeout(500);
-    same([await notices(), await page.locator(ANSWER).allTextContents(), (await page.textContent('#mx-reopen')).trim()], [[LITTLE_MEMORY], ['Try again'], 'Continue the split'], 'after the page was ended');
+    same([await notices(), await page.locator(ANSWER).allTextContents(), (await page.textContent('#mx-reopen')).trim()], [[OUT_OF_MEMORY], ['Try again'], 'Continue the split'], 'after the page was ended');
     check(await inViewport(page, ANSWER) && await page.isVisible('#mx-reopen'), 'the ways to go on are out of sight');
     await tap(page, ANSWER);
     await segment(4);

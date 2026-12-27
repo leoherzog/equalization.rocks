@@ -89,7 +89,9 @@ const TIPS = {
   resplit: 'Choose or drop one finished song to split into stems. The current session closes.',
 };
 
-const LITTLE_MEMORY = 'This device has too little memory to split songs. Split it on a computer and open the ZIP here.';
+const FROM_COMPUTER = 'use a computer: add the song in Session Musician there, choose “Save as file” and open that ZIP here.';
+const LITTLE_MEMORY = `This device has too little memory to split songs. To mix the stems of a song, ${FROM_COMPUTER}`;
+const OUT_OF_MEMORY = `This device ran out of memory while splitting. If that happens again, ${FROM_COMPUTER}`;
 const LONGEST = `Songs up to ${limits.splitMinutes} minutes long can be split.`;
 const MOBILE_DATA = ' You are on mobile data.';
 if (!SPLIT_MAX_SECONDS) TIPS.resplit = LITTLE_MEMORY;
@@ -110,7 +112,7 @@ const SPLIT_ERRORS = {
 };
 // The same for a split on the processor, where they differ.
 const PROCESSOR_ERRORS = {
-  session: handheld ? LITTLE_MEMORY : 'There was too little memory to split this song. Closing other tabs and apps may free enough.',
+  session: handheld ? OUT_OF_MEMORY : 'There was too little memory to split this song. Closing other tabs and apps may free enough.',
   nan: 'The stem splitter returned invalid audio, so splitting stopped.',
   failed: 'Splitting stopped because of an error in the stem splitter.',
 };
@@ -854,7 +856,7 @@ function offerLast({ desk }, half) {
 
 /** Tells that the device ended the page during a split. @param {boolean} half The split can go on. */
 function offerRetry(half) {
-  refusal = notice('warning', LITTLE_MEMORY);
+  refusal = notice('warning', OUT_OF_MEMORY);
   // Above the pickers, where a page that just opened shows it.
   lastEl.before(refusal);
   addButtons(refusal, 'Try again').then(() => {
