@@ -13,6 +13,7 @@ import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from
 import { getDevice, isCoarse } from './shared/device.js';
 import { closeLargeSong, holdPlaying, onPlaying, SMALL_SONG, withHeavyLock } from './shared/heavy-lock.js';
 import { lastInput } from './shared/input-mode.js';
+import { mpegSeconds } from './shared/mpeg-length.js';
 import { isSliderDragging } from './shared/touch-sliders.js';
 import { holdAwake } from './shared/wake-lock.js';
 
@@ -1155,10 +1156,10 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /**
- * The song's length in seconds, read without decoding it: mixer-worker parses a WAV or AIFF header, and any other
- * format loads only its metadata into an <audio> element.
- * @returns {Promise<{seconds: number|null, exact: boolean}>} `seconds` is null when neither can tell. Only a header's
- *   length is `exact`: a media element estimates some, such as a VBR MP3's without a Xing header, from the first frames.
+ * The song's length in seconds, read without decoding it: mixer-worker parses a WAV or AIFF header, a phone or tablet counts
+ * the frames of an MP3 or AAC file, and any other loads only its metadata into an <audio> element.
+ * @returns {Promise<{seconds: number|null, exact: boolean}>} `seconds` is null when none can tell. What a media element
+ *   says is not `exact`: it estimates some lengths, such as a VBR MP3's without a Xing header, from the first frames.
  */
 async function songSeconds(file) {
   const worker = new Worker('mixer-worker.js', { type: 'module' });
@@ -1169,6 +1170,8 @@ async function songSeconds(file) {
   });
   worker.terminate();
   if (header !== null) return { seconds: header, exact: true };
+  const counted = handheld && /\.(mp3|aac)$/i.test(file.name) ? await mpegSeconds(file) : null;
+  if (counted !== null) return { seconds: counted, exact: true };
   return { seconds: await mediaSeconds(file).catch(() => null), exact: false };
 }
 

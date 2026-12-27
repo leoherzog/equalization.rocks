@@ -60,23 +60,39 @@ describe('what a file must be', () => {
     assert.deepEqual([sniffSource(m4a(63)).sampleRate, sniffSource(m4a(63)).seconds], [48000, 63]);
   });
 
-  test('too long: exactly from a WAV header, on a phone from an estimate above twice the limit', async (t) => {
+  test('too long: exactly from a WAV header, on a phone by the frames of an MP3 or AAC file, else from an estimate above twice the limit', async (t) => {
     t.after(() => setDevice(null));
     setDevice(device('low'));
     const long = (s) => fileOf(wavHeader(s), { size: s * 176400 + 44 });
     assert.equal(await checkLength(long(MAX_SONG_SECONDS)), MAX_SONG_SECONDS);
     await assert.rejects(checkLength(long(MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
-    /** An MP3 whose first frame has 32 kbit/s, as a variable bit rate that begins in silence. */
-    const mp3 = (tag, id3 = []) => fileOf(bytes(id3, [0xff, 0xfb, 0x10, 0x64], Array(32).fill(0), tag, Array(400).fill(0)), { name: 'a.mp3' });
-    const estimate = (seconds) => async () => seconds;
-    for (const file of [mp3('Xing'), mp3('Info'), mp3('VBRI'), mp3('Xing', ['ID3', [4, 0, 0, 0, 0, 0x02, 0], Array(256).fill(0xff)].flat()), fileOf(m4a(10))]) {
-      assert.equal(await checkLength(file, estimate(2 * MAX_SONG_SECONDS)), 2 * MAX_SONG_SECONDS);
-      assert.equal(await checkLength(file, estimate(null)), null);
-      await assert.rejects(checkLength(file, estimate(2 * MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
+    /** A file of frames that together last `seconds`. @param {(k: number) => ArrayLike<number>} frame @param {number} samples in each */
+    const framed = (frame, samples, seconds, { before = new Uint8Array(0), between = new Uint8Array(0) } = {}) => {
+      const n = Math.ceil(seconds * 44100 / samples);
+      const parts = [before, ...Array.from({ length: n }, (_, k) => frame(k))];
+      parts.splice(n >> 1, 0, between);
+      return new File(parts, 'a.mp3');
+    };
+    /** 32 kbit/s for a second, as a variable bit rate that begins in silence, then 64. */
+    const mp3 = (k) => { const b = new Uint8Array(k < 40 ? 104 : 208 + (k & 1)); b.set([0xff, 0xfb, k < 40 ? 0x10 : 0x50 | (k & 1) << 1, 0x64]); return b; };
+    const aac = () => { const b = new Uint8Array(100); b.set([0xff, 0xf1, 0x50, 0x80, 100 >> 3, (100 & 7) << 5, 0]); return b; };
+    const id3 = new Uint8Array(100_010).fill(0xff);
+    id3.set(bytes('ID3', [4, 0, 0, 0, 6, 0x0d, 0x20]));
+    const files = [
+      (s) => framed(mp3, 1152, s), (s) => framed(mp3, 1152, s, { before: id3 }), (s) => framed(mp3, 1152, s, { between: new Uint8Array(5000).fill(0xff) }), (s) => framed(aac, 1024, s),
+    ];
+    const guess = async () => assert.fail('the browser would guess');
+    for (const [i, file] of files.entries()) {
+      assert.equal(await checkLength(file(MAX_SONG_SECONDS), guess), MAX_SONG_SECONDS, `file ${i}`);
+      await assert.rejects(checkLength(file(MAX_SONG_SECONDS + 1), guess), { name: 'SongTooLongError' }, `file ${i}`);
     }
-    assert.equal(await checkLength(mp3('LAME'), estimate(3 * MAX_SONG_SECONDS)), null, 'a guess from the first frame');
+    assert.equal(await checkLength(fileOf(id3), guess), null, 'no frames: the decode tells');
+    const estimate = (seconds) => async () => seconds;
+    assert.equal(await checkLength(fileOf(m4a(10)), estimate(2 * MAX_SONG_SECONDS)), 2 * MAX_SONG_SECONDS);
+    assert.equal(await checkLength(fileOf(m4a(10)), estimate(null)), null);
+    await assert.rejects(checkLength(fileOf(m4a(10)), estimate(2 * MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
     setDevice(device('desktop'));
-    assert.equal(await checkLength(mp3('Xing'), estimate(3 * MAX_SONG_SECONDS)), null, 'a desktop decodes it to know');
+    assert.equal(await checkLength(files[0](MAX_SONG_SECONDS + 1), estimate(3 * MAX_SONG_SECONDS)), null, 'a desktop decodes it to know');
     await assert.rejects(checkLength(long(MAX_SONG_SECONDS + 1)), { name: 'SongTooLongError' });
   });
 
