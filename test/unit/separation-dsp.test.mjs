@@ -253,7 +253,7 @@ describe('module purity', () => {
     };
     visit('separation-worker.js');
     assert.deepEqual([...reached].sort(), ['js/dsp/fft.js', 'js/dsp/window.js', 'js/separation/htdemucs.js', 'js/separation/ola.js',
-      'separation-model.js', 'separation-runtime.js', 'separation-worker.js', 'vendor/fft.js/4.0.4/fft.mjs']);
+      'separation-model.js', 'separation-runtime.js', 'separation-worker.js', 'shared/onnx-rewrite.js', 'vendor/fft.js/4.0.4/fft.mjs']);
   });
 
   test('no console.log in shipped separation code', () => {
