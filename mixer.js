@@ -424,6 +424,9 @@ function teardown() {
   if (m.deskTimer) saveDesk(m);
   endLoad(m);
   clearTimeout(m.split?.restTimer);
+  // split() may wait for one of these, and the screen stays on until it ends.
+  m.split?.resolveSupported(false);
+  m.asWav?.(null);
   releasePlay(m);
   m.media?.release();
   m.unwatch?.();

@@ -18,7 +18,6 @@
  * @property {() => void} hide the user goes to another app: 'hidden', and the system drops the wake locks. Scripts and sound go on
  * @property {() => void} show the user comes back
  * @property {() => void} failDirectory getDirectory() rejects from now on, as in a private window of Safari
- * @property {() => number} awake how many wake locks the page holds
  * @property {() => void} refuseWakeLock the next request for a wake lock is refused
  * @property {() => void} loseLock another tab takes the lock `session-app` and keeps it
  */
@@ -241,7 +240,6 @@ for (const e of early) dispatchEvent(new MessageEvent('message', { data: e.data,
       // An init script also runs in about:blank, which is no secure context and has no storage.
       if (g.StorageManager) g.StorageManager.prototype.getDirectory = async () => { throw new DOMException('The operation failed.', 'UnknownError'); };
     },
-    awake: () => awake.size,
     refuseWakeLock() { refuse = true; },
     loseLock() { void navigator.locks?.request('session-app', { steal: true }, () => new Promise(() => {})); },
   };

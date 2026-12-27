@@ -309,6 +309,28 @@ export default async ({ page, baseURL, launch, log }) => {
     whole = await stemsOf(page);
   });
 
+  await step('another session while the song is read', async () => {
+    await open();
+    await page.evaluate(() => {
+      const worker = new Worker('mixer-worker.js', { type: 'module' });
+      worker.terminate();
+      const real = Object.getPrototypeOf(worker);
+      const { postMessage } = real;
+      real.postMessage = function (msg, ...rest) {
+        if (msg.type === 'as-wav') window.__asked = true; // and no answer comes
+        else postMessage.call(this, msg, ...rest);
+      };
+    });
+    const chooser = page.waitForEvent('filechooser', { timeout: 5000 });
+    await tap(page, '#mx-split');
+    await (await chooser).setFiles({ name: 'song.aiff', mimeType: 'audio/aiff', buffer: Buffer.from('FORM') });
+    await page.waitForFunction(() => window.__asked, null, { timeout: 30000 });
+    await page.setInputFiles('#mx-reload input[type=file]', SONG);
+    await page.waitForFunction(() => !document.getElementById('mx-start').disabled && document.getElementById('mx-unpack').hidden, null, { timeout: 30000 });
+    await page.waitForTimeout(300);
+    same(await locks(), 0, 'wake locks once the other session is ready');
+  });
+
   await step('hidden, ended, reloaded', async () => {
     await open();
     await split();
