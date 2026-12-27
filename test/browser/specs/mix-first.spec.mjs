@@ -278,6 +278,19 @@ export default async ({ page, baseURL, launch, log }) => {
     await page.evaluate(() => { for (const key of ['improvise', 'intensityFollow']) window.__session.settings.set(key, false); });
   });
 
+  await step('an import that was left', async () => {
+    const id = await seed('Left', 'mix-only');
+    await page.evaluate(async (songId) => {
+      const { songs, importer } = window.__session.services;
+      await songs.patch(songId, { separation: { status: 'none' } });
+      await importer.refreshLibrary();
+    }, id);
+    await toSongs();
+    same(await rowText(id), ['Import not finished. Resume to finish it. You can play the full mix.', 'Play', 'Resume', 'Delete'], 'the row');
+    await openSong(page, id);
+    same((await stems()).note, 'The import of this song is not finished. “Resume” under Songs makes the stems.', 'the note');
+  });
+
   await step('the chords come first, then the stems of the open song', async () => {
     const id = await seed('Soon a Band', 'stage-a');
     await toSongs();
@@ -423,7 +436,7 @@ export default async ({ page, baseURL, launch, log }) => {
     await open();
   });
 
-  await step('a phone that cannot split songs', async () => {
+  await step('a phone that separates nothing by itself', async () => {
     const context = await launch({ fakes: 'android-small' });
     try {
       const p = await context.newPage();
@@ -436,10 +449,10 @@ export default async ({ page, baseURL, launch, log }) => {
       await enabled(p, `${row(id)} wa-button[data-action="open"]`);
       await openSong(p, id);
       await p.evaluate(() => window.__session.services.importer.whenIdle());
-      await p.waitForFunction(() => /cannot split/.test(document.getElementById('mix-only-note').textContent), null, { timeout: 10000 });
+      await p.waitForFunction(() => /does not separate songs by itself/.test(document.getElementById('mix-only-note').textContent), null, { timeout: 10000 });
       same(await stems(p), {
         rows: ['Full mix'],
-        note: 'This device cannot split songs. You can still loop, slow down and see the chords. A computer can split it: save the song there as a file and open it here.',
+        note: 'This device does not separate songs by itself. You can still loop, slow down and see the chords. “Separate anyway” under Songs tries four stems. A computer can make them too: save the song there as a file and open it here.',
         ready: false,
       }, 'the Stems card');
       check(await noSidewaysScroll(p), 'the page scrolls sideways');

@@ -14,6 +14,7 @@ import { NEEDS_STEMS, NO_BARS, bareAnalysis } from '../../js/play/bare-grid.js';
 import { createSettings } from '../../js/state/settings.js';
 import { createStore } from '../../js/state/store.js';
 import { NO_ANALYSIS, analysisProblems, mixReady } from '../../js/storage/song-store.js';
+import { mixOnlyText } from '../../js/ui/mixer-view.js';
 import { ORT_BUILDS, importOrt } from '../../js/util/ort.js';
 import { makeSeed } from '../browser/seed.js';
 
@@ -67,6 +68,21 @@ describe('the bare grid', () => {
       assert.equal(grid.nBars, a.bars.length);
       assert.equal(grid.sectionAt(durationS - 0.01), a.sections.length - 1);
     }
+  });
+});
+
+describe('the note in the Stems card', () => {
+  const text = (o) => mixOnlyText({ waiting: false, skipped: true, canSplit: true, chords: true, ...o });
+
+  test('promises stems only while an import works on them', () => {
+    for (const skipped of [true, false]) assert.match(text({ waiting: true, skipped }), /^The stems are not ready yet\./);
+    assert.equal(text({ skipped: false }), 'The import of this song is not finished. “Resume” under Songs makes the stems.');
+  });
+
+  test('names the button that Songs has', () => {
+    assert.match(text(), /“Separate anyway” under Songs splits it\.$/);
+    assert.match(text({ canSplit: false }), /“Separate anyway” under Songs tries four stems\. A computer can make them too: /);
+    for (const canSplit of [true, false]) assert.match(text({ canSplit, chords: false }), /“Try again” under Songs looks for its bars and chords\.$/);
   });
 });
 

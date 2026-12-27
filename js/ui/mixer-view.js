@@ -48,14 +48,18 @@ export const FORCED_HINT = 'Muted while following without headphones';
 
 /**
  * Why a song has no stems, and what works all the same.
- * @param {{ waiting: boolean, stopped?: boolean, canSplit: boolean, chords: boolean }} o stopped: the import waits until the song is closed
+ * @param {{ waiting: boolean, stopped?: boolean, skipped: boolean, canSplit: boolean, chords: boolean }} o waiting: an import
+ *  works on it; stopped: that waits until the song is closed; skipped: it stays one full mix; canSplit: this device separates
+ *  songs without being told to
  */
-export function mixOnlyText({ waiting, stopped = false, canSplit, chords }) {
+export function mixOnlyText({ waiting, stopped = false, skipped, canSplit, chords }) {
   if (stopped) return 'The stems wait while this song is open. “Continue the import” under Songs closes it and makes them.';
   if (waiting) return 'The stems are not ready yet. Until then the song plays as one full mix, and your part cannot be muted.';
-  const still = chords ? 'You can still loop, slow down and see the chords.' : 'You can still loop and slow down.';
-  return canSplit ? `This song is not separated. ${still} ${chords ? '“Separate anyway” under Songs splits it.' : '“Try again” under Songs looks for its bars and chords.'}`
-    : `${CANNOT_SPLIT} ${still} A computer can split it: save the song there as a file and open it here.`;
+  if (!skipped) return 'The import of this song is not finished. “Resume” under Songs makes the stems.';
+  if (!chords) return 'This song is not separated. You can still loop and slow down. “Try again” under Songs looks for its bars and chords.';
+  const still = 'You can still loop, slow down and see the chords. “Separate anyway” under Songs';
+  return canSplit ? `This song is not separated. ${still} splits it.`
+    : `${CANNOT_SPLIT} ${still} tries four stems. A computer can make them too: save the song there as a file and open it here.`;
 }
 
 /** Separation models by the name the Settings dialog uses for them. */
@@ -195,6 +199,7 @@ class MixerView {
     const song = this.ctx.store.get('song');
     if (!song) {
       this.card.hidden = true;
+      this.renderMixOnly();
       this.body.replaceChildren();
       this.rows.clear();
       this.renderedKey = '';
@@ -230,7 +235,7 @@ class MixerView {
     this.note.hidden = !row || ready;
     if (row) {
       setText(this.note, mixOnlyText({
-        waiting: !row.skipped || importer?.busy(song.songId),
+        waiting: Boolean(importer?.busy(song.songId)), skipped: row.skipped,
         stopped: Object.values(store.get('imports') ?? {}).some((/** @type {any} */ j) => j.songId === song.songId && j.songOpen),
         canSplit: Boolean(importer?.canSplit), chords: Boolean(this.session.analysis?.chords),
       }));

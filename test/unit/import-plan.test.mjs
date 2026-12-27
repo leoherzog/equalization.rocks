@@ -437,7 +437,7 @@ describe('an import on a phone', { concurrency: false }, () => {
     await until('the question', () => p.job()?.question);
     const { options, text } = p.job().question;
     assert.deepEqual([options.map((o) => o.label), text],
-      [['Continue (29 MB)'], 'This device cannot split songs. Session Musician has to download its models once.']);
+      [['Continue (29 MB)'], 'This device does not separate songs by itself. Session Musician has to download its models once.']);
     p.importer.answer(p.job().jobId, null);
     await p.importer.whenIdle();
     const { songId, status, mixReady, skipped } = p.row();

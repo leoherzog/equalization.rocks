@@ -107,7 +107,7 @@ const PAUSED = Object.freeze({
   lock: 'Paused', repair: 'Paused for the open song', asked: 'Waiting for the Mixer', playing: 'Paused while you play',
   open: 'Paused while a song is open', hidden: 'Paused in the background',
 });
-export const CANNOT_SPLIT = 'This device cannot split songs.';
+export const CANNOT_SPLIT = 'This device does not separate songs by itself.';
 export { NO_ANALYSIS };
 const OUT_OF_MEMORY = 'This device ran out of memory while splitting.';
 const NEW_TAB = 'Close this tab and open the site again, then press Resume.';
