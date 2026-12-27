@@ -76,6 +76,8 @@ describe('the note in the Stems card', () => {
 
   test('promises stems only while an import works on them', () => {
     for (const skipped of [true, false]) assert.match(text({ waiting: true, skipped }), /^The stems are not ready yet\./);
+    assert.match(text({ waiting: true, playStops: true }), /^The stems are made while the song is paused\./);
+    assert.match(text({ waiting: true, playStops: true, stopped: true }), /^The stems wait while this song is open\./);
     assert.equal(text({ skipped: false }), 'The import of this song is not finished. “Resume” under Songs makes the stems.');
   });
 

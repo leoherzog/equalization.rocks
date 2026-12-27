@@ -303,14 +303,14 @@ export default async ({ page, baseURL, launch, log }) => {
     same((await rowText(id))[0], 'Still importing. You can play the full mix.', 'the row while it is separated');
     await openSong(page, id);
     const open_ = await stems();
-    same([open_.rows, open_.ready, /^The stems are not ready yet\./.test(open_.note)], [['Full mix'], false, true], 'the Stems card while the song is separated');
+    same([open_.rows, open_.ready, /^The stems are made while the song is paused\./.test(open_.note)], [['Full mix'], false, true], 'the Stems card while the song is separated');
 
     // A long song lets no job go on beside it, and Play says so.
     await page.evaluate(async () => { window.__letGo = (await import('/shared/heavy-lock.js')).holdPlaying('session', 80 * 2 ** 20); });
     await page.waitForFunction(() => /^The stems wait while this song is open\. “Continue the import” under Songs /.test(document.getElementById('mix-only-note').textContent), null, { timeout: 5000 });
     same(await page.evaluate(() => document.querySelector('#import-jobs wa-button[data-action="go-on"]:not([hidden])')?.textContent), 'Continue the import', 'the button that the note names');
     await page.evaluate(() => window.__letGo());
-    await page.waitForFunction(() => /^The stems are not ready yet\./.test(document.getElementById('mix-only-note').textContent), null, { timeout: 5000 });
+    await page.waitForFunction(() => /^The stems are made while the song is paused\./.test(document.getElementById('mix-only-note').textContent), null, { timeout: 5000 });
 
     // The song stands: the job goes on beside it. It plays: the worker goes.
     const at = await page.evaluate(() => window.__ran.length);

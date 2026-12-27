@@ -27,6 +27,7 @@
 // - Level meters read the engine's per-stem analysers in requestAnimationFrame while the Play view shows.
 // The footer's intensity controls belong to the improviser. No DOM access at import time.
 
+import { getDevice } from '../../shared/device.js';
 import { EV, emit } from '../contracts/events.js';
 import { STEM_LABELS } from '../contracts/stems.js';
 import { MODELS } from '../contracts/models.js';
@@ -48,12 +49,13 @@ export const FORCED_HINT = 'Muted while following without headphones';
 
 /**
  * Why a song has no stems, and what works all the same.
- * @param {{ waiting: boolean, stopped?: boolean, skipped: boolean, canSplit: boolean, chords: boolean }} o waiting: an import
- *  works on it; stopped: that waits until the song is closed; skipped: it stays one full mix; canSplit: this device separates
+ * @param {{ waiting: boolean, playStops?: boolean, stopped?: boolean, skipped: boolean, canSplit: boolean, chords: boolean }} o
+ *  waiting: an import works on it; playStops: not while a song plays; stopped: that waits until the song is closed; skipped: it stays one full mix; canSplit: this device separates
  *  songs without being told to
  */
-export function mixOnlyText({ waiting, stopped = false, skipped, canSplit, chords }) {
+export function mixOnlyText({ waiting, playStops = false, stopped = false, skipped, canSplit, chords }) {
   if (stopped) return 'The stems wait while this song is open. “Continue the import” under Songs closes it and makes them.';
+  if (waiting && playStops) return 'The stems are made while the song is paused. Until then it plays as one full mix, and your part cannot be muted.';
   if (waiting) return 'The stems are not ready yet. Until then the song plays as one full mix, and your part cannot be muted.';
   if (!skipped) return 'The import of this song is not finished. “Resume” under Songs makes the stems.';
   if (!chords) return 'This song is not separated. You can still loop and slow down. “Try again” under Songs looks for its bars and chords.';
@@ -235,7 +237,7 @@ class MixerView {
     this.note.hidden = !row || ready;
     if (row) {
       setText(this.note, mixOnlyText({
-        waiting: Boolean(importer?.busy(song.songId)), skipped: row.skipped,
+        waiting: Boolean(importer?.busy(song.songId)), playStops: getDevice().limits.whilePlaying !== 'setting', skipped: row.skipped,
         stopped: Object.values(store.get('imports') ?? {}).some((/** @type {any} */ j) => j.songId === song.songId && j.songOpen),
         canSplit: Boolean(importer?.canSplit), chords: Boolean(this.session.analysis?.chords),
       }));
