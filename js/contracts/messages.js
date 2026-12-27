@@ -22,6 +22,9 @@ export const OP = Object.freeze({
   // io-worker (page lifetime)
   IO_LOAD_STEMS: 'io/load-stems',
   IO_WRITE: 'io/write',
+  // song-file-worker (one instance per file)
+  FILE_WRITE: 'file/write',
+  FILE_READ: 'file/read',
   // analysis-worker (one instance per job), import-worker
   AN_INIT: 'an/init',
   AN_STAGE_A: 'an/stage-a',
@@ -47,6 +50,7 @@ export const OP = Object.freeze({
 export const EVT = Object.freeze({
   SEP_PROGRESS: 'sep/progress',
   AN_PROGRESS: 'an/progress',
+  FILE_PROGRESS: 'file/progress',
   FOL_UPDATE: 'fol/update',
   FOL_LEVEL: 'fol/level',
   FOL_DIAG: 'fol/diag',
@@ -59,6 +63,7 @@ export const WORKER = Object.freeze({
   IO: 'io',
   FOLLOWER: 'follower',
   IMPORT: 'import',
+  SONG_FILE: 'song-file',
 });
 
 /** `sep/init` policies (`settings.modelPolicy`). */
