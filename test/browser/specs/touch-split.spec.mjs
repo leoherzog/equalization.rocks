@@ -2,7 +2,7 @@
 //
 //  - The pickers name what a finger can do, and a phone asks before it downloads the model.
 //  - A split waits for the segment of an import that runs, and the import goes on after the split.
-//  - It rests while the page is hidden, and another tab can work meanwhile. After the system ended the page, after a reload and after a lost connection it goes on
+//  - It rests while the page is hidden, and only then another tab can work. After the system ended the page, after a reload and after a lost connection it goes on
 //    at the next segment and gives the same audio. So it does after a full disk.
 //  - It closes a large song that is open in Session Musician, and one that is opened later stops it.
 //  - Before Safari 27.3 a page splits one song. An Android phone says that it is on mobile data and that it is warm.
@@ -144,6 +144,7 @@ export default async ({ page, baseURL, launch, log }) => {
             window.__split.segments.push(data.segment);
             window.__split.times.push(performance.now());
           }
+          if (data.type === 'resting') window.__split.rested?.();
           if (data.type === 'done') window.__split.done = true;
         });
         return worker;
@@ -348,6 +349,33 @@ export default async ({ page, baseURL, launch, log }) => {
     await open();
     await page.waitForSelector('#mx-last', { timeout: 5000 });
     same((await page.textContent('#mx-reopen')).trim(), 'Open the last mix', 'the offer once the song is split');
+  });
+
+  await step('shown for a moment', async () => {
+    await open();
+    await split();
+    await segment(0);
+    // The page is shown and hidden again before it hears that its split rests, so the split runs one more segment.
+    await page.evaluate(() => {
+      const log = window.__split.log = [];
+      const held = async () => (await navigator.locks.query()).held.some((lock) => lock.name === 'equalization-heavy-work');
+      window.__split.rested = async () => {
+        const { segments } = window.__split;
+        if (!log.length) {
+          window.__fakes.show();
+          window.__fakes.hide();
+        }
+        const n = segments.length;
+        log.push(null);
+        const at = log.length - 1;
+        await new Promise((r) => { setTimeout(r, 100); });
+        log[at] = { held: await held(), segments: n };
+      };
+      window.__fakes.hide();
+    });
+    await page.waitForFunction(() => window.__split.log[1], null, { timeout: 60000 });
+    const [first, second] = await page.evaluate(() => window.__split.log);
+    same([first.held, second.held, second.segments - first.segments], [true, false, 1], 'the turn of the split at the first pause and at the second, and the segments between them');
   });
 
   await step('a song in Session Musician', async () => {

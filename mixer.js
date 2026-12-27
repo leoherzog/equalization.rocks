@@ -994,7 +994,7 @@ function startSplit(m, way, phase, decoding = false) {
     loaded: 0, total: 0, segment: 0, segments: 0, rate: 0, stems: null, adapter: null,
     downloadNotice: null, caughtUpNotice: null, warmNotice: null,
     // On the processor: the times of the segments and the time left, the record of the split, and the rest of a hidden page.
-    pace: { at: 0, first: 0, last: [] }, left: '', attempt: null, restTimer: 0, rests: false, turn: 'here',
+    pace: { at: 0, first: 0, last: [] }, left: '', attempt: null, restTimer: 0, rests: false, pauses: 0, turn: 'here',
     supported: new Promise((resolve) => { supported = resolve; }),
   };
   m.split.resolveSupported = supported;
@@ -1142,7 +1142,7 @@ async function rest(m, rests) {
     }
     showSplitStatus(m);
   }
-  if (s.turn === 'here') m.separator?.postMessage({ type: 'pause', paused: rests });
+  if (s.turn === 'here') m.separator?.postMessage({ type: 'pause', paused: rests && ++s.pauses });
 }
 
 /** Nothing of a split runs, so another tab may work. */
@@ -1302,8 +1302,8 @@ function onSeparatorMessage(m, msg) {
     }
     showSplitStatus(m);
   } else if (msg.type === 'resting') {
-    // The page may have been shown again meanwhile.
-    if (s.rests) turnOver(m);
+    // The page may have been shown again meanwhile, and hidden once more: then a later pause is on its way.
+    if (s.rests && msg.pause === s.pauses) turnOver(m);
   } else if (msg.type === 'notice' && msg.code === 'model-not-saved') {
     console.warn('Stem model not saved', msg.detail);
     notice('warning', 'This browser could not keep the stem model, so the next split downloads it again.');

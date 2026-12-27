@@ -8,11 +8,12 @@
 //                   { type: 'separate', planes, unit, frames, from, port }   the same with `light`: `planes` is the song as
 //                                                                        int16, left then right, in units of `unit`, and
 //                                                                        `from` the checkpoint to go on from
-//                   { type: 'pause', paused }                            with `light`: rest after the segment that runs
+//                   { type: 'pause', paused }                            with `light`: rest after the segment that runs; the
+//                                                                        number of the pause, or false to go on
 //   worker → main   { type: 'gpu', adapter, sampleRate, stems }          it can split, before any download; no adapter with
 //                                                                        `light`
 //                   { type: 'progress', phase: 'load' | 'download' | 'separate', … }
-//                   { type: 'resting' }                                  with `light`: a pause has begun, nothing runs
+//                   { type: 'resting', pause }                           with `light`: this pause has begun, nothing runs
 //                   { type: 'notice', code: 'model-not-saved', detail }  at most once
 //                   { type: 'done', segments, seconds, rtf, repeatDb, timings }
 //                   { type: 'error', code, detail }                      terminal
@@ -266,7 +267,7 @@ async function run({ channels, planes, unit = 1, frames, from = { segment: 0, ov
     }
     for (let k = from.segment; k < nSeg; k++) {
       while (paused) {
-        postMessage({ type: 'resting' });
+        postMessage({ type: 'resting', pause: paused });
         await new Promise((resolve) => { goOn = resolve; });
       }
       const out = await (pending ?? start(k));

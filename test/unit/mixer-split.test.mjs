@@ -434,12 +434,12 @@ async function splitOn(page) {
 async function endedAfter(segments) {
   const disk = new Disk();
   const page = await startPage(disk);
-  page.on['progress/separate'] = (msg) => { if (msg.segment === segments) page.toSeparator({ type: 'pause', paused: true }); };
+  page.on['progress/separate'] = (msg) => { if (msg.segment === segments) page.toSeparator({ type: 'pause', paused: 1 }); };
   await splitOn(page);
   await until('the pause', () => page.sent.separator.some((m) => m.segment === segments));
   await new Promise((resolve) => { setTimeout(resolve, 100); });
   assert.deepEqual(page.sent.separator.filter((m) => m.phase === 'separate').map((m) => m.segment), Array.from({ length: segments + 1 }, (_, k) => k), 'a paused split goes on');
-  assert.deepEqual(page.sent.separator.at(-1), { type: 'resting' }, 'main hears when nothing runs');
+  assert.deepEqual(page.sent.separator.at(-1), { type: 'resting', pause: 1 }, 'main hears when nothing runs');
   page.die();
   return disk;
 }
@@ -503,6 +503,23 @@ describe('a split on the processor', () => {
     await until('the index', () => disk.kinds().join() === 'json,pcm');
   });
 
+  it('says which pause has begun, so that a page that was shown for a moment does not take an old one for it', async () => {
+    const page = await startPage(new Disk());
+    const rested = () => page.sent.separator.filter((m) => m.type === 'resting').map((m) => m.pause);
+    page.on['progress/separate'] = (msg) => { if (msg.segment === 1) page.toSeparator({ type: 'pause', paused: 1 }); };
+    await splitOn(page);
+    await until('the pause', () => rested().length);
+    const before = page.sent.separator.at(-2).segment;
+    page.toSeparator({ type: 'pause', paused: false });
+    await tick();
+    page.toSeparator({ type: 'pause', paused: 2 });
+    await until('the next pause', () => rested().length === 2);
+    assert.deepEqual([rested(), page.sent.separator.at(-2).segment], [[1, 2], before + 1]);
+    page.toSeparator({ type: 'pause', paused: false });
+    await page.done();
+    assert.deepEqual(await page.audio(FRAMES), whole);
+  });
+
   it('takes the checkpoint before, when the page ended while it wrote one', async () => {
     const disk = await endedAfter(3);
     const last = [...disk.files.keys()].find((name) => name.endsWith('.b'));
@@ -549,7 +566,7 @@ describe('a split on the processor', () => {
     await splitOn(page);
     assert.match((await page.until('error')).message, /so splitting stopped\. What is already split still plays\. \(QuotaExceededError\)$/);
     page.toMixer({ type: 'split-stopped' });
-    page.toSeparator({ type: 'pause', paused: true });
+    page.toSeparator({ type: 'pause', paused: 1 });
     await new Promise((resolve) => { setTimeout(resolve, 300); });
     assert.equal(page.sent.mixer.filter((m) => m.type === 'error').length, 1);
     page.die();
