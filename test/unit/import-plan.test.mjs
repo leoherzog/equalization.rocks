@@ -731,6 +731,61 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.deepEqual(p.w.segments, [0, 1, 2, 3, 4, 5]);
   });
 
+  test('the Mixer takes the lock when nobody has it: the model of the import makes room all the same', async () => {
+    const until1 = (p) => until('segment 1', () => p.w.segments.length === 1);
+    const cases = [
+      ['between two steps', async (p) => {
+        const free = Promise.withResolvers();
+        const off = p.store.subscribe('imports', () => { if (p.job()?.stages['analyze-a'].state === 'done') free.resolve(); });
+        p.importer.importFile(song());
+        await free.promise;
+        off();
+      }, 0],
+      ['while the page is hidden', async (p) => {
+        p.importer.importFile(song());
+        await until1(p);
+        p.show('hidden');
+        await until('the pause', async () => p.label() === 'Paused in the background' && !await p.locked());
+      }, 0],
+      ['on a tablet with room for both', async (p) => {
+        p.importer.importFile(song());
+        await until1(p);
+        p.show('hidden');
+        await until('the pause', async () => p.label() === 'Paused in the background' && !await p.locked());
+      }, 1, 'mid'],
+    ];
+    for (const [name, toFree, alive, tier = 'low'] of cases) {
+      const p = await page({ tier });
+      await toFree(p);
+      const split = Promise.withResolvers();
+      const mixer = withHeavyLock('mixer-split', () => split.promise);
+      p.show('visible');
+      await until(`${name}: the label`, () => p.label() === 'Waiting for the Mixer');
+      await pause(20);
+      assert.equal(p.w.alive, alive, name);
+      split.resolve();
+      await mixer;
+      await p.importer.whenIdle();
+      assert.deepEqual([p.w.segments, p.row().status], [[0, 1, 2, 3, 4, 5], 'ready'], name);
+    }
+  });
+
+  test('the Mixer splits: a repair says what it waits for', async () => {
+    const p = await page();
+    await finish(p);
+    const { songId } = p.row();
+    await p.songs.patch(songId, { analysis: { stageB: 'failed' } });
+    const split = Promise.withResolvers();
+    const mixer = withHeavyLock('mixer-split', () => split.promise);
+    const told = [];
+    const repair = p.importer.repair(songId, { onWait: (why) => told.push(why) });
+    await until('the wait', () => told.length);
+    split.resolve();
+    await mixer;
+    assert.equal((await repair).stageB, 'done');
+    assert.deepEqual(told, ['Waiting for the Mixer', null]);
+  });
+
   test('a self-test waits for the Mixer too', async () => {
     const p = await page();
     const load = Promise.withResolvers();

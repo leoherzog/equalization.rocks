@@ -159,6 +159,8 @@ export class Lifecycle {
     let stop = new AbortController();
     /** Whether the model is gone, also that of the step before this one. */
     let dropped = false;
+    /** The end of the model when the Mixer took the lock between two steps. @type {ReturnType<typeof drop>|null} */
+    let leaving = null;
     /** Give up the model. A result that came at the last moment is kept. @param {'release'|'end'} how */
     const drop = async (how) => {
       stop.abort();
@@ -170,7 +172,9 @@ export class Lifecycle {
       return last?.ok ? last : null;
     };
     const turn = async () => {
-      await null; // withHeavyLock tells of others that wait only after it has called this
+      const late = await leaving; // a turn of its own at least: withHeavyLock tells of others only after it has called this
+      leaving = null;
+      if (late) return late;
       if (this.#reason(serves)) return null;
       onGo?.();
       const attempt = beginAttempt('import', { step: step.kind, rung: step.rung });
@@ -197,6 +201,13 @@ export class Lifecycle {
       const how = this.#how(why);
       return how === 'pause' ? done : drop(how);
     };
+    const wait = (/** @type {string|null} */ holder) => {
+      onWait?.();
+      const how = this.#how('asked');
+      if (holder === 'import' || how === 'pause' || dropped) return;
+      leaving = this.#track(drop(how));
+      leaving.catch(() => {}); // turn() reports it
+    };
     try {
       for (;;) {
         for (let why = this.#reason(serves); why; why = this.#reason(serves)) {
@@ -208,7 +219,7 @@ export class Lifecycle {
           signal.throwIfAborted();
         }
         try {
-          const last = await withHeavyLock('import', () => this.#track(turn()), { signal, onWait, onAsked: () => this.set('asked', true) });
+          const last = await withHeavyLock('import', () => this.#track(turn()), { signal, onWait: wait, onAsked: () => this.set('asked', true) });
           if (last) return finish(last);
         } finally {
           this.set('asked', false);
@@ -216,6 +227,7 @@ export class Lifecycle {
       }
     } finally {
       stop.abort();
+      await leaving?.catch(() => {});
       await running; // cancelled while it waited: the worker closes its files first
     }
   }

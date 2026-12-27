@@ -8,7 +8,7 @@ const LOCK_NAME = 'equalization-heavy-work';
 
 /** @typedef {'import'|'mixer-load'|'mixer-split'} HeavyName */
 
-/** The holder in this page. @type {{ onAsked?: (name: HeavyName) => void }|null} */
+/** The holder in this page. @type {{ name: HeavyName, onAsked?: (name: HeavyName) => void }|null} */
 let holder = null;
 /** Who waits in this page. @type {Set<{ name: HeavyName }>} */
 const waiting = new Set();
@@ -19,8 +19,9 @@ const waiting = new Set();
  * @template T
  * @param {HeavyName} name
  * @param {() => T|Promise<T>} fn
- * @param {{ onWait?: () => void, onAsked?: (name: HeavyName) => void, signal?: AbortSignal }} [o] onWait: somebody else
- *  holds the lock; onAsked: another caller of this page waits for ours; signal: ends the waiting, not `fn`
+ * @param {{ onWait?: (holder: HeavyName|null) => void, onAsked?: (name: HeavyName) => void, signal?: AbortSignal }} [o]
+ *  onWait: somebody else holds the lock, null in another tab; onAsked: another caller of this page waits for ours; signal:
+ *  ends the waiting, not `fn`
  * @returns {Promise<T>}
  */
 export async function withHeavyLock(name, fn, { onWait, onAsked, signal } = {}) {
@@ -28,7 +29,7 @@ export async function withHeavyLock(name, fn, { onWait, onAsked, signal } = {}) 
   if (!locks || !getDevice().handheld) return fn();
 
   const run = async () => {
-    holder = { onAsked };
+    holder = { name, onAsked };
     try {
       const result = fn();
       for (const other of [...waiting]) onAsked?.(other.name);
@@ -48,7 +49,7 @@ export async function withHeavyLock(name, fn, { onWait, onAsked, signal } = {}) 
   const me = { name };
   waiting.add(me);
   note('heavy-lock', `${name} waits`);
-  onWait?.();
+  onWait?.(holder?.name ?? null);
   holder?.onAsked?.(name);
   try {
     return await locks.request(LOCK_NAME, { signal }, () => {

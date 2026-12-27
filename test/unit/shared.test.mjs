@@ -691,12 +691,12 @@ describe('heavy-lock.js', () => {
     const { withHeavyLock } = await load('heavy-lock.js');
     /** @type {string[]} */ const log = [];
     const [a, b, c] = [job(), job(), job()];
-    const first = withHeavyLock('import', a.fn, { onWait: () => log.push('import waits'), onAsked: (/** @type {string} */ n) => log.push(`import asked by ${n}`) });
+    const first = withHeavyLock('import', a.fn, { onWait: (/** @type {string} */ n) => log.push(`import waits for ${n}`), onAsked: (/** @type {string} */ n) => log.push(`import asked by ${n}`) });
     await settle();
-    const second = withHeavyLock('mixer-load', b.fn, { onWait: () => log.push('load waits'), onAsked: (/** @type {string} */ n) => log.push(`load asked by ${n}`) });
+    const second = withHeavyLock('mixer-load', b.fn, { onWait: (/** @type {string} */ n) => log.push(`load waits for ${n}`), onAsked: (/** @type {string} */ n) => log.push(`load asked by ${n}`) });
     await settle();
     assert.deepEqual([a.runs, b.runs], [1, 0]);
-    assert.deepEqual(log.splice(0), ['load waits', 'import asked by mixer-load']);
+    assert.deepEqual(log.splice(0), ['load waits for import', 'import asked by mixer-load']);
     const third = withHeavyLock('import', c.fn);
     await settle();
     assert.deepEqual(log.splice(0), ['import asked by import']);
@@ -740,9 +740,9 @@ describe('heavy-lock.js', () => {
     /** @type {string[]} */ const log = [];
     const first = one.withHeavyLock('import', a.fn, { onAsked: () => log.push('asked') });
     await settle();
-    const second = two.withHeavyLock('import', () => 2, { onWait: () => log.push('waits') });
+    const second = two.withHeavyLock('import', () => 2, { onWait: (/** @type {any} */ n) => log.push(`waits for ${n}`) });
     await settle();
-    assert.deepEqual(log, ['waits']);
+    assert.deepEqual(log, ['waits for null']);
     a.end(1);
     assert.deepEqual([await first, await second], [1, 2]);
   });

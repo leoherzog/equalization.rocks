@@ -240,7 +240,7 @@ export const wasReported = (e) => e instanceof Object && reported.has(e);
  *   lastPublish: Record<string, number>, timers: Record<string, any>, phase?: string,
  *   anStage: string, fn?: (opts: {signal: AbortSignal}) => any, result?: any, stem?: StemName|null,
  *   received?: Promise<InboxEntry|null>, inbox?: InboxEntry|null, bytes?: ArrayBuffer[],
- *   waiting?: string|null, idle?: boolean, note?: string, onSaved?: () => void, again?: boolean,
+ *   waiting?: string|null, onWait?: (why: string|null) => void, idle?: boolean, note?: string, onSaved?: () => void, again?: boolean,
  *   question?: { text: string, options: NonNullable<ReturnType<typeof downloadQuestion>> }|null,
  *   answer?: (rung: SepRung|null) => void, pace?: { at: number, first: number, last: number[] }|null,
  *   promise: Promise<any>, resolve: (v: any) => void, reject: (e: any) => void,
@@ -446,13 +446,14 @@ export class ImportPipeline extends EventTarget {
    * change needs only `an/follower-ref`. `ran` lists what ran: 'stage-a', 'stage-b', 'follower-ref'.
    * Uses a fresh 4-thread analysis worker.
    * @param {string} songId
-   * @param {{ stem?: StemName|null }} [opts] the player's instrument stem; absent, or a stem the song's
-   *   model lacks, means the stem of the instrument setting when the job runs
+   * @param {{ stem?: StemName|null, onWait?: (why: string|null) => void }} [opts] stem: the player's instrument stem;
+   *   absent, or a stem the song's model lacks, means the stem of the instrument setting when the job runs. onWait: on a
+   *   phone or tablet, why the job waits, or null when it goes on
    * @returns {Promise<{ songId: string, stageB: string, followerRef: object|null, ran: string[] }>}
    */
-  repair(songId, { stem } = {}) {
+  repair(songId, { stem, onWait } = {}) {
     const row = this.#libraryRow(songId);
-    return this.#enqueue(this.#newJob('repair', { songId, stem, fileName: row?.fileName ?? '', title: row?.title ?? songId.slice(0, 12) })).promise;
+    return this.#enqueue(this.#newJob('repair', { songId, stem, onWait, fileName: row?.fileName ?? '', title: row?.title ?? songId.slice(0, 12) })).promise;
   }
 
   /**
@@ -1513,6 +1514,7 @@ export class ImportPipeline extends EventTarget {
       job.waiting = why;
       if (job.pace) job.pace.at = 0;
       this.#stage(job, stageId(), { state: 'paused', label: PAUSED[why] });
+      job.onWait?.(PAUSED[why]);
       if (why === 'repair') this.#lend();
     };
     return {
@@ -1524,6 +1526,7 @@ export class ImportPipeline extends EventTarget {
         if (!job.waiting) return;
         job.waiting = null;
         this.#stage(job, stageId(), { state: 'running', label: 'Continuing' });
+        job.onWait?.(null);
       },
     };
   }

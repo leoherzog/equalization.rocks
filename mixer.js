@@ -542,10 +542,11 @@ function takeTurn(m, name) {
       resolve(!signal.aborted);
       return signal.aborted ? undefined : new Promise((end) => { m.unpacked = end; });
     };
-    const onWait = () => {
+    const onWait = (holder) => {
       if (signal.aborted) return;
-      setStatus(m.split ? 'Splitting' : 'Unpacking', 'Waiting for the import to pause', null);
-      announce('Waiting for the import to pause');
+      const text = holder ? 'Waiting for the import to pause' : 'Waiting for another tab';
+      setStatus(m.split ? 'Splitting' : 'Unpacking', text, null);
+      announce(text);
     };
     // Refused when the session ended meanwhile or the browser blocks the site's storage. Taken away, once it has begun, by
     // another tab that runs Session Musician instead of this one.
