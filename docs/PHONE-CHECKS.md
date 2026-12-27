@@ -153,7 +153,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 
 ## On the Android phone
 
-Do steps 9 and 10 on this phone too. For step 9 use a wired headset, and a USB interface if you have one. For step 10, a pedal that sends MIDI over Bluetooth needs no pairing: under **Connect a pedal** in **Footswitch** press **Bluetooth MIDI (direct)** and choose it. **HID device** needs Android 17; before that the button is grey, with "Android can use these pedals from version 17 on." below it.
+After step 21 do steps 9 and 10 on this phone too, with its song. For step 9 use a wired headset, and a USB interface if you have one. For step 10, a pedal that sends MIDI over Bluetooth needs no pairing: under **Connect a pedal** in **Footswitch** press **Bluetooth MIDI (direct)** and choose it. **HID device** needs Android 17; before that the button is grey, with "Android can use these pedals from version 17 on." below it.
 
 ### 21. Import a song of 4 minutes in Chrome
 
