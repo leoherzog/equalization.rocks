@@ -1904,13 +1904,14 @@ export class ImportPipeline extends EventTarget {
   /**
    * Stage A (§5.1 step 4); stores `analysis.status = 'stage-a'`. On a phone or tablet the worker reads the mix from the disk.
    * @param {Job} job @param {{ songId: string, manifest: SongManifest|null, pcm: Pcm|null, frames: number }} song
+   * @param {boolean} [again] the song has an analysis: it stays valid until the worker replaces it as its last step
    */
-  async #stageA(job, { songId, manifest, pcm, frames }) {
+  async #stageA(job, { songId, manifest, pcm, frames }, again = false) {
     const { signal } = job.ctrl;
     const paths = this.#songs.paths(songId);
     job.anStage = 'analyze-a';
     this.#stage(job, 'analyze-a', { state: 'running', value: 0, max: 1, label: '' });
-    await this.#songs.patch(songId, { analysis: { status: 'running', error: undefined } });
+    if (!again) await this.#songs.patch(songId, { analysis: { status: 'running', error: undefined } });
     try {
       const a = await this.#analyse(job, OP.AN_STAGE_A, {
         songId, ...(this.#life ? { mixPath: paths.mix } : { pcm }), frames, dir: paths.analysisDir, user: manifest?.user,
@@ -1922,7 +1923,7 @@ export class ImportPipeline extends EventTarget {
       return a;
     } catch (e) {
       const cancelled = isAbort(e) && signal.aborted;
-      await this.#songs.patch(songId, { analysis: cancelled ? { status: 'none' } : { status: 'failed', error: messageOf(e) } })
+      if (!again) await this.#songs.patch(songId, { analysis: cancelled ? { status: 'none' } : { status: 'failed', error: messageOf(e) } })
         .catch((/** @type {unknown} */ err) => console.warn('import: could not record the analysis state', err));
       this.#stage(job, 'analyze-a', { state: cancelled ? 'cancelled' : 'failed', label: cancelled ? 'Cancelled' : messageOf(e) });
       throw e;
@@ -2142,7 +2143,8 @@ export class ImportPipeline extends EventTarget {
     await this.#askModels(job, noBeats ? ANALYSIS_MODELS : ['linkseg', ...CHORD_MODELS]);
     if (noBeats) {
       // No cached logits (stage A never finished): a full stage A with the user's grid edits, then stage B.
-      const a = await this.#stageA(job, { songId, manifest: m, pcm: await this.#savedMix(job, m), frames: m.frames });
+      const again = Boolean(await this.#songs.loadAnalysis(songId));
+      const a = await this.#stageA(job, { songId, manifest: m, pcm: await this.#savedMix(job, m), frames: m.frames }, again);
       const b = await this.#stageB(job, /** @type {SongManifest} */ (await this.#songs.get(songId)), mix);
       this.#stage(job, 'save', { state: 'done', label: '' });
       return { songId, stageB: b.stageB, followerRef: b.followerRef, beats: a.beats.length };

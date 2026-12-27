@@ -270,7 +270,7 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
         await analyse(w.hooks.stageA, signal);
         await opfs.writeJson([...dir, 'analysis.json'], analysis(songId, 'pending'));
         put(songs.paths(songId).beatLogits, 8);
-        return { tempo: { songBpm: 120 }, sections: [] };
+        return { tempo: { songBpm: 120 }, sections: [], beats: [] };
       },
       async [OP.AN_STAGE_B]({ songId, dir, modelId }, { signal }) {
         await analyse(w.hooks.stageB, signal);
@@ -506,6 +506,20 @@ describe('an import on a phone', { concurrency: false }, () => {
     await p.importer.whenIdle();
     letGo();
     assert.deepEqual([p.w.segments, p.row().status, (await p.songs.get(songId)).analysis.stageB], [[0, 1, 2, 3, 4, 5], 'ready', 'done']);
+  });
+
+  test('a grid edit has to find the beats again and fails: the song stays as it was', async () => {
+    const p = await page();
+    await finish(p);
+    const { songId } = p.row();
+    p.files.delete(p.songs.paths(songId).beatLogits.join('/'));
+    const { analysis } = await p.songs.get(songId);
+    p.w.hooks.stageA = () => { throw new Error('offline'); };
+    await assert.rejects(p.importer.regrid(songId), /offline/);
+    assert.deepEqual([(await p.songs.get(songId)).analysis, p.row().status], [analysis, 'ready']);
+    p.w.hooks.stageA = null;
+    await p.importer.regrid(songId);
+    assert.equal(p.row().status, 'ready');
   });
 
   test('the full mix gives no chords: the separation goes on; without it the import fails with the reason', async () => {
