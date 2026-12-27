@@ -90,4 +90,5 @@ test('placeText counts the bars of the section, or of the song without sections'
   assert.equal(placeText(grid, { bar: -1, section: 0 }), 'Intro, pickup');
   assert.equal(placeText(gridOf(0, 12), { bar: 4, section: -1 }), 'Bar 5 of 12');
   assert.equal(placeText(null, { bar: 0, section: 0 }), '');
+  assert.equal(placeText(grid, { bar: 8, section: 1 }, true), 'Verse 2', 'the bars are made up');
 });

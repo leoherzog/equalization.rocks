@@ -376,6 +376,7 @@ export default async ({ page, baseURL, launch, log }) => {
     same([await text('#play-song-title'), await text('#play-status')], ['No Bars · 0:32', NO_BARS], 'the title and the status');
     check(/^Part 1 · 0:00\.0 of 0:32$/.test(await text('#position-readout')), `the readout: ${await text('#position-readout')}`);
     same(await innerAttr(page, '#section-1', 'aria-description'), '0:16–0:32', 'the second part');
+    same(await text('#cue-status'), 'Part 1', 'the place in the Cues card');
     const off = await page.evaluate(() => ['#cue-buttons [data-cue]', '#bar-steps > *', '#quick-keys [data-cue]', '#count-in', '#count-in-bars', '#grid-tools [data-grid]']
       .map((s) => [...document.querySelectorAll(s)].every((el) => el.disabled)));
     same(off, [true, true, true, true, true, true], 'the cues, the steps, the count-in and the grid are off');
@@ -405,6 +406,21 @@ export default async ({ page, baseURL, launch, log }) => {
     await tap(page, '#stems-ready wa-button');
     await page.waitForFunction(() => window.__session.services.session.loaded && !window.__session.services.session.mixOnly, null, { timeout: 30000 });
     same([(await stems()).rows.length, await page.evaluate(() => window.__session.services.session.noBars)], [6, true], 'the song with its stems');
+  });
+
+  await step('the page is closed and comes back', async () => {
+    const id = await seed('Back Again', 'mix-only');
+    await openSong(page, id);
+    await tap(page, '#play-pause');
+    await moving();
+    await seekTo(10);
+    await pause();
+    const before = await place();
+    await page.reload();
+    await page.waitForFunction(() => window.__session?.services.session?.loaded, null, { timeout: 30000 });
+    same(await page.evaluate(() => { const { session } = window.__session.services; return [session.songId, session.mixOnly, session.playing]; }), [id, true, false], 'the song in Play');
+    check(Math.abs((await place()).x - before.x) < 0.1, `its place: ${(await place()).x}, before ${before.x}`);
+    await open();
   });
 
   await step('a phone that cannot split songs', async () => {

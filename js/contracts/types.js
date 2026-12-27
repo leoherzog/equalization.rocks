@@ -92,9 +92,9 @@
 // ---- store paths (§2.3), each with one writer ----
 
 /** @typedef {'ready'|'importing'|'failed'|'cancelled'|'incomplete'} SongStatus  library row status (the importer decides the exact set) */
-/** @typedef {{ songId: string, title: string, durationS: number, bpm: number|null, modelId: SeparationModelId|null, bytes: number, status: string }} SongSummary  `store.library` entry */
+/** @typedef {{ songId: string, title: string, durationS: number, bpm: number|null, modelId: SeparationModelId|null, bytes: number, status: string, mixReady: boolean, skipped: boolean }} SongSummary  `store.library` entry; mixReady: it can play as one full mix; skipped: nothing separates it */
 /** @typedef {{ status: 'queued'|'running'|'paused'|'cancelling'|'failed', fileName: string, stage: string, value: number, max: number, label: string, error?: string }} ImportJobState  `store.imports[jobId]` */
-/** @typedef {{ songId: string, title: string, modelId: SeparationModelId, instrument: Instrument, instrumentStem: StemName, stems: StemName[], stageB: string } | null} SongState  `store.song`; instrument = the normalized setting the song was opened with */
+/** @typedef {{ songId: string, title: string, modelId: SeparationModelId|null, instrument: Instrument, instrumentStem: StemName|null, stems: StemName[], mixOnly: boolean, stageB: string } | null} SongState  `store.song`; instrument = the normalized setting the song was opened with; mixOnly: it plays as one full mix, without a model and a stem of the player */
 /** @typedef {'stopped'|'count-in'|'playing'|'paused'} TransportStateName */
 /** @typedef {{ state: TransportStateName, x: number, a: number, bar: number, beat: number, section: number, rate: number, tempoPct: number }} TransportState  `store.transport` (≤ 10 Hz) */
 /** @typedef {{ mute: boolean, solo: boolean, volDb: number }} StemMix */

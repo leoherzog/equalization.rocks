@@ -556,7 +556,7 @@ class PlayView {
     if (this.position) this.position.max = grid.duration;
     const a = this.session.analysis;
     this.chords = chordLane(a?.chords, a?.key);
-    this.timeline?.setSong({ grid, peaks: this.session.peaks, chords: this.chords });
+    this.timeline?.setSong({ grid, peaks: this.session.peaks, chords: this.chords, bars: !this.session.noBars });
     this.chordStrip.setSong(this.chords, a?.tempo?.songBpm ?? 0);
     this.renderQueued();
     this.lastReadout = '';

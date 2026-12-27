@@ -24,10 +24,12 @@ import { applyInnerAria, setPressed } from './wa.js';
  * The place in the song: "Verse 2, bar 5 of 8" counts within the section; '' before a song has a grid.
  * @param {import('../contracts/grid.js').Grid|null|undefined} grid
  * @param {{ bar: number, section: number }} at `store.transport`
+ * @param {boolean} [noBars] the bars are made up (`session.noBars`), so only the part is named
  */
-export function placeText(grid, { bar, section }) {
+export function placeText(grid, { bar, section }, noBars = false) {
   if (!grid) return '';
   const sec = section >= 0 && section < grid.nSections ? grid.section(section) : { name: '', startBar: 0, endBar: grid.nBars };
+  if (noBars) return sec.name;
   const barText = bar < 0 ? 'pickup' : `bar ${bar - sec.startBar + 1} of ${sec.endBar - sec.startBar}`;
   const text = sec.name ? `${sec.name}, ${barText}` : barText;
   return text[0].toUpperCase() + text.slice(1);
@@ -61,7 +63,10 @@ export function mount(ctx) {
     let text = isCoarse() ? AUDIO_TEXT[store.get('audioLife').state] : '';
     if (!text && typeof cues.status === 'string') text = cues.status;
     if (!text && improv?.enabled && typeof improv.lastDecision === 'string') text = improv.lastDecision;
-    if (!text && isCoarse()) text = placeText(/** @type {any} */ (ctx.services).session?.grid, store.get('transport'));
+    if (!text && isCoarse()) {
+      const { session } = /** @type {any} */ (ctx.services);
+      text = placeText(session?.grid, store.get('transport'), session?.noBars);
+    }
     if (status && status.textContent !== text) status.textContent = text;
   };
   const show = (/** @type {any} */ song) => { card.hidden = !song; };

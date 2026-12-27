@@ -1208,6 +1208,8 @@ describe('js/play/restore.js', () => {
     left({ songId: 'a', x: 5.5 });
     rig.store.set('library', [{ songId: 'a', title: 'Song a', status: 'importing' }]);
     assert.equal(rig.restore.pending(), null);
+    rig.store.set('library', [{ songId: 'a', title: 'Song a', status: 'importing', mixReady: true }]);
+    assert.equal(rig.restore.pending().songId, 'a', 'it plays as one full mix');
     local.set(LS.open, '{');
     assert.equal(rig.restore.pending(), null);
   });

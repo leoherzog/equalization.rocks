@@ -125,6 +125,7 @@ export class TimelineCanvas {
   /** @type {Grid|null} */ #grid;
   /** @type {Peaks|null} */ #peaks;
   /** @type {LaneChord[]} */ #chords = [];
+  /** The bars of the grid are not made up. */ #bars = true;
   /** @type {{ x0: number, x1: number } | null} */ #loop = null;
   /** @type {Marker[]} */ #markers = [];
   /** @type {HTMLCanvasElement} */ #layer;
@@ -263,11 +264,12 @@ export class TimelineCanvas {
     });
   }
 
-  /** @param {{ grid: Grid|null, peaks?: Peaks|null, chords?: LaneChord[]|null }} o chords: for the hover title */
-  setSong({ grid, peaks = null, chords = null }) {
+  /** @param {{ grid: Grid|null, peaks?: Peaks|null, chords?: LaneChord[]|null, bars?: boolean }} o chords, and whether the bars are known: for the hover title */
+  setSong({ grid, peaks = null, chords = null, bars = true }) {
     this.#grid = grid;
     this.#peaks = peaks;
     this.#chords = chords ?? [];
+    this.#bars = bars;
     this.#loop = null;
     this.#markers = [];
     this.#dirty = true;
@@ -316,7 +318,7 @@ export class TimelineCanvas {
     const parts = [];
     if (s) { // none in the pickup before the first downbeat
       const bars = s.endBar - s.startBar > 1 ? `bars ${s.startBar + 1}–${s.endBar}` : `bar ${s.startBar + 1}`;
-      parts.push(`${s.name} · ${bars}`);
+      parts.push(this.#bars ? `${s.name} · ${bars}` : s.name);
     }
     const chord = chordAt(this.#chords, x)?.name;
     if (chord) parts.push(chord.symbol);

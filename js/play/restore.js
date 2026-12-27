@@ -67,7 +67,7 @@ export function install(ctx) {
     if (!handheld || store.get('song') || session.songId) return null;
     const record = read(LS.open);
     const row = record && store.get('library').find((/** @type {any} */ r) => r.songId === record.songId);
-    return row?.status === 'ready' ? { songId: row.songId, title: row.title, x: record.x } : null;
+    return row?.status === 'ready' || row?.mixReady ? { songId: row.songId, title: row.title, x: record.x } : null;
   };
 
   const open = async () => {
