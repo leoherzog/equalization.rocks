@@ -218,6 +218,8 @@ export default async ({ page, baseURL, launch, log }) => {
     same(await notices(), [QUESTION], 'the question');
     same(await page.locator(ANSWER).allTextContents(), ['Download', 'Cancel'], 'the answers');
     check(await inViewport(page, `${ANSWER} >> nth=1`) && await noSidewaysScroll(page), 'the question is out of sight');
+    const heights = await page.locator(ANSWER).evaluateAll((all) => all.map((b) => b.getBoundingClientRect().height));
+    check(heights.every((h) => h >= 44), `the answers are ${heights} px high`);
     await tap(page, `${ANSWER}:text-is("Cancel")`);
     await page.waitForTimeout(200);
     same([await notices(), await page.isVisible('#mx-empty'), downloads, await focused()], [[], true, [], 'mx-split'], 'after Cancel');
@@ -375,6 +377,11 @@ export default async ({ page, baseURL, launch, log }) => {
       await p.evaluate(() => { navigator.gpu.requestAdapter = async () => null; });
       await pick(p);
       await segment(1, p);
+      check(await p.evaluate(() => {
+        const el = document.getElementById('mx-status');
+        el.textContent = 'Splitting 20% · about 12 min left';
+        return el.scrollWidth <= el.clientWidth;
+      }), 'the time left is cut');
       const { light, threads, maxPages } = await p.evaluate(() => window.__split.init);
       same([light, threads, maxPages, await notices(p)], [true, 4, null, []], 'a computer without an adapter');
     } finally {

@@ -195,9 +195,9 @@ meter.level:-moz-meter-sub-sub-optimum::-moz-meter-bar {
 }
 
 /* The status text sits above a thin bar: wa-progress-bar renders no label while indeterminate and clips one to its fill.
-   12rem fits the longest text, "Downloading 216 of 216 MB". */
+   14rem fits the longest text, "Checking the graphics processor". */
 #mx-unpack {
-  inline-size: 12rem;
+  inline-size: 14rem;
 }
 
 #mx-progress {
@@ -850,6 +850,10 @@ td wa-button-group::part(button-group) {
   #mx-reload::part(dropzone),
   #mx-resplit::part(dropzone) {
     min-block-size: 2.75rem;
+  }
+
+  #mx-root wa-callout wa-button {
+    --wa-form-control-height: 2.75rem;
   }
 
   /* The finger's area around a thumb reaches the button above or below its slider, which would lose taps to it. */
