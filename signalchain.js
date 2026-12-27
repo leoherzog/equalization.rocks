@@ -398,7 +398,7 @@ function createSourceCard() {
     <div class="wa-stack">
       <wa-file-input class="source-file-input" size="s" accept="${audioAccept()}">
         <wa-icon slot="dropzone" name="upload" class="wa-font-size-2xl"></wa-icon>
-        <span slot="dropzone" class="wa-font-weight-semibold">Drop an audio file here or click to browse</span>
+        <span slot="dropzone" class="wa-font-weight-semibold">${isCoarse() ? 'Choose an audio file' : 'Drop an audio file here or click to browse'}</span>
       </wa-file-input>
       <audio class="source-player" aria-label="Source audio" controls hidden></audio>
     </div>
