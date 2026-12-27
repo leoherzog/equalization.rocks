@@ -2112,6 +2112,7 @@ Ordered by how much a real user would notice. The item numbers are fixed, becaus
 18. **The first-use GPU parity check while playing can underrun**, because its WASM reference run cannot be paused.
 19. **The improviser rarely moves.** Every R1/R2 seam of the project's test songs is q > 1, and R1's I ≥ 0.7 needs about +5 dB (§9.4).
 20. **Refused seeks are not reported to the rate source** (2 bars + 1.5 s lockout timeout, §8.5 item 8).
+21. **A first visit on a desktop loads 7.6% more bytes** than the site before phones and tablets (commit `2187006`), and the aim was 5%. `#session/library` in Chrome at 20 Mbit/s, measured on `e92bc6e`: 980 → 1,054 kB, 340 → 358 requests, median start 1720 → 1764 ms; `#mixer`: +4.0% bytes, no later start. Every feature module loads at the start (§2.1). Loading the Test bench (`js/bench/takes.js`, `js/ui/bench-view.js`) when it first shows would save at least these two files, 26 kB gzipped, which is about what is missing; not tested.
 
 ## 15. Phones and tablets
 
