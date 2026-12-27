@@ -8,7 +8,7 @@
 import path from 'node:path';
 import { encodeWav } from '../../../js/dsp/wav.js';
 import { noSidewaysScroll } from '../touch.mjs';
-import { openSession, wantStep } from '../wa.mjs';
+import { openSession, selectView, wantStep } from '../wa.mjs';
 
 export const device = 'phone';
 export const fakes = 'ios';
@@ -214,7 +214,14 @@ export default async ({ page, baseURL, launch, log }) => {
     check(/^Six stems \(\d+ MB\)$/.test(shown.options[0]) && /^Four stems \(\d+ MB\)Guitar and piano stay together in Other\.$/.test(shown.options[1]), `the answers: ${shown.options.join(' | ')}`);
     metrics.question = shown.options.join(' | ');
     await page.waitForTimeout(500);
-    check(await page.evaluate(() => document.querySelector('#import-jobs [data-field="question"]').getBoundingClientRect().bottom < innerHeight + 1), 'the question is out of sight');
+    const inSight = () => page.evaluate(() => { const r = document.querySelector('#import-jobs [data-field="question"]').getBoundingClientRect(); return r.top >= 0 && r.bottom < innerHeight + 1; });
+    check(await inSight(), 'the question is out of sight');
+    check((await page.textContent(row('first'))).includes('Waiting for your answer below'), `the row: ${await page.textContent(row('first'))}`);
+    await selectView(page, 'play');
+    await page.evaluate(() => scrollTo(0, 0));
+    await selectView(page, 'library');
+    await page.waitForTimeout(500);
+    check(await inSight(), 'the question is out of sight after a look at Play');
     same(requests, [], 'downloads before the answer');
   });
 

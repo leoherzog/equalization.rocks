@@ -15,7 +15,7 @@
 // The importer (js/import/pipeline.js) wires the file input and the drop target. No DOM access at
 // import time.
 
-import { route } from './router.js';
+import { onViewChange, route, viewVisible } from './router.js';
 import { confirmDialog } from './modal.js';
 import { fmtBpm, fmtBytes, fmtIsoDuration, fmtPct, fmtTime } from './format.js';
 import { EV, emit } from '../contracts/events.js';
@@ -56,6 +56,7 @@ function jobHeading(job) {
 /** Why a held song cannot be played. @param {any} job */
 function holdReason(job) {
   if (job.status === 'queued') return job.kind === 'repair' || job.kind === 'regrid' ? 'Waiting for analysis' : 'Waiting to import';
+  if (job.question) return 'Waiting for your answer below';
   if (job.kind === 'repair') return 'Finishing analysis';
   if (job.kind === 'regrid') return 'Updating the beat grid';
   return 'Still importing';
@@ -468,8 +469,18 @@ class LibraryView {
       }
       return li;
     }));
-    // The card lies below the songs, and nothing goes on without the answer. The buttons get their size when they are drawn.
-    void Promise.all([...box.querySelectorAll('wa-button')].map((/** @type {any} */ b) => b.updateComplete)).then(() => box.scrollIntoView({ block: 'center' }));
+    void this.showQuestion();
+  }
+
+  /** Scroll to an open question: the card lies below the songs, and nothing goes on without the answer. */
+  async showQuestion() {
+    const box = this.jobsEl?.querySelector('[data-field="question"]:not([hidden])');
+    if (!box) return;
+    // The buttons get their size, and the panel of the view shows, when they are drawn.
+    const drawn = [document.getElementById('session-views'), ...box.querySelectorAll('wa-button')];
+    await Promise.all(drawn.map((/** @type {any} */ el) => el?.updateComplete));
+    await new Promise((resolve) => { requestAnimationFrame(resolve); });
+    box.scrollIntoView({ block: 'center' });
   }
 
   // ---- storage --------------------------------------------------------------------------------------
@@ -518,13 +529,14 @@ export function mount(ctx) {
   let heldKey = '';
   ctx.store.subscribe('imports', () => {
     view.renderJobs();
-    const key = [...view.heldSongs()].map(([id, j]) => `${id}:${j.kind}:${j.status}`).join('|');
+    const key = [...view.heldSongs()].map(([id, j]) => `${id}:${j.kind}:${j.status}:${Boolean(j.question)}`).join('|');
     if (key !== heldKey) {
       heldKey = key;
       view.renderRows();
     }
     view.renderWaiting();
   });
+  onViewChange(() => { if (viewVisible('library')) void view.showQuestion(); });
   view.renderJobs();
   view.renderRows();
   view.renderWaiting();
