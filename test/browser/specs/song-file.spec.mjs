@@ -78,12 +78,17 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
   let songId = '';
   /** A song that was saved, with its file. @type {{ file: string, manifest: any, files: Record<string, string> }|undefined} */
   let saved;
+  /** The file of the long song, which goes at the end. */
+  let longFile = '';
   /** The song in the library, with a mix and a tempo of the player's own, and saved. */
   const need = async () => {
     if (saved) return;
     songId = await seed({ title: TITLE });
     await page.evaluate((id) => window.__session.services.songs.patch(id, { user: { tempoPct: 85, lastX: 12.5, mixPart: 'guitar', mix: { bass: { mute: false, solo: true, volDb: -3 } } } }), songId);
     saved = { manifest: await manifestOf(songId), files: await files(['songs', songId]), file: '' };
+    // The seed's row and the storage lines above the card come a moment later, and would push the card down.
+    await page.waitForFunction(([row, ios]) => document.querySelector(`${row} [data-field="size"]`)?.textContent && (!ios || !document.getElementById('storage-advice').hidden),
+      [`tr[data-song-id="${songId}"]`, phone], { timeout: 10000 });
     const { name, to } = await save(songId);
     same(name, NAME, 'the name of the download');
     saved.file = to;
@@ -254,12 +259,24 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
     await press(button(long));
     await cancelled('save');
     const { to: file } = await save(long, 'song-file-long');
+    longFile = file;
     metrics.longFileMB = Math.round(fs.statSync(file).size / 1e6);
     await press(inCard('close'));
     await drop(long);
     await open(file);
     await cancelled('opening');
     same(await page.evaluate((id) => window.__session.store.get('library').some((r) => r.songId === id), long), false, 'the song after a cancelled opening');
+
+    const second = await page.context().newPage();
+    await second.goto(baseURL);
+    await second.waitForSelector('#gate wa-button[data-action="take-over"]', { timeout: 30000 });
+    await open(file);
+    await page.waitForFunction((s) => document.querySelector(s)?.value > 5, `${CARD} wa-progress-bar`, { timeout: 60000 });
+    await second.evaluate(() => document.querySelector('#gate wa-button[data-action="take-over"]').click());
+    await second.waitForFunction(() => window.__session?.store.get('library'), null, { timeout: 30000 });
+    same(Object.keys(await files([])).filter((f) => !f.includes(songId || 'none')), [], 'the storage after another tab took over during an opening');
+    same(await second.evaluate((id) => window.__session.store.get('library').some((r) => r.songId === id), long), false, 'the song in the other tab');
+    await second.close();
 
     // A new page, so that nothing of the seed is in its memory; then what the browser takes while the file opens.
     await openSession(page, baseURL);
@@ -288,9 +305,9 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
     check(metrics.memoryMoreMB < 50, `opening a song of four minutes took ${metrics.memoryMoreMB} MB more`);
     same((await manifestOf(long)).frames, 240 * 44100, 'its length');
     same(await alerts(), [], 'alerts');
-    fs.rmSync(file);
     await drop(long);
   });
+  if (longFile) fs.rmSync(longFile);
 
   if (songId) {
     await openSession(page, baseURL);
