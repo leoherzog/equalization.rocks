@@ -48,12 +48,13 @@ export const FORCED_HINT = 'Muted while following without headphones';
 
 /**
  * Why a song has no stems, and what works all the same.
- * @param {{ waiting: boolean, canSplit: boolean, chords: boolean }} o
+ * @param {{ waiting: boolean, stopped?: boolean, canSplit: boolean, chords: boolean }} o stopped: the import waits until the song is closed
  */
-export function mixOnlyText({ waiting, canSplit, chords }) {
+export function mixOnlyText({ waiting, stopped = false, canSplit, chords }) {
+  if (stopped) return 'The stems wait while this song is open. “Continue the import” under Songs closes it and makes them.';
   if (waiting) return 'The stems are not ready yet. Until then the song plays as one full mix, and your part cannot be muted.';
   const still = chords ? 'You can still loop, slow down and see the chords.' : 'You can still loop and slow down.';
-  return canSplit ? `This song is not separated. ${still} “Separate anyway” under Songs splits it.`
+  return canSplit ? `This song is not separated. ${still} ${chords ? '“Separate anyway” under Songs splits it.' : '“Try again” under Songs looks for its bars and chords.'}`
     : `${CANNOT_SPLIT} ${still} A computer can split it: save the song there as a file and open it here.`;
 }
 
@@ -223,13 +224,15 @@ class MixerView {
     const { importer } = /** @type {any} */ (this.ctx.services);
     const song = store.get('song');
     const row = song?.mixOnly && (store.get('library') ?? []).find((/** @type {any} */ r) => r.songId === song.songId);
-    const ready = Boolean(row) && row.status === 'ready' && !importer?.busy(song.songId);
+    const ready = Boolean(row?.modelId) && !importer?.busy(song.songId); // a song without bars is never 'ready'
     if (this.ready) this.ready.hidden = !ready;
     if (!this.note) return;
     this.note.hidden = !row || ready;
     if (row) {
       setText(this.note, mixOnlyText({
-        waiting: !row.skipped || importer?.busy(song.songId), canSplit: Boolean(importer?.canSplit), chords: !this.session.noBars,
+        waiting: !row.skipped || importer?.busy(song.songId),
+        stopped: Object.values(store.get('imports') ?? {}).some((/** @type {any} */ j) => j.songId === song.songId && j.songOpen),
+        canSplit: Boolean(importer?.canSplit), chords: Boolean(this.session.analysis?.chords),
       }));
     }
   }
