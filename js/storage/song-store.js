@@ -431,7 +431,10 @@ export class SongStore extends EventTarget {
       } catch { /* unreadable analysis: no tempo shown */ }
     }
     const bpm = analysis?.tempo?.songBpm;
-    const mixBytes = await this.#opfs.fileSize(p.mix).catch(() => null);
+    /** @type {number|null} */ let mixBytes = null;
+    try {
+      mixBytes = await this.#opfs.fileSize(p.mix);
+    } catch { /* unreadable mix: it cannot play */ }
     return {
       songId,
       title: m.title,
