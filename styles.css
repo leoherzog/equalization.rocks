@@ -806,9 +806,16 @@ td wa-button-group::part(button-group) {
   }
 }
 
+/* A phone at 200%: beside the icon the message has no room for whole words. */
+@media (pointer: coarse) and (width < 17rem) {
+  #follow-warning {
+    flex-direction: column;
+  }
+}
+
 /* "Go on without headphones" and "Use the browser's estimate instead" are wider than their cards at 320 px. */
 @media (pointer: coarse) and (width < 30rem) {
-  :is(#follow-setup, #latency-card) wa-button::part(button) {
+  :is(#follow-warning, #follow-setup, #latency-card) wa-button::part(button) {
     block-size: auto;
     min-block-size: var(--wa-form-control-height);
     white-space: normal;

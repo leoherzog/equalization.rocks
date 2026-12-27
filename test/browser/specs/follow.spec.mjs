@@ -847,6 +847,13 @@ export default async ({ page, baseURL, log, launch }) => {
     await phoneUntil(() => window.__session.store.get('follow').warningCodes?.includes('restarted'), 'the warning');
     same(await card(), { warning: said, measure: true, bench: false }, 'after the restart');
     await phoneShot('restarted');
+    const size = phone.viewportSize();
+    await phone.setViewportSize({ width: 195, height: 422 });
+    const cut = await phone.evaluate(() => [...document.querySelectorAll('#follow-warning-text, #follow-warning wa-button')].concat(document.getElementById('follow-warning').shadowRoot.querySelector('[part~="message"]'))
+      .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.localName} ${el.scrollWidth} in ${el.clientWidth}`));
+    check(cut.length === 0, `the warning at 200%: ${cut}`);
+    await phoneShot('restarted-200');
+    await phone.setViewportSize(size);
     await tap(phone, '#follow-warning [data-setup="open"]');
     await phoneUntil(() => window.__session.store.get('follow').setup, 'the setup from the warning');
     same(await card(), { step: 'listen', warning: null, live: 1 }, 'the setup from the warning');
