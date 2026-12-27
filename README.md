@@ -82,7 +82,7 @@ Splitting a song is fastest on a computer with WebGPU, in a current Chrome or Ed
 | | iPhone | iPad | Android | Computer |
 |---|---|---|---|---|
 | Session Musician: add a song and split it | imitated | not tried | not tried; with less than 4 GB of memory it plays as one full mix | tested |
-| Play along, loop, change the tempo, cues on the screen | imitated | imitated | not tried | tested |
+| Play along, loop, change the tempo, cues on the screen | imitated | only the layout and the touch controls, imitated | not tried | tested |
 | Open a song that was saved as a file | imitated | not tried | not tried | tested |
 | Follow mode | imitated, with a made-up player | not tried | not tried | tested, with made-up players |
 | Footswitch | imitated; only pedals that type keys | not tried; only pedals that type keys | not tried | tested with imitated pedals |

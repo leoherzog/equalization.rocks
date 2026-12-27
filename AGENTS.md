@@ -466,7 +466,7 @@ node tools/run-engine-tests.mjs --engine webkit flow smoke             # parts i
 - **Markup ids** are listed once, in `test/markup-ids.mjs`, by view. `shell.spec.mjs` and `index-contract.test.mjs` read that list; add a new id or `data-hook` there.
 - **Helpers**: specs drive components through `test/browser/wa.mjs` (`openSession`, `selectTab`, `selectView`, `setValue`, `setChecked`, `choose`, `importSong`, `openSong`, and others), and send finger gestures with `test/browser/touch.mjs` (`tap`, `drag`, `swipe`, `trace`, `twoFingers`).
 - **Static checks**: `node tools/check-converted.mjs <files>` checks converted files for the rules of the Session Musician section.
-- **Real hardware**: the checks that need a person (real songs through WebGPU, a real instrument, a physical footswitch, Edge, Bluetooth output, Firefox and Safari on the host tabs) are listed in `docs/ARCHITECTURE.md` §13.6. The ones for an iPhone, an iPad and an Android phone are steps in `docs/PHONE-CHECKS.md`, for a person without developer tools. No real phone or tablet has been tried yet. The steps quote labels and messages, so change them there too when you change such a text.
+- **Real hardware**: the checks that need a person (real songs through WebGPU, a real instrument, a physical footswitch, Edge, Bluetooth output, Firefox and Safari on the host tabs) are listed in `docs/ARCHITECTURE.md` §13.6. The ones for an iPhone, an iPad and an Android phone are steps in `docs/PHONE-CHECKS.md`, for a person without developer tools. The steps quote labels and messages, so change them there too when you change such a text.
 
 ## Publishing
 

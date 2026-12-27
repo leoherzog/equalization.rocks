@@ -303,7 +303,7 @@ Features talk to each other only through `ctx.services.*` (methods documented be
 | Path | Shape | Writer |
 |---|---|---|
 | `library` | `SongSummary[]` (`{songId, title, durationS, bpm, modelId, bytes, status, mixReady, skipped, fileName, stage, error?}`; `mixReady` and `skipped` in §2.10; the filter matches title or file name; `stage` is what an unfinished import does next) | `song-store.js`, `import/pipeline.js` |
-| `imports` | `Record<jobId, {jobId, kind, status, fileName, title, songId, stage, value, max, label, stages, error?}>`: `kind` import/resume/repair/regrid; `status` queued/running/paused/cancelling/failed; `stages[id] = {state, value, max, label}` with `state` waiting/running/paused/done/skipped/failed/cancelled and `value: null` = indeterminate (separation and stage A run in parallel, so one `stage` cannot describe a card); on phones and tablets also `question`, `note`, `keepOpen` and `songOpen` for the card (§15.5) | `import/pipeline.js` |
+| `imports` | `Record<jobId, {jobId, kind, status, fileName, title, songId, stage, value, max, label, stages, error?}>`: `kind` import/resume/repair/regrid; `status` queued/running/paused/cancelling/failed; `stages[id] = {state, value, max, label}` with `state` waiting/running/paused/done/skipped/failed/cancelled and `value: null` = indeterminate (on a desktop separation and stage A run in parallel, so one `stage` cannot describe a card); on phones and tablets also `question`, `note`, `keepOpen` and `songOpen` for the card (§15.5) | `import/pipeline.js` |
 | `song` | `{songId, title, modelId, instrument, instrumentStem, stems: StemName[], mixOnly: boolean, stageB: string, durationS} \| null`; `instrument` is the normalized setting the song was opened with, and `instrumentStem` its stem | `play/session.js` (`play/restore.js` only calls its subscribers again, §15.6) |
 | `transport` | `{state: 'stopped'|'count-in'|'playing'|'paused', x, a, bar, beat, section, rate, tempoPct}` (updated ≤ 10 Hz; views read precise position from `session.position()` in rAF). While paused or stopped, `x`, `a`, `bar`, `beat` and `section` are the **resume** position (`planner.resumeX`), not the audible tail, because a pause or seek lands `L_sched` ahead | `play/session.js` |
 | `mix` | `Record<StemName, {mute, solo, volDb}>` | `play/session.js` |
@@ -674,8 +674,8 @@ AUDIO RENDERING THREAD (AudioWorkletGlobalScope, one per AudioContext)
 Why this split:
 
 - `decodeAudioData`/`OfflineAudioContext` do not exist in workers, so decoding stays on the main thread (Chrome decodes off-thread internally) [SEP §3 step 0].
-- Separation and stage A analysis run **in parallel in two workers**, as ANA §7 recommends. Each worker has its own ORT instance; separation keeps the GPU, analysis uses the WASM EP [ANA §0].
-- Separation is GPU-bound with bursts of 200–330 ms that make UI animation stutter [SEP §6.5]. Importing while playing is allowed, but by default (`settings.pauseSeparationWhilePlaying`) the separator **pauses between segments while the transport is in `count-in` or `playing`** (`sep/throttle`, §3.3): on the WASM EP its 4 threads plus the JS iSTFT would compete with six Signalsmith nodes, the capture worklet and the follower, and RT measured Signalsmith's CPU only offline [RT §2.3]. Stage A is short, and a desktop does not throttle it; `an/throttle` is for phones and tablets (§15.4).
+- On a desktop, separation and stage A analysis run **in parallel in two workers**, as ANA §7 recommends. Each worker has its own ORT instance; separation keeps the GPU, analysis uses the WASM EP [ANA §0]. A phone or tablet runs them one after the other in `import-worker` (§15.5).
+- Separation is GPU-bound with bursts of 200–330 ms that make UI animation stutter [SEP §6.5]. Importing while playing is allowed, but by default (`settings.pauseSeparationWhilePlaying`; on phones and tablets always, §15.5) the separator **pauses between segments while the transport is in `count-in` or `playing`** (`sep/throttle`, §3.3): on the WASM EP its 4 threads plus the JS iSTFT would compete with six Signalsmith nodes, the capture worklet and the follower, and RT measured Signalsmith's CPU only offline [RT §2.3]. Stage A is short, and a desktop does not throttle it; `an/throttle` is for phones and tablets (§15.4).
 - The capture worklet only copies samples; all FFT work happens in the follower worker [GF §1].
 - The playback "worklet" is the set of Signalsmith processors plus native nodes. Splicing happens in source time by scheduling each stretcher's `input` position (§7). There is no custom playback processor.
 - The engine's scheduling logic stays on the main thread because the Signalsmith node API lives there [RT §2.3]. Its timer runs in `tick-worker.js` so that hidden-tab timer throttling cannot stall it; everything audible is committed at least `L_sched` ahead (§7.4), so main-thread jank shorter than about 100 ms is inaudible.
@@ -730,7 +730,7 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 
 **import-worker**: the `sep/*` and the `an/*` ops above. Each family has its own queue.
 
-**Additions for phones and tablets (§15).** Names and arguments are fixed in `js/contracts/`. An op without a handler fails with `RpcError`, and a new argument that a handler does not know yet has no effect.
+**Additions for phones and tablets (§15).** `io/write` and the `file/*` ops serve a desktop too. Names and arguments are fixed in `js/contracts/`. An op without a handler fails with `RpcError`, and a new argument that a handler does not know yet has no effect.
 
 | Op | Addition | Meaning |
 |---|---|---|
@@ -746,7 +746,7 @@ One `sep/benchmark` call measures one thread count. A caller that wants rows for
 | `file/write` | `{songId}` → `{path, name, bytes}` | song-file-worker: writes `export/<songId>.zip`; `name` is the name to offer it under. Events `file/progress {value, max}` in bytes |
 | `file/read` | `{file}` → `{songId, manifest, path, files}` | song-file-worker: checks the file and unpacks it below `path`; `files` are relative to the song's folder, and the caller moves them and writes the manifest last. Events `file/progress`. A file or a song that is not right fails with `name: 'SongFileError'` and a sentence for the user (§15.13) |
 
-The analysis worker is the only writer of `analysis.json`; the main thread's SongStore is the only writer of `manifest.json` and patches `followerRefs` and `analysis.stageB` from these results.
+`analysis.json` is written by the worker that runs the `an/*` ops, and by the song-file-worker for a song that is opened from a file. The main thread's SongStore is the only writer of `manifest.json` and patches `followerRefs` and `analysis.stageB` from the results of the `an/*` ops.
 
 **Further result fields and failure rules.**
 - `sep/init` also returns `threads`, `ortThreads`, `adapterLimits`, `deviceLimits`, `msSessionCreate` and `parityKey`, and its `reason` is one of `'parity-ok'`, `'parity-failed'`, `'webgpu-session-failed'`, `'wasm-6stem-failed'` (then `modelId: 'scnet4'`), `'device-limits'`, `'fallback-adapter'`. `sep/separate` also returns `segmentsRun`, `firstSegment`, `resumed`; its `parity` (when the check ran in that call) adds `repeatDb`, `perRun`, `perRunRaw`, `stemDb`, `repeat`, `nan`, `error`. Benchmark rows add `segments`, `msFirst`, `msSegments`, `msRun`, `msDsp`, `msInput`, `hopS`; `sep/progress` `download` events carry `modelId`. Non-finite numbers in self-test `detail` and `gpu-parity.json` are the strings `"Infinity"`/`"NaN"`.
@@ -831,7 +831,7 @@ High-rate data (follower updates, meters, position) is never sent on the bus. Vi
 
 ### 4.2 OPFS layout
 
-Everything lives under `navigator.storage.getDirectory()` → `session/v1/`. Bumping the root version is the escape hatch for incompatible changes. `navigator.storage.persist()` is requested on the first import (Chrome and Edge grant or refuse it without a prompt; the host's Signal Chain and Mixer never call it). The host's Mixer deletes OPFS root entries named `mixer-*` and keeps its model in the root `models/`; nothing of Session Musician may use either.
+Everything lives under `navigator.storage.getDirectory()` → `session/v1/`. Bumping the root version is the escape hatch for incompatible changes. `navigator.storage.persist()` is requested on the first import and when a song is opened from a file (Chrome and Edge grant or refuse it without a prompt; the host's Signal Chain and Mixer never call it). The host's Mixer deletes OPFS root entries named `mixer-*` and keeps its model in the root `models/`; nothing of Session Musician may use either.
 
 ```
 session/v1/
@@ -1067,7 +1067,7 @@ Built in the analysis worker [ANA §1]:
 
 Resampling uses the exact 2:1 decimator (`js/dsp/resample.js`) instead of an `OfflineAudioContext`, because the work runs in a worker and 44.1 → 22.05 kHz is an integer ratio (§14.3 D4). Never peak-normalize before analysis (Beat This! and ChordMini are gain-sensitive) [ANA §1].
 
-### 6.2 Stage A (parallel with separation)
+### 6.2 Stage A (on a desktop parallel with separation)
 
 1. Beat This! `small0` front end, chunking and inference on the WASM EP [ANA §2.2–2.3], in windows of 1,500 frames (750 on phones and tablets, §15.4).
 2. `dbnDownbeats` for meters 3 and 4 (the default bar grid) and `minimalPeaks` as a cross-check; `gridFlags.uncertain` when their beat F-measure (±70 ms) < 0.8 or the DBN tempo is within 3 BPM of 55 or 215 [ANA §2.4].
@@ -1480,7 +1480,7 @@ No generative audio: the improviser only chooses among existing bars and stem ga
 - **R1**: "top quartile" = section mean ≥ the 75th percentile **and** > the median of the playing bars' rates; "intensity ≥ 0.7 in its last bar" = I at the decision; "active" = ≥ 50% of the last bar's follower updates gate-open and not SILENT; occurrence = until the played bar leaves the section. **Landing order** for sections longer than 8 bars: the last phrase start (counted from the section start) with ≥ 4 bars left first, then the other phrase starts with a whole phrase left, closest to the end first, then those with only 2–3 bars left (12-bar solo: 20→16, then 20→12).
 - **R1 against the I scale**: the `loud` term (§9.5) centres normal playing at I ≈ 0.5, so I ≥ 0.7 needs about +5 dB above the player's usual level at the recording's density, or +3 to +4 dB together with clearly denser playing in the solo's last bars. A threshold of 0.65 would accept +3 dB alone.
 - **R2**: "SILENT through both bars" = no confirmed-active update since the start of bar E−2 as heard (+ RT, + 0.1 s), the latest update SILENT, and update coverage of the whole window; release = the first update with the gate open and not SILENT; "continue at the next bar line" = at E (a one-bar skip E−1 → E is a hard-rule ∞ seam); passes are re-requested at each `bar-ahead` of E.
-- **R3 runs independently of `#improvise`**: it follows its own switch `#intensity-follow` (Mixer card) and needs Follow mode running, and goes back to 0 dB at the next bar line otherwise (at once on pause or stop; over 0.5 s when a new analysis arrives mid-song). "Switched off → no decisions" therefore holds for R1 and R2. "Follow my intensity" is its own user-visible control, separate from "Let the band improvise".
+- **R3 runs independently of `#improvise`**: it follows its own switch `#intensity-follow` (Stems card) and needs Follow mode running, and goes back to 0 dB at the next bar line otherwise (at once on pause or stop; over 0.5 s when a new analysis arrives mid-song). "Switched off → no decisions" therefore holds for R1 and R2. "Follow my intensity" is its own user-visible control, separate from "Improvise (light arrangement changes)".
 - **R4**: an R2 vamp's passes are one decision; automatic moves also need a jump graph (`hasJump`).
 - **Decision points**: R1 and R2 act at section ends only (no rule acts at a bare phrase boundary); the previous bar must have been played straight through, so no decision is made at the first line after a start, seek or landing. "Within 8 bars after an explicit cue" = fewer than 8 bar lines after the explicit edge's landing; every bar line seen while `store.cues` has entries or the section loop is on, and every navigation cue press, restarts the count; `loop` counts as explicit, controller and user seeks do not.
 - **Slow tempo**: an edge needs 0.23 + (X + J)/rate s of lead and `bar-ahead` gives 0.575–0.6 s, so automatic moves work down to rate ≈ 0.6 with a 30 ms seam (≈ 0.67 for 60 ms); below that the engine refuses `too-late`, which is logged, and no late variant is tried.
@@ -1791,7 +1791,7 @@ The "Touch" parts at the end of the file, one for all tabs and one per area, hol
 - Any `error`-level console message, uncaught page error or crash fails the test. The exceptions (`classifyConsole`) are a 404 for `/favicon.ico`, the imports inside the kit's stylesheets that isolation blocks (AGENTS.md "Isolation") and, on a page whose host is not `localhost`, a failed request to the kit's icon host.
 - It prints one JSON line per test, with the cases that a page skipped, and a summary, writes `$S/results/<test>.json` and exits 1 on any failure. `SESSION_STEPS` runs only the matching steps of a spec, and a spec none of whose steps match fails.
 
-**Page harness** (`test/browser/harness.js`): `test`, `assert`, `approx`, `metric`, `log`, `finish()` (sets `window.__testResult = {ok, failures, metrics, logs, tests}`), `loadWav(url)` and `loadF32(url)`. An uncaught error of the page fails it, except the harmless "ResizeObserver loop" messages. `test(name, fn, {skip: reason})` marks a case that tests Chromium's own behaviour, such as two read-only handles on one file or 64-frame blocks; elsewhere it is listed as skipped with the reason.
+**Page harness** (`test/browser/harness.js`): `test`, `assert`, `approx`, `metric`, `log`, `finish()` (sets `window.__testResult = {ok, failures, metrics, logs, tests}`), `loadWav(url)` and `loadF32(url)`. An uncaught error of the page fails it, except the harmless "ResizeObserver loop" messages. `test(name, fn, {skip: reason})` leaves a case out where the browser cannot run it, such as 64-frame blocks outside Chromium, or where a spec does the same. It is listed as skipped with the reason.
 
 **Seeds** (`test/browser/seed.js`). `seedSong(session, {title, seconds, state}) → songId` writes a song without a model: simple tones, a string model as the guitar, and the analysis of `fixtures/analysis-basic.json` (16 bars at 120 BPM). `'ready'` has stems, the whole analysis and the follower's reference; `'stage-a'` has the mix, the bars and the sections (`separation.status` `'none'`); `'mix-only'` has chords and key too, but no stems (`'skipped'`). `removeSeed(session, songId)` deletes it. In Node `makeSeed()` gives the same files, which `seed.test.mjs` checks against the schema.
 
@@ -1802,7 +1802,7 @@ The "Touch" parts at the end of the file, one for all tabs and one per area, hol
 - WebKit is an off-screen `WKWebView` in a small program, `tools/engine-host.swift`, compiled with the installed `swiftc` into `$S/engine-host`. It keeps its storage in a data store of its own, which is deleted after the run, is never treated as covered (a covered web view is slowed down) and stops when its standard input closes, so it ends with the runner however the runner ends. Firefox is the installed one, headless, with its volume at 0 and a fresh profile in `$S/pw-profiles/engine-firefox`.
 - An injected script posts the state of the page to `/_report` once a second. A part fails on a failed test, a killed page, a browser that ended, its timeout, or a minute of silence, which is how a hung page shows.
 - A missing `swiftc`, a private WebKit call that is gone or a missing Firefox skips every part, with the reason, and is no failure. A web view program that does not compile is one. Results: `$S/results/<part>.<engine>.json`.
-- Cases that a run lists as skipped, because they test what only Chromium has: in both engines the read-only handles of `storage` and the 64-frame blocks of `capture`; in Firefox also the three WebGPU cases of `smoke` and the case of `capture` that needs `OfflineAudioContext.suspend()`.
+- Cases that a run lists as skipped: in both engines the read-only handles of `storage` and the 64-frame blocks of `capture`, which only Chromium has; in Firefox also the case of `capture` that needs `OfflineAudioContext.suspend()`, which Firefox lacks, and the three WebGPU cases of `smoke`, because headless Firefox has no adapter.
 - In Firefox 163 name the parts: `separation` asks for a WebGPU adapter, which headless Firefox does not have, and `analysis-a` sometimes hangs in `an/regrid` until it counts as lost.
 - That hang is Firefox's, and it can also stop the grid tools of a desktop there. LinkSeg is then the first model of its worker, and its run never returns while ORT's default build grows its heap on two or more threads (13 of 16 tries). It never happened with one thread (2 tries), with ORT's plain build (11), with a heap that could not pass 1 GiB (4), or with one that was large enough before the run (7: grown by hand, or with the session of Beat This! made first). So the light profile does not have it.
 
@@ -1938,7 +1938,7 @@ Its `finally` restores the instrument (Guitar), headphones and the calibration s
 
 Real songs through WebGPU separation (quality, speed), fixed-rate takes with a real guitar against the real guitar stem (the follower's unproven core [GF §12.1]), a physical footswitch through each transport, Microsoft Edge, Bluetooth output detection, separate input/output devices (clock drift [IN §8.1]). The bench UI exists to make these quick.
 
-**Phones and tablets.** `docs/PHONE-CHECKS.md` is the list for a person with an iPhone, an iPad and an Android phone and no developer tools: what to do, the sentence or number to expect, what to write down. Nobody has gone through it yet. It quotes labels and messages, so a change of such a text belongs there too. What was shown without a device stands in §15.14.
+**Phones and tablets.** `docs/PHONE-CHECKS.md` is the list for a person with an iPhone, an iPad and an Android phone and no developer tools: what to do, the sentence or number to expect, what to write down. It quotes labels and messages, so a change of such a text belongs there too. It leaves out an Android tablet, a second phone with more or less memory, a USB interface on the iPhone, and what needs a change of the code first: the media element on iOS (`ANCHOR`), echo cancellation on iOS (`IOS_ECHO_CANCELLATION`), and another answer of a tier to playing during an import (`whilePlaying`). What was shown without a device stands in §15.14.
 
 **Firefox and Safari.** The browser specs run in Chromium only; `tools/run-engine-tests.mjs` runs a short flow and some of the test pages in a macOS web view and in the installed Firefox (§12). Under the published COOP `same-origin` and COEP `require-corp` headers all three tabs should load in Firefox and Safari, styled and isolated, and Session Musician should start.
 
@@ -1996,7 +1996,7 @@ A repeatable check of the whole pipeline on real multitrack songs, which are lic
 | Main-thread jank delays scheduling | Timer in a worker; commits ≥ 0.2 s ahead with a 0.6 s horizon; late edges are cancelled and retried at the next bar instead of glitching |
 | Headless `getUserMedia` hangs; device pickers need humans [IN §11] | Test hooks inject sources and calibrations; parsers unit-tested; manual checklist §13.6 |
 | Edge never tested | The gate asks for features, not for a name; manual check |
-| No real phone or tablet has run any of this. The tiers, the memory limits and the rules for calls and hidden pages (§15) come from browser sources, from measurements on a Mac and from imitated browsers (§12 "Fakes") | One table of limits (`LIMITS`, §15.1) and one constant for the iOS media element (`ANCHOR`, §15.6), so a finding changes one place; the attempt record starts a step lower after a death (§15.3); "Copy a report" in Settings; the list `docs/PHONE-CHECKS.md` |
+| The tiers, the memory limits and the rules for calls and hidden pages (§15) come from browser sources, from measurements on a Mac and from imitated browsers (§12 "Fakes"), not from devices (§15.14) | One table of limits (`LIMITS`, §15.1) and one constant for the iOS media element (`ANCHOR`, §15.6), so a finding changes one place; the attempt record starts a step lower after a death (§15.3); "Copy a report" in Settings; the list `docs/PHONE-CHECKS.md` |
 | Web Bluetooth permission does not persist [IN §3] | "Reconnect «name»" button each page load |
 | Jump-graph thresholds and improviser rules are heuristics [ANA §5.3] | Cue-driven navigation is primary; improviser off by default; decisions logged for tuning on the bench |
 | Keys separation: HTDemucs puts electric piano, organ and vibes mostly in Guitar or Other, so a keys player often finds the piano stem nearly empty, and muting Keys leaves the part audible. The 30 dB / 10% presence rule comes from one song and also blocks a genuinely sparse keys part | `partMissing` (a stem whose `partPresence` says absent) blocks Follow mode (`part-missing`) and bench takes, says so in the mixer and gives nav null rates, so the band never follows a stem that holds nothing of the part (D31); a per-song "my part is in stem X" override is the next step (§14.4 item 2), and since every one of these sites asks `partMissing`, the rule changes in that one function |
@@ -2014,7 +2014,7 @@ One instrument at a time: guitar, bass, keys (the piano stem on HTDemucs), vocal
 |---|---|---|---|
 | D1 | Follower features from GF §2 (log flux + chroma 0.25, L1) | ANA §6 LSE | GF prototyped both on strummed guitar; LSE did worse [GF §2.3] |
 | D2 | AudioContext fixed at 44,100 Hz; reference features computed once in stage B | GF §1 "resample the stem to ctx.sampleRate" / ANA §6 "either" | one rate everywhere, no per-session recomputation, stems play without resampling |
-| D3 | Two import workers (separation, analysis) plus main-thread decoding | "one import worker" | `OfflineAudioContext` is unavailable in workers; ANA §7 wants stage A in parallel with separation |
+| D3 | Two import workers (separation, analysis) plus main-thread decoding; phones and tablets: D44 | "one import worker" | `OfflineAudioContext` is unavailable in workers; ANA §7 wants stage A in parallel with separation |
 | D4 | Analysis resampling with an exact 2:1 FIR decimator in the worker | ANA §1 `OfflineAudioContext` resampling | runs in a worker; integer ratio; deterministic |
 | D5 | Own frame-stamped SlotRing; ringbuf.js not vendored | RT §3 ringbuf.js | the follower needs exact context-frame stamps per block [GF §1]; avoids an MPL-2.0 file |
 | D6 | Capture worklet copies samples only; features in the follower worker | "input AudioWorklet (feature extraction …)" | GF §1: no FFT on the audio thread |
@@ -2052,7 +2052,7 @@ One instrument at a time: guitar, bass, keys (the piano stem on HTDemucs), vocal
 | D38 | Inter comes from pinned Fontsource files on jsDelivr | font files in `assets/`; fonts.bunny.net | bunny.net sends no CORP header, so isolation blocks it; the site already loads ORT’s binaries from jsDelivr |
 | D39 | The gate tests features, storage and isolation, never the brand (§11.3) | a list of allowed browsers | WebKit 27.3 and Firefox 163 run the app (measured); only the brand kept them out |
 | D40 | One tier module, `shared/device.js`, with the only platform checks (§15.1) | `navigator.deviceMemory` or the screen size alone | no API tells how much memory a tab may use, or whether the system stops hidden pages; WebKit has no `deviceMemory`; a Windows computer with touch must stay `desktop` |
-| D41 | On phones and tablets the separation runs on the processor: `cpu6`, then `cpu4`, then the full mix or a song file (§15.3) | WebGPU first | a heap of 750 MiB instead of 2,251 MiB, with 110 dB or more against the full graph (measured). WebGPU fails there without an error: wrong output on some GPUs, work dropped while hidden, a time limit in WebKit (read from sources) |
+| D41 | On phones and tablets the separation runs on the processor: `cpu6`, then `cpu4`, then the full mix or a song file (§15.3) | WebGPU first | a heap of 755 MiB instead of 2,251 MiB, with the same stems to 104 dB or more over a whole song (measured, §5.4). WebGPU fails there without an error: wrong output on some GPUs, work dropped while hidden, a time limit in WebKit (read from sources) |
 | D42 | On `low`, bass, drums and vocals start at `cpu4`, guitar and keys at `cpu6`; the download question lets the player choose (§15.3, §15.5) | one model for all | SCNet has the stems those three need, with 13 MB instead of 216 and a lower peak; it has none for guitar or piano |
 | D43 | An attempt record names the step in which the page died. Only a death while the page is visible counts; it takes the next start of that step one rung down and starts nothing by itself (`shared/attempts.js`, §15.3) | an automatic restart; one counter for all steps | iOS ends hidden tabs as a matter of routine; a restart can loop; a death in the analysis says nothing about the separation |
 | D44 | On phones and tablets one worker with one runtime and one heap does analysis and separation, one after the other. A desktop keeps two workers side by side (§15.3 to §15.5) | two workers in turn | before Safari 27.3 an ended worker may keep its memory (read from WebKit’s notes) |
@@ -2073,7 +2073,7 @@ One instrument at a time: guitar, bass, keys (the piano stem on HTDemucs), vocal
 | D59 | Improvise is in the footer of Stems and the help on cues in a details element under Tempo, on every device | two copies of each | the dock has no room, and an id can exist only once |
 | D60 | The buttons that step by a bar or change the tempo show on `(pointer: coarse)` only; the arrow keys on Position step by a bar everywhere (§15.7) | step buttons on a desktop | TalkBack sends no steps to a slider; a step of 0.01 s snapped back to the beat, on a desktop too |
 | D61 | No service worker | offline use now | a faulty one is the one mistake that a new deployment cannot take back quickly |
-| D62 | Files above 1 MB are written through a sync access handle in a worker; `createWritable()` stays for small JSON (§15.5) | `createWritable()` for all | WebKit never deletes its temporary file (bug 337393), so each import would cost storage that only clearing the site’s data gives back |
+| D62 | Files above 1 MB are written through a sync access handle in a worker; `createWritable()` stays for small JSON (§15.5) | `createWritable()` for all | WebKit never deletes its temporary file (bug 337393), so each import would cost storage that only clearing all of Safari’s website data gives back, and the songs go with it |
 | D63 | On Android the switch "Steadier sound, a little later" chooses `latencyHint: 'playback'`; everything else keeps `'interactive'` (§15.6) | the large buffer on every Android phone | six stems may crackle on a phone of the middle class, but each press would answer later on all of them; iOS uses 128 frames whatever the hint |
 
 ### 14.4 Open issues
@@ -2320,7 +2320,7 @@ What does not match ends with one sentence, and the unpacked files go. A ZIP wit
 **What was shown, and on what.** On no real phone or tablet yet (§13.6).
 - In the iOS Simulator (iPhone, Safari 27.2) one load of the page: isolated, with `SharedArrayBuffer`, the site's font and the kit's styles, no gate, nothing wider than the window. No song was tried there.
 - In a WebKit view on a Mac: the parts of the engine runner (§12).
-- In Chromium with a touch screen, the window of a phone or tablet and the limits of its tier: the specs of §13.5 that start with `touch-`, and `ios-paths`, `audio-life`, `mix-first`, `song-file`, `follow` and `gate`. The browsers they imitate are the fakes of §12.
+- In Chromium with a touch screen, the window of a phone or tablet and the limits of its tier: the specs of §13.5 that start with `touch-`, and `ios-paths`, `audio-life`, `mix-first`, and parts of `song-file`, `follow` and `bench`. The browsers they imitate are the fakes of §12. Of these specs, `touch-play` and `touch-sliders` have the touch screen and the window, but the limits of a computer.
 
 `test/unit/shared.test.mjs` runs the modules of `shared/` with stand-ins for the browser, and imports every file without the optional APIs.
 
@@ -2570,7 +2570,7 @@ The follower uses GF §2 with the §8.3 amendments, not Matchmaker's LSE feature
 
 ### A7. Parallelism
 
-Stage A needs only the mix, so it runs in parallel with separation: separation on WebGPU (or WASM), analysis on the WASM EP in its own worker (§3.1, D3).
+Stage A needs only the mix, so on a desktop it runs in parallel with separation: separation on WebGPU (or WASM), analysis on the WASM EP in its own worker (§3.1, D3).
 
 ### A8.6 Browser check
 
