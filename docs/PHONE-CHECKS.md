@@ -97,7 +97,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 
 ### 12. The Mixer's desk
 
-- **Do:** Open **Mixer** and load a ZIP of tracks, or the file from step 14, under **Load a session**. Press **Start**. Move two faders with two fingers at once. Rest a finger on the page and tap **Mute**. Close the tab, open the address again and go to **Mixer**.
+- **Do:** Open **Mixer** and load a ZIP of tracks, or the file from step 14, under **Load a session**. Press **Start**, the button with the triangle. Move two faders with two fingers at once. Rest a finger on the page and tap **Mute**. Close the tab, open the address again and go to **Mixer**.
 - **Expect:** Each fader follows its own finger. **Mute** counts at the first tap. After the return **Open the last mix** brings the tracks with their faders.
 - **Write down:** faders that jumped, crackling, and whether the last mix was there.
 
