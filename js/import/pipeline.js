@@ -47,7 +47,7 @@ import { mergeFollowerRefs, followerRefMissing, normalizeInstrument } from '../c
 import { holdsLock, onLockAsked } from '../lock.js';
 import * as separationPolicy from '../separation/policy.js';
 import { sha256Hex } from '../storage/hash.js';
-import { isNoFile, missingModels } from '../storage/model-cache.js';
+import { deleteModel, isNoFile, missingModels } from '../storage/model-cache.js';
 import * as realOpfs from '../storage/opfs.js';
 import { s16Bytes } from '../storage/pcm-file.js';
 import { NO_ANALYSIS } from '../storage/song-store.js';
@@ -946,9 +946,12 @@ export class ImportPipeline extends EventTarget {
   #errorText(job, error) {
     const { name, sizes } = /** @type {any} */ (error) ?? {};
     if (name !== 'QuotaExceededError') return messageOf(error);
+    // The last answer brought a download that does not fit, so the next try asks again.
+    const smaller = this.#life && job.stages.model?.state === 'running' && this.#choice() === 'cpu6';
+    if (smaller) this.#choose(null);
     const next = job.kind === 'repair' || job.kind === 'regrid' ? 'open this one again'
       : job.songId && this.#libraryRow(job.songId) ? 'press Resume' : job.inbox ? 'press Continue' : 'choose the file again';
-    return `Not enough storage${sizes ? `: ${sizes}` : ''}. Delete a song and ${next}.`;
+    return `Not enough storage${sizes ? `: ${sizes}` : ''}. Delete a song${smaller ? `, or ${next} and choose a smaller download` : ` and ${next}`}.`;
   }
 
   /** Dismiss failed jobs that a new job replaces. @param {(job: Job) => boolean} which */
@@ -1595,6 +1598,9 @@ export class ImportPipeline extends EventTarget {
       : !small && !ways.includes('cpu6') ? 'There is not enough storage for six stems.' : '';
     s.rung = await this.#ask(job, options, why);
     if (s.rung && ways.includes('cpu6') && ways.includes('cpu4')) this.#choose(s.rung);
+    // The part of a larger download that did not fit takes the space of this one.
+    const six = modelForRung('cpu6');
+    if (s.rung !== 'cpu6' && missing.includes(six)) await deleteModel(six, { opfs: this.#opfs });
   }
 
   /**

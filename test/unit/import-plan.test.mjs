@@ -8,7 +8,7 @@ import { LIMITS, setDevice } from '../../shared/device.js';
 import { heapOwner, holdPlaying, setHeapOwner, withHeavyLock } from '../../shared/heavy-lock.js';
 import { LS, MAX_SONG_SECONDS } from '../../js/contracts/constants.js';
 import { OP } from '../../js/contracts/messages.js';
-import { MODELS } from '../../js/contracts/models.js';
+import { modelOpfsPath, MODELS } from '../../js/contracts/models.js';
 import { stemsForModel } from '../../js/contracts/stems.js';
 import { audioAccept } from '../../shared/accept.js';
 import { createStore } from '../../js/state/store.js';
@@ -1396,6 +1396,27 @@ describe('an import on a phone', { concurrency: false }, () => {
     p.importer.importFile(song('b.wav', 2));
     await until('the end', () => p.job()?.status === 'failed');
     assert.equal(p.job().error, 'Not enough storage. Delete a song and choose the file again.');
+  });
+
+  test('a disk that fills during the download: the next try asks again, and what is left of the large one goes', async () => {
+    const p = await page({ missing: ALL });
+    const part = modelOpfsPath(MODELS.htdemucs6s).join('/');
+    p.w.hooks.fetch = (rung) => {
+      if (rung !== 'cpu6') return;
+      p.files.set(part, new Blob(['part']));
+      throw Object.assign(new Error('x'), { name: 'QuotaExceededError' });
+    };
+    p.importer.importFile(song());
+    for (const way of ['cpu6', 'cpu6', 'cpu4']) {
+      await until(`the question before ${way}`, () => p.job()?.question);
+      p.importer.answer(p.job().jobId, way);
+      if (way === 'cpu4') break;
+      await until('the end', () => p.job()?.status === 'failed');
+      assert.equal(p.job().error, 'Not enough storage. Delete a song, or press Resume and choose a smaller download.');
+      p.importer.resume(p.row().songId);
+    }
+    await p.importer.whenIdle();
+    assert.deepEqual([p.row().status, p.row().modelId, p.files.has(part)], ['ready', 'scnet4', false]);
   });
 
   test('a full disk in the analysis of a song that is ready: the text names no button that is not there', async () => {
