@@ -197,7 +197,8 @@ export function gridEditsPending(manifest, analysis) {
 export function repairNeeds(manifest, analysis, stem) {
   const mB = manifest.analysis?.stageB;
   const aB = analysis?.stageB;
-  const stageB = REPAIRABLE_STAGE_B.has(String(mB)) || (aB !== undefined && aB !== 'done');
+  // Chords from the full mix (`stemsModelId: 'mix'`) are not those of the stems.
+  const stageB = REPAIRABLE_STAGE_B.has(String(mB)) || (aB !== undefined && aB !== 'done') || analysis?.inputs?.stemsModelId === 'mix';
   const regrid = manifest.separation?.status === 'done' && gridEditsPending(manifest, analysis);
   return { stageB, followerRef: followerRefMissing(manifest, analysis, stem), regrid };
 }
