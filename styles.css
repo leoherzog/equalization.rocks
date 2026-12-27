@@ -399,7 +399,7 @@ td wa-button-group::part(button-group) {
   wa-slider[data-tap="set"]::part(track)::after {
     content: '';
     position: absolute;
-    inset: -0.75rem 0;
+    inset: calc((100% - 2.75rem) / 2) 0;
   }
 
   /* A row of 20 to 24 px is too low for a finger. */
@@ -695,7 +695,7 @@ td wa-button-group::part(button-group) {
     display: none;
   }
 
-  /* In the small text of the table this would be 10.5 px. The padding keeps the table as narrow as it was. */
+  /* At least 11 px in the small text of the table. The narrow padding lets the table fit a window of 320 px. */
   #mix-part-mark {
     padding-inline: var(--wa-space-2xs);
     font-size: var(--wa-font-size-2xs);
@@ -909,12 +909,13 @@ td wa-button-group::part(button-group) {
 
   /* The finger's area around a thumb lies over the meter beside its slider, but under a button above or below, which would
      lose taps to it. */
-  .strip :is(.fader, wa-button) {
+  .strip .fader {
     position: relative;
     z-index: 1;
   }
 
   .strip wa-button {
+    position: relative;
     z-index: 2;
   }
 }

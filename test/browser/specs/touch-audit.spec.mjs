@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { encodeWav } from '../../../js/dsp/wav.js';
 import { noSidewaysScroll, tap } from '../touch.mjs';
-import { choose, dialogHidden, dialogShown, openSession, openSong, selectTab, selectView, toggleDetails, wantStep } from '../wa.mjs';
+import { choose, dialogHidden, dialogShown, openSession, openSong, selectTab, selectView, setValue, toggleDetails, wantStep } from '../wa.mjs';
 
 export const device = 'phone';
 export const fakes = 'android';
@@ -69,7 +69,7 @@ async function look() {
   const TEXT = 11;
   /** The controls, and the part that a finger has to meet where that is not the whole element. */
   const CONTROLS = {
-    'wa-button': null, 'wa-tab': null, 'wa-switch': null, 'wa-checkbox': null, 'wa-radio': null, 'wa-select': '[part~="combobox"]',
+    'wa-button': null, 'wa-tab': null, 'wa-switch': '[part~="switch"]', 'wa-checkbox': null, 'wa-radio': null, 'wa-select': '[part~="combobox"]',
     'wa-input': '[part~="base"]', 'wa-number-input': '[part~="base"]', 'wa-slider': '[part~="thumb"]', 'wa-details': '[part~="header"]',
     'wa-file-input': '[part~="dropzone"]', 'wa-dropdown-item': null, 'wa-option': null, a: null, button: null, input: null, audio: null,
   };
@@ -123,7 +123,7 @@ async function look() {
     const inside = CONTROLS[el.localName];
     const target = inside ? el.shadowRoot?.querySelector(inside) : el;
     if (!target) throw new Error(`${el.localName} has no ${inside}`);
-    let box = target.getBoundingClientRect();
+    const box = target.getBoundingClientRect();
     if (box.width <= 1 || box.height <= 1) continue; // only for a screen reader
     out.controls++;
     const edge = frame(el);
@@ -135,24 +135,33 @@ async function look() {
     const line = el.localName === 'a' && within(parent(el), (e) => ['p', 'li', 'figcaption'].includes(e.localName));
     if (line) continue;
     const need = within(el, (e) => e.localName === 'table') ? IN_TABLE : FINGER;
-    if (box.width >= need - 0.5 && box.height >= need - 0.5) continue;
-    // What is drawn is smaller. How far around its middle does a finger still meet it?
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    box = target.getBoundingClientRect();
-    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-    // A finger drags a slider from anywhere but the texts below its track (shared/touch-sliders.js).
-    const area = target.closest('[part~="slider"]') ?? target;
-    const meets = (dx, dy) => {
-      const hit = deepest(x + dx, y + dy);
-      return within(hit, (e) => e === area) && !within(hit, (e) => ['hint', 'references'].includes(e.id));
+    // A finger drags a slider from anywhere but the texts below its track (shared/touch-sliders.js). The words of a switch
+    // are the element's own.
+    const area = { 'wa-slider': target.closest('[part~="slider"]'), 'wa-switch': el }[el.localName] ?? target;
+    /** Another control can lie over a large one, so its size is no proof: how far around a place does a finger meet it? */
+    const reach = (what, x, y) => {
+      const meets = (dx, dy) => {
+        const hit = deepest(x + dx, y + dy);
+        return within(hit, (e) => e === area) && !within(hit, (e) => ['hint', 'references'].includes(e.id));
+      };
+      const span = (along) => {
+        let n = 0;
+        for (const way of [1, -1]) for (let d = 0.5; d < need && meets(...along(way * d)); d++) n++;
+        return n;
+      };
+      const met = [span((d) => [d, 0]), span((d) => [0, d])];
+      if (Math.min(...met) < need - 1) out.small.push(`${what}: ${met.join('x')}`);
     };
-    const span = (along) => {
-      let n = 0;
-      for (const way of [1, -1]) for (let d = 0.5; d < need && meets(...along(way * d)); d++) n++;
-      return n;
-    };
-    const met = [span((d) => [d, 0]), span((d) => [0, d])];
-    if (Math.min(...met) < need - 1) out.small.push(`${name(el)}: ${met.join('x')}`);
+    target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    const { x, y, width, height } = target.getBoundingClientRect();
+    reach(name(el), x + width / 2, y + height / 2);
+    if (el.dataset.tap === 'set') {
+      // A tap sets the value anywhere on the track: look halfway between the thumb and the end that is farther from it.
+      const track = el.shadowRoot.querySelector('[part~="track"]').getBoundingClientRect();
+      const middle = x + width / 2;
+      const end = middle - track.left > track.right - middle ? track.left : track.right;
+      reach(`${name(el)}, its track`, (middle + end) / 2, track.top + track.height / 2);
+    }
   }
   return out;
 }
@@ -349,8 +358,20 @@ export default async ({ page, baseURL, launch, log }) => {
     await dialogShown(page, 'settings');
     await openAll('#settings');
     await audit('settings', { full: false });
-    await page.evaluate(() => document.getElementById('instrument').show());
-    await audit('settings-list', { full: false });
+    await audit('settings-list', {
+      full: false,
+      ready: async () => {
+        await page.evaluate(() => {
+          const select = document.getElementById('instrument');
+          select.scrollIntoView({ block: 'center', behavior: 'instant' });
+          return select.show();
+        });
+        await page.waitForFunction(() => {
+          const { top, bottom } = document.querySelector('#instrument wa-option').getBoundingClientRect();
+          return top >= 0 && bottom <= innerHeight;
+        }, null, { timeout: 5000 });
+      },
+    });
     await page.evaluate(() => document.getElementById('instrument').hide());
     await choose(page, 'settings', 'cancel');
     await dialogHidden(page, 'settings');
@@ -400,6 +421,9 @@ export default async ({ page, baseURL, launch, log }) => {
     await page.setInputFiles('#mx-load input[type=file]', TRACKS.map((name, i) => tone(`${name}.wav`, 8, 110 * (i + 1))));
     await page.waitForSelector('#mx-start:not([disabled])', { timeout: 20000 });
     await page.waitForSelector('#mx-unpack', { state: 'hidden', timeout: 20000 });
+    // The thumb of a fader at the top comes nearest to the name above it, one at the bottom to Mute.
+    await setValue(page, '#mx-1-fader', 6);
+    await setValue(page, '#mx-2-fader', -60);
     await audit('mixer');
     await audit('mixer-track', {
       ready: async () => {
