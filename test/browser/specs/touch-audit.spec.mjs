@@ -2,7 +2,8 @@
 //
 //  - A finger meets each control on 44 px, inside a table on 24 px. A link inside a text is as high as its line.
 //  - No text is smaller than 11 px.
-//  - Nothing scrolls sideways but what is made for it, no control is cut off at the side, and no button cuts its text.
+//  - Nothing scrolls sideways but what is made for it, no control is cut off at the side, no button or select
+//    cuts its text without a "…", and joined buttons stand in one row.
 //  - On the Play view the transport and the dock are in the window together when a song opens, and the dock stays there at
 //    every scroll position, whatever is open.
 //
@@ -73,6 +74,8 @@ async function look() {
     'wa-input': '[part~="base"]', 'wa-number-input': '[part~="base"]', 'wa-slider': '[part~="thumb"]', 'wa-details': '[part~="header"]',
     'wa-file-input': '[part~="dropzone"]', 'wa-dropdown-item': null, 'wa-option': null, a: null, button: null, input: null, audio: null,
   };
+  /** Where a control shows a text that it can cut off. */
+  const TEXTS = { 'wa-button': '[part~="label"]', 'wa-select': '[part~="display-input"]' };
   const parent = (n) => n.assignedSlot ?? n.parentNode ?? n.host;
   const within = (n, test) => { for (let e = n; e; e = parent(e)) if (e.nodeType === 1 && test(e)) return e; return null; };
   const deepest = (x, y) => {
@@ -108,6 +111,10 @@ async function look() {
       if (scrolls(el) && box.width > 1) {
         out.sideways.push(within(el, (e) => e.id && e.getRootNode() === document)?.id);
       }
+      if (el.localName === 'wa-button-group' && getComputedStyle(el.shadowRoot.querySelector('[part~="button-group"]')).rowGap === 'normal') {
+        const rows = new Set([...el.children].filter((b) => b.checkVisibility()).map((b) => Math.round(b.getBoundingClientRect().top)));
+        if (rows.size > 1) out.cut.push(`${name(el)}, joined in ${rows.size} rows`);
+      }
       // What a control is made of is the control's; the two buttons of a number field are controls of their own. The kit's
       // buttons at the ends of a row of tabs only fade it.
       const host = el.getRootNode().host?.localName;
@@ -129,7 +136,7 @@ async function look() {
     const edge = frame(el);
     const { left, right } = edge === document.documentElement ? { left: 0, right: edge.clientWidth } : edge.getBoundingClientRect();
     if ((box.left < left - 1 || box.right > right + 1) && !scrolls(edge)) out.outside.push(`${name(el)}: ${Math.round(box.left)} to ${Math.round(box.right)} in ${Math.round(left)} to ${Math.round(right)}`);
-    const text = el.localName === 'wa-button' && el.shadowRoot.querySelector('[part~="label"]');
+    const text = el.localName in TEXTS && el.shadowRoot.querySelector(TEXTS[el.localName]);
     if (text?.clientWidth > 1 && text.scrollWidth > text.clientWidth + 1 && getComputedStyle(text).textOverflow !== 'ellipsis') out.cut.push(name(el));
 
     const line = el.localName === 'a' && within(parent(el), (e) => ['p', 'li', 'figcaption'].includes(e.localName));

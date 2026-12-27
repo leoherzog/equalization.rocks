@@ -416,9 +416,21 @@ td wa-button-group::part(button-group) {
     margin-block: 0;
   }
 
+  /* A choice wider than its select ends in "…". */
+  wa-select::part(display-input) {
+    text-overflow: ellipsis;
+  }
+
   /* A tap also counts as hover and focus, and the teaching text would lie over the controls until the next tap. */
   html[data-by-touch] #mx-root wa-tooltip {
     display: none;
+  }
+}
+
+/* Joined buttons stay in one row on a phone of 320 px. */
+@media (pointer: coarse) and (width < 22rem) {
+  :is(#transport, #grid-tools, #results-rows) wa-button-group {
+    --wa-form-control-padding-inline: var(--wa-space-s);
   }
 }
 
@@ -727,6 +739,21 @@ td wa-button-group::part(button-group) {
   #play-main:has(#transport:not([hidden])) {
     margin-block-start: -200svh;
     pointer-events: none;
+  }
+}
+
+/* The words of "Where the one falls" need two rows on a phone, so its buttons are not joined there. */
+@media (pointer: coarse) and (width < 34rem) {
+  #grid-tools wa-button-group:has([data-grid^="shift"])::part(button-group) {
+    gap: var(--wa-space-2xs);
+  }
+
+  #grid-tools [data-grid^="shift"] {
+    margin-inline-start: 0;
+  }
+
+  #grid-tools [data-grid^="shift"]::part(button) {
+    border-radius: var(--wa-form-control-border-radius);
   }
 }
 
