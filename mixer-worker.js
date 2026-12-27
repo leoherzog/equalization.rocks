@@ -1257,19 +1257,13 @@ async function handSong() {
     try {
       const root = await navigator.storage.getDirectory();
       const open = async (extension) => openAgain(await root.getFileHandle(beside(storeName, extension), { create: true }));
-      if (!stored) {
-        const file = await open('song');
-        try {
-          writeAll(file, planes, 0);
-        } finally {
-          file.close();
-        }
-      }
-      half = { unit, frames, files: await Promise.all(CHECKPOINTS.map(open)) };
-      if (!stored) saveCheckpoint(from);
+      const files = await Promise.all(CHECKPOINTS.map(open));
+      if (!stored) storeSong(await open('song'), planes);
+      half = { unit, frames, files };
+      if (!stored && !stopped) saveCheckpoint(from);
     } catch (err) {
-      if (isFull(err)) storageFull(err);
-      else console.warn('This split cannot go on after this page', err);
+      // Also for a file that somebody else has open, for which WebKit has the error of a full disk.
+      console.warn('This split cannot go on after this page', err);
     }
     if (stopped) return;
     if (half) postMessage({ type: 'saved', name: storeName });
@@ -1278,6 +1272,17 @@ async function handSong() {
   splitPort = port1;
   splitPort.onmessage = ({ data }) => receiveSplit(data);
   postMessage({ type: 'song', planes, unit, frames, from, port: port2 }, [planes.buffer, from.overlap.buffer, port2]);
+}
+
+function storeSong(file, planes) {
+  try {
+    writeAll(file, planes, 0);
+  } catch (err) {
+    if (!isFull(err)) throw err;
+    storageFull(err);
+  } finally {
+    file.close();
+  }
 }
 
 /**

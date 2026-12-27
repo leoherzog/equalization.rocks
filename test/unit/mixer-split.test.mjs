@@ -301,10 +301,14 @@ const world = globalThis.__MIXER_SPLIT__ = { loads: [], runs: 0, run: null, zero
 const SOURCE = fs.readFileSync(new URL('../../mixer-worker.js', import.meta.url), 'utf8');
 const STEMS = ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'].map((name, stem) => ({ name, path: 'Separated from song.wav', stem }));
 
-/** The files of a site. A write of `full` bytes or more in all throws, as on a full disk. */
+/**
+ * The files of a site. A write of `full` bytes or more in all throws, as on a full disk, and somebody else has the files open
+ * whose names end in `busy`.
+ */
 class Disk {
   files = new Map();
   full = Infinity;
+  busy = null;
 
   root() {
     const { files } = this;
@@ -316,26 +320,29 @@ class Disk {
         if (!files.has(name)) files.set(name, new Uint8Array(0));
         return {
           getFile: async () => new Blob([files.get(name)]),
-          createSyncAccessHandle: async () => ({
-            write: (data, { at }) => {
-              const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-              if ((this.full -= bytes.length) < 0) throw new DOMException('full', 'QuotaExceededError');
-              const old = files.get(name);
-              const next = new Uint8Array(Math.max(old.length, at + bytes.length));
-              next.set(old);
-              next.set(bytes, at);
-              files.set(name, next);
-              return bytes.length;
-            },
-            read: (data, { at }) => {
-              const part = files.get(name).subarray(at, at + data.byteLength);
-              new Uint8Array(data.buffer, data.byteOffset, data.byteLength).set(part);
-              return part.length;
-            },
-            truncate: (size) => { files.set(name, files.get(name).slice(0, size)); },
-            getSize: () => files.get(name).length,
-            close() {},
-          }),
+          createSyncAccessHandle: async () => {
+            if (name.endsWith(this.busy)) throw new DOMException('open elsewhere', 'InvalidStateError');
+            return {
+              write: (data, { at }) => {
+                const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+                if ((this.full -= bytes.length) < 0) throw new DOMException('full', 'QuotaExceededError');
+                const old = files.get(name);
+                const next = new Uint8Array(Math.max(old.length, at + bytes.length));
+                next.set(old);
+                next.set(bytes, at);
+                files.set(name, next);
+                return bytes.length;
+              },
+              read: (data, { at }) => {
+                const part = files.get(name).subarray(at, at + data.byteLength);
+                new Uint8Array(data.buffer, data.byteOffset, data.byteLength).set(part);
+                return part.length;
+              },
+              truncate: (size) => { files.set(name, files.get(name).slice(0, size)); },
+              getSize: () => files.get(name).length,
+              close() {},
+            };
+          },
         };
       },
     };
@@ -556,6 +563,16 @@ describe('a split on the processor', () => {
     await splitOn(page);
     await page.done();
     assert.ok(!page.sent.mixer.some((m) => m.type === 'saved'));
+    assert.deepEqual(await page.audio(FRAMES), whole);
+  });
+
+  it('goes on without checkpoints when WebKit says that one of their files is open elsewhere', async () => {
+    const disk = new Disk();
+    disk.busy = '.b';
+    const page = await startPage(disk);
+    await splitOn(page);
+    await page.done();
+    assert.ok(!page.sent.mixer.some((m) => m.type === 'error'));
     assert.deepEqual(await page.audio(FRAMES), whole);
   });
 
