@@ -359,10 +359,6 @@ meter.level-row {
   min-inline-size: 0;
 }
 
-#stems-ready {
-  margin-block-end: var(--wa-space-m);
-}
-
 /* wa-button-group wraps, so an auto-width table squeezes a cell until its buttons stack; on one line the table
    scrolls in its wa-scroller instead. */
 td wa-button-group::part(button-group) {
@@ -481,7 +477,7 @@ td wa-button-group::part(button-group) {
     visibility: hidden;
   }
 
-  /* An error shows wherever the page is, and leaves room to work. */
+  /* An error shows wherever the page is, and leaves room to work. So does the offer to load the stems. */
   #alerts {
     position: sticky;
     inset-block-start: 0;
@@ -490,8 +486,14 @@ td wa-button-group::part(button-group) {
     overflow-y: auto;
   }
 
-  /* A control that takes the focus comes to rest below it. */
-  :root:not([data-by-touch]):has(wa-tab-panel[active] #alerts:not(:empty)) {
+  #stems-ready {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+  }
+
+  /* A control that takes the focus comes to rest below them. */
+  :root:not([data-by-touch]):has(wa-tab-panel[active] :is(#alerts:not(:empty), #stems-ready:not([hidden]))) {
     scroll-padding-block-start: 40svh;
   }
 }

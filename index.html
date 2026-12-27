@@ -387,6 +387,12 @@
 
           <!-- ============================== Play ============================== -->
           <wa-tab-panel name="play"><section id="play" hidden><div class="wa-stack wa-gap-l">
+            <wa-callout id="stems-ready" variant="success" size="s" hidden>
+              <div class="wa-split wa-gap-s">
+                <p>The stems are ready.</p>
+                <wa-button size="s" appearance="accent">Load them</wa-button>
+              </div>
+            </wa-callout>
             <div class="wa-stack wa-gap-2xs">
               <h2 id="play-title" class="wa-heading-l" tabindex="-1">Play</h2>
               <p id="play-song-title" class="wa-caption-l"></p>
@@ -539,12 +545,6 @@
               <div id="play-right" class="wa-stack wa-gap-l">
                 <wa-card id="mixer-card" hidden>
                   <h3 slot="header" id="mixer-title" class="wa-heading-m">Stems</h3>
-                  <wa-callout id="stems-ready" variant="success" size="s" hidden>
-                    <div class="wa-split wa-gap-s">
-                      <p>The stems are ready.</p>
-                      <wa-button size="s" appearance="accent">Load them</wa-button>
-                    </div>
-                  </wa-callout>
                   <p id="mix-only-note" class="wa-caption-s" hidden></p>
                   <form id="stems">
                     <wa-scroller>

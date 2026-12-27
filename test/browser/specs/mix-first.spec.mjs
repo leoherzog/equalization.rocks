@@ -339,6 +339,20 @@ export default async ({ page, baseURL, launch, log }) => {
     await page.waitForFunction(() => !document.getElementById('stems-ready').hidden, null, { timeout: 60000 });
     const before = await place();
     same(await stems(), { rows: ['Full mix'], note: '', ready: true }, 'the Stems card when the stems are done');
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 664 });
+    same(await page.evaluate(async () => {
+      const button = document.querySelector('#stems-ready wa-button');
+      const seen = [];
+      for (const y of [0, 400, 1000, document.documentElement.scrollHeight]) {
+        scrollTo(0, y);
+        await new Promise((go) => { setTimeout(go, 100); });
+        const { x, y: top, width, height } = button.getBoundingClientRect();
+        seen.push(document.elementFromPoint(x + width / 2, top + height / 2) === button);
+      }
+      return seen;
+    }), [true, true, true, true], 'the offer is in sight from the top of the page to its end');
+    await page.setViewportSize(size);
     await tap(page, '#stems-ready wa-button');
     await page.waitForFunction(() => window.__session.services.session.loaded && !window.__session.services.session.mixOnly, null, { timeout: 30000 });
     const after = await page.evaluate(async (songId) => {
