@@ -1277,12 +1277,17 @@ describe('an import on a phone', { concurrency: false }, () => {
     const p = await page();
     const got = [];
     p.importer.registerFileHandler({ accepts: (f) => f.name.endsWith('.zip'), handle: (f) => got.push(f.name) });
-    const input = Object.assign(new EventTarget(), { files: [new File([], 'x.zip')], setAttribute() {}, removeAttribute() {} });
+    const input = Object.assign(new EventTarget(), { files: [new File([], 'x.zip')], setAttribute() {}, removeAttribute() {}, showPicker() {} });
     p.importer.attach({ getElementById: (id) => (id === 'song-file' ? input : null) });
     assert.equal(input.accept, audioAccept());
     input.dispatchEvent(new Event('change'));
     await pause();
     assert.deepEqual([got, p.job()], [['x.zip'], undefined]);
+    // Also while Resume waits for the original file of a song.
+    p.importer.askForFile('a song');
+    input.dispatchEvent(new Event('change'));
+    await pause();
+    assert.deepEqual(got, ['x.zip', 'x.zip']);
   });
 });
 

@@ -673,7 +673,7 @@ export class ImportPipeline extends EventTarget {
   /** @param {File[]} files */
   async #onFiles(files) {
     const request = this.#fileRequest;
-    if (request) {
+    if (request && !this.#handlers.some((h) => h.accepts(files[0]))) {
       this.#fileRequest = null;
       const file = files[0];
       try {
@@ -686,6 +686,7 @@ export class ImportPipeline extends EventTarget {
       }
       return;
     }
+    this.#endFileRequest();
     const own = files.filter((f) => {
       const handler = this.#handlers.find((h) => h.accepts(f));
       handler?.handle(f);
