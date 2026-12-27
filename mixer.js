@@ -1717,11 +1717,12 @@ function togglePanel(m, owner) {
   if (m.open !== null) setExpanded(m.open, true);
   drawPanel(m);
   if (m.open === null) return;
-  // The panel comes after every strip and Master. A finger sees it.
-  if (lastInput() !== 'touch') document.getElementById('mx-panel-name').focus({ preventScroll: true });
-  // The sliders reach their full height only once they have rendered.
-  Promise.all(Array.from(panelEl.querySelectorAll('wa-slider'), (slider) => slider.updateComplete))
-    .then(() => panelEl.scrollIntoView({ block: 'start' }));
+  // The sliders reach their full height only once they have rendered, and the card shows its header.
+  Promise.all(Array.from(panelEl.querySelectorAll('wa-card, wa-slider'), (el) => el.updateComplete)).then(() => {
+    // The panel comes after every strip and Master. A finger sees it.
+    if (lastInput() !== 'touch') document.getElementById('mx-panel-name')?.focus({ preventScroll: true });
+    panelEl.scrollIntoView({ block: 'start' });
+  });
 }
 
 function setExpanded(owner, open) {
@@ -1762,7 +1763,7 @@ compact.addEventListener('change', () => {
   // The same control on the new desk, or the name of its track.
   const name = document.getElementById(`mx-${owner}-${compact.matches ? 'open' : 'name'}`);
   const el = focused.id.endsWith('-name') ? name : document.getElementById(focused.id) ?? name;
-  Promise.resolve(el.updateComplete).then(() => el.focus());
+  Promise.all([el.closest('wa-card').updateComplete, el.updateComplete]).then(() => el.focus());
 });
 
 // --- Controls ---
