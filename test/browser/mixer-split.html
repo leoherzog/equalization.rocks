@@ -68,6 +68,7 @@
 
     test('a split', async () => {
       localStorage.setItem('equalization.device', 'phone');
+      localStorage.removeItem('equalization.mix'); // the part `mixer` leaves one
       localStorage.setItem('equalization.rocks:model-url', `/_models/${localModelPath(MODEL)}`);
       localStorage.setItem('equalization.rocks:ort-wasm-url', `/_models/${ORT_BUILDS.wasm.localPath}`);
       song = await (await fetch('/_testsongs/short/mix.wav')).arrayBuffer();
