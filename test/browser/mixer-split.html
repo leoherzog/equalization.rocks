@@ -17,6 +17,7 @@
     import { test, assert, approx, metric, finish, isChromium } from './harness.js';
     import { ORT_BUILDS } from '../../js/util/ort.js';
     import { localModelPath } from '../../js/contracts/models.js';
+    import { deleteModel } from '../../js/storage/model-cache.js';
     import { decodeWav } from '../../js/dsp/wav.js';
     import { MODEL } from '../../separation-model.js';
 
@@ -69,6 +70,7 @@
     test('a split', async () => {
       localStorage.setItem('equalization.device', 'phone');
       localStorage.removeItem('equalization.mix'); // the part `mixer` leaves one
+      await deleteModel('htdemucs6s'); // the part `separation` leaves it, and then the Mixer does not ask
       localStorage.setItem('equalization.rocks:model-url', `/_models/${localModelPath(MODEL)}`);
       localStorage.setItem('equalization.rocks:ort-wasm-url', `/_models/${ORT_BUILDS.wasm.localPath}`);
       song = await (await fetch('/_testsongs/short/mix.wav')).arrayBuffer();
