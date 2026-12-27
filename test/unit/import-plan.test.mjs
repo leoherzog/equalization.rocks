@@ -220,6 +220,7 @@ async function page({ tier = 'low', over = {}, files = new Map(), stored = new M
   globalThis.document = Object.assign(listeners, { visibilityState: 'visible' });
   globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: (k) => stored.delete(k) };
   globalThis.OfflineAudioContext = class { async decodeAudioData() { return { length: 44100, numberOfChannels: 1, getChannelData: () => new Float32Array(44100) }; } };
+  for (const last = Date.now(); Date.now() === last;) await pause(1); // no two attempts begin in the same millisecond
   // A death of the last page counts from the first look of the next one, which a module of its own takes here.
   (await import(`../../shared/attempts.js?page=${Math.random()}`)).lastKill('import');
 
