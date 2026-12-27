@@ -195,6 +195,8 @@ export function setupLine({ input = null, cue = null, late = false, webkit = fal
   if (input) {
     const p = parseControl(input.control);
     const what = p.kind === 'key' ? p.a : describeControl(input.source, input.control).samp;
+    // Without a cue the key keeps its own work (js/ui/shortcuts.js).
+    if (!cue && p.kind === 'key' && p.a === 'Space') return 'Last input: Space, Play / pause. Choose Learn beside a cue to change it.';
     return `Last input: ${what}, ${cue ? CUE_LABELS[cue] : 'no cue. Choose Learn beside a cue under Pedal mapping, then press it again.'}`;
   }
   if (!late) return 'Last input: none yet';

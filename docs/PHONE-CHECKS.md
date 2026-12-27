@@ -86,7 +86,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 ### 10. A pedal
 
 - **Do:** Pair the pedal in the Bluetooth settings of the phone. Open **Footswitch** and press each switch once. Then use the pedal in **Play**, let it sleep, and use it again.
-- **Expect:** The card **Set up a pedal** says for example "Last input: PageDown, Next" or "Last input: ArrowLeft, Again". A switch without a cue says "no cue" there, and **Learn** beside a cue gives it one. In **Play** each press counts once.
+- **Expect:** The card **Set up a pedal** says for example "Last input: PageDown, Next" or "Last input: ArrowLeft, Again". A switch without a cue says "no cue" there, or "Play / pause" when it types Space, and **Learn** beside a cue gives it one. In **Play** each press counts once.
 - **Write down:** the name and the mode of the pedal, the words after "Last input:", and whether it worked again after its sleep. If "Nothing arrived. Press the pedal's mode switch and try again." shows, try its other modes and write which one works.
 
 ### 11. Signal Chain

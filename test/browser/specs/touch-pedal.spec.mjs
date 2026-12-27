@@ -75,7 +75,7 @@ export default async ({ page, baseURL, launch, log }) => {
     same(await setupLine(), "Nothing arrived. Press the pedal's mode switch and try again. Since iOS 18.4 a pedal that also "
       + 'sends MIDI may send no keys: turn its MIDI off, or choose its keyboard-only mode.', 'the line after 10 s');
     await press('Space');
-    check((await setupLine()).startsWith('Last input: Space, no cue'), `an unbound key: ${await setupLine()}`);
+    same(await setupLine(), 'Last input: Space, Play / pause. Choose Learn beside a cue to change it.', 'the line after Space');
     same(await cues(), ['next'], 'the cues of ArrowRight and Space');
     await page.evaluate(() => { __fakes.hide(); __fakes.show(); });
     same(await setupLine(), 'Last input: none yet', "the line after a visit to the system's settings");

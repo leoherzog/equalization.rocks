@@ -354,7 +354,9 @@ describe('texts for a phone', () => {
     assert.equal(setupLine({}), 'Last input: none yet');
     assert.equal(setupLine({ input: input('keyboard', 'key:ArrowRight'), cue: 'next' }), 'Last input: ArrowRight, Next');
     assert.equal(setupLine({ input: input('midi', 'note:1:60'), cue: 'again', late: true }), 'Last input: Note 60 · ch 1, Again');
-    assert.match(setupLine({ input: input('keyboard', 'key:Space') }), /^Last input: Space, no cue\. Choose Learn/);
+    assert.match(setupLine({ input: input('keyboard', 'key:Enter') }), /^Last input: Enter, no cue\. Choose Learn/);
+    assert.equal(setupLine({ input: input('keyboard', 'key:Space') }), 'Last input: Space, Play / pause. Choose Learn beside a cue to change it.');
+    assert.equal(setupLine({ input: input('keyboard', 'key:Space'), cue: 'next' }), 'Last input: Space, Next');
     assert.equal(setupLine({ late: true }), NOTHING);
     assert.equal(setupLine({ late: true, webkit: true }),
       `${NOTHING} Since iOS 18.4 a pedal that also sends MIDI may send no keys: turn its MIDI off, or choose its keyboard-only mode.`);
