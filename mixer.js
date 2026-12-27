@@ -677,7 +677,9 @@ for (const input of root.querySelectorAll('wa-file-input')) {
   const check = (files) => {
     const { ok, dropped } = splitAccepted(files, input.accept);
     unread = dropped;
-    if (!ok.length) refuseUnread();
+    if (ok.length) return;
+    endPicking();
+    refuseUnread();
   };
   input.addEventListener('input', (e) => {
     const inner = e.composedPath()[0];
@@ -700,7 +702,8 @@ for (const input of [document.getElementById('mx-load'), reloadInput]) {
   });
 }
 
-// The screen stays on from the tap that opens the picker of a song: iOS can take long to hand the file over.
+// On a phone or tablet the screen stays on from the tap that opens the picker of a song: iOS can take long to hand the
+// file over.
 let picking = null;
 function endPicking() {
   picking?.();
@@ -710,7 +713,7 @@ function endPicking() {
 for (const input of [splitInput, document.getElementById('mx-resplit')]) {
   input.addEventListener('click', (e) => {
     const inner = e.composedPath()[0];
-    if (inner.type !== 'file') return;
+    if (!handheld || inner.type !== 'file') return;
     picking ??= holdAwake('file picker');
     // This event does not leave the component.
     inner.addEventListener('cancel', endPicking);
