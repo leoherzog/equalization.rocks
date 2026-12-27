@@ -245,7 +245,7 @@ class PlayView {
 
     document.getElementById('bar-back')?.addEventListener('click', () => this.stepBar(-1));
     document.getElementById('bar-forward')?.addEventListener('click', () => this.stepBar(1));
-    this.loopHere?.addEventListener('click', () => this.session.toggleLoopSection());
+    this.loopHere?.addEventListener('click', () => this.session.toggleLoopSection(!this.loopsHere));
     this.partMute?.addEventListener('click', () => this.session.toggleGuide());
     this.tempoSteps?.addEventListener('click', (e) => {
       const btn = /** @type {any} */ (/** @type {HTMLElement} */ (e.target)?.closest?.('wa-button[data-tempo]'));
@@ -384,6 +384,13 @@ class PlayView {
     if (this.miniPlay) this.miniPlay.hidden = !(this.session.loaded && isCoarse() && currentView() !== 'play');
   }
 
+  /** Whether the loop repeats the section that sounds: only there "Loop here" ends it. */
+  get loopsHere() {
+    const { enabled, fromSection, toSection } = this.ctx.store.get('loop');
+    const here = Math.max(0, this.currentSection);
+    return enabled && here >= fromSection && here <= toSection;
+  }
+
   /** The buttons for fingers: off without a song, and each where it can do nothing. */
   renderKeys() {
     const { session } = this;
@@ -397,7 +404,7 @@ class PlayView {
       btn.dataset.reason = why;
       void setInnerAria(btn, { 'aria-description': why || null });
     }
-    this.press(this.loopHere, store.get('loop').enabled);
+    this.press(this.loopHere, this.loopsHere);
     // Pressed while you hear your part.
     this.press(this.partMute, !noPart && store.get('mix')[/** @type {string} */ (session.instrumentStem)]?.mute === false);
   }
@@ -736,6 +743,7 @@ class PlayView {
           void setInnerAria(el, { 'aria-current': current ? 'true' : null });
           if (current) this.showSection(el);
         }
+        this.press(this.loopHere, this.loopsHere);
       }
     }
     if (debugOn && now - this.lastDebug > 200) {

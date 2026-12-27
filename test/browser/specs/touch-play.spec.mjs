@@ -357,6 +357,15 @@ export default async ({ page, baseURL, log, device: on }) => {
     await tap(page, '#loop-here');
     check(!(await page.evaluate(() => window.__session.store.get('loop').enabled)) && (await innerAttr(page, '#loop-here', 'aria-pressed')) === 'false', 'Loop here again');
 
+    // From another section the button moves the loop there.
+    await tap(page, '#loop-here');
+    await page.evaluate(() => window.__session.services.session.seekToSection(2));
+    await page.waitForFunction(() => document.getElementById('loop-here').shadowRoot.querySelector('button').getAttribute('aria-pressed') === 'false', null, { timeout: 5000 });
+    await tap(page, '#loop-here');
+    const moved = await page.evaluate(() => window.__session.store.get('loop'));
+    check(moved.enabled && moved.fromSection === 2 && moved.toSection === 2 && (await innerAttr(page, '#loop-here', 'aria-pressed')) === 'true', `Loop here in the next section: ${JSON.stringify(moved)}`);
+    await tap(page, '#loop-here');
+
     const guitar = () => page.evaluate(() => window.__session.store.get('mix').guitar.mute);
     check((await guitar()) && (await innerAttr(page, '#part-mute', 'aria-pressed')) === 'false', 'your part does not start muted');
     await tap(page, '#part-mute');

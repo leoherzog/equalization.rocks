@@ -1521,12 +1521,12 @@ export class SongSession extends EventTarget {
     if (x < x0 - 1e-3 || x >= x1 - 0.05) await this.seek(x0, { quantize: 'bar' });
   }
 
-  /** `L`: loop the current section, or switch the loop off. */
-  async toggleLoopSection() {
+  /** `L`: loop the current section, or switch the loop off. @param {boolean} [on] */
+  async toggleLoopSection(on = !this.#ctx.store.get('loop').enabled) {
     const engine = this.#ready();
     const grid = this.grid;
     if (!engine || !grid || !grid.nSections) return;
-    if (this.#ctx.store.get('loop').enabled) {
+    if (!on) {
       await this.setLoop({ enabled: false });
       this.#ctx.announce('Loop off');
       return;
