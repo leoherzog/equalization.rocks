@@ -13,7 +13,7 @@ import { EV, emit } from '../contracts/events.js';
 import { OP, WORKER } from '../contracts/messages.js';
 import { holdsLock, onLockAsked } from '../lock.js';
 import * as opfs from '../storage/opfs.js';
-import { songPaths } from '../storage/song-store.js';
+import { defaultManifest, songPaths } from '../storage/song-store.js';
 import { getWorker, terminateWorker } from '../util/worker-pool.js';
 import { fmtBytes } from './format.js';
 import { confirmDialog } from './modal.js';
@@ -166,29 +166,34 @@ class SongFiles {
           confirmLabel: 'Replace',
         }))) return null;
         signal.throwIfAborted();
-        await this.#put(songId, manifest, path, files);
+        await this.#put(songId, manifest, path, files, old);
         return manifest.title;
       } finally {
         if (holdsLock()) await opfs.remove(path, { recursive: true });
       }
     });
+    await this.services.importer?.refreshLibrary();
     if (title === null) return;
     card.remove();
-    await this.services.importer?.refreshLibrary();
     this.ctx.announce(`Ready to play: “${title}”.`);
   }
 
   /**
-   * Move the files of a song to their place, and its manifest last. The takes of a song that was there stay.
-   * @param {string} songId @param {any} manifest @param {string[]} from @param {string[]} files
+   * Move the files of a song to their place, and its manifest last. A song that was there counts as not finished meanwhile, so
+   * after a failure it is still in the library, and its takes stay.
+   * @param {string} songId @param {any} manifest @param {string[]} from @param {string[]} files @param {any} old its manifest, or null
    */
-  async #put(songId, manifest, from, files) {
+  async #put(songId, manifest, from, files, old) {
     const { importer, session, songs } = this.services;
     await importer?.cancelSong(songId);
     if (session?.songId === songId) await session.close();
     if (!holdsLock()) throw new DOMException('Another page runs Session Musician now', 'AbortError');
     const { dir } = songPaths(songId);
-    await opfs.remove(dir, { recursive: true });
+    if (old) {
+      const { separation, analysis, followerRefs } = defaultManifest(old, old.createdAt);
+      await songs.patch(songId, { separation, analysis, followerRefs });
+      for (const name of ['stems', 'analysis']) await opfs.remove([...dir, name], { recursive: true });
+    } else await opfs.remove(dir, { recursive: true });
     try {
       for (const file of files) {
         const to = [...dir, ...file.split('/')];
@@ -198,7 +203,7 @@ class SongFiles {
       }
       await songs.create(manifest, { replace: true });
     } catch (err) {
-      await songs.delete(songId);
+      if (!old) await opfs.remove(dir, { recursive: true });
       throw err;
     }
   }
@@ -251,13 +256,13 @@ export async function install(ctx) {
   const services = /** @type {any} */ (ctx.services);
   services.songFile = new SongFiles(ctx);
   for (const { songId, status } of ctx.store.get('library')) {
+    services.songFile.note(songId, await services.songs.get(songId));
+    // Stems without a manifest: the page ended while the files of a new song moved to their place. An import has its manifest first.
     const paths = songPaths(songId);
     if (status !== 'failed' || await opfs.exists(paths.manifest) || !await opfs.exists([...paths.dir, 'stems'])) continue;
     await opfs.remove(paths.dir, { recursive: true });
     await services.songs.refreshLibrary();
   }
-    services.songFile.note(songId, await services.songs.get(songId));
-    // Stems without a manifest: the page ended while the files of a new song moved to their place. An import has its manifest first.
 }
 
 /** @param {AppContext} ctx */

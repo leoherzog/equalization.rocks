@@ -2265,7 +2265,7 @@ The chain is stored as `localStorage['equalization.chain'] = {v: 1, chain: [{typ
 
 What does not match ends with one sentence, and the unpacked files go. A ZIP without `song.json` is "not a Session Musician song"; one that was unpacked and packed again is told apart, because Safari on a Mac unpacks downloads and Finder compresses. The free space is only a hint on the card, since browsers estimate it; a full disk ends the opening.
 
-**Into the library.** The worker unpacks below `export/open`. A song with the same id is replaced only after a question, with its settings, and keeps its takes. Then the page moves the files into `songs/<songId>/`, stems first, and the SongStore writes the manifest last. A page that ends in between leaves stems without a manifest, which an import never does, and the next start removes them; the song is then opened again from its file. When another tab takes over (`onLockAsked`), the work ends and leaves nothing.
+**Into the library.** The worker unpacks below `export/open`. A song with the same id is replaced only after a question, with its settings, and keeps its takes. Then the page moves the files into `songs/<songId>/`, stems first, and the SongStore writes the manifest last. Before the first file moves, the manifest of a song that is replaced goes back to `none` for separation and analysis. So after a failure, or when the page ends in between, that song is still in Songs as one whose import is not finished, with its takes, and it can be opened again from its file. A new song has no manifest until then: a failure removes its files, and the next start removes stems without a manifest, which an import never leaves. When another tab takes over (`onLockAsked`), the work ends and leaves nothing.
 
 ### 15.14 Tests
 

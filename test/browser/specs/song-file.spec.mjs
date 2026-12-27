@@ -197,6 +197,27 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
     same(await files(['songs', songId]), saved.files, 'the files of the song after "Replace"');
     same(Object.keys(await files([])).filter((f) => !f.startsWith('songs/')), ['takes/t1/meta.json'], 'the take stays');
     same(await page.evaluate(() => window.__session.store.get('song')), null, 'the open song');
+
+    // The last write fails: the song stays with its take, waits for its import, and can be opened from the file again.
+    const failing = () => page.evaluate(() => {
+      window.__session.services.songs.create = async () => { throw new DOMException('full', 'QuotaExceededError'); };
+    });
+    const alerted = () => page.waitForSelector('#alerts > wa-callout');
+    await failing();
+    await open(saved.file);
+    await dialogShown(page, 'confirm-dialog');
+    await choose(page, 'confirm-dialog', 'ok');
+    await alerted();
+    await noCard();
+    await page.waitForFunction((id) => window.__session.store.get('library').find((r) => r.songId === id)?.status === 'incomplete', songId, { timeout: 10000 });
+    same(Object.keys(await files([])).filter((f) => !f.startsWith('songs/')), ['takes/t1/meta.json'], 'the take after a failure');
+    await openSession(page, baseURL);
+    await open(saved.file);
+    await dialogShown(page, 'confirm-dialog');
+    await choose(page, 'confirm-dialog', 'ok');
+    await heard(`Ready to play: “${TITLE}”.`);
+    same(await files(['songs', songId]), saved.files, 'the files of the song after a second try');
+    same(await manifestOf(songId), saved.manifest, 'the manifest after a second try');
     await page.evaluate(async () => (await import('/js/storage/opfs.js')).remove(['takes'], { recursive: true }));
   });
 
