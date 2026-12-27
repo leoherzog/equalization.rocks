@@ -1,13 +1,13 @@
 # Checks with a phone in the hand
 
-This list is for one person with an iPhone, an iPad and an Android phone. It needs no developer tools. Nobody has done these steps on a real device yet: what each one expects comes from the code and from tests on a Mac.
+This list is for one person with an iPhone, an iPad and an Android phone. It needs no developer tools. What each step expects comes from the code and from tests on a Mac.
 
 If there is time for only three, do steps 1 to 3. The other steps stand alone, unless one names another.
 
 ## What you need
 
 - About 3 GB of free space on each device, and Wi-Fi: the first song downloads up to 246 MB.
-- Three songs that play in a music app: two of about 4 minutes, one of about 10. MP3, M4A or WAV files, in the Files app of the phone.
+- Three songs that play in a music app: two of about 4 minutes and a long one of 9 to 10 minutes, because a song over 10:00 is refused. MP3, M4A or WAV files, in the Files app of the phone.
 - A second phone that can call, wired headphones, Bluetooth headphones, an instrument, and a page-turner pedal if you have one.
 - A computer for steps 14 and 15.
 
@@ -15,7 +15,7 @@ If there is time for only three, do steps 1 to 3. The other steps stand alone, u
 
 The site is https://equalization.rocks/. It shows what is published.
 
-A version that is not live yet has an address of its own only after its branch was pushed, under any name but `main`. Cloudflare then builds a preview of it, and the address of the preview, with https, stands in the Cloudflare dashboard under Workers & Pages, in the project's deployments. Send that address to the phone. On a preview address icons may be missing, which is no fault, and songs from the live site are not there, because each address has its own storage.
+A version that is not live yet has an address of its own only after the settings in `AGENTS.md`, "Publishing", were made and its branch was pushed, under any name but `main`. Cloudflare then builds a preview of it, and the address of the preview, with https, stands in the Cloudflare dashboard under Workers & Pages, in the project's deployments. Send that address to the phone. On a preview address icons may be missing, which is no fault, and songs from the live site are not there, because each address has its own storage.
 
 The dev server `tools/serve.py` is no way to a phone. It has no https, and Session Musician asks for it.
 
@@ -67,15 +67,15 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 
 ### 7. An import that you leave
 
-- **Do:** Add the song of 10 minutes. While **Separate stems** counts, go to the Home Screen for 5 minutes and come back. Later close the tab, open the address again and go to **Songs**.
-- **Expect:** After you come back the count goes on from about its last number, not from 1; "Paused in the background" may show for a moment. After the closed tab the song says "Import not finished. Resume to finish it.", and **Resume** goes on from there too.
-- **Write down:** the segment before and after each break, and the minutes for the whole song.
+- **Do:** Add the long song. While **Separate stems** counts, go to the Home Screen for 5 minutes and come back. Later close the tab, open the address again and go to **Songs**.
+- **Expect:** After you come back the count goes on from about its last number, not from 1; "Paused in the background" may show for a moment. If the page loaded again meanwhile, and after the closed tab, the song says "Import not finished. Resume to finish it.", and **Resume** goes on from there too.
+- **Write down:** the segment before and after each break, whether the page had loaded again after the 5 minutes, and the minutes for the whole song.
 
 ### 8. The song comes back
 
-- **Do:** In **Play** stop a song in its middle. Use other apps for ten minutes, then return. Then throw Safari out of the app switcher and open the address again.
-- **Expect:** The song is open and paused at the same bar, or the page offers "Continue with “your song”" and that opens it there.
-- **Write down:** the bar before and after, and which of the two you saw.
+- **Do:** In **Play** stop a song in its middle. Use other apps for ten minutes, then return. Then throw Safari out of the app switcher and open the address again. Then open the address in a second tab as well, press **Use it here** there, and look at the first tab. Last, go to another site in the second tab and come back with Back.
+- **Expect:** The song is open and paused at the same bar, or the page offers "Continue with “your song”" and that opens it there. The second tab first says "Session Musician is already open in another tab.", and after **Use it here** the first one says "Session Musician moved to another tab". After Back Session Musician is there again, if need be after one more **Use it here**.
+- **Write down:** the bar before and after each time, which of the two you saw, and what the page showed after Back.
 
 ### 9. Follow mode with wired headphones
 
@@ -104,7 +104,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 ### 13. The Mixer splits a song
 
 - **Do:** Under **Split a song into stems** choose the song of 4 minutes. If the page asks about the 216 MB model, press **Download**. At about 30% close the tab, open the address again, go to **Mixer** and press **Continue the split**.
-- **Expect:** The status counts, for example "Splitting 40%", with the time that is left beside it. After the return it goes on near the number where it was, not at 0. At the end there are six tracks: Drums, Bass, Guitar, Piano, Vocals and Other. The song of 10 minutes is refused with "Songs up to 6 minutes long can be split."
+- **Expect:** The status counts, for example "Splitting 40%", with the time that is left beside it. After the return it goes on near the number where it was, not at 0. At the end there are six tracks: Drums, Bass, Guitar, Piano, Vocals and Other. The long song is refused with "Songs up to 6 minutes long can be split."
 - **Write down:** the minutes until the end, and the numbers before and after the closed tab. Before iOS 27.3 a second split in the same tab says "In this version of iOS a tab can split only once. Close this tab and open the site again."
 
 ### 14. A song file from a computer
@@ -122,7 +122,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 ### 16. A private window and Lockdown Mode
 
 - **Do:** Open the address in a private window. Then switch on Lockdown Mode in the settings of the iPhone and open the address in a normal window. Switch it off again afterwards.
-- **Expect:** The private window says "Private window" and "Session Musician stores songs on this device, and a private window does not allow that. Open the page in a normal window.", or Session Musician simply works there. In Lockdown Mode it says "Lockdown Mode is on" and names the way to switch it off for this site: "Page Menu, Website Settings, Lockdown Mode." **Signal Chain** and **Mixer** still open.
+- **Expect:** The private window says "Private window" and "Session Musician stores songs on this device, and a private window does not allow that. Open the page in a normal window.", or Session Musician simply works there. In Lockdown Mode it says "Lockdown Mode is on" and names the way to switch it off for this site: "Page Menu, Website Settings, Lockdown Mode." **Signal Chain** and **Mixer** open too, but probably play nothing, because this mode switches off the audio they need.
 - **Write down:** the title and the sentence, and whether the named way exists in the menu.
 
 ### 17. On the Home Screen
@@ -133,15 +133,15 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 
 ### 18. Storage, and a week without a visit
 
-- **Do:** Note **Storage used by this site** in **Songs**, and the size of the site in the settings of the iPhone under Apps, Safari, Advanced, Website Data. Delete a song with **Delete** and look at both again. Then leave the site alone for eight days.
-- **Expect:** Both numbers fall by about the size that the song had under **On this device**. The page warns: "Safari may delete these songs if you do not visit for a week or more. Keep the original files."
-- **Write down:** the four numbers, and whether the songs were still there after eight days.
+- **Do:** After step 1, note three numbers: **Storage used by this site** in **Songs**, and in the settings of the iPhone the size of the site under Apps, Safari, Advanced, Website Data, and the size of Safari under General, iPhone Storage. Add a song that is not in **Songs** yet, wait for its end and note the three again. Delete it with **Delete** and note them a third time. Then fill the phone, for example with a long video, until about 200 MB are free, and add that song again. When the import stops, delete another song and press **Resume**. Last, leave the site alone for eight days.
+- **Expect:** After **Delete** the first two numbers are about what they were before the import. So is the third, but a copy of the file that you chose may stay in it. On the full phone the import ends with "Not enough storage. Delete a song and press Resume.", and **Resume** brings it to its end. The page warns: "Safari may delete these songs if you do not visit for a week or more. Keep the original files."
+- **Write down:** the nine numbers, the size of the file that you chose, the sentence on the full phone, and whether the songs were still there after eight days.
 
 ## On the iPad
 
 ### 19. Import and play at the same time
 
-- **Do:** Add the song of 10 minutes. When it has **Play**, open it and play for a minute, then stop. Look at **Songs**.
+- **Do:** Add the long song. When it has **Play**, open it and play for a minute, then stop. Look at **Songs**.
 - **Expect:** While you play, **Separate stems** says "Paused while you play". After you stop it goes on from its last number, of 103 for a song of 10:00. When it is done, **Play** says "The stems are ready." and **Load them** brings them in, with the song paused at the same place. An iPad with less memory says "Paused while a song is open" instead, and **Continue the import** closes the song and goes on.
 - **Write down:** the minutes until the end, and whether the count went on by itself.
 
@@ -152,6 +152,8 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 - **Write down:** the view, the direction, and what was cut off or covered. A picture of the screen helps.
 
 ## On the Android phone
+
+Do steps 9 and 10 on this phone too. For step 9 use a wired headset, and a USB interface if you have one. For step 10, a pedal that sends MIDI over Bluetooth needs no pairing: under **Connect a pedal** in **Footswitch** press **Bluetooth MIDI (direct)** and choose it. **HID device** needs Android 17; before that the button is grey, with "Android can use these pedals from version 17 on." below it.
 
 ### 21. Import a song of 4 minutes in Chrome
 
@@ -171,11 +173,11 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 - **Expect:** No crackling, or none after the change. The song is then paused at its place, and a press on **Play** answers a little later than before.
 - **Write down:** whether you heard crackling, whether the sentence came, and how late **Play** answers before and after.
 
-### 24. Other browsers, and TalkBack
+### 24. Other browsers, and a screen reader
 
-- **Do:** Open the address in Samsung Internet and in Firefox. Open the file of step 14 there and play it. Then switch on TalkBack in Chrome and use **Back a bar**, **Forward a bar** and the four buttons under **Tempo**.
-- **Expect:** Session Musician starts and plays in both browsers, in versions from 2025 or later. TalkBack reads each button, and each press moves the song by one bar or changes the tempo.
-- **Write down:** the title and the sentence if a browser is refused, and any button that TalkBack does not name.
+- **Do:** In Chrome press **Save as file** at the song of step 21, then **Download**. If this phone made no stems, copy the file of step 14 to it with a cable. Open the address in Samsung Internet and in Firefox, choose the file there under **Add a song** and play it. Then switch on TalkBack in Chrome and use **Back a bar**, **Forward a bar** and the four buttons under **Tempo**. Do the same with VoiceOver in Safari on the iPhone.
+- **Expect:** Session Musician starts and plays in both browsers, in versions from 2025 or later. TalkBack and VoiceOver read each button, and each press moves the song by one bar or changes the tempo.
+- **Write down:** the title and the sentence if a browser is refused, and any button that is read without its name.
 
 ## Last, on every device
 
