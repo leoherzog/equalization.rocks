@@ -439,6 +439,7 @@ async function endedAfter(segments) {
   await until('the pause', () => page.sent.separator.some((m) => m.segment === segments));
   await new Promise((resolve) => { setTimeout(resolve, 100); });
   assert.deepEqual(page.sent.separator.filter((m) => m.phase === 'separate').map((m) => m.segment), Array.from({ length: segments + 1 }, (_, k) => k), 'a paused split goes on');
+  assert.deepEqual(page.sent.separator.at(-1), { type: 'resting' }, 'main hears when nothing runs');
   page.die();
   return disk;
 }

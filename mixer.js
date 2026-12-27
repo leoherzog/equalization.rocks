@@ -992,7 +992,7 @@ function startSplit(m, way, phase, decoding = false) {
     loaded: 0, total: 0, segment: 0, segments: 0, rate: 0, stems: null, adapter: null,
     downloadNotice: null, caughtUpNotice: null, warmNotice: null,
     // On the processor: the times of the segments and the time left, the record of the split, and the rest of a hidden page.
-    pace: { at: 0, first: 0, last: [] }, left: '', attempt: null, restTimer: 0,
+    pace: { at: 0, first: 0, last: [] }, left: '', attempt: null, restTimer: 0, rests: false, turn: 'here',
     supported: new Promise((resolve) => { supported = resolve; }),
   };
   m.split.resolveSupported = supported;
@@ -1109,13 +1109,33 @@ function restHidden(m) {
   const s = m.split;
   clearTimeout(s.restTimer);
   if (limits.hiddenPauseMs === null || !m.separator) return;
-  const rest = (paused) => {
-    m.separator?.postMessage({ type: 'pause', paused });
-    s.pace.at = 0;
-  };
-  if (!document.hidden) rest(false);
-  else if (limits.hiddenPauseMs === 0) rest(true);
-  else s.restTimer = setTimeout(rest, limits.hiddenPauseMs, true);
+  if (!document.hidden) rest(m, false);
+  else if (limits.hiddenPauseMs === 0) rest(m, true);
+  else s.restTimer = setTimeout(rest, limits.hiddenPauseMs, m, true);
+}
+
+/** Has a split rest or go on. While it rests its turn goes to another tab, so it goes on with a new one. */
+async function rest(m, rests) {
+  const s = m.split;
+  s.rests = rests;
+  s.pace.at = 0;
+  if (!rests && s.turn === 'over') {
+    s.turn = 'asked';
+    if (!await takeTurn(m, 'mixer-split')) return;
+    s.turn = 'here';
+    if (s.rests) {
+      turnOver(m);
+      return;
+    }
+    showSplitStatus(m);
+  }
+  if (s.turn === 'here') m.separator?.postMessage({ type: 'pause', paused: rests });
+}
+
+/** Nothing of a split runs, so another tab may work. */
+function turnOver(m) {
+  m.split.turn = 'over';
+  m.unpacked?.();
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -1266,6 +1286,9 @@ function onSeparatorMessage(m, msg) {
       }
     }
     showSplitStatus(m);
+  } else if (msg.type === 'resting') {
+    // The page may have been shown again meanwhile.
+    if (s.rests) turnOver(m);
   } else if (msg.type === 'notice' && msg.code === 'model-not-saved') {
     console.warn('Stem model not saved', msg.detail);
     notice('warning', 'This browser could not keep the stem model, so the next split downloads it again.');

@@ -2,7 +2,7 @@
 //
 //  - The pickers name what a finger can do, and a phone asks before it downloads the model.
 //  - A split waits for the segment of an import that runs, and the import goes on after the split.
-//  - It rests while the page is hidden. After the system ended the page, after a reload and after a lost connection it goes on
+//  - It rests while the page is hidden, and another tab can work meanwhile. After the system ended the page, after a reload and after a lost connection it goes on
 //    at the next segment and gives the same audio. So it does after a full disk.
 //  - Before Safari 27.3 a page splits one song. An Android phone says that it is on mobile data and that it is warm.
 //  - The stems are those of WebGPU, within what ONNX Runtime's two backends differ by.
@@ -291,7 +291,17 @@ export default async ({ page, baseURL, launch, log }) => {
     const ms = await page.evaluate(() => { const { times } = window.__split; return times[2] - times[1]; });
     await page.waitForTimeout(2 * ms);
     same((await segments()).at(-1), 2, 'the last segment of a hidden page');
+    check(await page.evaluate(() => new Promise((resolve) => {
+      navigator.locks.request('equalization-heavy-work', { ifAvailable: true }, (lock) => {
+        resolve(Boolean(lock));
+        return lock && new Promise((end) => { window.__otherTab = end; });
+      });
+    })), 'a split that rests keeps another tab waiting');
     await page.evaluate(() => window.__fakes.show());
+    await page.waitForFunction(() => document.getElementById('mx-status').textContent === 'Waiting for another tab', null, { timeout: 5000 });
+    await page.waitForTimeout(ms);
+    same((await segments()).at(-1), 2, 'the last segment while another tab works');
+    await page.evaluate(() => window.__otherTab());
     await segment(3);
     await page.waitForTimeout(300);
     // A page that the system ends hears nothing: keep the record that `pagehide` would take back.

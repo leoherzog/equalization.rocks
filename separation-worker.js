@@ -12,6 +12,7 @@
 //   worker → main   { type: 'gpu', adapter, sampleRate, stems }          it can split, before any download; no adapter with
 //                                                                        `light`
 //                   { type: 'progress', phase: 'load' | 'download' | 'separate', … }
+//                   { type: 'resting' }                                  with `light`: a pause has begun, nothing runs
 //                   { type: 'notice', code: 'model-not-saved', detail }  at most once
 //                   { type: 'done', segments, seconds, rtf, repeatDb, timings }
 //                   { type: 'error', code, detail }                      terminal
@@ -264,7 +265,10 @@ async function run({ channels, planes, unit = 1, frames, from = { segment: 0, ov
       timings.checkMs = since(t0);
     }
     for (let k = from.segment; k < nSeg; k++) {
-      while (paused) await new Promise((resolve) => { goOn = resolve; });
+      while (paused) {
+        postMessage({ type: 'resting' });
+        await new Promise((resolve) => { goOn = resolve; });
+      }
       const out = await (pending ?? start(k));
       pending = !light && k + 1 < nSeg ? start(k + 1) : null; // never two runs in flight
       const stems = await decode(out, k, buf);
