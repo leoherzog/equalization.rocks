@@ -73,7 +73,7 @@ Words in **bold** are buttons and labels on the screen. In a sentence, “your s
 
 ### 8. The song comes back
 
-- **Do:** In **Play** stop a song in its middle. Use other apps for ten minutes, then return. Then throw Safari out of the app switcher and open the address again. Then open the address in a second tab as well, press **Use it here** there, and look at the first tab. Last, go to another site in the second tab and come back with Back.
+- **Do:** In **Play** pause a song in its middle with **Pause**. Use other apps for ten minutes, then return. Then throw Safari out of the app switcher and open the address again. Then open the address in a second tab as well, press **Use it here** there, and look at the first tab. Last, go to another site in the second tab and come back with Back.
 - **Expect:** The song is open and paused at the same bar, or the page offers "Continue with “your song”" and that opens it there. The second tab first says "Session Musician is already open in another tab.", and after **Use it here** the first one says "Session Musician moved to another tab". After Back Session Musician is there again, if need be after one more **Use it here**.
 - **Write down:** the bar before and after each time, which of the two you saw, and what the page showed after Back.
 
