@@ -252,7 +252,7 @@ class PlayView {
       if (btn && !btn.disabled) this.stepTempo(Number(btn.dataset.tempo));
     });
     this.resumeBtn.addEventListener('click', () => {
-      $('play-title')?.focus(); // the button goes as soon as a song opens
+      document.getElementById('play-title')?.focus(); // the button goes as soon as a song opens
       /** @type {any} */ (this.ctx.services).restore.open();
     });
 
