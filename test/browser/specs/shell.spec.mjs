@@ -1093,7 +1093,7 @@ export default async ({ page, baseURL, launch, log, repoRoot }) => {
     const r = await page.evaluate(async () => {
       const { FEATURES } = await import('/js/features.js');
       const status = window.__session.features;
-      const preloads = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => new URL(l.href).pathname);
+      const preloads = [...document.querySelectorAll('link[rel="modulepreload"][href*="/js/"]')].map((l) => new URL(l.href).pathname);
       const wanted = ['./app.js', ...FEATURES].map((f) => new URL(f, new URL('/js/app.js', location.href)).pathname);
       return {
         FEATURES, status, preloads, wanted, services: Object.keys(window.__session.services),

@@ -388,18 +388,18 @@ td wa-button-group::part(button-group) {
     touch-action: pan-x;
   }
 
-  /* A thumb is 17 to 22 px across; a finger needs about 40. */
+  /* A thumb is 15 to 22 px across, a finger needs 44. */
   wa-slider::part(thumb)::after {
     content: '';
     position: absolute;
-    inset: -0.75rem;
+    inset: calc((100% - 2.75rem) / 2);
   }
 
   /* Where a tap sets the value, the 8 px track takes it from the same height. */
   wa-slider[data-tap="set"]::part(track)::after {
     content: '';
     position: absolute;
-    inset: -0.75rem 0;
+    inset: calc((100% - 2.75rem) / 2) 0;
   }
 
   /* A row of 20 to 24 px is too low for a finger. */
@@ -407,15 +407,30 @@ td wa-button-group::part(button-group) {
     min-block-size: 2.75rem;
   }
 
-  wa-radio {
+  :is(wa-radio, wa-option, wa-dropdown-item) {
     min-block-size: 2.75rem;
     align-items: center;
+  }
+
+  wa-radio {
     margin-block: 0;
+  }
+
+  /* A choice wider than its select ends in "…". */
+  wa-select::part(display-input) {
+    text-overflow: ellipsis;
   }
 
   /* A tap also counts as hover and focus, and the teaching text would lie over the controls until the next tap. */
   html[data-by-touch] #mx-root wa-tooltip {
     display: none;
+  }
+}
+
+/* Joined buttons stay in one row on a phone of 320 px. */
+@media (pointer: coarse) and (width < 22rem) {
+  :is(#transport, #grid-tools, #results-rows) wa-button-group {
+    --wa-form-control-padding-inline: var(--wa-space-s);
   }
 }
 
@@ -475,6 +490,11 @@ td wa-button-group::part(button-group) {
 
   :is(#tabs, #session-views)::part(scroll-button__button) {
     visibility: hidden;
+  }
+
+  /* The question about a song names it, in up to six lines. */
+  wa-dialog::part(title) {
+    padding-block: var(--wa-space-s);
   }
 
   /* An error shows wherever the page is, and leaves room to work. So does the offer to load the stems. */
@@ -594,6 +614,23 @@ td wa-button-group::part(button-group) {
       scroll-padding-block-end: 14rem;
     }
   }
+
+  /* Below the cards the credits would push the dock out of the window. The other views show them. */
+  #session-views:has(#play:not([hidden]) #cues:not([hidden])) ~ #about {
+    display: none;
+  }
+}
+
+/* On a phone held sideways the Position slider stands above the dock when a song opens. */
+@media (pointer: coarse) and (height < 30rem) {
+  #transport::part(header) {
+    display: none;
+  }
+
+  #position::part(label) {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 
 /* A smaller window, as a phone's is at large text, would be full of it: there the cues scroll with the page. */
@@ -670,6 +707,12 @@ td wa-button-group::part(button-group) {
     display: none;
   }
 
+  /* At least 11 px in the small text of the table. The narrow padding lets the table fit a window of 320 px. */
+  #mix-part-mark {
+    padding-inline: var(--wa-space-2xs);
+    font-size: var(--wa-font-size-2xs);
+  }
+
   /* Mute and Solo take a finger on 44 px around their boxes. */
   #mixer-rows wa-checkbox::part(control)::after {
     content: '';
@@ -696,6 +739,21 @@ td wa-button-group::part(button-group) {
   #play-main:has(#transport:not([hidden])) {
     margin-block-start: -200svh;
     pointer-events: none;
+  }
+}
+
+/* The words of "Where the one falls" need two rows on a phone, so its buttons are not joined there. */
+@media (pointer: coarse) and (width < 34rem) {
+  #grid-tools wa-button-group:has([data-grid^="shift"])::part(button-group) {
+    gap: var(--wa-space-2xs);
+  }
+
+  #grid-tools [data-grid^="shift"] {
+    margin-inline-start: 0;
+  }
+
+  #grid-tools [data-grid^="shift"]::part(button) {
+    border-radius: var(--wa-form-control-border-radius);
   }
 }
 
@@ -741,8 +799,24 @@ td wa-button-group::part(button-group) {
 
 /* === Touch: Follow mode and Test bench === */
 
-/* Nine columns do not fit a phone: each take is a block in which every value names itself. */
+@media (pointer: coarse) {
+  /* Above "Leads" and "Follows", which would take the lower part of the thumb's area. */
+  #follow-lead::part(track) {
+    z-index: 1;
+  }
+}
+
+/* "Go on without headphones" and "Use the browser's estimate instead" are wider than their cards at 320 px. */
 @media (pointer: coarse) and (width < 30rem) {
+  :is(#follow-setup, #latency-card) wa-button::part(button) {
+    block-size: auto;
+    min-block-size: var(--wa-form-control-height);
+    white-space: normal;
+  }
+}
+
+/* Nine columns are wider than an upright tablet: each take is a block in which every value names itself. */
+@media (pointer: coarse) and (width < 56rem) {
   #results-card thead {
     display: none;
   }
@@ -751,8 +825,16 @@ td wa-button-group::part(button-group) {
     display: block;
   }
 
+  #results-rows td[data-label] {
+    display: inline-block;
+  }
+
   #results-rows td[data-label]::before {
     content: attr(data-label) ': ';
+  }
+
+  #results-rows wa-button-group::part(button-group) {
+    flex-wrap: wrap;
   }
 }
 
@@ -834,10 +916,6 @@ td wa-button-group::part(button-group) {
     margin-inline-start: auto;
   }
 
-  .eq-sliders wa-slider::part(thumb)::after {
-    inset: -0.875rem;
-  }
-
   /* Room for the longest text, so that the page does not move. */
   .eq-help {
     min-block-size: 2lh;
@@ -856,10 +934,23 @@ td wa-button-group::part(button-group) {
     --wa-form-control-height: 2.75rem;
   }
 
-  /* The finger's area around a thumb reaches the button above or below its slider, which would lose taps to it. */
-  .strip wa-button {
+  /* The finger's area around a thumb lies over the meter beside its slider, but under a button above or below, which would
+     lose taps to it. */
+  .strip .fader {
     position: relative;
     z-index: 1;
+  }
+
+  .strip wa-button {
+    position: relative;
+    z-index: 2;
+  }
+}
+
+/* The whole desk: its sliders stand 44 px apart. */
+@media (pointer: coarse) and (width >= 48rem) and (height >= 50rem) {
+  .strip > .wa-stack {
+    gap: calc(var(--wa-space-s) + 0.375rem);
   }
 }
 
@@ -904,7 +995,7 @@ td wa-button-group::part(button-group) {
   #mx-toolbar {
     position: sticky;
     inset-block-start: var(--header-top, 0px);
-    z-index: 2;
+    z-index: 3;
     gap: var(--wa-space-2xs);
     padding-block: var(--wa-space-2xs);
     background: var(--wa-color-surface-default);

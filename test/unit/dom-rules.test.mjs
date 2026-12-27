@@ -1,9 +1,10 @@
 // The static rules for converted script files: node --test test/unit/dom-rules.test.mjs
 // Runs tools/check-converted.mjs over js/, shared/, workers/ and worklets/, and tests its comment scanner and rules.
+// Also compares the modulepreload links of index.html with what app.js imports.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -181,4 +182,16 @@ describe('the script files obey the rules', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test('index.html preloads every module that app.js imports, directly or not, and no other', () => {
+  const found = new Set(['app.js']);
+  for (const file of found) {
+    const src = blankComments(readFileSync(path.join(ROOT, file), 'utf8'));
+    for (const [, spec] of src.matchAll(/^(?:import|export)\b[^'";]*'(\.[^']+)'/gm)) found.add(path.posix.join(path.posix.dirname(file), spec));
+  }
+  found.delete('app.js');
+  const html = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const linked = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((m) => m[1]);
+  assert.deepEqual(linked.sort(), [...found].sort());
 });
