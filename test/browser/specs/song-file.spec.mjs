@@ -178,15 +178,25 @@ export default async ({ page: first, baseURL, launch, log, device: on, profileDi
   await step('replace', async () => {
     await need();
     await openSession(page, baseURL);
+    const { separation } = saved.manifest;
+    const separate = (sep) => page.evaluate(([id, s]) => window.__session.services.songs.patch(id, { separation: s }), [songId, sep]);
+    const asked = async () => {
+      await open(saved.file);
+      await dialogShown(page, 'confirm-dialog');
+      return page.evaluate(() => [document.getElementById('confirm-dialog').label, document.getElementById('confirm-body').textContent]);
+    };
+    await separate({ status: 'skipped', modelId: null, modelSha256: null, backend: null, stems: [] });
+    same(await asked(), [`Replace “${TITLE}”?`, 'This song is already on this device. The file replaces what is here of it and your settings for it.'], 'the question about a song without stems');
+    await choose(page, 'confirm-dialog', 'cancel');
+    await noCard();
+    await separate(separation);
     await page.evaluate(async (id) => {
       await window.__session.services.songs.patch(id, { title: 'Changed' });
       await (await import('/js/storage/opfs.js')).writeJson(['takes', 't1', 'meta.json'], { songId: id });
       await window.__session.services.session.open(id);
     }, songId);
     const before = await files([]);
-    await open(saved.file);
-    await dialogShown(page, 'confirm-dialog');
-    same(await page.evaluate(() => document.getElementById('confirm-dialog').label), 'Replace “Changed”?', 'the question');
+    same(await asked(), ['Replace “Changed”?', 'This song is already on this device. The file replaces its stems, its chords and your settings for it.'], 'the question');
     await choose(page, 'confirm-dialog', 'cancel');
     await noCard();
     same(await files([]), before, 'the storage after "Cancel"');

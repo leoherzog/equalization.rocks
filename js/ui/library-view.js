@@ -123,9 +123,7 @@ class LibraryView {
         items.push({ id, text: `“${r.title}”: This file is too long for this device${r.seconds ? ` (${fmtTime(r.seconds, 0)})` : ''}. Try a shorter song.`, discard });
       } else if (r.inboxId) items.push({ id, text: `“${r.title}” is not imported yet.`, act, discard });
       else if (r.killed === 'separation') {
-        items.push(r.lighter
-          ? { id, text: `“${r.title}”: This device ran out of memory while splitting.`, label: 'Continue with the lighter model', act }
-          : { id, text: `“${r.title}”: This device cannot split songs.`, label: 'Try again', act });
+        items.push({ id, text: `“${r.title}”: This device ran out of memory while splitting.`, label: r.lighter ? 'Continue with the lighter model' : 'Try again', act });
       }
     }
     return items;
@@ -135,7 +133,7 @@ class LibraryView {
     if (!this.waiting) return;
     const list = /** @type {HTMLElement} */ (this.waiting.firstElementChild);
     const items = this.waitingItems();
-    const key = JSON.stringify(items.map((i) => [i.id, i.text]));
+    const key = JSON.stringify(items.map((i) => [i.id, i.text, i.label]));
     if (this.waiting.dataset.key === key) return;
     this.waiting.dataset.key = key;
     if (list.contains(document.activeElement)) this.filter?.focus();

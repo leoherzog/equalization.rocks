@@ -345,6 +345,19 @@ export default async ({ page, baseURL, launch, log }) => {
     await page.evaluate((r) => localStorage.setItem('equalization.attempts', r), record);
     await open();
     same(await waiting(), [{ text: '“killed”: This device ran out of memory while splitting.', buttons: ['Continue with the lighter model'] }], 'after a death in the separation');
+    // Where the lighter model was the one, and there are no chords to play the full mix with.
+    await page.evaluate(() => {
+      const { importer } = window.__session.services;
+      const real = importer.resumable;
+      importer.resumable = () => real.call(importer).map((r) => ({ ...r, lighter: false }));
+      return importer.refreshLibrary();
+    });
+    same(await waiting(), [{ text: '“killed”: This device ran out of memory while splitting.', buttons: ['Try again'] }], 'after a death with the lighter model');
+    await page.evaluate(() => {
+      const { importer } = window.__session.services;
+      delete importer.resumable;
+      return importer.refreshLibrary();
+    });
     await page.tap('#library-continue wa-button[data-action="continue"]');
     await segment(7);
     same(await idle(), [['killed', 'ready']], 'the library');
