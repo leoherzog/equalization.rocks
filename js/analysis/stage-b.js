@@ -18,6 +18,10 @@
 // part; `an/follower-ref` adds a part to the table on disk and keeps the others (mergeFollowerRefResult,
 // workers/analysis-ops.js).
 //
+// With `modelId: 'mix'` there are no stems: the chords and the jump points come from the full mix, for a song that is
+// played before it is separated. No stem then hides a seam, so the rules find about twice as many jump points, and
+// `mixJump` keeps the better half. There is no intensity table and no follower reference.
+//
 // Pure module: no window, document, navigator or Web Audio at import time (OPFS is touched only
 // inside the functions, and the writer/reader are injectable for tests).
 
@@ -37,6 +41,9 @@ import { barLevelsDb, drumOnsets, onsetsPerBeat, INTENSITY } from './intensity.j
 /** Frames per vocals level value: 882 samples at 44.1 kHz = 50 fps. */
 const VOCAL_HOP = SAMPLE_RATE / JUMP.vocalFps;
 
+/** The jump points of the mix: the largest q that is kept, of those within JUMP.edgeMaxQ. */
+const MIX_MAX_Q = 0.85;
+
 /** @typedef {import('../contracts/types.js').StemName} StemName */
 /** @typedef {import('../contracts/types.js').Analysis} Analysis */
 /** @typedef {import('../contracts/types.js').AnalysisB} AnalysisB */
@@ -47,17 +54,17 @@ const VOCAL_HOP = SAMPLE_RATE / JUMP.vocalFps;
  * What the analysis worker passes in (its `stageBEnv`), plus optional test hooks.
  * @typedef {object} StageBEnv
  * @property {string} songId
- * @property {string} modelId separation model of the stems
- * @property {StemName} stem the resolved instrument stem: the follower reference and part rates are built from it
- *   (D28); a stem the model lacks throws RangeError
- * @property {Partial<Record<StemName, string[]|string>>} stemPaths only the stems listed here are read
+ * @property {string} modelId separation model of the stems, or 'mix'
+ * @property {StemName|null} stem the resolved instrument stem: the follower reference and part rates are built from it
+ *   (D28); a stem the model lacks throws RangeError. Null with 'mix'.
+ * @property {Partial<Record<StemName|'mix', string[]|string>>} stemPaths only the stems listed here are read
  * @property {number} frames stem length in 44.1 kHz frames
  * @property {string[]|string} dir the song's analysis directory (where the follower `.bin` goes)
  * @property {Analysis} [analysisA] the stage-A analysis (grid and sections); `runFollowerRef` reads analysis.json when absent
  * @property {any} [ort] onnxruntime-web module
  * @property {(id: string) => Promise<any>} [getSession] WASM session for a registry model (`chordmini`)
  * @property {(id: string) => Promise<Uint8Array|ArrayBuffer>} [getModelBytes] verified model bytes (`cqtplan`)
- * @property {(name: StemName) => Promise<Float32Array[]>|Float32Array[]} readStem the stem's channels at 44.1 kHz, or its
+ * @property {(name: any) => Promise<Float32Array[]>|Float32Array[]} readStem the stem's channels at 44.1 kHz, or its
  *   mono as the only channel (js/dsp/resample.js monoMean gives the same samples)
  * @property {(stage: string, value: number, max: number) => void} [onProgress]
  * @property {AbortSignal} [signal]
@@ -119,13 +126,54 @@ function monoOf(ch, frames) {
 }
 
 /**
+ * A stem as `readStem` gives it, checked for its length, as mono.
+ * @param {StageBEnv['readStem']} readStem
+ * @param {string} name
+ * @param {number} frames
+ */
+async function readMono(readStem, name, frames) {
+  const ch = await readStem(name);
+  if (!Array.isArray(ch) || ch.length < 1 || ch.some((c) => c.length < frames)) {
+    throw new RangeError(`stage B: stem ${name} has ${ch?.map?.((c) => c.length).join('/')} samples, ${frames} expected`);
+  }
+  return monoOf(ch, frames);
+}
+
+/**
+ * What stage B needs of a song without stems: the mix is the harmony and the backing.
+ * @param {StageBEnv} env
+ */
+async function reduceMix({ frames, readStem }) {
+  const mix22k = decimate2(await readMono(readStem, 'mix', frames));
+  return { names: ['mix'], inst: null, harm22k: mix22k, backing22k: mix22k, instrument44k: null, vocalsRms: null, drumOnsetsPerBeat: null, barDb: {} };
+}
+
+/**
+ * The jump graph of the mix with a stricter threshold: the same seams, every q larger.
+ * @param {import('../contracts/types.js').Jump} jump
+ * @returns {import('../contracts/types.js').Jump}
+ */
+export function mixJump(jump) {
+  const q = (/** @type {number|null} */ v) => (v === null ? null : Math.round((v / MIX_MAX_Q) * 1e4) / 1e4);
+  return {
+    ...jump,
+    tau: jump.tau === null ? null : jump.tau * MIX_MAX_Q,
+    edges: jump.edges.filter((e) => e.q <= MIX_MAX_Q * JUMP.edgeMaxQ).map((e) => ({ ...e, q: /** @type {number} */ (q(e.q)) })),
+    vampQ: /** @type {any} */ (Object.fromEntries(Object.entries(jump.vampQ).map(([n, v]) => [n, v.map(q)]))),
+    againQ: jump.againQ.map(q),
+    nextQ: jump.nextQ.map(q),
+    outQ: jump.outQ.map(q),
+  };
+}
+
+/**
  * Read the stems one at a time and reduce each at once (§2.8). `instrument44k` is the mono of the resolved
  * instrument stem (`stem`); `backing22k` does not depend on it.
  * @param {StageBEnv & { grid: Analysis }} env
  */
 export async function reduceStems({ modelId, stem, stemPaths, frames, readStem, grid, signal, onProgress }) {
   const names = stemsForModel(/** @type {any} */ (modelId)).filter((s) => stemPaths?.[s]);
-  const inst = checkStem(/** @type {any} */ (modelId), stem);
+  const inst = checkStem(/** @type {any} */ (modelId), /** @type {StemName} */ (stem));
   const harm = new Set(harmonicStems(/** @type {any} */ (modelId)));
   // The seam backing is a property of the song, not of the player (D28): every stem but the model's guitar
   // stem, whatever the instrument, so jump points do not change with the instrument.
@@ -141,11 +189,7 @@ export async function reduceStems({ modelId, stem, stemPaths, frames, readStem, 
   for (let i = 0; i < names.length; i++) {
     signal?.throwIfAborted();
     const name = names[i];
-    const ch = await readStem(name);
-    if (!Array.isArray(ch) || ch.length < 1 || ch.some((c) => c.length < frames)) {
-      throw new RangeError(`stage B: stem ${name} has ${ch?.map?.((c) => c.length).join('/')} samples, ${frames} expected`);
-    }
-    const mono44 = monoOf(ch, frames);
+    const mono44 = await readMono(readStem, name, frames);
     if (name === inst) instrument44k = mono44;
     if (name === 'vocals') vocalsRms = levelEnvelopeDb(mono44);
     const mono22 = decimate2(mono44);
@@ -166,7 +210,8 @@ export async function reduceStems({ modelId, stem, stemPaths, frames, readStem, 
  * @returns {Promise<{ followerRef: FollowerRef, stem: StemName, instrumentOnsetRate: number[], instrumentActiveFrac: number[], nRef: number }>}
  */
 async function followerReference(env, instrument44k, grid) {
-  const { songId, modelId, stem, dir } = env;
+  const { songId, modelId, dir } = env;
+  const stem = /** @type {StemName} */ (env.stem);
   const sr = env.sr ?? SAMPLE_RATE;
   if (sr !== SAMPLE_RATE) throw new RangeError(`follower reference: sample rate ${sr} is not supported (stems are ${SAMPLE_RATE} Hz)`);
   // reference.js picks the stem's follower profile and writes it into the header.
@@ -212,7 +257,8 @@ export async function runStageB(env) {
   };
 
   progress(AN_STAGE.CHORDS, 0, 1);
-  const red = await reduceStems({ ...env, grid });
+  const ofMix = modelId === 'mix';
+  const red = ofMix ? await reduceMix(env) : await reduceStems({ ...env, grid });
   lap('stems');
   if (!red.names.length) throw new Error(`stage B: no stem files given for ${modelId}`);
 
@@ -244,15 +290,15 @@ export async function runStageB(env) {
     beatChordConf: bc.beatChordConf,
     vocalsRms: red.vocalsRms,
   });
-  const jump = det.jump;
+  const jump = ofMix ? mixJump(det.jump) : det.jump;
   lap('jump');
   progress(AN_STAGE.JUMP, 1, 1);
 
   progress(AN_STAGE.INTENSITY, 0, 1);
-  /** @type {Intensity} */
-  let intensity = {
-    stems: red.names,
-    barDb: red.names.map((s) => /** @type {number[]} */ (red.barDb[s])),
+  /** @type {Intensity|null} */
+  let intensity = ofMix ? null : {
+    stems: /** @type {StemName[]} */ (red.names),
+    barDb: red.names.map((s) => /** @type {number[]} */ (red.barDb[/** @type {StemName} */ (s)])),
     drumOnsetsPerBeat: red.drumOnsetsPerBeat ?? new Array(grid.beats.length).fill(0),
   };
   progress(AN_STAGE.INTENSITY, 1, 1);
@@ -264,7 +310,7 @@ export async function runStageB(env) {
     progress(AN_STAGE.FOLLOWER_REF, 0, 1);
     const ref = await followerReference(env, red.instrument44k, grid);
     followerRef = ref.followerRef;
-    intensity = /** @type {Intensity} */ (mergeFollowerRefResult(intensity, ref));
+    intensity = mergeFollowerRefResult(intensity, ref);
   }
   lap('followerRef');
 
@@ -272,7 +318,7 @@ export async function runStageB(env) {
   const info = {
     ms,
     stems: red.names,
-    instrument: red.inst, // the resolved instrument stem
+    instrument: red.inst, // the resolved instrument stem, null for the mix
     cqtFrames: cq.frames,
     tau: det.tau,
     tauInfo: det.tauInfo,
@@ -301,7 +347,7 @@ export async function runFollowerRef(env) {
   const { stemPaths, frames, dir, signal } = env;
   const sr = env.sr ?? SAMPLE_RATE;
   if (sr !== SAMPLE_RATE) throw new RangeError(`an/follower-ref: sample rate ${sr} is not supported (stems are ${SAMPLE_RATE} Hz)`);
-  const inst = checkStem(/** @type {any} */ (env.modelId), env.stem);
+  const inst = checkStem(/** @type {any} */ (env.modelId), /** @type {StemName} */ (env.stem));
   const analysis = env.analysisA ?? (await (env.readJson ?? opfsReadJson)(inDir(dir, 'analysis.json')));
   if (!analysis) throw new Error('an/follower-ref: analysis.json is missing (run an/stage-a first)');
   if (!stemPaths?.[inst]) throw new Error(`an/follower-ref: no stem file for the instrument stem ${inst}`);

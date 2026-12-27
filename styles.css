@@ -359,6 +359,10 @@ meter.level-row {
   min-inline-size: 0;
 }
 
+#stems-ready {
+  margin-block-end: var(--wa-space-m);
+}
+
 /* wa-button-group wraps, so an auto-width table squeezes a cell until its buttons stack; on one line the table
    scrolls in its wa-scroller instead. */
 td wa-button-group::part(button-group) {

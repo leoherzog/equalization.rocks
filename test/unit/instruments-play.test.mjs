@@ -2,8 +2,8 @@
 // (js/play/session.js songMix), the mixer's "your part" note per instrument and model
 // (js/ui/mixer-view.js partNote, songPartNote), the Settings select in index.html, the singer misfire that
 // navRates prevents (with guitar rates, the improviser's rule R2 would make the band wait for a singer who is
-// correctly silent in the intro), and the SongSession's instrument switch itself, driven on a stand-in engine (the last two blocks: the
-// switch, and a reopen that fails).
+// correctly silent in the intro), and the SongSession's instrument switch itself, driven on a stand-in engine (the last
+// three blocks: the switch, a song that plays without its stems, and a reopen that fails).
 // Run: node --test test/unit/instruments-play.test.mjs
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ import {
 } from '../../js/contracts/instruments.js';
 import { STEMS_6, instrumentStem, stemsForModel } from '../../js/contracts/stems.js';
 import { validateAnalysis } from '../../js/contracts/schema.js';
-import { mergeDeep } from '../../js/storage/song-store.js';
+import { NO_ANALYSIS, mergeDeep } from '../../js/storage/song-store.js';
 import { KIND, OP } from '../../js/contracts/messages.js';
 import { ENGINE_EV, EV, on } from '../../js/contracts/events.js';
 import { PCM_SCALE, SAMPLE_RATE } from '../../js/contracts/constants.js';
@@ -397,8 +397,9 @@ function sessionRig(t, { instrument = 'guitar', follow = false } = {}) {
   const songs = Object.assign(new EventTarget(), {
     async get(/** @type {string} */ id) { return lib.has(id) ? structuredClone(lib.get(id)?.m) : null; },
     async loadAnalysis(/** @type {string} */ id) { return lib.has(id) ? structuredClone(lib.get(id)?.a) : null; },
+    async mixReady(/** @type {string} */ id) { return lib.get(id)?.mixReady ?? false; },
     paths(/** @type {string} */ id) {
-      return { stems: (/** @type {any} */ modelId) => Object.fromEntries(stemsForModel(modelId).map((s) => [s, [id, `${s}.f32`]])) };
+      return { mix: [id, 'mix.s16'], stems: (/** @type {any} */ modelId) => Object.fromEntries(stemsForModel(modelId).map((s) => [s, [id, `${s}.f32`]])) };
     },
     async patch(/** @type {string} */ id, /** @type {any} */ p) {
       const s = lib.get(id);
@@ -772,6 +773,108 @@ describe('the session\'s instrument switch (SongSession on a stand-in engine)', 
     await settle(rig);
     await assert.rejects(rig.session.open('X'), /does not know/);
     assert.deepEqual([rig.session.songId, rig.session.loaded, rig.store.get('song').songId, loading], ['A', true, 'A', 1], 'the open song stays');
+  });
+});
+
+describe('a song without its stems (SongSession on a stand-in engine)', () => {
+  /** Take the stems from a song: its chords come from the mix. @param {any} rig @param {string} id @param {any} [separation] */
+  const mixOnly = (rig, id, separation = { status: 'none', modelId: null, stems: [] }) => {
+    const s = rig.lib.get(id);
+    s.mixReady = true;
+    s.m.separation = separation;
+    s.m.analysis = { status: 'stage-a', stageB: 'pending' };
+    Object.assign(s.a, { stageB: 'pending', intensity: null });
+    s.a.inputs.stemsModelId = 'mix';
+  };
+  const facts = ({ session }) => [session.mixOnly, session.canMutePart, session.instrumentStem, session.engine.mixer.instrumentStem];
+
+  test('one track at 0 dB from the mix, no own part, no repair, and its volume is not saved', HARNESS_TEST, async (t) => {
+    const rig = sessionRig(t);
+    rig.addSong('s');
+    mixOnly(rig, 's');
+    rig.manifest('s').user.mix = { guitar: MUTED, other: { mute: true, solo: false, volDb: -20 } };
+    await rig.session.open('s');
+    await settle(rig);
+    assert.deepEqual(facts(rig), [true, false, null, null]);
+    assert.deepEqual([rig.store.get('song').mixOnly, rig.store.get('song').stems, rig.store.get('song').modelId], [true, ['other'], null]);
+    assert.deepEqual([rig.engine.stems, rig.repairs, rig.errors], [{ other: OPEN }, [], []], 'neither muted nor repaired');
+    assert.equal(rig.session.peaks?.max[0], Math.fround(level16('other') * PCM_SCALE), 'the overview is that of the whole song');
+    assert.ok(rig.session.analysis.chords, 'the chords are there');
+    rig.session.setStem('other', { volDb: -6 });
+    assert.equal(rig.engine.stems.other.volDb, -6);
+    rig.session.toggleGuide();
+    assert.equal(rig.engine.stems.other.mute, false);
+    await rig.session.flush();
+    assert.deepEqual([rig.manifest('s').user.mix.other.volDb, rig.manifest('s').user.mixPart], [-20, null]);
+    // Another instrument only gets its name.
+    rig.settings.set('instrument', 'bass');
+    await settle(rig);
+    assert.deepEqual([rig.session.instrument, rig.engine.calls.filter((c) => c[0] === 'load').length], ['bass', 1]);
+    assert.deepEqual(rig.said, ['This needs the separated song.', 'Your part is now Bass.']);
+  });
+
+  test('neither separated nor ready: refused, with the reason', HARNESS_TEST, async (t) => {
+    const rig = sessionRig(t);
+    rig.addSong('s');
+    mixOnly(rig, 's');
+    rig.lib.get('s').mixReady = false;
+    await assert.rejects(rig.session.open('s'), /“s” is not separated yet\. Resume its import first\./);
+    rig.repairs.push({ songId: 's', kind: 'import', status: 'running' });
+    await assert.rejects(rig.session.open('s'), /“s” is still importing\./);
+    rig.repairs.pop();
+    assert.equal(rig.session.songId, null);
+  });
+
+  test('opened during its own import, it takes the stems only when the user loads them; the loop stays', HARNESS_TEST, async (t) => {
+    const rig = sessionRig(t);
+    rig.addSong('own', { refs: ['guitar'] });
+    const whole = structuredClone(rig.lib.get('own'));
+    mixOnly(rig, 'own', { status: 'running', modelId: 'htdemucs6s', stems: [] });
+    rig.repairs.push({ songId: 'own', kind: 'import', status: 'running' });
+    await rig.session.open('own');
+    await settle(rig);
+    assert.deepEqual(facts(rig), [true, false, null, null]);
+    rig.session.setTempo(80);
+    await rig.session.setLoop({ enabled: true, fromSection: 1, toSection: 2 });
+    await rig.session.flush();
+    const { user } = rig.manifest('own');
+    Object.assign(rig.lib.get('own'), whole, { m: { ...whole.m, user } });
+    await settle(rig);
+    assert.equal(rig.session.mixOnly, true, 'nothing reloads by itself');
+    rig.repairs.pop();
+    rig.engine.state = 'playing';
+    await rig.session.loadStems();
+    await settle(rig);
+    assert.deepEqual(facts(rig), [false, true, 'guitar', 'guitar']);
+    assert.deepEqual([rig.store.get('song').mixOnly, rig.engine.state], [false, 'paused']);
+    assert.deepEqual([rig.store.get('loop'), rig.engine.tempoPct], [{ enabled: true, fromSection: 1, toSection: 2 }, 80]);
+    assert.deepEqual([rig.ioLoads('own'), rig.repairs, rig.errors], [2, [], []]);
+    await rig.session.loadStems();
+    assert.equal(rig.ioLoads('own'), 2, 'they are loaded');
+  });
+
+  test('without bars: it opens and seeks on equal parts, and nothing shows them as an analysis', HARNESS_TEST, async (t) => {
+    const rig = sessionRig(t, { follow: true });
+    rig.addSong('s');
+    mixOnly(rig, 's');
+    rig.manifest('s').analysis = { status: 'failed', stageB: 'failed', error: NO_ANALYSIS };
+    rig.lib.get('s').a = null;
+    await rig.session.open('s');
+    await settle(rig);
+    assert.deepEqual([rig.session.noBars, rig.session.analysis, rig.session.localBpm(), rig.repairs], [true, null, null, []]);
+    assert.equal(rig.session.status, 'The bars of this song are not known.');
+    assert.ok(rig.session.grid.nBars > 0);
+    rig.session.toggleCountIn();
+    rig.session.setCountIn({ enabled: true });
+    assert.equal(rig.store.get('countIn').enabled, false);
+    assert.equal(rig.said.at(-1), 'The bars of this song are not known.');
+    // With its stems it has a part to mute, but still no bars.
+    const s = rig.lib.get('s');
+    s.m.separation = { status: 'done', modelId: 'htdemucs6s', stems: STEMS_6.map((name) => ({ name })) };
+    await rig.session.loadStems();
+    await settle(rig);
+    assert.deepEqual([facts(rig), rig.session.noBars, rig.repairs], [[false, true, 'guitar', 'guitar'], true, []]);
+    assert.deepEqual([rig.store.get('follow').code, rig.store.get('follow').reason], ['no-bars', 'The bars of this song are not known.']);
   });
 });
 

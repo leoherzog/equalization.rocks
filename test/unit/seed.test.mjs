@@ -6,7 +6,7 @@ import { makeSeed } from '../browser/seed.js';
 import { validateManifest } from '../../js/contracts/schema.js';
 import { decodeRef } from '../../js/follow/reference.js';
 import { s16Bytes } from '../../js/storage/pcm-file.js';
-import { SongStore, analysisProblems, songPaths } from '../../js/storage/song-store.js';
+import { SongStore, analysisProblems, mixReady, songPaths } from '../../js/storage/song-store.js';
 
 /** The manifest that `songs.create()` makes of the seed. */
 async function manifestOf(seed) {
@@ -41,6 +41,17 @@ test('stage-a: a valid manifest and analysis without stems, chords or jump point
   assert.deepEqual([m.analysis.status, m.analysis.stageB, seed.analysis.stageB], ['stage-a', 'pending', 'pending']);
   assert.deepEqual([seed.analysis.chords, seed.analysis.key, seed.analysis.jump, seed.analysis.intensity], [null, null, null, null]);
   assert.deepEqual(seed.files.map(([p]) => p.at(-1)), ['mix.s16']);
+});
+
+test('mix-only: a valid manifest whose separation was skipped, and an analysis with chords that is ready to play', async () => {
+  const seed = await makeSeed({ title: 'Full mix', state: 'mix-only' });
+  const m = await manifestOf(seed);
+  assert.deepEqual(validateManifest(m), []);
+  assert.deepEqual(analysisProblems(seed.analysis, m), []);
+  assert.deepEqual([m.separation.status, m.separation.modelId, m.separation.stems], ['skipped', null, []]);
+  assert.deepEqual([m.analysis.status, m.analysis.stageB, seed.analysis.inputs.stemsModelId], ['stage-a', 'pending', 'mix']);
+  assert.deepEqual(seed.files.map(([p]) => p.at(-1)), ['mix.s16']);
+  assert.equal(mixReady(m, { analysis: seed.analysis, mixBytes: sizeOf(seed, songPaths(seed.songId).mix) }), true);
 });
 
 test('another length and title: still valid, with the right file size and an id of its own', async () => {

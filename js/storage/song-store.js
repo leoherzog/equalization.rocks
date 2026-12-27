@@ -21,6 +21,7 @@ import * as realOpfs from './opfs.js';
 import { ANALYSIS_VERSION, MANIFEST_SCHEMA, SAMPLE_RATE } from '../contracts/constants.js';
 import { MODELS, SEPARATION_MODEL_IDS } from '../contracts/models.js';
 import { validateAnalysis, validateManifest } from '../contracts/schema.js';
+import { s16Bytes } from './pcm-file.js';
 import { stemsForModel } from '../contracts/stems.js';
 import { followerRefFile } from '../contracts/instruments.js';
 
@@ -33,6 +34,9 @@ import { followerRefFile } from '../contracts/instruments.js';
 
 /** Names of the events a SongStore dispatches (CustomEvent, on the store itself). */
 export const SONG_STORE_EV = Object.freeze({ CHANGE: 'change', BUSY: 'busy' });
+
+/** `analysis.error` of a song in whose analysis the page died twice. */
+export const NO_ANALYSIS = 'This device could not find the bars and chords of this song.';
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const SONGS = 'songs';
@@ -179,7 +183,8 @@ export function defaultManifest(init, nowIso) {
  * Cache-validity problems of an analysis for a song (§4.5, §4.7); empty = usable. Checks the
  * version, the schema (`validateAnalysis`), the model SHA-256s against the registry (`linkseg` and
  * `chordmini` may be null; `'truth'` is accepted for synthetic fixtures) and that `stemsModelId`
- * matches the manifest's separation model.
+ * matches the manifest's separation model. Chords from the full mix ('mix') fit any stems: their manifest says that
+ * stage B is still to come.
  * @param {any} analysis
  * @param {SongManifest|null} [manifest]
  * @returns {string[]}
@@ -200,7 +205,7 @@ export function analysisProblems(analysis, manifest = null) {
   sha('chordmini', true);
   const stemsModelId = analysis.inputs?.stemsModelId ?? null;
   const sepModel = manifest?.separation?.modelId ?? null;
-  if (stemsModelId !== null && stemsModelId !== 'truth' && sepModel !== null && stemsModelId !== sepModel) {
+  if (![null, 'truth', 'mix', sepModel].includes(stemsModelId) && sepModel !== null) {
     problems.push(`inputs.stemsModelId: ${stemsModelId} does not match the song's stems (${sepModel})`);
   }
   // Synthetic fixtures carry a non-hash songId; a real (hex) one must be this song's.
@@ -208,6 +213,18 @@ export function analysisProblems(analysis, manifest = null) {
     problems.push(`songId: ${analysis.songId} is not this song (${manifest.songId})`);
   }
   return problems;
+}
+
+/**
+ * Whether the song can play as one full mix, without its stems: the mix is whole, and its bars and chords are known.
+ * A song whose analysis killed the page twice plays without them.
+ * @param {SongManifest} manifest
+ * @param {{ analysis: any, mixBytes: number|null }} files analysis.json and the size of `mix.s16` (null: no such file)
+ */
+export function mixReady(manifest, { analysis, mixBytes }) {
+  if (mixBytes !== s16Bytes(manifest.frames, 2)) return false;
+  const { status, error } = manifest.analysis;
+  return error === NO_ANALYSIS || ((status === 'stage-a' || status === 'done') && !!analysis?.chords && !analysisProblems(analysis, manifest).length);
 }
 
 /**
@@ -384,8 +401,9 @@ export class SongStore extends EventTarget {
 
   /**
    * Summaries of every song directory, sorted by title: `{songId, title, durationS, bpm, modelId,
-   * bytes, status}`. `bpm` comes from analysis.json (`tempo.songBpm`), `bytes` is the size of the
-   * song directory, `status` is 'importing' (busy), 'ready', 'failed', 'cancelled' or 'incomplete'.
+   * bytes, status, mixReady, skipped}`. `bpm` comes from analysis.json (`tempo.songBpm`), `bytes` is the size of the
+   * song directory, `status` is 'importing' (busy), 'ready', 'failed', 'cancelled' or 'incomplete'; for `mixReady` see
+   * mixReady(), and `skipped` says that nothing separates it.
    * A directory with no readable manifest is listed as 'failed' (or 'importing' while busy) so it
    * can still be deleted.
    * @returns {Promise<SongSummary[]>}
@@ -404,25 +422,36 @@ export class SongStore extends EventTarget {
     const [m, bytes] = await Promise.all([this.#load(songId), this.#opfs.dirSize(p.dir).catch(() => 0)]);
     const busy = this.#busy.has(songId);
     if (!m) {
-      return { songId, title: songId.slice(0, 12), durationS: 0, bpm: null, modelId: null, bytes, status: busy ? 'importing' : 'failed' };
+      return { songId, title: songId.slice(0, 12), durationS: 0, bpm: null, modelId: null, bytes, status: busy ? 'importing' : 'failed', mixReady: false, skipped: false };
     }
-    let bpm = null;
+    /** @type {any} */ let analysis = null;
     if (m.analysis?.status === 'stage-a' || m.analysis?.status === 'done') {
       try {
-        const a = await this.#opfs.readJson(p.analysis);
-        const v = a?.tempo?.songBpm;
-        if (typeof v === 'number' && Number.isFinite(v)) bpm = v;
+        analysis = await this.#opfs.readJson(p.analysis);
       } catch { /* unreadable analysis: no tempo shown */ }
     }
+    const bpm = analysis?.tempo?.songBpm;
+    /** @type {number|null} */ let mixBytes = null;
+    try {
+      mixBytes = await this.#opfs.fileSize(p.mix);
+    } catch { /* unreadable mix: it cannot play */ }
     return {
       songId,
       title: m.title,
       durationS: m.durationS,
-      bpm,
+      bpm: typeof bpm === 'number' && Number.isFinite(bpm) ? bpm : null,
       modelId: m.separation?.status === 'done' ? m.separation.modelId : null,
       bytes,
       status: statusOf(m, busy),
+      mixReady: mixReady(m, { analysis, mixBytes }),
+      skipped: m.separation?.status === 'skipped',
     };
+  }
+
+  /** Whether the song can play as one full mix (`mixReady`). @param {string} songId */
+  async mixReady(songId) {
+    checkSongId(songId);
+    return (await this.#summary(songId)).mixReady;
   }
 
   /**

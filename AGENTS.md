@@ -328,6 +328,8 @@ The system may stop or end the page at any time, so each finished step of an imp
 
 `importPlan()` in `js/import/pipeline.js` lists the steps of an import per tier, and `js/import/lifecycle.js` says when a heavy step may run: it stops after its segment and lets the heavy lock go while the page is hidden, a song or a mix plays, or the Mixer waits. A picked file is copied to `inbox/` first (`js/import/inbox.js`) and removed once the song exists. On iOS before Safari 27.3 an ended worker may keep its memory, so a page makes only one import worker there. Whatever writes to OPFS outside the song store checks `holdsLock()` itself.
 
+**The full mix first.** On a phone or tablet the chords come from the mix, before the separation, and from then on the song can be played as one track. `mixReady()` in `js/storage/song-store.js` decides that, not the status of the row. `separation.status: 'skipped'` means that nothing separates the song, and `analysis.stageB` stays `pending` until stage B has read the stems, so chords from the mix never count as a finished analysis. The views ask `session.mixOnly` and `session.noBars`; only `js/play/session.js` knows that the mix sits in the lane `other`. The stems of the open song load when the user taps "Load them", never by themselves.
+
 ### Audio Life
 
 Wake a context with `ensureRunning()`, never with a bare `resume()`, which may stay pending for as long as a call lasts. Suspend with `suspendOwn()`, so that `watchContext()` can tell a stop by the system from one of the app. After an interruption the player stays paused; only the user's Play starts sound.
@@ -380,7 +382,7 @@ Not built yet: a song saved as one ZIP with 16-bit WAV stems and `song.json`, to
 
 ### What Phones Cannot Do
 
-Android devices with less than 4 GB of memory split a song only when the user asks for it, and then into four stems. On iOS no text promises control from the lock screen: the silent `<audio>` that it needs is off there (`ANCHOR` in `shared/audio-session.js`).
+Android devices with less than 4 GB of memory split a song only when the user asks for it ("Separate anyway" in Songs), and then into four stems. There, and where every way to split has failed, a song plays as one full mix. It has its chords, sections, cues, loop and tempo, but no part to mute, no Follow mode and no intensity. A song whose analysis ended the page twice has no bars either: it plays, seeks and loops in equal parts of 16 seconds, without cues, chords and count-in. On iOS no text promises control from the lock screen: the silent `<audio>` that it needs is off there (`ANCHOR` in `shared/audio-session.js`).
 
 ## Web Awesome Utilities Used
 

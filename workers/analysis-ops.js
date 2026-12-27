@@ -13,7 +13,9 @@
 // `stem` is the player's instrument stem, resolved by the caller (D28). Stage B validates it
 // against the model's stems and builds that stem's follower reference and part rates (js/analysis/stage-b.js).
 // Stage B and regrid rewrite the intensity table, so it keeps only that stem's rates; an/follower-ref
-// merges one stem's rates into analysis.json and keeps the other stems' parts.
+// merges one stem's rates into analysis.json and keeps the other stems' parts. With `modelId: 'mix'`, `stem: null` and
+// `stemPaths: {mix}` both take the chords and the jump points from the full mix, and analysis.json keeps `stageB:
+// 'pending'` for the stage B of the stems.
 //
 // ORT loads on the first an/init with the caller's numThreads (default 4, D9), with `profile: 'light'` (phones and
 // tablets) the plain build with a heap of `maxPages`; later inits keep it. an/follower-ref runs no model and needs no
@@ -247,7 +249,7 @@ function mergeStageB(analysis, b, modelId) {
     key: b.key ?? null,
     jump: b.jump ?? null,
     intensity: b.intensity ?? null,
-    stageB: 'done',
+    stageB: modelId === 'mix' ? 'pending' : 'done',
     inputs: {
       ...analysis.inputs,
       stemsModelId: modelId,

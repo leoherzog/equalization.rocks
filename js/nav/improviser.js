@@ -51,6 +51,7 @@ import { settingOf } from '../contracts/constants.js';
 import { ENGINE_EV, EV, NAV_CUES, NAV_EDGE_KINDS, on } from '../contracts/events.js';
 import { navRates } from '../contracts/instruments.js';
 import { percentile } from '../dsp/stats.js';
+import { NEEDS_STEMS } from '../play/bare-grid.js';
 import { BarGraph, PHRASE_BARS, MIN_JUMP_BARS, xfadeFor } from './bar-graph.js';
 import { IntensityFollower } from './intensity-follow.js';
 
@@ -178,7 +179,7 @@ export class Improviser {
 
   /** The jump graph in use (null without a song). */
   get graph() { return this.#graph; }
-  /** The IntensityFollower of the current song (null without a song). */
+  /** The IntensityFollower of the current song (null without a song or without stems). */
   get intensityFollower() { return this.#intensity; }
   /** The player's intensity I (0.5 without data). */
   get intensity() { return this.#intensity?.intensity ?? 0.5; }
@@ -207,12 +208,13 @@ export class Improviser {
   /**
    * A new song (or a new analysis): forget everything about the old one. `instrumentStem` is the player's stem:
    * its part rates are the reference, the IntensityFollower never touches it, and it picks R1's policy (`R1_POLICY`).
+   * Without one the song plays as one full mix, whose level stays as it is: there is no IntensityFollower.
    * @param {BarGraph|null} graph
    * @param {{ stems?: readonly StemName[], instrumentStem?: StemName|null }} [o]
    */
   setGraph(graph, { stems = [], instrumentStem = null } = {}) {
     this.#graph = graph;
-    this.#intensity = graph ? this.#createIntensity({ analysis: graph.analysis, stems, instrumentStem }) : null;
+    this.#intensity = graph && instrumentStem ? this.#createIntensity({ analysis: graph.analysis, stems, instrumentStem }) : null;
     const r1 = instrumentStem && Object.hasOwn(R1_POLICY, instrumentStem) ? /** @type {R1Policy} */ (R1_POLICY[instrumentStem]) : 'inst+rate';
     this.#stats = graph ? sectionStats(graph, { r1, rates: navRates(graph.analysis?.intensity, instrumentStem) }) : { qualifies: [], activeFrac: null };
     this.#resetRun();
@@ -896,6 +898,14 @@ export function mount(ctx) {
     settings.subscribe?.(/** @type {any} */ (key), (/** @type {boolean} */ v) => { el.checked = v === true; });
     el.hidden = false;
   }
+  const intensity = /** @type {any} */ (doc.getElementById('intensity-follow'));
+  const onSong = (/** @type {any} */ song) => {
+    if (!intensity) return;
+    intensity.disabled = song?.mixOnly === true;
+    intensity.hint = intensity.disabled ? NEEDS_STEMS : '';
+  };
+  store.subscribe('song', onSong);
+  onSong(store.get('song'));
   const footer = doc.getElementById('mixer-footer');
   if (footer) {
     // Slot and hidden change together (a hidden wrapper must also lose the slot again, or the bar comes back).

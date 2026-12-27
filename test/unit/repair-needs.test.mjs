@@ -43,6 +43,14 @@ describe('what a song needs on open (§4.7)', () => {
     assert.deepEqual(repairNeeds(unfinished, analysis({ stageB: 'pending' }), 'guitar'), { stageB: true, followerRef: true, regrid: false });
   });
 
+  test('stage B of the stems when the chords are those of the full mix', () => {
+    const inputs = { ...analysis().inputs, stemsModelId: 'mix' };
+    const pending = manifest({ analysis: { ...manifest().analysis, status: 'stage-a', stageB: 'pending' }, followerRefs: [] });
+    assert.deepEqual(repairNeeds(pending, analysis({ stageB: 'pending', inputs }), 'guitar'), { stageB: true, followerRef: true, regrid: false });
+    // Also where only the file says it.
+    assert.equal(repairNeeds(manifest(), analysis({ inputs }), 'guitar').stageB, true);
+  });
+
   test('a regrid when the analysis lacks the song\'s stored grid edits', () => {
     const applied = { meter: null, tempoScale: 1, downbeatShift: 0 };
     const need = (user, over = {}, man = {}) => repairNeeds(manifest({ user, ...man }), analysis(over), 'guitar').regrid;

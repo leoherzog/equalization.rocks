@@ -9,6 +9,11 @@
 //   analysis…") and the analysis is re-read when it resolves; playback continues meanwhile. An analysis that
 //   lacks the song's grid edits is updated by a regrid instead. A song with no usable analysis at all
 //   is repaired before it can play.
+// - Without stems (`mixOnly`): before its separation is done, or when it is skipped, a song plays `mix.s16` as one
+//   track, "Full mix", as soon as its bars and chords are known. The engine holds it in the lane `other` with no
+//   instrument stem; that stays in here, the views read `mixOnly`. There is no part to mute, no guide, no reference and
+//   no repair, and the mix is not saved. `loadStems()` opens the song again with its stems, at the same place. A song
+//   whose bars could not be found (`noBars`) plays on a made-up grid (js/play/bare-grid.js), which only seeks and loops.
 // - Your instrument (D26-D32): the song is opened with the normalized `settings.instrument`
 //   (`instrument`, also `store.song.instrument`) and its stem (`instrumentStem`). Changing the setting reopens the
 //   song (the Pcm is reused, also after two quick changes; the overview is recomputed without the new part) unless
@@ -51,8 +56,10 @@ import { median } from '../dsp/stats.js';
 import { PlaybackEngine } from '../engine/engine.js';
 import { wasReported } from '../import/pipeline.js';
 import { onLockAsked } from '../lock.js';
+import { NO_ANALYSIS } from '../storage/song-store.js';
 import { sessionActive } from '../ui/host-tab.js';
 import { getWorker } from '../util/worker-pool.js';
+import { NEEDS_STEMS, NO_BARS, bareAnalysis } from './bare-grid.js';
 import { savePlace, savedPlace } from './restore.js';
 
 /** @typedef {import('../contracts/types.js').AppContext} AppContext */
@@ -197,7 +204,8 @@ export function gridEditsPending(manifest, analysis) {
 export function repairNeeds(manifest, analysis, stem) {
   const mB = manifest.analysis?.stageB;
   const aB = analysis?.stageB;
-  const stageB = REPAIRABLE_STAGE_B.has(String(mB)) || (aB !== undefined && aB !== 'done');
+  // Chords from the full mix (`stemsModelId: 'mix'`) are not those of the stems.
+  const stageB = REPAIRABLE_STAGE_B.has(String(mB)) || (aB !== undefined && aB !== 'done') || analysis?.inputs?.stemsModelId === 'mix';
   const regrid = manifest.separation?.status === 'done' && gridEditsPending(manifest, analysis);
   return { stageB, followerRef: followerRefMissing(manifest, analysis, stem), regrid };
 }
@@ -290,6 +298,8 @@ export class SongSession extends EventTarget {
   /** @type {StemName[]} */ #stems = [];
   /** @type {StemName|null} */ #instrument = null;
   /** @type {Instrument|null} the normalized `settings.instrument` the song was opened with */ #instrumentId = null;
+  /** The song plays as one full mix. */ #mixOnly = false;
+  /** Its bars are not known: `#analysis` is made up. */ #noBars = false;
   /** @type {Peaks|null} */ #peaks = null;
   /** @type {Record<string, StemMix>} */ #mix = {};
   #loaded = false;
@@ -358,8 +368,14 @@ export class SongSession extends EventTarget {
   get manifest() { return this.#manifest ? structuredClone(this.#manifest) : null; }
   /** @returns {Grid|null} */
   get grid() { return this.#loaded ? this.#grid : null; }
-  /** @returns {Analysis|null} */
-  get analysis() { return this.#loaded ? this.#analysis : null; }
+  /** Null also while the bars of the open song are not known. @returns {Analysis|null} */
+  get analysis() { return this.#loaded && !this.#noBars ? this.#analysis : null; }
+  /** True while the open song plays as one full mix, without stems. */
+  get mixOnly() { return this.#loaded && this.#mixOnly; }
+  /** True while the bars of the open song are not known: `grid` then only divides it into equal parts. */
+  get noBars() { return this.#loaded && this.#noBars; }
+  /** Whether the open song has your part as a stem. */
+  get canMutePart() { return this.#instrument !== null; }
   /** The playback engine (created on the first open; null before). */
   get engine() { return this.#engine; }
   /** Waveform overview of the backing (2,000 min/max bins), null until computed. */
@@ -436,8 +452,8 @@ export class SongSession extends EventTarget {
 
   /**
    * `settings.instrument` changed (D32), or (`announce` false) the latest open settled with the open song still
-   * on an older part. With no song: nothing. The same stem (SCNet guitar ↔ keys) only renames the part; another
-   * stem, or a song still loading (it read the old setting), reopens the song. A newer open or close that is
+   * on an older part. With no song: nothing. The same stem (SCNet guitar ↔ keys), or a song without stems, only renames
+   * the part; another stem, or a song still loading (it read the old setting), reopens the song. A newer open or close that is
    * already queued reads the setting itself when it runs, so the song it supersedes is not reopened.
    * @param {unknown} v the new setting
    * @param {{ announce: boolean }} o
@@ -448,8 +464,8 @@ export class SongSession extends EventTarget {
     const id = normalizeInstrument(v) ?? 'guitar';
     if (this.#wanted === songId) {
       const modelId = this.#manifest?.separation.modelId;
-      const next = this.#loaded && modelId ? instrumentStemFor(/** @type {any} */ (modelId), id) : null;
-      if (next !== null && next === this.#instrument) {
+      const next = this.#loaded && !this.#mixOnly && modelId ? instrumentStemFor(/** @type {any} */ (modelId), id) : null;
+      if (this.mixOnly || (next !== null && next === this.#instrument)) {
         // SCNet guitar ↔ keys: the same "Other" stem, reference, rates and mix, so only the part's name changes.
         this.#instrumentId = id;
         const store = this.#ctx.store;
@@ -682,6 +698,19 @@ export class SongSession extends EventTarget {
   }
 
   /**
+   * Open the song again with its stems, paused at the same place and with the same loop.
+   * @returns {Promise<void>}
+   */
+  async loadStems() {
+    const songId = this.#songId;
+    if (!songId || !this.mixOnly) return;
+    const loop = this.#ctx.store.get('loop');
+    this.pause();
+    await this.open(songId);
+    if (loop.enabled && this.#songId === songId) await this.setLoop(loop);
+  }
+
+  /**
    * Close the open song: persist, stop, release the stems.
    * @returns {Promise<void>}
    */
@@ -695,6 +724,7 @@ export class SongSession extends EventTarget {
 
   /** @param {string} text */
   #setStatus(text) {
+    if (!text && this.noBars) text = NO_BARS;
     if (text === this.#status) return;
     this.#status = text;
     this.dispatchEvent(new CustomEvent('status', { detail: { text } }));
@@ -789,17 +819,19 @@ export class SongSession extends EventTarget {
 
     let manifest = /** @type {SongManifest|null} */ (await songs.get(songId));
     if (!manifest) throw Object.assign(new Error('this song is no longer in the library'), { name: 'NotFoundError' });
-    if (manifest.separation?.status !== 'done' || !manifest.separation.modelId) {
-      throw new Error(`“${manifest.title}” is not separated yet. Resume its import first.`);
+    const separated = manifest.separation?.status === 'done' && Boolean(manifest.separation.modelId);
+    // A queued repair or regrid is fine; an import still writes the stems.
+    const importing = activeJobs(importer).some((j) => j.songId === songId && j.kind !== 'repair' && j.kind !== 'regrid');
+    // A song that is open with its stems keeps them.
+    const mixOnly = (!separated || importing) && (this.#songId !== songId || this.#mixOnly);
+    const playable = mixOnly ? await songs.mixReady?.(songId) : separated;
+    if (stale()) return;
+    if (!playable) {
+      throw new Error(`“${manifest.title}” is ${importing ? 'still importing.' : 'not separated yet. Resume its import first.'}`);
     }
     // Checked before anything is published: a model this version does not know (a newer manifest) has no stems.
-    if (!SEPARATION_MODEL_IDS.includes(/** @type {any} */ (manifest.separation.modelId))) {
+    if (!mixOnly && !SEPARATION_MODEL_IDS.includes(/** @type {any} */ (manifest.separation.modelId))) {
       throw new Error(`“${manifest.title}” was separated with a model this version does not know (${manifest.separation.modelId}).`);
-    }
-    if (importer?.busy?.(songId) && this.#songId !== songId) {
-      // A queued repair or regrid is fine; an import still holds the files.
-      const job = activeJobs(importer).find((j) => j.songId === songId);
-      if (job && job.kind !== 'repair' && job.kind !== 'regrid') throw new Error(`“${manifest.title}” is still importing.`);
     }
 
     // Leave the previous song. A reopen superseded while it reloaded (two quick instrument changes) left the song
@@ -809,25 +841,27 @@ export class SongSession extends EventTarget {
     if (previous && !reopen) this.#unpublish(previous);
     this.#leave();
     this.#songId = songId;
+    this.#mixOnly = mixOnly;
     this.#loaded = false;
     this.#stopTransportTimer();
     this.#setStatus(`Loading “${manifest.title}”…`);
     this.dispatchEvent(new CustomEvent('loading', { detail: { songId, title: manifest.title } }));
 
-    const modelId = /** @type {any} */ (manifest.separation.modelId);
-    const modelStems = stemsForModel(modelId);
+    const modelId = mixOnly ? null : /** @type {any} */ (manifest.separation.modelId);
     const named = new Set((manifest.separation.stems ?? []).map((s) => s.name));
-    const stems = /** @type {StemName[]} */ (modelStems.filter((s) => !named.size || named.has(s)));
+    const stems = /** @type {StemName[]} */ (mixOnly ? ['other'] : stemsForModel(modelId).filter((s) => !named.size || named.has(s)));
     const instrumentId = normalizeInstrument(this.#ctx.settings.get('instrument')) ?? 'guitar';
-    const instrument = instrumentStemFor(modelId, instrumentId);
+    const instrument = mixOnly ? null : instrumentStemFor(modelId, instrumentId);
 
     try {
       // The analysis: a song without a usable one is repaired before it can play. A phone or tablet has no memory for a
       // repair beside the stems, so there every repair comes first. While the importer works it waits for the next open.
       let analysis = /** @type {Analysis|null} */ (await songs.loadAnalysis(songId));
       if (stale()) return;
+      const noBars = !analysis && manifest.analysis?.error === NO_ANALYSIS;
+      if (noBars) analysis = bareAnalysis(songId, manifest.durationS);
       const { light } = getDevice().limits;
-      const before = analysis && light && importer?.repair && !activeJobs(importer).length;
+      const before = instrument && analysis && !noBars && light && importer?.repair && !activeJobs(importer).length;
       const needs = before ? repairNeeds(manifest, analysis, instrument) : null;
       if (!analysis || needs?.regrid || needs?.stageB || needs?.followerRef) {
         if (!importer?.repair) throw new Error('the analysis is missing and cannot be repaired here');
@@ -870,7 +904,7 @@ export class SongSession extends EventTarget {
         /** @type {Partial<Record<StemName, Pcm>>} */
         const targets = {};
         for (const s of stems) targets[s] = createPcm(manifest.frames, 2, undefined, { format: 's16' });
-        const allPaths = songs.paths(songId).stems(modelId);
+        const allPaths = mixOnly ? { other: songs.paths(songId).mix } : songs.paths(songId).stems(modelId);
         /** @type {Record<string, string[]>} */
         const paths = {};
         for (const s of stems) paths[s] = allPaths[s];
@@ -890,11 +924,13 @@ export class SongSession extends EventTarget {
       this.#stems = stems;
       this.#instrument = instrument;
       this.#instrumentId = instrumentId;
+      this.#noBars = noBars;
       this.#taps = [];
 
       const user = manifest.user ?? /** @type {any} */ ({});
       engine.setTempo(clamp(Math.round(user.tempoPct ?? 100), TEMPO_RANGE[0], TEMPO_RANGE[1]));
-      this.#mix = songMix(stems, instrument, user.mix, user.mixPart);
+      // A saved mix is one of stems; the full mix always starts at 0 dB.
+      this.#mix = songMix(stems, instrument, mixOnly ? null : user.mix, user.mixPart);
       // #effectiveMix already applies the forced guide mute, so record the state it applied: a later
       // Follow-off must lift it even when no other follow write came in between.
       this.#forcedApplied = this.guideForced;
@@ -908,7 +944,7 @@ export class SongSession extends EventTarget {
       this.#loaded = true;
       store.set('song', {
         songId, title: manifest.title, modelId, instrument: instrumentId, instrumentStem: instrument, stems: [...stems],
-        stageB: manifest.analysis?.stageB ?? analysis.stageB, durationS: manifest.durationS,
+        stageB: manifest.analysis?.stageB ?? analysis.stageB, durationS: manifest.durationS, mixOnly,
       });
       this.#media.setTitle(manifest.title);
       store.set('mix', structuredClone(this.#mix));
@@ -923,7 +959,7 @@ export class SongSession extends EventTarget {
 
       if (!this.#peaks) this.#computePeaks(gen);
       else this.dispatchEvent(new CustomEvent('peaks', { detail: { songId } }));
-      if (!light) await this.#maybeRepair(gen);
+      if (!light && !noBars) await this.#maybeRepair(gen);
     } catch (e) {
       if (!stale()) {
         this.#setStatus('');
@@ -998,6 +1034,8 @@ export class SongSession extends EventTarget {
     // the loaded song does not come through here, so it still compares against the stem it had).
     this.#instrument = null;
     this.#instrumentId = null;
+    this.#mixOnly = false;
+    this.#noBars = false;
     this.#mix = {};
     this.#taps = [];
     const { store, settings } = this.#ctx;
@@ -1200,7 +1238,8 @@ export class SongSession extends EventTarget {
   #publishCountIn() {
     const s = this.#ctx.settings;
     const user = this.#manifest?.user ?? null;
-    this.#ctx.store.set('countIn', effectiveCountIn(user, { countIn: s.get('countIn'), countInBars: s.get('countInBars') }));
+    const countIn = effectiveCountIn(user, { countIn: s.get('countIn'), countInBars: s.get('countInBars') });
+    this.#ctx.store.set('countIn', { ...countIn, enabled: countIn.enabled && !this.noBars });
   }
 
   // ------------------------------------------------------------------ persistence
@@ -1402,11 +1441,11 @@ export class SongSession extends EventTarget {
     this.#ctx.announce(`Tempo ${engine.tempoPct}%`);
   }
 
-  /** Local tempo (BPM) of the song at the current position. */
+  /** Local tempo (BPM) of the song at the current position; null when its bars are not known. */
   localBpm() {
     const grid = this.grid;
     const engine = this.#ready();
-    if (!grid || !engine) return null;
+    if (!grid || !engine || this.#noBars) return null;
     const x = this.position()?.x ?? 0;
     const len = grid.beatLenAt(x);
     return len > 0 ? 60 / len : null;
@@ -1417,7 +1456,7 @@ export class SongSession extends EventTarget {
    * @param {{ enabled?: boolean, bars?: number }} patch
    */
   setCountIn(patch) {
-    if (!this.#loaded || !this.#manifest) return;
+    if (!this.#loaded || !this.#manifest || this.#noBars) return;
     const cur = this.#ctx.store.get('countIn');
     const next = {
       enabled: patch.enabled === undefined ? Boolean(cur.enabled) : Boolean(patch.enabled),
@@ -1430,6 +1469,10 @@ export class SongSession extends EventTarget {
   /** Count-in on/off for this song (`C`, the `count-in` cue). */
   toggleCountIn() {
     if (!this.#loaded) return;
+    if (this.#noBars) {
+      this.#ctx.announce(NO_BARS);
+      return;
+    }
     const enabled = !this.#ctx.store.get('countIn').enabled;
     this.setCountIn({ enabled });
     this.#ctx.announce(enabled ? 'Count-in on' : 'Count-in off');
@@ -1496,7 +1539,7 @@ export class SongSession extends EventTarget {
   }
 
   /**
-   * Mute, solo or volume of one stem (persisted per song).
+   * Mute, solo or volume of one stem (persisted per song, except for the full mix).
    * @param {StemName} stem
    * @param {Partial<StemMix>} patch
    */
@@ -1512,13 +1555,17 @@ export class SongSession extends EventTarget {
     engine.setStem(stem, this.#effectiveMix(stem));
     this.#ctx.store.set('mix', structuredClone(this.#mix));
     // The mix remembers its part (D32).
-    this.#persistUser({ mix: structuredClone(this.#mix), mixPart: this.#instrument });
+    if (!this.#mixOnly) this.#persistUser({ mix: structuredClone(this.#mix), mixPart: this.#instrument });
   }
 
   /** `M`: mute or unmute your part (the guide track). */
   toggleGuide() {
     const inst = this.#instrument;
-    if (!this.#ready() || !inst) return;
+    if (!this.#ready()) return;
+    if (!inst) {
+      this.#ctx.announce(NEEDS_STEMS);
+      return;
+    }
     const label = STEM_LABELS[inst];
     if (this.guideForced) {
       this.#ctx.announce(`${label} stays muted while Follow mode runs without headphones.`);
