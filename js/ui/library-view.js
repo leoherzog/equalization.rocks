@@ -22,6 +22,7 @@ import { EV, emit } from '../contracts/events.js';
 import { INSTRUMENT_LABELS } from '../contracts/instruments.js';
 import { stemsForModel } from '../contracts/stems.js';
 import { getDevice } from '../../shared/device.js';
+import { lastInput } from '../../shared/input-mode.js';
 import { MODEL_NAMES, wasReported } from '../import/pipeline.js';
 import { NO_ANALYSIS } from '../storage/song-store.js';
 import { showStorage } from './storage-meter.js';
@@ -60,6 +61,16 @@ function holdReason(job) {
   if (job.kind === 'repair') return 'Finishing analysis';
   if (job.kind === 'regrid') return 'Updating the beat grid';
   return 'Still importing';
+}
+
+/** Give the focus to what stands in for a control that goes; after a touch the page stays where it is. @param {HTMLElement|null} el */
+const focusInstead = (el) => el?.focus({ preventScroll: lastInput() === 'touch' });
+
+/** Show or hide a part of an import card. @param {HTMLElement} card @param {HTMLElement} part @param {boolean} show */
+function showPart(card, part, show) {
+  const pressed = !show && part.contains(document.activeElement);
+  part.hidden = !show;
+  if (pressed) focusInstead(card.querySelector('h3'));
 }
 
 /** Queue order of a job id ("job-12" → 12). @param {string} id */
@@ -357,7 +368,7 @@ class LibraryView {
     const keep = new Set(jobs.map((j) => j.jobId));
     for (const [id, card] of this.cards) {
       if (keep.has(id)) continue;
-      if (card.contains(document.activeElement)) /** @type {HTMLElement|null} */ (document.getElementById('song-file'))?.focus();
+      if (card.contains(document.activeElement)) focusInstead(document.getElementById('song-file'));
       card.remove();
       this.cards.delete(id);
     }
@@ -435,7 +446,7 @@ class LibraryView {
     line('keep-open', job.keepOpen ? 'Keep this page open.' : '');
     this.updateQuestion(card, job);
     const goOn = /** @type {HTMLElement} */ (card.querySelector('wa-button[data-action="go-on"]'));
-    goOn.hidden = !job.songOpen;
+    showPart(card, goOn, Boolean(job.songOpen));
     const btn = /** @type {any} */ (card.querySelector('wa-button[data-action="cancel-import"]'));
     setText(btn, job.status === 'failed' ? 'Dismiss' : job.status === 'cancelling' ? 'Cancelling…' : 'Cancel');
     btn.disabled = job.status === 'cancelling';
@@ -450,7 +461,7 @@ class LibraryView {
   updateQuestion(card, { jobId, question }) {
     const box = /** @type {HTMLElement} */ (card.querySelector('[data-field="question"]'));
     if (box.hidden === !question) return;
-    box.hidden = !question;
+    showPart(card, box, Boolean(question));
     if (!question) return;
     /** @type {HTMLElement} */ (box.querySelector('[data-field="question-text"]')).textContent = question.text;
     /** @type {HTMLElement} */ (box.querySelector('ul')).replaceChildren(...question.options.map((/** @type {any} */ { rung, label, hint }) => {

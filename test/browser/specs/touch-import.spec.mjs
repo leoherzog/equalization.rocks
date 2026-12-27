@@ -226,8 +226,9 @@ export default async ({ page, baseURL, launch, log }) => {
   });
 
   await step('one worker', async () => {
-    await page.tap('#import-jobs wa-button[data-rung="cpu6"]');
+    await page.press('#import-jobs wa-button[data-rung="cpu6"]', 'Enter');
     await segment(2);
+    check(await page.evaluate(() => document.activeElement?.matches('#import-jobs h3')), 'the focus is not on the heading of the card after the answer');
     const card = await page.evaluate(() => {
       const el = document.querySelector('#import-jobs wa-card');
       return { note: el.querySelector('[data-field="note"]').textContent, open: !el.querySelector('[data-field="keep-open"]').hidden, state: el.querySelector('li[data-stage="separate"] [data-field="state"]').textContent };
