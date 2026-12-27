@@ -28,7 +28,7 @@ import { pageTimeoutS, scratchRoot, skippedTests, testMounts, writeResult } from
 
 export const ENGINES = ['webkit', 'firefox'];
 /** The parts that need no driver. */
-export const PARTS = ['flow', 'smoke', 'storage', 'capture', 'engine-offline', 'analysis-a', 'follower-worker', 'separation'];
+export const PARTS = ['flow', 'smoke', 'storage', 'capture', 'engine-offline', 'analysis-a', 'follower-worker', 'separation', 'mixer', 'mixer-split'];
 
 const FIREFOX = '/Applications/Firefox.app/Contents/MacOS/firefox';
 const VIEW = { width: 390, height: 844 };

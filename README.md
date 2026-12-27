@@ -18,7 +18,7 @@
 
 Session Musician needs a **browser from 2025 or later**: Chrome or Edge 135, Firefox 144, Safari 26.2, or newer. It is made for a desktop computer first, and most of its testing is in Chrome. On a phone or tablet an import does one thing after the other and stops while a song plays, so keep the page open until it is done; the song already plays as one full mix, with its sections and chords, before its stems are ready, and on a device that cannot split songs it stays that way. Where something is missing, such as file storage in some private windows, the Session Musician tab says so, and the other tabs work as usual. WebGPU makes separation fast; without it, separation runs on the CPU and is slower. Only one browser tab can run Session Musician at a time; another tab can take it over.
 
-The first import downloads the separation model (about 216 MB) and the analysis models (about 30 MB) from Hugging Face, and the ONNX Runtime engine from jsDelivr. On a phone or tablet it asks first and also offers a 13 MB model with four stems. The models stay in your browser's storage with your songs and stems. Session Musician can use the copy of the HTDemucs model that the Mixer downloaded, but the Mixer cannot use Session Musician's, so using Session Musician first stores it twice. Safari may delete the songs of a site that you do not visit for a week or more, so keep the original files. Your songs are never uploaded.
+The first import downloads the separation model (about 216 MB) and the analysis models (about 30 MB) from Hugging Face, and the ONNX Runtime engine from jsDelivr. On a phone or tablet it asks first and also offers a 13 MB model with four stems. The models stay in your browser's storage with your songs and stems. Session Musician and the Mixer can each use the copy of the HTDemucs model that the other one downloaded. Safari may delete the songs of a site that you do not visit for a week or more, so keep the original files. Your songs are never uploaded.
 
 **Save as file** beside a finished song in Songs saves it with its stems, chords and your mix as one ZIP file, about 75 MB for each minute with six stems. Choose that file under **Add a song** in another browser, and it is ready to play at once: separate a song on a computer and play it on a phone, or keep the file as a backup. The Mixer opens the same file as a multitrack, with every track 6 dB quieter. Safari on a Mac may unpack the file after a download; it opens only as it was saved, so switch off "Open “safe” files after downloading" in Safari's settings.
 
@@ -56,7 +56,7 @@ To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style
 ### Mixer
 
 - 📦 Load a .zip of multitrack WAV or AIFF files, or several audio files at once
-- ✂️ Split one finished song into drums, bass, guitar, piano, vocals, and everything else, then mix those stems like any session. The split runs on your graphics processor with WebGPU, and playback can start while the rest is still splitting.
+- ✂️ Split one finished song into drums, bass, guitar, piano, vocals, and everything else, then mix those stems like any session. The split runs on your graphics processor with WebGPU, or on the processor where there is none, and playback can start while the rest is still splitting.
 - 🎛️ A channel strip per track with a gate, compression, three-band EQ, drive, pan, echo and reverb sends, mute, solo, a fader, and a level meter
 - 🎯 Every track plays in sample-accurate sync, so drums recorded with several mics stay in phase
 - ⏳ Playback can start a few seconds after loading while the rest unpacks in the background
@@ -67,7 +67,7 @@ To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style
 
 The Mixer needs Chrome 103, Firefox 114, Safari 16.4, or newer. Unpacked tracks live in your browser's storage until you load another session, so a large session can need a few gigabytes of free disk space. A private window keeps them in memory instead.
 
-Splitting a song needs a browser with WebGPU: a current Chrome or Edge, and others may work. The first split downloads the 216 MB stem model from Hugging Face and the ONNX Runtime engine (about 5 MB compressed) from jsDelivr. The model stays in your browser's storage until you clear the site's data, so later splits start right away. Your song is never uploaded.
+Splitting a song is fastest on a computer with WebGPU, in a current Chrome or Edge. Everywhere else it runs on the processor and takes several times as long. If you close the page during such a split, the Mixer offers to continue it. A song can be 15 minutes long on a computer, and 6 or 10 minutes on a phone or tablet. Android devices with less than 4 GB of memory cannot split songs. The first split downloads the 216 MB stem model from Hugging Face and the ONNX Runtime engine (up to 5 MB compressed) from jsDelivr. The model stays in your browser's storage until you clear the site's data, so later splits start right away. Your song is never uploaded.
 
 ### Everywhere
 

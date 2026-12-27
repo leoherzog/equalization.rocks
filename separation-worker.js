@@ -1,16 +1,23 @@
-// Module Worker for the Mixer tab: splits one song into six stems with HTDemucs-6s on WebGPU through ONNX Runtime Web.
-// It probes the GPU, loads the model and the runtime, runs the song in overlapping segments, and posts every finished
-// range of the stems straight to mixer-worker over the port that main hands it. One worker per split; main terminates
-// it after `done`, after `error`, or when the session closes.
+// Module Worker for the Mixer tab: splits one song into six stems with HTDemucs-6s through ONNX Runtime Web, on WebGPU or,
+// with `light`, on the processor. It loads the model and the runtime, runs the song in overlapping segments, and posts
+// every finished range of the stems straight to mixer-worker over the port that main hands it. One worker per split; main
+// terminates it after `done`, after `error`, or when the session closes.
 //
-//   main → worker   { type: 'init', modelUrl?, wasmUrl? }               once, first
+//   main → worker   { type: 'init', light, threads, maxPages, modelUrl?, wasmUrl? }   once, first; a way of splitWay()
 //                   { type: 'separate', channels, frames, port }         once, after `gpu`
-//   worker → main   { type: 'gpu', adapter, sampleRate, stems }          the probe passed, before any download
+//                   { type: 'separate', planes, unit, frames, from, port }   the same with `light`: `planes` is the song as
+//                                                                        int16, left then right, in units of `unit`, and
+//                                                                        `from` the checkpoint to go on from
+//                   { type: 'pause', paused }                            with `light`: rest after the segment that runs
+//   worker → main   { type: 'gpu', adapter, sampleRate, stems }          it can split, before any download; no adapter with
+//                                                                        `light`
 //                   { type: 'progress', phase: 'load' | 'download' | 'separate', … }
 //                   { type: 'notice', code: 'model-not-saved', detail }  at most once
 //                   { type: 'done', segments, seconds, rtf, repeatDb, timings }
 //                   { type: 'error', code, detail }                      terminal
 //   worker → port   { type: 'stems', start, frames, data }               contiguous ranges from frame 0 to `frames`
+//                   { type: 'checkpoint', segment, overlap }             with `light`, after each segment but the last: the
+//                                                                        next segment, and what this one adds to it
 //                   { type: 'abort' }                                    no more ranges will come
 
 import { probe, loadOrt, createSession, ortDevice, MIN_GPU_BUFFER } from './separation-runtime.js';
@@ -26,6 +33,10 @@ const REPEAT_MIN_SNR_DB = 60; // two GPU runs of one segment, per stem
 const STEM_FLOOR_DB = 10; // per-stem error judged against max(stem energy, segment input energy − 10 dB)
 const PROGRESS_MS = 250;
 
+// The rules of isOutOfMemory() in js/separation/separator.js: a trap spoils the heap, and ORT wraps an error's text.
+const outOfMemory = (err) => err?.name === 'RuntimeError'
+  || /bad_alloc|allocation failed|(?:failed to|could not) allocate|out of memory/i.test(String(err?.message ?? err));
+
 class SplitError extends Error {
   constructor(code, message) {
     super(message);
@@ -34,9 +45,12 @@ class SplitError extends Error {
   }
 }
 
-// `ready` settles once the session is ready: { ort, session, timings }.
+// `ready` settles once `separate` can go on: with { ort, session, timings }, or with `light` at once with what loads them.
 let ready = null;
+let light = false;
 let started = false;
+let paused = false;
+let goOn = () => {};
 let port = null;
 let failed = false;
 let finished = false;
@@ -44,6 +58,7 @@ let finished = false;
 self.onmessage = ({ data }) => {
   if (data.type === 'init') {
     if (ready) return;
+    light = Boolean(data.light);
     ready = prepare(data);
     ready.catch(fail);
   } else if (data.type === 'separate') {
@@ -53,6 +68,9 @@ self.onmessage = ({ data }) => {
     // An `error` may already be on its way to main; mixer-worker still needs to hear that no ranges will come.
     if (failed) port?.postMessage({ type: 'abort' });
     else run(data).catch(fail);
+  } else if (data.type === 'pause') {
+    paused = data.paused;
+    goOn();
   }
 };
 self.onunhandledrejection = (event) => fail(event.reason);
@@ -64,7 +82,7 @@ function fail(err) {
   const split = err instanceof SplitError;
   port?.postMessage({ type: 'abort' });
   // A SplitError's message already names the error it wraps.
-  postMessage({ type: 'error', code: split ? err.code : 'failed', detail: split ? err.message : describe(err) });
+  postMessage({ type: 'error', code: split ? err.code : light && outOfMemory(err) ? 'session' : 'failed', detail: split ? err.message : describe(err) });
 }
 
 function describe(err) {
@@ -77,22 +95,30 @@ function since(t) {
 
 // --- Preparation ---
 
+/** Probes the GPU and loads everything. With `light` the song comes first: a phone has no room for its decode beside the model. */
+async function prepare(options) {
+  const timings = {};
+  let adapter = null;
+  if (!light) {
+    const t0 = performance.now();
+    const gpu = await probe();
+    timings.probeMs = since(t0);
+    if (!gpu.ok) throw new SplitError(gpu.code, gpu.detail);
+    adapter = gpu.adapter;
+  }
+  postMessage({ type: 'gpu', adapter, sampleRate: HT.SR, stems: STEMS });
+  return light ? { load: () => load(options, timings) } : load(options, timings);
+}
+
 /**
- * Probes the GPU, then loads the model and the runtime in parallel, and creates the session. Every failure becomes a
- * SplitError whose code main turns into an explanation.
+ * Loads the model and the runtime in parallel, and creates the session. Every failure becomes a SplitError whose code main
+ * turns into an explanation.
  * @returns {Promise<{ort: any, session: any, timings: object}>}
  */
-async function prepare({ modelUrl, wasmUrl }) {
-  const timings = {};
-  const t0 = performance.now();
-  const gpu = await probe();
-  timings.probeMs = since(t0);
-  if (!gpu.ok) throw new SplitError(gpu.code, gpu.detail);
-  postMessage({ type: 'gpu', adapter: gpu.adapter, sampleRate: HT.SR, stems: STEMS });
+async function load({ threads, maxPages, modelUrl, wasmUrl }, timings) {
   postMessage({ type: 'progress', phase: 'load' });
-
   const t1 = performance.now();
-  const runtime = loadOrt({ wasmUrl: wasmUrl ?? undefined }).then((ort) => {
+  const runtime = loadOrt({ ...(light && { build: 'wasm', threads, maxPages }), wasmUrl: wasmUrl ?? undefined }).then((ort) => {
     timings.runtimeMs = since(t1);
     return ort;
   });
@@ -135,7 +161,7 @@ async function prepare({ modelUrl, wasmUrl }) {
   const t2 = performance.now();
   let session;
   try {
-    session = await createSession(ort, bytes);
+    session = await createSession(ort, bytes, { light });
   } catch (err) {
     throw new SplitError('session', describe(err));
   }
@@ -150,7 +176,7 @@ async function prepare({ modelUrl, wasmUrl }) {
   }
 
   // The probe checked the adapter; this checks the device ORT actually requested from its own adapter.
-  const device = await ortDevice(ort);
+  const device = light ? null : await ortDevice(ort);
   if (device) {
     const { maxStorageBufferBindingSize, maxBufferSize } = device.limits;
     if (!(maxStorageBufferBindingSize >= MIN_GPU_BUFFER && maxBufferSize >= MIN_GPU_BUFFER)) {
@@ -167,30 +193,36 @@ async function prepare({ modelUrl, wasmUrl }) {
 // --- Separation ---
 
 /**
- * Separates the song segment by segment. Segment 0 runs twice first, and the two runs must agree, so a GPU that
- * computes nondeterministically fails before any audio reaches the user; the second run is segment 0's real output.
- * The next segment's run is always in flight while the JS iSTFT of the current one runs, and never two at once.
+ * Separates the song segment by segment. On the GPU, segment 0 runs twice first, and the two runs must agree, so a GPU
+ * that computes nondeterministically fails before any audio reaches the user; the second run is segment 0's real output.
+ * There the next segment's run is always in flight while the JS iSTFT of the current one runs, and never two at once. On
+ * the processor a run holds this thread, so nothing overlaps, and each segment ends with a checkpoint.
  */
-async function run({ channels, frames }) {
-  if (!Array.isArray(channels) || channels.length !== 2 || !channels.every((c) => c instanceof Float32Array)
+async function run({ channels, planes, unit = 1, frames, from = { segment: 0, overlap: new Float32Array(0) } }) {
+  if (light) channels = [planes.subarray(0, frames), planes.subarray(frames)];
+  if (!Array.isArray(channels) || channels.length !== 2 || !channels.every((c) => c instanceof (light ? Int16Array : Float32Array))
       || !Number.isInteger(frames) || frames < 1 || channels.some((c) => c.length < frames)) {
-    throw new SplitError('failed', 'separate needs two Float32Array channels of at least `frames` samples');
+    throw new SplitError('failed', 'separate needs two channels of at least `frames` samples');
   }
   if (!(port instanceof MessagePort)) throw new SplitError('failed', 'separate needs a MessagePort to mixer-worker');
   if (!ready) throw new SplitError('failed', 'separate arrived before init');
-  const { ort, session, timings } = await ready;
+  const prepared = await ready;
+  const { ort, session, timings } = light ? await prepared.load() : prepared;
   if (failed) return;
 
   const t0 = performance.now();
   const x = channels;
   const N = frames;
   const stats = trackStats(x[0], x[1], N);
-  const sigma = stats.sigma;
+  const gain = stats.sigma * unit;
   const { starts, stride } = htdemucsSchedule(N);
   const nSeg = starts.length;
   const w = htdemucsWeight();
   const istft = new HtIstft();
-  const acc = new SlidingAccumulator(HT.S * HT.C, HT.L, stride);
+  const acc = new SlidingAccumulator(HT.S * HT.C, HT.L, stride, starts[from.segment]);
+  const shared = from.overlap.length / acc.nStreams;
+  acc.addWeight(starts[from.segment], w.subarray(stride), shared);
+  acc.acc.forEach((a, stream) => a.set(from.overlap.subarray(stream * shared, (stream + 1) * shared)));
   const buf = Array.from({ length: HT.S }, () => [new Float32Array(HT.L), new Float32Array(HT.L)]);
 
   const feeds = (k) => ({ [HT_IO.input]: new ort.Tensor('float32', segmentInput(x, starts[k], HT.L, stats, undefined, N), [1, 2, HT.L]) });
@@ -220,17 +252,21 @@ async function run({ channels, frames }) {
     }
   };
 
-  postMessage({ type: 'progress', phase: 'separate', segment: 0, segments: nSeg });
+  postMessage({ type: 'progress', phase: 'separate', segment: from.segment, segments: nSeg });
   let pending = null;
   let repeatDb = null;
   try {
-    const first = await start(0);
-    pending = start(0); // overlaps the decode below
-    let reference = await decode(first, 0, undefined); // fresh arrays, kept until the second run is decoded
-    timings.checkMs = since(t0);
-    for (let k = 0; k < nSeg; k++) {
-      const out = await pending;
-      pending = k + 1 < nSeg ? start(k + 1) : null; // never two runs in flight
+    let reference = null;
+    if (!light) {
+      const first = await start(0);
+      pending = start(0); // overlaps the decode below
+      reference = await decode(first, 0, undefined); // fresh arrays, kept until the second run is decoded
+      timings.checkMs = since(t0);
+    }
+    for (let k = from.segment; k < nSeg; k++) {
+      while (paused) await new Promise((resolve) => { goOn = resolve; });
+      const out = await (pending ?? start(k));
+      pending = !light && k + 1 < nSeg ? start(k + 1) : null; // never two runs in flight
       const stems = await decode(out, k, buf);
       if (failed) return;
       if (reference) {
@@ -240,7 +276,8 @@ async function run({ channels, frames }) {
       const len = Math.min(HT.L, N - starts[k]);
       acc.addWeight(starts[k], w, len);
       for (let s = 0; s < HT.S; s++) for (let c = 0; c < HT.C; c++) acc.add(s * 2 + c, starts[k], stems[s][c], w, len);
-      postRange(acc, finalFrontier(starts, k, N), sigma);
+      postRange(acc, finalFrontier(starts, k, N), gain);
+      if (light && k + 1 < nSeg) postCheckpoint(acc, k + 1, starts[k] + len - starts[k + 1]);
       timings.firstRangeMs ??= since(t0);
       postMessage({ type: 'progress', phase: 'separate', segment: k + 1, segments: nSeg });
     }
@@ -297,16 +334,23 @@ function checkRepeat(a, b, x, stats, N) {
  * channel c, at true level. The mean is added to no stem, so the stems sum to the song minus its DC. The accumulator's
  * views are valid only during the callback, so every one is copied into its own buffer, which is transferred.
  */
-function postRange(acc, frontier, sigma) {
+function postRange(acc, frontier, gain) {
   const data = new Array(HT.S * HT.C);
   let start = 0;
   let n = 0;
   acc.finalizeUntil(frontier, (stream, frame0, view) => {
     const d = new Float32Array(view.length);
-    for (let i = 0; i < view.length; i++) d[i] = view[i] * sigma;
+    for (let i = 0; i < view.length; i++) d[i] = view[i] * gain;
     data[stream] = d;
     start = frame0;
     n = view.length;
   });
   if (n > 0) port.postMessage({ type: 'stems', start, frames: n, data }, data.map((d) => d.buffer));
+}
+
+/** Posts what a later worker needs to begin with `segment`: the `n` frames that the segments so far add to it. */
+function postCheckpoint(acc, segment, n) {
+  const overlap = new Float32Array(acc.nStreams * n);
+  acc.acc.forEach((a, stream) => overlap.set(a.subarray(0, n), stream * n));
+  port.postMessage({ type: 'checkpoint', segment, overlap }, [overlap.buffer]);
 }

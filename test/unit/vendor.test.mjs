@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { StretchBank } from '../../js/engine/stretch-bank.js';
 import { MODEL } from '../../separation-model.js';
-import { ORT_WASM as MIXER_ORT_WASM } from '../../separation-runtime.js';
+import { ORT_BUILDS as MIXER_ORT } from '../../separation-runtime.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VENDOR = join(ROOT, 'vendor');
@@ -288,17 +288,17 @@ test('VENDOR.md says what the host\'s Mixer loads from vendor/ and which model i
   assert.ok(start >= 0, 'missing section "Used by the host\'s Mixer"');
   const section = md.slice(start, md.indexOf('\n## ', start + 1));
   for (const s of ['separation-runtime.js', 'js/dsp/fft.js', 'separation-model.js',
-    'vendor/onnxruntime-web/1.31.1/ort.webgpu.min.mjs', 'vendor/fft.js/4.0.4/fft.mjs', 'htdemucs_6s_core.onnx',
+    'vendor/onnxruntime-web/1.31.1/ort.webgpu.min.mjs', 'vendor/onnxruntime-web/1.31.1/ort.wasm.min.mjs', 'vendor/fft.js/4.0.4/fft.mjs', 'htdemucs_6s_core.onnx',
     '3f1faadee943cabdd749506f5e120278553889e0b4154df372a23b3f3f4fe592']) {
     assert.ok(section.includes(s), `"Used by the host's Mixer" lacks "${s}"`);
   }
 });
 
 test('the Mixer\'s ONNX Runtime and model pins match ort-wasm.json and models.json', () => {
-  assert.deepEqual([...MIXER_ORT_WASM.urls], ORT_WASM.urls);
-  assert.equal(MIXER_ORT_WASM.integrity, `sha256-${Buffer.from(ORT_WASM.sha256, 'hex').toString('base64')}`);
-  const entries = [...readFileSync(join(ROOT, 'separation-runtime.js'), 'utf8').matchAll(/vendor\/onnxruntime-web\/[^'"]*/g)].map((m) => m[0]);
-  assert.deepEqual(entries, [`vendor/onnxruntime-web/${ORT_WASM.version}/ort.webgpu.min.mjs`]);
+  const pinned = ({ urls, sha256: hex }, entry) => ({
+    entry: pathToFileURL(join(VENDOR, 'onnxruntime-web', ORT_WASM.version, entry)).href, urls, integrity: `sha256-${Buffer.from(hex, 'hex').toString('base64')}`,
+  });
+  assert.deepEqual({ ...MIXER_ORT }, { webgpu: pinned(ORT_WASM, 'ort.webgpu.min.mjs'), wasm: pinned(ORT_WASM.builds.wasm, 'ort.wasm.min.mjs') });
   const { repo, rev, file, bytes, sha256 } = MODELS.htdemucs6s;
   assert.deepEqual({ ...MODEL }, { repo, rev, file, bytes, sha256 });
 });
