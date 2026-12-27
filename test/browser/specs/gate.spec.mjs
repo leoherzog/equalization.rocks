@@ -10,6 +10,7 @@ export const timeout = 180;
 
 const UPDATE = ['Please update your browser', 'Session Musician needs a browser from 2025 or later: Chrome, Edge, Firefox, or Safari 26.2.'];
 const LOCKED = ['Session Musician is already open', 'Session Musician is already open in another tab.'];
+const OLD = [LOCKED[0], `${LOCKED[1]} Close it there, then reload.`];
 const MOVED = ['Session Musician moved to another tab', 'Your place is saved.'];
 const SONG = 'c'.repeat(64);
 
@@ -266,11 +267,15 @@ export default async ({ page, context, baseURL, startServer, launch, log }) => {
   });
 
   await step('a tab that does not answer', async () => {
-    // A page that holds the lock and listens to nothing, as one that the phone has stopped.
+    // A page that holds the lock and listens to nothing: one from before the take-over, then one that the phone has stopped.
     await page.goto('/styles.css');
-    await page.evaluate(() => { navigator.locks.request('session-app', () => new Promise(() => {})).catch(() => {}); });
+    const hold = (/** @type {string} */ name) => page.evaluate((n) => { navigator.locks.request(n, () => new Promise(() => {})).catch(() => {}); }, name);
+    await hold('session-app');
     const p = await context.newPage();
     await p.goto('/');
+    await expectGate('a page from before the take-over', p, { text: OLD, action: 'reload' });
+    await hold('session-app.take-over');
+    await p.reload();
     await waitGate(p, LOCKED[0]);
     const t0 = Date.now();
     await p.click('#gate wa-button[data-action="take-over"]');

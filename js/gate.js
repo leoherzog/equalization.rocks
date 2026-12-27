@@ -3,7 +3,7 @@
 // gets in. Pure: everything is read from `env`, so Node can test it.
 
 /**
- * @typedef {'insecure'|'missing'|'isolation'|'private'|'locked'|'moved'|'failed'} GateReason
+ * @typedef {'insecure'|'missing'|'isolation'|'private'|'locked'|'old'|'moved'|'failed'} GateReason
  * @typedef {{ ok: false, reason: GateReason, missing: string[], title: string, text: string, links: boolean }} Refusal
  *   `missing`: names of the missing features; `links`: offer other browsers
  */
@@ -73,6 +73,7 @@ const TEXTS = {
   private: () => ['Private window', 'Session Musician stores songs on this device, and a private window does not allow that. '
     + 'Open the page in a normal window.'],
   locked: () => ['Session Musician is already open', 'Session Musician is already open in another tab.'],
+  old: () => ['Session Musician is already open', 'Session Musician is already open in another tab. Close it there, then reload.'],
   moved: () => ['Session Musician moved to another tab', 'Your place is saved.'],
   failed: () => ['Session Musician failed to start',
     'Session Musician could not load. Reload the page; if this keeps happening, check the console.'],

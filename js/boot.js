@@ -6,7 +6,7 @@
 // (WebGPU, MIDI, HID, USB, Bluetooth) degrade in the app.
 
 import { checkBrowser, componentsReady, refusal } from './gate.js';
-import { onLockLost, takeLock } from './lock.js';
+import { heldByOldPage, onLockLost, takeLock } from './lock.js';
 
 /** sessionStorage key: the reload that "Use it here" makes takes the lock over. */
 const TAKE_OVER_KEY = 'session.take-over';
@@ -50,7 +50,7 @@ function showGate({ reason, missing, title, text, links }) {
   /** @type {HTMLElement} */ ($('gate-missing').closest('wa-details')).hidden = missing.length === 0;
   // The rows are class-less wrappers: `hidden` does not hide an element that has a layout class.
   $('gate-get-browser-row').hidden = !links;
-  const action = { locked: 'take-over', moved: 'take-over', failed: 'reload' }[/** @type {string} */ (reason)];
+  const action = { locked: 'take-over', moved: 'take-over', old: 'reload', failed: 'reload' }[/** @type {string} */ (reason)];
   for (const btn of $('gate').querySelectorAll('wa-button[data-action]')) {
     /** @type {HTMLElement} */ (btn.parentElement).hidden = /** @type {HTMLElement} */ (btn).dataset.action !== action;
   }
@@ -113,7 +113,7 @@ async function boot() {
   const steal = sessionStorage.getItem(TAKE_OVER_KEY) !== null;
   sessionStorage.removeItem(TAKE_OVER_KEY);
   if (!(await takeLock({ steal }))) {
-    showGate(refusal('locked'));
+    showGate(refusal(await heldByOldPage() ? 'old' : 'locked'));
     return;
   }
   let moved = false;

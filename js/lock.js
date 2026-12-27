@@ -6,6 +6,8 @@
 import { freeHeavyLock } from '../shared/heavy-lock.js';
 
 const NAME = 'session-app';
+/** Every page that knows the take-over holds this one too, shared. A page of the site from before that has only the first. */
+const KNOWS = 'session-app.take-over';
 /** How long a page waits for a lock that a reloading tab still holds. */
 const GRACE_MS = 1500;
 /** How long a page that takes the lock over waits for the holder to save and let go. */
@@ -65,8 +67,19 @@ async function onMessage(/** @type {MessageEvent} */ { data }) {
 let channel = null;
 
 /**
+ * Whether the lock is with a page from before the take-over. It neither hears the message nor notices a theft, and would go
+ * on writing the same files: only closing it helps.
+ * @returns {Promise<boolean>}
+ */
+export async function heldByOldPage() {
+  const { held = [] } = await navigator.locks.query();
+  const holder = held.find((l) => l.name === NAME);
+  return !!holder && !held.some((l) => l.name === KNOWS && l.clientId === holder.clientId);
+}
+
+/**
  * Take the lock and hold it for as long as the page lives or until another page takes it over.
- * @param {{ steal?: boolean }} [opts] `steal`: take it over from the page that holds it
+ * @param {{ steal?: boolean }} [opts] `steal`: take it over from the page that holds it, unless that is an old one
  * @returns {Promise<boolean>} false when another page holds it
  */
 export async function takeLock({ steal = false } = {}) {
@@ -76,11 +89,14 @@ export async function takeLock({ steal = false } = {}) {
   if (!channel) {
     channel = new BroadcastChannel(NAME);
     channel.addEventListener('message', onMessage);
+    await new Promise((held) => {
+      navigator.locks.request(KNOWS, { mode: 'shared' }, () => { held(undefined); return new Promise(() => {}); }).catch(held);
+    });
   }
   if (steal) channel.postMessage({ type: 'take-over', at: Date.now() });
   // The signal ends only a pending request; a granted lock is not affected by it.
   if (await request({ signal: AbortSignal.timeout(steal ? ANSWER_MS : GRACE_MS) })) return true;
-  if (!steal) return false;
+  if (!steal || await heldByOldPage()) return false;
   await freeHeavyLock(NAME).catch((err) => console.warn('Session Musician: the lock for heavy work stays with the other page', err));
   return request({ steal: true });
 }

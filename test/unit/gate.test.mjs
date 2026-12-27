@@ -108,7 +108,7 @@ describe('checkBrowser', () => {
   });
 
   test('the lock and a failed start have the same shape', () => {
-    for (const reason of /** @type {const} */ (['locked', 'moved', 'failed'])) {
+    for (const reason of /** @type {const} */ (['locked', 'old', 'moved', 'failed'])) {
       const { ok, missing, links, title, text } = refusal(reason, browser());
       assert.deepEqual({ ok, missing, links }, { ok: false, missing: [], links: false });
       assert.ok(title && text);
@@ -219,8 +219,10 @@ describe('the one-tab lock', () => {
       get held() { return held !== null; },
       get stopped() { return stopped; },
       set stopped(list) { stopped = list; },
+      /** @type {() => Promise<{ held: { name: string, clientId: string }[] }>} */
       query: async () => ({ held: [] }),
       request(/** @type {string} */ name, /** @type {any} */ { signal, steal }, /** @type {Function} */ fn) {
+        if (name === 'session-app.take-over') return fn({ name });
         assert.equal(name, 'session-app');
         return new Promise((resolve, reject) => {
           const grant = () => {
@@ -389,6 +391,18 @@ describe('the one-tab lock', () => {
     assert.equal(await c.takeLock({ steal: true }), true);
     assert.equal(await free(), false);
     await third.terminate();
+  });
+
+  test('a page from before the take-over keeps the lock: it would go on writing', async () => {
+    void locks.request('session-app', {}, () => new Promise(() => {})).catch(() => {});
+    const held = [{ name: 'session-app.take-over', clientId: 'this' }, { name: 'session-app', clientId: 'other' }];
+    locks.query = async () => ({ held });
+    const a = await page();
+    assert.equal(await a.takeLock({ steal: true }), false);
+    assert.deepEqual([await a.heldByOldPage(), a.holdsLock()], [true, false]);
+    held.push({ name: 'session-app.take-over', clientId: 'other' });
+    assert.equal(await a.heldByOldPage(), false);
+    assert.equal(await a.takeLock({ steal: true }), true);
   });
 
   test('a holder that needs more than a second to save stops without the lock', async () => {
