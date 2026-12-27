@@ -1717,6 +1717,8 @@ function togglePanel(m, owner) {
   if (m.open !== null) setExpanded(m.open, true);
   drawPanel(m);
   if (m.open === null) return;
+  // The panel comes after every strip and Master. A finger sees it.
+  if (lastInput() !== 'touch') document.getElementById('mx-panel-name').focus({ preventScroll: true });
   // The sliders reach their full height only once they have rendered.
   Promise.all(Array.from(panelEl.querySelectorAll('wa-slider'), (slider) => slider.updateComplete))
     .then(() => panelEl.scrollIntoView({ block: 'start' }));
@@ -1738,7 +1740,7 @@ function drawPanel(m) {
     : t.failed ? calloutHtml('danger', 's', t.error) : knobsHtml(t.id, KNOBS, t.values, attrs);
   panelEl.innerHTML = `
     <wa-card role="group" aria-labelledby="mx-panel-name">
-      <h2 slot="header" id="mx-panel-name" class="wa-heading-m">${t ? escapeHtml(t.name) : 'Master'}</h2>
+      <h2 slot="header" id="mx-panel-name" class="wa-heading-m" tabindex="-1">${t ? escapeHtml(t.name) : 'Master'}</h2>
       <div class="wa-grid">${body}</div>
     </wa-card>`;
   prepareCard(panelEl);
@@ -1748,11 +1750,19 @@ function drawPanel(m) {
 compact.addEventListener('change', () => {
   const m = mix;
   if (!m?.master) return;
+  const focused = document.activeElement;
+  const lost = [masterSlot, stripsEl, panelEl].some((el) => el.contains(focused));
+  const owner = /^mx-(\d+|master)-/.exec(focused?.id)?.[1] ?? m.open ?? 'master';
   m.open = null;
   drawPanel(m);
   drawMaster(m);
   for (const t of m.strips) drawStrip(t);
   enableValueBubbles(m, 0);
+  if (!lost) return;
+  // The same control on the new desk, or the name of its track.
+  const name = document.getElementById(`mx-${owner}-${compact.matches ? 'open' : 'name'}`);
+  const el = focused.id.endsWith('-name') ? name : document.getElementById(focused.id) ?? name;
+  Promise.resolve(el.updateComplete).then(() => el.focus());
 });
 
 // --- Controls ---

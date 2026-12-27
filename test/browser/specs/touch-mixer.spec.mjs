@@ -245,7 +245,17 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
       });
       if (room < 0) under.push([id, room]);
     }
-    same([under, await page.evaluate(() => document.activeElement.id)], [[], 'mx-1-gate'], 'sliders under the toolbar, and the last one');
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    same([under, await focused()], [[], 'mx-1-gate'], 'sliders under the toolbar, and the last one');
+    if (on === 'tablet') {
+      await sizeTo(...SIZES.tablet[0]);
+      same(await focused(), 'mx-1-gate', 'the focus after a turn to the whole desk');
+      await sizeTo(1024, 768);
+      same(await focused(), 'mx-1-open', 'the focus after a turn to the compact desk');
+    }
+    // A press with a key goes on in the panel.
+    await page.press('#mx-2-open', 'Enter');
+    same(await focused(), 'mx-panel-name', 'the focus after a name was pressed with a key');
     await tap(page, '#mx-0-open');
     same([await shown('#mx-panel'), await innerAttr(page, '#mx-1-open', 'aria-expanded')], [KNOBS.map((key) => `mx-0-${key}`), 'false'], 'another name');
     await tap(page, '#mx-master-open');
