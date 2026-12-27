@@ -9,8 +9,8 @@ import { installTouchSliders } from './shared/touch-sliders.js';
 // The kit script sets this global on its first line, so it is missing when the script was blocked or failed.
 if (!window.WebAwesomeKitConfig) document.getElementById('kit-failed').hidden = false;
 
-// A page on the Home Screen has no reload button of its own.
-document.querySelector('#kit-failed button').addEventListener('click', () => location.reload());
+// A page on the Home Screen has no reload button of its own. The page from before this button may still load this module.
+document.querySelector('#kit-failed button')?.addEventListener('click', () => location.reload());
 
 installInputMode();
 installTouchSliders();
