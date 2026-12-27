@@ -1,6 +1,6 @@
 // The Mixer under two thumbs: node tools/run-browser-tests.mjs touch-mixer
 //
-//  - A file that is no audio, or that cannot be read, gets a sentence.
+//  - A file that is no audio, that cannot be read, or that is too long to decode here gets a sentence.
 //  - The compact desk on a phone and on a tablet held sideways: a whole strip and the transport are in view at once, held
 //    either way; two faders move at once; a second finger presses the buttons while one holds a fader; a track's name
 //    opens its nine controls. An upright tablet has the whole desk.
@@ -108,6 +108,18 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
     const broken = page.locator('#mx-session wa-callout:visible');
     await broken.first().waitFor({ timeout: 5000 });
     same((await broken.allTextContents()).map((text) => text.trim()), ['This zip file could not be read. Its directory is missing.'], 'a broken file');
+    // Frames of 32 kbit/s for 16 minutes. As floats they would take 370 MB, twice.
+    const frame = Buffer.alloc(104);
+    frame.set([0xff, 0xfb, 0x10, 0x64]);
+    await page.evaluate(() => {
+      window.__decodes = 0;
+      const { decodeAudioData } = BaseAudioContext.prototype;
+      BaseAudioContext.prototype.decodeAudioData = function decode(...args) { window.__decodes += 1; return decodeAudioData.apply(this, args); };
+    });
+    await page.setInputFiles('#mx-load input[type=file]', { name: 'Concert.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(104 * 36750, frame) });
+    const minutes = on === 'phone' ? 10 : 15;
+    await page.getByText(`This file is 16:00 long. This device can decode ${minutes} minutes at once; a WAV file can be longer.`).first().waitFor({ timeout: 10000 });
+    same(await page.evaluate(() => window.__decodes), 0, 'decodes of a file that is too long');
     await load([NOTES, ...SONG]);
     check((await notices()).includes('notes.txt is not an audio file.'), `a text file among tracks: ${JSON.stringify(await notices())}`);
     same(await page.locator('#mx-strips .strip').count(), SONG.length, 'strips');

@@ -450,7 +450,7 @@ function onWorkerMessage(m, msg) {
   else if (msg.type === 'progress') onProgress(m, msg);
   else if (msg.type === 'saved') onSaved(m, msg.name);
   else if (msg.type === 'song') onSong(m, msg);
-  else if (msg.type === 'decode') onDecode(m, msg.id, msg.blob);
+  else if (msg.type === 'decode') onDecode(m, msg);
   else if (msg.type === 'as-wav') m.asWav?.(msg.blob);
   else if (msg.type === 'error') onError(m, msg);
 }
@@ -653,7 +653,19 @@ function onError(m, msg) {
 }
 
 // Decode path: the browser decodes and resamples files the worker cannot stream; one track at a time.
-async function onDecode(m, id, blob) {
+async function onDecode(m, { id, blob, path, seconds: known }) {
+  const fail = (error) => {
+    m.worker.postMessage({ type: 'pcm-error', id, error });
+    failStrip(m, m.strips[id], error);
+  };
+  if (handheld) {
+    const { seconds, exact } = known === null ? await codedSeconds(blob, path) : { seconds: known, exact: true };
+    if (m.id !== loadId) return;
+    if (seconds > (exact ? 1 : 2) * limits.decodeMinutes * 60) {
+      fail(`This file is ${clock(seconds)} long. This device can decode ${limits.decodeMinutes} minutes at once; a WAV file can be longer.`);
+      return;
+    }
+  }
   try {
     const buffer = await m.ctx.decodeAudioData(await blob.arrayBuffer());
     if (m.id !== loadId) return;
@@ -664,10 +676,7 @@ async function onDecode(m, id, blob) {
     });
     m.worker.postMessage({ type: 'pcm', id, channels }, channels.map((c) => c.buffer));
   } catch {
-    if (m.id !== loadId) return;
-    const error = 'This browser cannot play this file’s format.';
-    m.worker.postMessage({ type: 'pcm-error', id, error });
-    failStrip(m, m.strips[id], error);
+    if (m.id === loadId) fail('This browser cannot play this file’s format.');
   }
 }
 
@@ -1157,12 +1166,7 @@ document.addEventListener('visibilitychange', () => {
   if (mix?.split) restHidden(mix);
 });
 
-/**
- * The song's length in seconds, read without decoding it: mixer-worker parses a WAV or AIFF header, a phone or tablet counts
- * the frames of an MP3 or AAC file, and any other loads only its metadata into an <audio> element.
- * @returns {Promise<{seconds: number|null, exact: boolean}>} `seconds` is null when none can tell. What a media element
- *   says is not `exact`: it estimates some lengths, such as a VBR MP3's without a Xing header, from the first frames.
- */
+/** The song's length in seconds, read without decoding it: mixer-worker parses a WAV or AIFF header. @returns as codedSeconds */
 async function songSeconds(file) {
   const worker = new Worker('mixer-worker.js', { type: 'module' });
   const header = await new Promise((resolve) => {
@@ -1171,8 +1175,17 @@ async function songSeconds(file) {
     worker.postMessage({ type: 'length', file });
   });
   worker.terminate();
-  if (header !== null) return { seconds: header, exact: true };
-  const counted = handheld && /\.(mp3|aac)$/i.test(file.name) ? await mpegSeconds(file).catch(() => null) : null;
+  return header === null ? codedSeconds(file, file.name) : { seconds: header, exact: true };
+}
+
+/**
+ * The length of a file that is neither WAV nor AIFF: a phone or tablet counts the frames of an MP3 or AAC file, and any other
+ * loads only its metadata into an <audio> element.
+ * @returns {Promise<{seconds: number|null, exact: boolean}>} `seconds` is null when none can tell. What a media element
+ *   says is not `exact`: it estimates some lengths, such as a VBR MP3's without a Xing header, from the first frames.
+ */
+async function codedSeconds(file, name) {
+  const counted = handheld && /\.(mp3|aac)$/i.test(name) ? await mpegSeconds(file).catch(() => null) : null;
   if (counted !== null) return { seconds: counted, exact: true };
   return { seconds: await mediaSeconds(file).catch(() => null), exact: false };
 }

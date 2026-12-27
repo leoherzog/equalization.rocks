@@ -1015,7 +1015,7 @@ async function decodeAll(list) {
     try {
       const blob = t.aiff ? await aiffAsWav(t) : await entryBlob(t);
       const reply = new Promise((resolve) => { decodeWaiter = { id: t.id, resolve }; });
-      postMessage({ type: 'decode', id: t.id, blob });
+      postMessage({ type: 'decode', id: t.id, blob, path: t.path, seconds: t.frames ? t.frames / t.rate : null });
       const msg = await reply;
       decodeWaiter = null;
       if (msg.type === 'pcm') await storeDecoded(t, msg.channels);

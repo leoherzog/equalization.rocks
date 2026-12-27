@@ -7,7 +7,8 @@
 /**
  * @typedef {{ light: boolean, threads: number|null, maxPages: number|null, firstRung: 'cpu6'|'cpu4'|null,
  *             whilePlaying: 'setting'|'pause'|'end'|'release', hiddenPauseMs: number|null, askDownload: boolean,
- *             splitMinutes: number, beatFrames: number, linkseg: { whole: number, window: number, hop: number },
+ *             splitMinutes: number, decodeMinutes: number, beatFrames: number,
+ *             linkseg: { whole: number, window: number, hop: number },
  *             suspendAfterMs: number|null, awakeAfterStopMs: number }} Limits
  */
 /**
@@ -29,7 +30,8 @@ const HIDDEN_PAUSE = Object.freeze({ ios: 0, android: 45000 });
  * - `firstRung`: the first way to separate; 'low' starts bass, drums and vocals at 'cpu4' (`startRung()`)
  * - `whilePlaying`: what an import does while a song or a mix plays, always after saving its segment. 'setting': the
  *   user's setting; 'pause': the worker waits; 'release': it also drops its model; 'end': then it ends as well
- * - `splitMinutes`: longest song that the Mixer splits
+ * - `splitMinutes`: longest song that the Mixer splits; `decodeMinutes`: longest track that it lets the browser decode, which
+ *   holds the whole track as floats, twice for a moment. WAV and AIFF mostly need no decoder.
  * - `beatFrames`: window of the beat model; `linkseg`: songs up to `whole` beats in one run, longer ones in windows
  *   (on desktop only when the whole run throws)
  * - `suspendAfterMs`: audio context after a pause; `awakeAfterStopMs`: screen after a stop
@@ -37,25 +39,25 @@ const HIDDEN_PAUSE = Object.freeze({ ios: 0, android: 45000 });
 export const LIMITS = Object.freeze({
   desktop: Object.freeze({
     light: false, threads: null, maxPages: null, firstRung: null,
-    whilePlaying: 'setting', hiddenPauseMs: null, askDownload: false, splitMinutes: 15,
+    whilePlaying: 'setting', hiddenPauseMs: null, askDownload: false, splitMinutes: 15, decodeMinutes: Infinity,
     beatFrames: 1500, linkseg: Object.freeze({ whole: Infinity, window: 384, hop: 192 }),
     suspendAfterMs: null, awakeAfterStopMs: 0,
   }),
   mid: Object.freeze({
     light: true, threads: 4, maxPages: 16384, firstRung: 'cpu6',
-    whilePlaying: 'pause', hiddenPauseMs: HIDDEN_PAUSE, askDownload: true, splitMinutes: 10,
+    whilePlaying: 'pause', hiddenPauseMs: HIDDEN_PAUSE, askDownload: true, splitMinutes: 10, decodeMinutes: 15,
     beatFrames: 750, linkseg: Object.freeze({ whole: 580, window: 384, hop: 192 }),
     suspendAfterMs: 45000, awakeAfterStopMs: 300000,
   }),
   low: Object.freeze({
     light: true, threads: 2, maxPages: 16384, firstRung: 'cpu6',
-    whilePlaying: 'end', hiddenPauseMs: HIDDEN_PAUSE, askDownload: true, splitMinutes: 6,
+    whilePlaying: 'end', hiddenPauseMs: HIDDEN_PAUSE, askDownload: true, splitMinutes: 6, decodeMinutes: 10,
     beatFrames: 750, linkseg: Object.freeze({ whole: 256, window: 256, hop: 128 }),
     suspendAfterMs: 45000, awakeAfterStopMs: 300000,
   }),
   mini: Object.freeze({
     light: true, threads: 2, maxPages: 16384, firstRung: null,
-    whilePlaying: 'end', hiddenPauseMs: HIDDEN_PAUSE, askDownload: true, splitMinutes: 0,
+    whilePlaying: 'end', hiddenPauseMs: HIDDEN_PAUSE, askDownload: true, splitMinutes: 0, decodeMinutes: 10,
     beatFrames: 750, linkseg: Object.freeze({ whole: 256, window: 256, hop: 128 }),
     suspendAfterMs: 45000, awakeAfterStopMs: 300000,
   }),
