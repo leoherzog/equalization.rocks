@@ -245,6 +245,14 @@ export default async ({ page, baseURL, launch, log }) => {
     same(await notices(), ['Songs up to 6 minutes long can be split. This one is 6:40.'], 'a long song');
     await page.setInputFiles('#mx-split input[type=file]', LONG_MP3);
     await page.waitForFunction(() => document.querySelector('#mx-empty wa-callout')?.textContent.includes('6:50'), null, { timeout: 10000 });
+    // One that cannot be read, as from a cloud folder without a connection: the decode tells, after the question.
+    await page.evaluate(() => { Blob.prototype.arrayBuffer = async () => { throw new DOMException('no', 'NotReadableError'); }; });
+    await page.setInputFiles('#mx-split input[type=file]', LONG_MP3);
+    await page.waitForSelector(ANSWER, { timeout: 10000 });
+    await tap(page, `${ANSWER}:text-is("Download")`);
+    const refused = page.locator('#mx-notices [variant="danger"]');
+    await refused.waitFor({ timeout: 30000 });
+    same((await refused.textContent()).trim(), 'This browser cannot read this song’s format.', 'a song that cannot be read');
   });
 
   await step('ended while it read the song', async () => {

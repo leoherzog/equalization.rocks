@@ -1173,7 +1173,7 @@ async function songSeconds(file) {
   });
   worker.terminate();
   if (header !== null) return { seconds: header, exact: true };
-  const counted = handheld && /\.(mp3|aac)$/i.test(file.name) ? await mpegSeconds(file) : null;
+  const counted = handheld && /\.(mp3|aac)$/i.test(file.name) ? await mpegSeconds(file).catch(() => null) : null;
   if (counted !== null) return { seconds: counted, exact: true };
   return { seconds: await mediaSeconds(file).catch(() => null), exact: false };
 }
