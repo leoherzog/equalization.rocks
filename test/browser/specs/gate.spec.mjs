@@ -269,7 +269,7 @@ export default async ({ page, context, baseURL, startServer, launch, log }) => {
   await step('a tab that does not answer', async () => {
     // A page that holds the lock and listens to nothing: one from before the take-over, then one that the phone has stopped.
     await page.goto('/styles.css');
-    const hold = (/** @type {string} */ name) => page.evaluate((n) => { navigator.locks.request(n, () => new Promise(() => {})).catch(() => {}); }, name);
+    const hold = (/** @type {string} */ name) => page.evaluate((n) => { navigator.locks.request(n, { mode: 'shared' }, () => new Promise(() => {})).catch(() => {}); }, name);
     await hold('session-app');
     const p = await context.newPage();
     await p.goto('/');
