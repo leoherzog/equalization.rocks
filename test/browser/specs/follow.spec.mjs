@@ -707,6 +707,10 @@ export default async ({ page, baseURL, log, launch }) => {
   const phoneUntil = (fn, what, timeoutMs = 10000) => phone.waitForFunction(fn, null, { timeout: timeoutMs, polling: 20 })
     .catch(async () => { throw new Error(`timed out waiting for ${what}: ${JSON.stringify(await card())}`); });
   const press = (action) => tap(phone, `#follow-setup [data-setup="${action}"]`);
+  const focusIs = async (selector, what) => {
+    const on = await phone.evaluate(() => document.activeElement?.id || document.activeElement?.dataset.setup || document.activeElement?.localName);
+    check(await phone.evaluate((s) => document.activeElement?.matches(s), selector), `${what}: the focus is on ${on}`);
+  };
   const same = (got, want, what) => check(Object.entries(want).every(([k, v]) => JSON.stringify(got[k]) === JSON.stringify(v)), `${what}: ${JSON.stringify(got)}`);
   const phoneShot = async (name) => {
     if (SHOTS) await phone.locator('#follow').screenshot({ path: path.join(SHOTS, `follow-phone-${name}.png`) }).catch(() => {});
@@ -731,6 +735,7 @@ export default async ({ page, baseURL, log, launch }) => {
     await tap(phone, '#follow-toggle');
     await phoneUntil(() => window.__session.store.get('follow').setup, 'the setup');
     const steps = [await card()];
+    await focusIs('[data-setup="step"]', 'the setup that opens');
     await phoneShot('headphones');
     await press('step');
     await phoneUntil(() => window.__session.store.get('follow').setup?.step === 'listen', 'the silence step');
@@ -857,16 +862,23 @@ export default async ({ page, baseURL, log, launch }) => {
     await tap(phone, '#follow-warning [data-setup="open"]');
     await phoneUntil(() => window.__session.store.get('follow').setup, 'the setup from the warning');
     same(await card(), { step: 'listen', warning: null, live: 1 }, 'the setup from the warning');
+    await focusIs('[data-setup="step"]', 'the setup from the warning');
     await press('close');
     await phoneUntil(() => !window.__session.store.get('follow').setup, 'the end of the setup');
     same(await card(), { live: 0, session: 'playback', checked: false }, 'after Not now');
+    await focusIs('#follow-title', 'after Not now');
 
     await phone.evaluate(() => {
       localStorage.removeItem('session.latency.v1');
       window.__session.services.calibration.refresh();
+      window.__session.settings.set('headphones', false);
     });
     await tap(phone, '#follow-toggle');
     await phoneUntil(() => window.__session.store.get('follow').setup, 'the setup without a calibration');
+    await press('speaker');
+    await phoneUntil(() => window.__session.store.get('follow').setup?.step === 'listen', 'the step after the headphones');
+    await focusIs('[data-setup="step"]', 'after Go on without headphones');
+    await phone.evaluate(() => { window.__session.settings.set('headphones', true); });
     await press('estimate');
     await phoneUntil(() => window.__session.store.get('follow').phase === 'on', 'Follow mode with the estimate');
     const on = await card();

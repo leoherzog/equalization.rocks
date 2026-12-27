@@ -143,8 +143,13 @@ export function mount(ctx) {
   /** @param {import('../follow/setup.js').SetupState|null} setup */
   function syncSetup(setup) {
     if (!setupBox) return;
+    const opens = setupBox.hidden && Boolean(setup);
+    const focused = /** @type {HTMLElement|null} */ (setupBox.contains(document.activeElement) ? document.activeElement : null);
     setupBox.hidden = !setup;
-    if (!setup) return;
+    if (!setup) {
+      if (focused) $('follow-title').focus();
+      return;
+    }
     const { step, text, error, busy: working } = setup;
     setText(setupBox.querySelector('[data-field="text"]'), text);
     setText(setupBox.querySelector('[data-field="error"]'), error ?? '');
@@ -153,6 +158,7 @@ export function mount(ctx) {
     button.loading = working;
     setupBox.querySelector('[data-setup="speaker"]').hidden = step !== 'headphones';
     setupBox.querySelector('[data-setup="estimate"]').disabled = working;
+    if (opens || focused?.hidden) button.focus();
   }
 
   setupLink?.addEventListener('click', () => { void follow?.openSetup(); });
