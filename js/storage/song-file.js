@@ -18,6 +18,7 @@ import { frameParams } from '../follow/features.js';
 import { decodeRef } from '../follow/reference.js';
 import { onDisk } from './opfs.js';
 import { s16Bytes } from './pcm-file.js';
+import { analysisProblems } from './song-store.js';
 
 /** @typedef {import('../contracts/types.js').SongManifest} SongManifest */
 /** @typedef {import('../contracts/types.js').Analysis} Analysis */
@@ -353,6 +354,8 @@ export async function openSongFile(file) {
   if (format !== FORMAT || manifest?.schema !== MANIFEST_SCHEMA || analysis?.version !== ANALYSIS_VERSION) throw new SongFileError(OTHER_VERSION);
   const known = songParts(manifest, analysis)?.filter((p) => !p.optional || entries.some((e) => e.name === p.name));
   if (!known || entries.length !== known.length + 1 || files.length !== known.length) throw new SongFileError(DAMAGED);
+  // For example a newer model of the beats: the library would show the song as damaged.
+  if (analysisProblems(analysis, manifest).length) throw new SongFileError(OTHER_VERSION);
   /** @type {Part[]} */ const parts = [];
   for (const { name, file: target, bytes } of known) {
     const e = entries.find((x) => x.name === name);

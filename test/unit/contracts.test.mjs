@@ -557,6 +557,9 @@ describe('schema: validateAnalysis', () => {
     ['key tonic 12', (a) => { a.key.tonic = 12; }, /^key\.tonic/],
     ['missing tempo', (a) => { delete a.tempo; }, /^tempo/],
     ['beats numbered out of order within a bar', (a) => { a.beatInBar[5] = 3; }, /^bars\[1\]\.beatCount/],
+    ['a section name without end', (a) => { a.sections[2].name = 'x'.repeat(1e6); }, /^sections\[2\]\.name: 1000000 characters/],
+    ['more beats than a song can have', (a) => { a.beats = Array.from({ length: 1e5 }, (_, i) => i * a.durationS / 1e5); }, /^beats: 100000 are too many/],
+    ['a song of a day', (a) => { a.durationS = 86400; }, /^durationS/],
     ['bar count does not match the beats', (a) => { a.bars[3].beatCount = 3; }, /^bars\[3\]\.beatCount/],
   ];
   for (const [name, mutate, pathRe] of BROKEN) {
@@ -710,6 +713,8 @@ describe('schema: validateManifest', () => {
       ['mixPart absent', (x) => { delete x.user.mixPart; }, /^user\.mixPart/],
       ['mixPart without a mix', (x) => { x.user.mix = null; }, /^user\.mixPart/],
       ['mixPart empty', (x) => { x.user.mixPart = ''; }, /^user\.mixPart/],
+      ['a title without end', (x) => { x.title = 'x'.repeat(1e6); }, /^title/],
+      ['a file name without end', (x) => { x.fileName = 'x'.repeat(1e6); }, /^fileName/],
     ];
     for (const [name, mutate, re] of bad) {
       const x = exampleManifest();

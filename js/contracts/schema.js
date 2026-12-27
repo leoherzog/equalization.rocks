@@ -33,6 +33,10 @@ const QUALITY_TO_TRIAD = Object.freeze(['min', 'maj', 'dim', 'aug', 'min', 'maj'
 
 /** Absolute tolerance for time equalities (seconds). */
 const TOL = 1e-6;
+/** Titles, file names and names of sections. No system has file names of more than 255 characters. */
+const MAX_NAME = 500;
+/** 7.2 is the most that js/analysis/ makes: 215 BPM, counted twice as fast. Bars and sections cannot be more than beats. */
+const MAX_BEATS_PER_SECOND = 10;
 /** At most this many entries of one array are reported individually. */
 const MAX_REPORTED = 5;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -94,9 +98,10 @@ class Checker {
     return v === null || this.num(path, v, o);
   }
 
-  /** @param {string} path @param {unknown} v @param {{ nonEmpty?: boolean, re?: RegExp, what?: string }} [o] */
+  /** @param {string} path @param {unknown} v @param {{ nonEmpty?: boolean, max?: number, re?: RegExp, what?: string }} [o] */
   str(path, v, o = {}) {
     if (typeof v !== 'string') return this.add(path, `expected a string, got ${show(v)}`);
+    if (o.max !== undefined && v.length > o.max) return this.add(path, `${v.length} characters, more than ${o.max}`);
     if (o.nonEmpty && !v) return this.add(path, 'must not be empty');
     if (o.re && !o.re.test(v)) return this.add(path, `${show(v)} is not ${o.what ?? `matching ${o.re}`}`);
     return true;
@@ -171,7 +176,8 @@ class Checker {
  * pickupBeats = bars[0].firstBeat; sections contiguous, covering bars 0 … nBars, times equal to
  * their bars' times; per-beat and per-bar arrays have matching lengths; beatTriad = triadOf(beatChord).
  * Accepts `label: 'unknown'`, `sectionsSource: 'truth'` and `'truth'` in `inputs.models` (and in
- * `inputs.stemsModelId`). Stage-B fields may be null or absent.
+ * `inputs.stemsModelId`). Stage-B fields may be null or absent. More beats than a song of that length can have end the check,
+ * because a file from elsewhere may state any number.
  * @param {unknown} o
  * @returns {string[]}
  */
@@ -183,7 +189,7 @@ export function validateAnalysis(o) {
   c.oneOf('schema', a.schema, [1]);
   c.oneOf('version', a.version, [ANALYSIS_VERSION]);
   c.str('songId', a.songId, { nonEmpty: true });
-  const durOk = c.num('durationS', a.durationS, { gt: 0 });
+  const durOk = c.num('durationS', a.durationS, { gt: 0, max: MAX_SONG_SECONDS });
   const dur = durOk ? a.durationS : NaN;
 
   if (c.obj('inputs', a.inputs)) {
@@ -202,6 +208,10 @@ export function validateAnalysis(o) {
   let nBeats = -1;
   if (c.arr('beats', a.beats, { minLen: 2 })) {
     nBeats = a.beats.length;
+    if (durOk && nBeats > 2 + MAX_BEATS_PER_SECOND * dur) {
+      c.add('beats', `${nBeats} are too many for ${dur} s`);
+      return c.problems;
+    }
     c.each('beats', a.beats, (p, v, i) => {
       if (!c.num(p, v, { min: 0 })) return;
       if (durOk && v > dur + TOL) c.add(p, `${v} is after durationS (${dur})`);
@@ -309,7 +319,7 @@ export function validateAnalysis(o) {
       }
       c.oneOf(`${p}.label`, s.label, SECTION_LABELS);
       c.str(`${p}.group`, s.group, { nonEmpty: true });
-      c.str(`${p}.name`, s.name, { nonEmpty: true });
+      c.str(`${p}.name`, s.name, { nonEmpty: true, max: MAX_NAME });
     });
   }
   c.oneOf('sectionsSource', a.sectionsSource, SECTIONS_SOURCES);
@@ -467,8 +477,8 @@ export function validateManifest(o) {
 
   c.oneOf('schema', m.schema, [MANIFEST_SCHEMA]);
   c.str('songId', m.songId, { re: HEX64, what: 'a lowercase hex SHA-256' });
-  c.str('title', m.title);
-  c.str('fileName', m.fileName);
+  c.str('title', m.title, { max: MAX_NAME });
+  c.str('fileName', m.fileName, { max: MAX_NAME });
   c.num('fileSize', m.fileSize, { int: true, min: 0 });
   c.str('fileType', m.fileType);
   c.isoDate('createdAt', m.createdAt);

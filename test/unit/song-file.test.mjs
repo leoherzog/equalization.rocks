@@ -404,7 +404,10 @@ describe('a file from elsewhere is refused with one sentence', () => {
   });
 
   test('another version', async () => {
-    for (const edit of [(s) => { s.format = 2; }, (s) => { s.manifest.schema = 99; }, (s) => { s.analysis.version = 99; }]) {
+    for (const edit of [
+      (s) => { s.format = 2; }, (s) => { s.manifest.schema = 99; }, (s) => { s.analysis.version = 99; },
+      (s) => { s.analysis.inputs.models.beatthis = '0'.repeat(64); }, (s) => { s.analysis.inputs.stemsModelId = 'scnet4'; },
+    ]) {
       await refused(forged({ edit }), OTHER_VERSION);
     }
   });
