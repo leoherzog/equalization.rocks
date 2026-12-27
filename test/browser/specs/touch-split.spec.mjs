@@ -172,6 +172,21 @@ export default async ({ page, baseURL, launch, log }) => {
     same([await notices(), await page.isVisible('#mx-empty'), downloads], [[], true, []], 'after Cancel');
   });
 
+  await step('ended while it read the song', async () => {
+    await page.goto(`${baseURL}test/browser/seed.js`);
+    await page.evaluate(() => localStorage.setItem('equalization.attempts', JSON.stringify({ running: { split: { step: 'decode', rung: null, at: Date.now(), hidden: false } }, kills: {} })));
+    await open();
+    await page.waitForSelector(ANSWER, { timeout: 5000 });
+    same([await notices(), await page.isVisible('#mx-last')], [[LITTLE_MEMORY], false], 'the message without a split to go on with');
+    const chooser = page.waitForEvent('filechooser', { timeout: 5000 });
+    await tap(page, ANSWER);
+    await chooser;
+    same(await notices(), [], 'messages after "Try again"');
+    await open();
+    await page.waitForTimeout(500);
+    same(await notices(), [], 'messages after the next start');
+  });
+
   await step('an import beside it', async () => {
     await open();
     // As js/import does it: the lock for one segment at a time.
