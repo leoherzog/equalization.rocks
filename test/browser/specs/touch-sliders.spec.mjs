@@ -94,7 +94,7 @@ export default async ({ page: desktop, baseURL, launch, log }) => {
     await on.goto('about:blank');
     await on.goto(new URL('#signal-chain', baseURL).href);
     await on.waitForFunction(() => customElements.get('wa-slider') && document.getElementById('tabs').active === 'signal-chain'
-      && !document.documentElement.classList.contains('wa-cloak'), null, { timeout: 30000 });
+      && !document.querySelector('#chain :not(:defined)') && !document.documentElement.classList.contains('wa-cloak'), null, { timeout: 30000 });
     for (const name of ['Equalization', 'Compressor', 'Delay']) {
       await on.click('#add-dropdown > wa-button');
       await on.click(`#add-dropdown wa-dropdown-item:has-text("${name}")`);

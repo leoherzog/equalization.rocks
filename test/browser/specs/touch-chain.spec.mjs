@@ -49,8 +49,9 @@ export default async ({ page, baseURL, log }) => {
     await page.goto(new URL('robots.txt', baseURL).href);
     await page.evaluate(([key, text]) => { if (text !== undefined) localStorage.setItem(key, text); }, [KEY, stored]);
     await page.goto(new URL('#signal-chain', baseURL).href);
+    // The kit shows the page after 2 s, whether or not its components are there.
     await page.waitForFunction(() => customElements.get('wa-slider') && document.getElementById('tabs').active === 'signal-chain'
-      && !document.documentElement.classList.contains('wa-cloak'), null, { timeout: 30000 });
+      && !document.querySelector('#chain :not(:defined)') && !document.documentElement.classList.contains('wa-cloak'), null, { timeout: 30000 });
   };
   const titles = () => page.$$eval('#effects-container h2', (all) => all.map((h) => h.textContent.trim()));
   const add = async (name) => {
