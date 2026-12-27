@@ -20,6 +20,8 @@ Session Musician needs a **browser from 2025 or later**: Chrome or Edge 135, Fir
 
 The first import downloads the separation model (about 216 MB) and the analysis models (about 30 MB) from Hugging Face, and the ONNX Runtime engine from jsDelivr. On a phone or tablet it asks first and also offers a 13 MB model with four stems. The models stay in your browser's storage with your songs and stems. Session Musician can use the copy of the HTDemucs model that the Mixer downloaded, but the Mixer cannot use Session Musician's, so using Session Musician first stores it twice. Safari may delete the songs of a site that you do not visit for a week or more, so keep the original files. Your songs are never uploaded.
 
+**Save as file** beside a finished song in Songs saves it with its stems, chords and your mix as one ZIP file, about 75 MB for each minute with six stems. Choose that file under **Add a song** in another browser, and it is ready to play at once: separate a song on a computer and play it on a phone, or keep the file as a backup. The Mixer opens the same file as a multitrack, with every track 6 dB quieter. Safari on a Mac may unpack the file after a download; it opens only as it was saved, so switch off "Open “safe” files after downloading" in Safari's settings.
+
 | Key | Action |
 |---|---|
 | `Space` | Play / pause |
