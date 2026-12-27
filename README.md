@@ -67,7 +67,7 @@ To use a footswitch, open the Footswitch view, connect the pedal (keyboard-style
 
 The Mixer needs Chrome 103, Firefox 114, Safari 16.4, or newer. Unpacked tracks live in your browser's storage until you load another session, so a large session can need a few gigabytes of free disk space. A private window keeps them in memory instead.
 
-Splitting a song is fastest on a computer with WebGPU, in a current Chrome or Edge. Everywhere else it runs on the processor and takes several times as long. If you close the page during such a split, the Mixer offers to continue it. A song can be 15 minutes long on a computer, and 6 or 10 minutes on a phone or tablet. Android devices with less than 4 GB of memory cannot split songs. The first split downloads the 216 MB stem model from Hugging Face and the ONNX Runtime engine (up to 5 MB compressed) from jsDelivr. The model stays in your browser's storage until you clear the site's data, so later splits start right away. Your song is never uploaded.
+Splitting a song is fastest on a computer with WebGPU, in a current Chrome or Edge. Everywhere else it runs on the processor and takes several times as long. If you close the page during such a split, the Mixer offers to continue it. A song can be 15 minutes long on a computer, and 6 or 10 minutes on a phone or tablet. On Android devices with less than 4 GB of memory the Mixer does not split songs. The first split downloads the 216 MB stem model from Hugging Face and the ONNX Runtime engine (up to 5 MB compressed) from jsDelivr. The model stays in your browser's storage until you clear the site's data, so later splits start right away. Your song is never uploaded.
 
 ### Everywhere
 
