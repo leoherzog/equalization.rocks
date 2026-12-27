@@ -55,6 +55,12 @@ describe('what a file must be', () => {
   test('a header states the length', () => {
     assert.equal(sniffSource(wavHeader(200), 200 * 176400 + 44).seconds, 200);
     assert.equal(sniffSource(bytes([...wavHeader(0).subarray(0, 40)], u32le(0xffffffff)), 10 * 176400 + 44).seconds, 10, 'a size that nobody knew when it was written');
+    assert.equal(sniffSource(wavHeader(0), 700 * 176400 + 44).seconds, 700, 'a recording that was not finished');
+    const wrongRate = wavHeader(200);
+    wrongRate.set(u32le(44100), 28);
+    assert.equal(sniffSource(wrongRate, 200 * 176400 + 44).seconds, 200, 'no browser reads the byte rate');
+    wrongRate.set([2, 0], 20);
+    assert.equal(sniffSource(wrongRate, 200 * 176400 + 44).seconds, 800, 'but that of a compressed WAV counts');
     const aiff = bytes('FORM', u32(0), 'AIFF', 'COMM', u32(18), [0, 2], u32(441000), [0, 16], [0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0]);
     assert.deepEqual(sniffSource(aiff), { container: 'aiff', channels: 2, sampleRate: 44100, seconds: 10 });
     assert.deepEqual([sniffSource(m4a(63)).sampleRate, sniffSource(m4a(63)).seconds], [48000, 63]);

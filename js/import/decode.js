@@ -108,14 +108,18 @@ function sniffRiff(b, v, fileSize) {
   let at = 12;
   while (at + 8 <= b.length) {
     const size = v.getUint32(at + 4, true);
-    if (hasAscii(b, at, 'fmt ') && at + 20 <= b.length) {
+    if (hasAscii(b, at, 'fmt ') && at + 22 <= b.length) {
       out.channels = v.getUint16(at + 10, true);
       out.sampleRate = v.getUint32(at + 12, true);
-      byteRate = v.getUint32(at + 16, true);
+      const tag = v.getUint16(at + 8, true);
+      const format = tag === 0xfffe && at + 34 <= b.length ? v.getUint16(at + 32, true) : tag;
+      // Browsers do not read the byte rate of plain samples (1: integers, 3: floats), so a wrong one goes unnoticed.
+      byteRate = format === 1 || format === 3 ? out.sampleRate * v.getUint16(at + 20, true) : v.getUint32(at + 16, true);
     }
     if (hasAscii(b, at, 'data')) {
-      // A program that writes into a pipe does not know the size and states a very large one, as RF64 does on purpose.
-      if (byteRate) out.seconds = Math.min(size, fileSize - at - 8) / byteRate;
+      // A program that writes into a pipe does not know the size and states a very large one, as RF64 does on purpose. A
+      // recording that was not finished states 0.
+      if (byteRate) out.seconds = Math.min(size || Infinity, fileSize - at - 8) / byteRate;
       return out;
     }
     at += 8 + size + (size & 1);
