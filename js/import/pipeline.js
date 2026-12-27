@@ -514,11 +514,17 @@ export class ImportPipeline extends EventTarget {
       job.ctrl.abort(abortError('Cancelled'));
       // A worker that never answers (crashed after its first reply) must not block Delete forever.
       const grace = this.#device.beforeSafari273 ? CANCEL_GRACE_ONLY_WORKER_MS : CANCEL_GRACE_MS;
-      const timer = setTimeout(() => {
-        if (job === this.#current && this.#lent) return; // it has stopped and waits for the analysis of the open song
-        console.warn(`import: job ${job.id} did not stop within ${grace} ms; terminating its workers`);
-        this.#terminate(job, true);
-      }, grace);
+      /** @type {any} */ let timer;
+      const wait = () => {
+        const due = Date.now() + grace;
+        timer = setTimeout(() => {
+          if (job === this.#current && this.#lent) return; // it has stopped and waits for the analysis of the open song
+          if (Date.now() - due > 1000) return wait(); // the system had stopped the page, and the worker with it
+          console.warn(`import: job ${job.id} did not stop within ${grace} ms; terminating its workers`);
+          this.#terminate(job, true);
+        }, grace);
+      };
+      wait();
       job.ended.finally(() => clearTimeout(timer));
     }
     return job.ended;
