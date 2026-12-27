@@ -372,8 +372,8 @@ export class ImportPipeline extends EventTarget {
 
   /**
    * Go on with an import: a file in the inbox, a song that is not finished (with the lighter model after a death in the
-   * separation) or that was not separated, or a job that waits because a song is open, which is then closed. Call from a
-   * user gesture.
+   * separation), that was not separated or that has no bars, or a job that waits because a song is open, which is then
+   * closed. Call from a user gesture.
    * @param {string} id songId, inboxId or jobId
    */
   async continueJob(id) {
@@ -391,7 +391,8 @@ export class ImportPipeline extends EventTarget {
     } else if (await this.needsFile(id)) this.askForFile(id);
     else {
       const m = await this.#songs.get(id);
-      if (m.separation.status === 'done' && m.analysis.error === NO_ANALYSIS) {
+      if (['done', 'skipped'].includes(m.separation.status) && m.analysis.error === NO_ANALYSIS) {
+        if (this.#ctx.store.get('song')?.songId === id) await this.#closeSong(); // it plays without its bars
         const status = await this.#songs.loadAnalysis(id) ? 'stage-a' : 'none';
         await this.#songs.patch(id, { analysis: { status, stageB: 'pending', error: undefined } });
       } else if ((m.separation.status === 'skipped' || (this.#killed?.songId === id && this.#killed.step === 'separation')) && !this.#rung()) {
@@ -1554,9 +1555,14 @@ export class ImportPipeline extends EventTarget {
    * @param {Job} job @param {ImportState} s
    */
   async #askDownload(job, s) {
-    if (s.needSep) s.rung = this.#rung();
-    // "Separate anyway" in Songs
-    if (s.needSep && job.kind === 'resume' && s.manifest?.separation.status === 'skipped') s.rung ??= 'cpu4';
+    const status = (job.kind === 'resume' && s.manifest?.separation.status) || 'none';
+    // "Try again" in Songs, for the bars and chords of a song that stays one full mix
+    const noStems = status === 'skipped' && !(await this.#songs.loadAnalysis(s.songId))?.chords;
+    if (s.needSep && !noStems) {
+      s.rung = this.#rung();
+      // "Separate anyway" in Songs, and what it has begun
+      if (status !== 'none' && lastKill('import')?.step !== 'separation') s.rung ??= 'cpu4';
+    }
     if (!this.#device.limits.askDownload) return;
     const { rung } = s;
     const { modelForRung } = this.#policy;
@@ -1569,7 +1575,7 @@ export class ImportPipeline extends EventTarget {
     const ways = await this.#waysThatFit(s, missing, !rung ? [null] : small ? ['cpu4', null] : ['cpu6', 'cpu4', null]);
     const options = downloadQuestion({ missing, rung, ways, modelForRung });
     if (!options || (choice && ways.includes(rung))) return;
-    const why = !s.needSep ? '' : !rung ? CANNOT_SPLIT : ways[0] === null ? 'There is not enough storage for the stems.'
+    const why = !s.needSep || noStems ? '' : !rung ? CANNOT_SPLIT : ways[0] === null ? 'There is not enough storage for the stems.'
       : !small && !ways.includes('cpu6') ? 'There is not enough storage for six stems.' : '';
     s.rung = await this.#ask(job, options, why);
     if (s.rung && ways.includes('cpu6') && ways.includes('cpu4')) this.#choose(s.rung);
@@ -1776,7 +1782,7 @@ export class ImportPipeline extends EventTarget {
         }
       }
     } catch (e) {
-      await this.#separationFailed(job, songId, e);
+      if (s.rung) await this.#separationFailed(job, songId, e); // without a way nothing was tried
       throw e;
     }
   }

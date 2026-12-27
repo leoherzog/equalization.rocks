@@ -247,7 +247,7 @@ class LibraryView {
       noteText = 'Import not finished. Resume to finish it.';
       resumable = true;
     }
-    const noBars = !job && r.error === NO_ANALYSIS && Boolean(r.modelId);
+    const noBars = !job && r.error === NO_ANALYSIS && Boolean(r.modelId || r.skipped);
     if (noBars) {
       noteText = NO_ANALYSIS;
       resumable = true;

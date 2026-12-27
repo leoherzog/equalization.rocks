@@ -470,6 +470,25 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.equal((await p.songs.loadAnalysis(songId)).inputs.stemsModelId, 'htdemucs6s');
   });
 
+  test('"Separate anyway" on a device that cannot split: Resume goes on with it after a closed page and a failed download', async () => {
+    const p = await page({ tier: 'mini' });
+    await finish(p);
+    const { songId } = p.row();
+    p.w.hooks.fetch = () => { throw new Error('offline'); };
+    await p.importer.continueJob(songId);
+    await until('the end', () => p.job()?.status === 'failed');
+    assert.deepEqual([p.row().status, p.row().skipped], ['failed', false]);
+    p.w.hooks.fetch = null;
+    await p.importer.continueJob(songId);
+    await until('segment 3', () => p.w.segments.length === 3);
+    const { files } = await die(p); // closed, which is no death: nothing of it is stored
+    const next = await page({ tier: 'mini', files });
+    assert.deepEqual([next.row().status, next.killed()], ['incomplete', undefined]);
+    await next.importer.continueJob(songId);
+    await next.importer.whenIdle();
+    assert.deepEqual([next.row().status, next.w.segments[0], (await next.songs.get(songId)).separation.modelId], ['ready', 3, 'scnet4']);
+  });
+
   test('the full mix can be played before the separation, and its beat grid rebuilt while the import waits', async () => {
     const p = await page();
     p.w.hooks.segment = () => pause(15);
@@ -500,7 +519,7 @@ describe('an import on a phone', { concurrency: false }, () => {
     const low = await fail();
     assert.deepEqual([low.row().status, (await low.songs.get(low.row().songId)).analysis.stageB, low.w.alerts], ['ready', 'done', []]);
     const mini = await fail({ tier: 'mini' });
-    assert.deepEqual([mini.job().error, mini.row().status, mini.row().mixReady], ['x', 'failed', false]);
+    assert.deepEqual([mini.job().error, mini.row().status, mini.row().mixReady], ['x', 'incomplete', false], 'no separation has failed');
     mini.importer.resume(mini.row().songId);
     await until('the song', () => mini.row().skipped);
     assert.equal(mini.row().mixReady, true);
@@ -1044,6 +1063,52 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.equal(next.w.inits[inits].numThreads, 1, 'still the careful way');
     m = await next.songs.get(songId);
     assert.deepEqual([m.analysis.status, m.analysis.stageB, next.row().status, next.killed()], ['done', 'done', 'ready', undefined]);
+  });
+
+  test('without bars and not separated: "Try again" is for the bars alone, in the careful way', async () => {
+    for (const [tier, missing] of [['mini', []], ['low', ALL]]) {
+      const p = await page({ tier, missing: [...missing] });
+      const answer = async (on) => {
+        await until('the question or the end', () => on.job()?.question || !on.job());
+        if (on.job()) on.importer.answer(on.job().jobId, null);
+      };
+      const hang = () => new Promise(() => {});
+      p.w.hooks.stageA = hang;
+      p.importer.importFile(song());
+      if (missing.length) await answer(p);
+      await until('stage A', () => p.w.ops.includes('an/stage-a'));
+      let next = await page({ tier, ...await die(p) });
+      const { songId } = next.row();
+      next.w.hooks.stageA = hang;
+      await next.importer.continueJob(songId);
+      await until('stage A again', () => next.w.ops.includes('an/stage-a'));
+      next = await page({ tier, missing: [...missing], ...await die(next) });
+      await next.importer.continueJob(songId);
+      if (missing.length) await answer(next);
+      await next.importer.whenIdle();
+      assert.deepEqual([next.row().skipped, next.row().mixReady, next.row().error, next.w.ops.includes('an/stage-a')], [true, true, NO_ANALYSIS, false], tier);
+      // "Try again", while the song is open
+      next.store.set('song', { songId, mixOnly: true });
+      const inits = next.w.inits.length;
+      await next.importer.continueJob(songId);
+      if (missing.length) {
+        await until('the question', () => next.job()?.question);
+        assert.deepEqual([next.job().question.options.map((o) => o.rung), next.job().question.text], [[null], 'Session Musician has to download its models once.']);
+        next.importer.answer(next.job().jobId, null);
+      }
+      await next.importer.whenIdle();
+      assert.deepEqual([next.w.inits[inits].numThreads, next.w.closed, next.w.segments], [1, 1, []], `${tier}: careful, without the open song, and no separation`);
+      assert.deepEqual([next.row().skipped, next.row().mixReady, next.row().error, next.killed()], [true, true, undefined, undefined], tier);
+      assert.ok((await next.songs.loadAnalysis(songId)).chords);
+      // "Separate anyway" comes after it.
+      await next.importer.continueJob(songId);
+      if (missing.length) {
+        await until('the question', () => next.job()?.question);
+        next.importer.answer(next.job().jobId, 'cpu4');
+      }
+      await next.importer.whenIdle();
+      assert.deepEqual([next.row().status, next.row().modelId], ['ready', 'scnet4'], tier);
+    }
   });
 
   test('the page dies in the separation of one song: the analysis of another one does not forget that', async () => {
