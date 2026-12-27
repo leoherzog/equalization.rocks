@@ -116,8 +116,9 @@ export default async ({ page, context, baseURL, launch, log, device: on }) => {
       const { decodeAudioData } = BaseAudioContext.prototype;
       BaseAudioContext.prototype.decodeAudioData = function decode(...args) { window.__decodes += 1; return decodeAudioData.apply(this, args); };
     });
-    await page.setInputFiles('#mx-load input[type=file]', { name: 'Concert.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(104 * 36750, frame) });
+    await page.setInputFiles('#mx-load input[type=file]', { name: 'Concert.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(104 * 36760, frame) });
     const minutes = on === 'phone' ? 10 : 15;
+    await tap(page, '#mx-0-open');
     await page.getByText(`This file is 16:00 long. This device can decode ${minutes} minutes at once; a WAV file can be longer.`).first().waitFor({ timeout: 10000 });
     same(await page.evaluate(() => window.__decodes), 0, 'decodes of a file that is too long');
     await load([NOTES, ...SONG]);
