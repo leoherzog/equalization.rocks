@@ -756,6 +756,7 @@ describe('schema: validateManifest', () => {
     ['guitar stem for the 4-stem model', (m) => { m.separation.modelId = 'scnet4'; m.separation.modelSha256 = MODELS.scnet4.sha256; }, /^separation\.stems\[4\]\.name/],
     ['tempoPct 200', (m) => { m.user.tempoPct = 200; }, /^user\.tempoPct/],
     ['analysis.dir mismatch', (m) => { m.analysis.dir = 'analysis/a2'; }, /^analysis\.dir/],
+    ['analysis.again not a boolean', (m) => { m.analysis.again = 'yes'; }, /^analysis\.again/],
     ['createdAt not ISO', (m) => { m.createdAt = 'yesterday'; }, /^createdAt/],
     ['sampleRate 48000', (m) => { m.sampleRate = 48000; }, /^sampleRate/],
     ['followerRef with a bad sr', (m) => { m.followerRefs[0].sr = 22050; }, /^followerRefs\[0\]\.sr/],

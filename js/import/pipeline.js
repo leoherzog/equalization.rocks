@@ -730,9 +730,8 @@ export class ImportPipeline extends EventTarget {
     const kill = lastKill('import');
     const rows = await this.#songs.list();
     for (const r of rows) {
-      // "Try again" for the bars ended with the page. The song plays without them, as before.
-      const again = r.skipped || (this.#life && r.modelId && r.status !== 'ready');
-      if (again && !r.mixReady) await this.#songs.patch(r.songId, { analysis: { error: NO_ANALYSIS } });
+      const m = await this.#songs.get(r.songId).catch(() => null);
+      if (m?.analysis.again) await this.#endAgain(r.songId, r.mixReady);
     }
     for (const entry of await this.#inbox.list()) {
       if (entry.decoding) {
@@ -758,6 +757,11 @@ export class ImportPipeline extends EventTarget {
         await this.#skip(song.songId);
       }
     }
+  }
+
+  /** "Try again" for the bars is over, or its page was closed in it. Without them the song plays as before. @param {string} songId @param {boolean} found */
+  async #endAgain(songId, found) {
+    await this.#songs.patch(songId, { analysis: { again: undefined, ...(found ? {} : { error: NO_ANALYSIS }) } }).catch(() => {});
   }
 
   /** A song comes into the memory: a phone's import saves its segment and gives up its model first. */
@@ -886,9 +890,8 @@ export class ImportPipeline extends EventTarget {
       else result = await this.#runImport(job);
     } catch (e) {
       error = e;
-      // The song goes on without its bars, as before.
-      if (job.again) await this.#songs.patch(/** @type {string} */ (job.songId), { analysis: { error: NO_ANALYSIS } }).catch(() => {});
     }
+    if (job.again) await this.#endAgain(/** @type {string} */ (job.songId), error === null);
     // Clean up before anything is announced: workers gone, song released, library current.
     if (job === this.#current) await this.#lent;
     this.#terminate(job);
@@ -1251,7 +1254,7 @@ export class ImportPipeline extends EventTarget {
     let manifest = await songs.get(songId);
     if (job.again) {
       const status = await songs.loadAnalysis(songId) ? 'stage-a' : 'none';
-      manifest = await songs.patch(songId, { analysis: { status, stageB: 'pending', error: undefined } });
+      manifest = await songs.patch(songId, { analysis: { status, stageB: 'pending', error: undefined, again: true } });
     }
     if (manifest) {
       job.title = manifest.title;

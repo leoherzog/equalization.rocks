@@ -534,6 +534,7 @@ export function validateManifest(o) {
     }
     c.oneOf('analysis.stageB', an.stageB, MANIFEST_STAGE_B);
     if (an.error !== undefined) c.str('analysis.error', an.error);
+    if (an.again !== undefined) c.bool('analysis.again', an.again);
   }
 
   // ---- follower references ----

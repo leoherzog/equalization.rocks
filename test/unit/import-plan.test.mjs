@@ -1300,14 +1300,50 @@ describe('an import on a phone', { concurrency: false }, () => {
       p.w.hooks.stageA = hang;
       await p.importer.continueJob(songId);
       await until('stage A', () => p.w.ops.includes('an/stage-a'));
+      p.importer.importFile(song('waits.wav', 2));
+      await until('the inbox', () => inbox(p.files).length > 1);
       left = await die(p);
       left.stored.delete('equalization.attempts'); // another song went well since the page died
+      const full = async () => { throw new DOMException('full', 'QuotaExceededError'); };
+      p = await page({ tier, files: new Map(left.files), stored: new Map(left.stored), before: ({ songs }) => { songs.patch = full; } });
+      assert.deepEqual(p.importer.resumable().map((r) => r.title), ['waits', 'a'], `${tier}, on a full disk`);
       p = await page({ tier, ...left });
       plays('closed in it');
+      p.w.hooks.stageB = hang;
+      await p.importer.continueJob(songId);
+      await until('stage B', () => p.w.ops.includes('an/stage-b'));
+      p = await page({ tier, ...await die(p) });
+      plays('closed after its bars were found');
       await p.importer.continueJob(songId);
       await p.importer.whenIdle();
       assert.deepEqual([p.row().status, p.row().mixReady, p.row().error], [status, true, undefined], tier);
     }
+  });
+
+  test('a page closed in any other analysis of a separated song leaves it to do', async () => {
+    const hang = () => new Promise(() => {});
+    const closed = async (p) => {
+      const left = await die(p);
+      left.stored.delete('equalization.attempts');
+      const next = await page(left);
+      assert.deepEqual([next.row().status, next.row().error], ['incomplete', undefined]);
+      return (await next.importer.repair(next.row().songId)).ran;
+    };
+    let p = await page();
+    let runs = 0;
+    p.w.hooks.stageB = () => { if (!runs++) throw new Error('x'); return hang(); };
+    p.importer.importFile(song());
+    await until('stage B after none from the full mix', () => runs === 2);
+    assert.deepEqual(await closed(p), ['stage-b']);
+    p = await page();
+    await finish(p);
+    const { songId } = p.row();
+    p.files.delete(p.songs.paths(songId).analysis.join('/')); // or one of an earlier version
+    p.w.hooks.stageA = hang;
+    const ops = p.w.ops.length;
+    p.importer.repair(songId).catch(() => {});
+    await until('stage A', () => p.w.ops.slice(ops).includes('an/stage-a'));
+    assert.deepEqual(await closed(p), ['stage-a', 'stage-b']);
   });
 
   test('the page dies in the separation of one song: the analysis of another one does not forget that', async () => {
