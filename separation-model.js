@@ -1,8 +1,8 @@
 // The HTDemucs-6s model for the separation worker: a pinned Hugging Face file, cached in the origin private file
 // system, downloaded with Range resume, and verified by SHA-256 every time it loads. Without OPFS, or without room in
-// it, the model downloads into memory instead. Worker-only: the cache writes through a sync access handle.
-// js/storage/model-cache.js makes the same requests and resumes in the same way, with more patience for a bad
-// connection; change what they share together.
+// it, the model downloads into memory instead. A copy that Session Musician keeps is read too, and never written.
+// loadModel() works in workers only: the cache writes through a sync access handle.
+// js/storage/model-cache.js makes the same requests and resumes in the same way; change what they share together.
 
 export const MODEL = Object.freeze({
   repo: 'yanivbl/stem-splitter-htdemucs-6s',
@@ -15,9 +15,14 @@ export const MODEL_URL = `https://huggingface.co/${MODEL.repo}/resolve/${MODEL.r
 
 const DIR = 'models'; // never a `mixer-` name: openStore() in mixer-worker.js deletes those
 const NAME = `htdemucs_6s_core-${MODEL.rev.slice(0, 12)}.onnx`;
+const SESSION_COPY = ['session', 'v1', 'models', `${MODEL.repo.replace('/', '~')}@${MODEL.rev}`, MODEL.file];
 const LOCK = 'separation-model';
 const MAX_RETRIES = 3;
 const RETRY_MS = 500;
+/** The count of retries starts again once the file has grown by this much. */
+const GROWN_BYTES = 1 << 20;
+/** How long a download waits for the network when the device says that it is offline. */
+const OFFLINE_WAIT_MS = 60000;
 // A terminated worker's sync access handle is released some time after its Web Lock.
 const OPEN_RETRIES = 10;
 const OPEN_RETRY_MS = 200;
@@ -84,9 +89,10 @@ async function loadNow(url, onProgress, onNotSaved) {
     high = loaded;
     onProgress(loaded, MODEL.bytes);
   };
+  let root = null;
   let dir = null;
   try {
-    const root = await navigator.storage.getDirectory();
+    root = await navigator.storage.getDirectory();
     dir = await root.getDirectoryHandle(DIR, { create: true });
   } catch (err) {
     // Expected where OPFS is unavailable, as in a Firefox private window.
@@ -98,6 +104,8 @@ async function loadNow(url, onProgress, onNotSaved) {
       await prune(dir);
       return cached;
     }
+    const shared = await readVerified(() => sessionCopy(root));
+    if (shared) return shared;
     try {
       const bytes = await fetchVerified(url, await opfsSink(dir), progress);
       await prune(dir);
@@ -114,25 +122,48 @@ async function loadNow(url, onProgress, onNotSaved) {
 }
 
 /**
- * The cached model, if a complete copy hashes to the pinned SHA-256. A complete copy that does not is removed. Reads
- * through `getFile()`, which needs no sync access handle. Throws a RangeError when the browser cannot allocate the
- * model's 216 MB, since downloading it again would not help.
+ * The model in the file that `open` gives, if it is complete and hashes to the pinned SHA-256. Reads through `getFile()`,
+ * which needs no sync access handle. Throws a RangeError when the browser cannot allocate the model's 216 MB, since
+ * downloading it again would not help.
+ * @param {() => Promise<File>} open
+ * @param {() => Promise<unknown>} [onDamaged] runs for a complete file with other bytes
  * @returns {Promise<Uint8Array|null>}
  */
-async function readCached(dir) {
+async function readVerified(open, onDamaged = async () => {}) {
   try {
-    const fh = await dir.getFileHandle(NAME);
-    const file = await fh.getFile();
+    const file = await open();
     if (file.size !== MODEL.bytes) return null;
     const bytes = new Uint8Array(await file.arrayBuffer());
     if ((await sha256Hex(bytes)) === MODEL.sha256) return bytes;
-    console.warn('The cached stem model does not match its SHA-256, so it is downloaded again.');
-    await dir.removeEntry(NAME).catch(() => {});
+    await onDamaged();
   } catch (err) {
     if (err instanceof RangeError) throw err;
-    // No cached copy yet, or an unreadable one, which the download replaces.
+    // No copy yet, or an unreadable one, which the download replaces.
   }
   return null;
+}
+
+const ownCopy = async (dir) => (await dir.getFileHandle(NAME)).getFile();
+
+async function sessionCopy(root) {
+  let dir = root;
+  for (const name of SESSION_COPY.slice(0, -1)) dir = await dir.getDirectoryHandle(name);
+  return (await dir.getFileHandle(SESSION_COPY.at(-1))).getFile();
+}
+
+/** The cached model. A complete copy with other bytes is removed. */
+function readCached(dir) {
+  return readVerified(() => ownCopy(dir), async () => {
+    console.warn('The cached stem model does not match its SHA-256, so it is downloaded again.');
+    await dir.removeEntry(NAME).catch(() => {});
+  });
+}
+
+/** Whether a split needs no download, as far as the size of the files on this device tells. Works on any thread. */
+export async function hasModel() {
+  const complete = (open) => open().then((file) => file.size === MODEL.bytes, () => false);
+  return await complete(async () => ownCopy(await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR)))
+    || complete(async () => sessionCopy(await navigator.storage.getDirectory()));
 }
 
 /** Removes every other entry in the models directory, such as earlier revisions. */
@@ -202,7 +233,8 @@ async function openSync(fh) {
     try {
       return await fh.createSyncAccessHandle();
     } catch (err) {
-      if (err?.name !== 'NoModificationAllowedError' || attempt >= OPEN_RETRIES) throw err;
+      // WebKit says InvalidStateError for a file that somebody has open.
+      if (!['NoModificationAllowedError', 'InvalidStateError'].includes(err?.name) || attempt >= OPEN_RETRIES) throw err;
       await sleep(OPEN_RETRY_MS);
     }
   }
@@ -272,14 +304,19 @@ async function download(url, sink, progress, fromScratch) {
     have = 0;
   }
   if (have === total) return true;
-  for (let retries = 0; ; ) {
+  let retries = 0;
+  let highest = have;
+  for (;;) {
     try {
       return await fetchInto(url, sink, have, progress);
     } catch (err) {
       if (!(err instanceof RetryableError)) throw err;
+      const size = sink.size();
+      if (size >= highest + GROWN_BYTES) retries = 0;
+      highest = Math.max(highest, size);
       if (err.restart) sink.truncate(0);
       have = sink.size();
-      if (retries >= MAX_RETRIES) throw new ModelFetchError(`The download failed after ${retries} retries: ${err.message}`);
+      if (retries >= MAX_RETRIES || !await whenOnline()) throw new ModelFetchError(`The download failed after ${retries} retries: ${err.message}`);
       retries++;
       console.warn(`Stem model download: ${err.message}; retry ${retries} of ${MAX_RETRIES} from byte ${have}.`);
       await sleep(RETRY_MS * 2 ** (retries - 1));
@@ -395,6 +432,21 @@ async function sha256Hex(bytes) {
   let out = '';
   for (let i = 0; i < digest.length; i++) out += HEX[digest[i]];
   return out;
+}
+
+/** Waits for the network where the device says that it is offline. @returns {Promise<boolean>} false after OFFLINE_WAIT_MS */
+function whenOnline() {
+  if (globalThis.navigator?.onLine !== false) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const end = (online) => {
+      clearTimeout(timer);
+      globalThis.removeEventListener('online', onOnline);
+      resolve(online);
+    };
+    const onOnline = () => end(true);
+    const timer = setTimeout(() => end(false), OFFLINE_WAIT_MS);
+    globalThis.addEventListener('online', onOnline);
+  });
 }
 
 function sleep(ms) {
