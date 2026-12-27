@@ -447,12 +447,12 @@ describe('an import on a phone', { concurrency: false }, () => {
     assert.ok(!p.w.ops.includes('sep/fetch') && !p.w.ops.includes('sep/init'));
   });
 
-  test('"Practise with the full mix": the song is not separated, until the user wants it', async () => {
+  test('"Full mix only": the song is not separated, until the user wants it', async () => {
     const missing = [...ALL];
     const p = await page({ missing });
     p.importer.importFile(song());
     await until('the question', () => p.job()?.question);
-    assert.equal(p.job().question.options.at(-1).label, 'Practise with the full mix (29 MB)');
+    assert.equal(p.job().question.options.at(-1).label, 'Full mix only (29 MB)');
     p.importer.answer(p.job().jobId, null);
     await p.importer.whenIdle();
     const { songId } = p.row();

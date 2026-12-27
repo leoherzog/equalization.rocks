@@ -5,8 +5,8 @@
 //    key. What needs the stems is off and says so, and an improvised run leaves its volume alone.
 //  - An import finds the chords first. Then the song opens, plays and takes changes while it is separated, in one worker at a
 //    time, and "Load them" brings the stems with everything that was changed.
-//  - "Practise with the full mix" instead of a model, and "Separate anyway" later.
-//  - A song without bars has equal parts, and a phone that cannot split songs says what to do.
+//  - "Full mix only" instead of a model, and "Separate anyway" later.
+//  - A song whose import was left says so. One without bars has equal parts, and a small phone says what it can do.
 //
 // Seeded songs, and a stand-in for the import worker that writes real files without a model. The last step runs the real one.
 
@@ -365,7 +365,16 @@ export default async ({ page, baseURL, launch, log }) => {
     await tap(page, `${row(id)} wa-button[data-action="resume"]`);
     await page.waitForSelector('#import-jobs [data-field="question"] wa-button', { timeout: 20000 });
     const answers = await page.evaluate(() => [...document.querySelectorAll('#import-jobs [data-field="question"] wa-button')].map((b) => b.textContent.trim().replace(/ \(.*\)/, '')));
-    same(answers, ['Six stems', 'Four stems', 'Practise with the full mix'], 'the answers');
+    same(answers, ['Six stems', 'Four stems', 'Full mix only'], 'the answers');
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.waitForTimeout(300);
+    check(await noSidewaysScroll(page), 'the page with the question scrolls sideways at 320 px');
+    same(await page.evaluate(() => {
+      const card = document.querySelector('#import-jobs wa-card').getBoundingClientRect();
+      return [...document.querySelectorAll('#import-jobs [data-field="question"] wa-button')].filter((b) => b.getBoundingClientRect().right > card.right).map((b) => b.textContent);
+    }), [], 'answers wider than the card');
+    await page.setViewportSize(size);
     await tap(page, '#import-jobs [data-field="question"] li:last-child wa-button');
     await page.evaluate(() => window.__session.services.importer.whenIdle());
     await page.waitForFunction((s) => document.querySelector(s).textContent.includes('Not separated.'), row(id), { timeout: 10000 });

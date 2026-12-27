@@ -188,7 +188,7 @@ export function downloadQuestion({ missing, rung, ways, modelForRung }) {
   if (ways.includes(rung) && !missingBytes(missing, rung, modelForRung)) return null;
   return ways.map((way) => {
     const bytes = missingBytes(missing, way, modelForRung);
-    const name = way === 'cpu6' ? 'Six stems' : way === 'cpu4' ? 'Four stems' : rung ? 'Practise with the full mix' : 'Continue';
+    const name = way === 'cpu6' ? 'Six stems' : way === 'cpu4' ? 'Four stems' : rung ? 'Full mix only' : 'Continue';
     const label = `${name}${bytes ? ` (${fmtBytes(bytes)})` : ''}`;
     return { rung: way, bytes, label, ...(way === 'cpu4' && { hint: 'Guitar and piano stay together in Other.' }) };
   });
