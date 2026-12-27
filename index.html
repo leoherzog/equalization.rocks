@@ -111,6 +111,20 @@
     });
   </script>
   <link rel="stylesheet" href="styles.css">
+  <!-- What app.js imports, so that a visit does not wait for one import after the other. -->
+  <link rel="modulepreload" href="tabs.js">
+  <link rel="modulepreload" href="signalchain.js">
+  <link rel="modulepreload" href="mixer.js">
+  <link rel="modulepreload" href="effects.js">
+  <link rel="modulepreload" href="shared/accept.js">
+  <link rel="modulepreload" href="shared/attempts.js">
+  <link rel="modulepreload" href="shared/audio-session.js">
+  <link rel="modulepreload" href="shared/device.js">
+  <link rel="modulepreload" href="shared/flight-log.js">
+  <link rel="modulepreload" href="shared/heavy-lock.js">
+  <link rel="modulepreload" href="shared/input-mode.js">
+  <link rel="modulepreload" href="shared/touch-sliders.js">
+  <link rel="modulepreload" href="shared/wake-lock.js">
 </head>
 <body>
   <p id="kit-failed" hidden>The interface could not load. Check your connection or content blocker, then reload the page.
