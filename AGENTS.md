@@ -475,7 +475,9 @@ Cloudflare Pages serves the site. `tools/build-site.mjs` copies only the publish
 
 The Pages project still publishes the repository root as it is, so every tracked file is a public URL, `AGENTS.md`, `docs/`, `test/` and `tools/` included. They hold no secret, but `test/browser/capture.html` and `test/browser/latency-offline.html` remove saved `session.*` settings, such as a visitor's latency calibration, when they run on the production origin.
 
-Before pushing this branch to `main`, switch the project in the Cloudflare dashboard, under Workers & Pages, the project, Settings:
+Before pushing this branch to `main`, let browsers check every script again. The zone overrides the headers of Pages today and lets a browser keep a `.js` or `.css` file for four hours, so a returning visitor would run new modules together with old ones, and Session Musician would not start. In the Cloudflare dashboard, open the zone `equalization.rocks`, Caching, Configuration, and set Browser Cache TTL to "Respect Existing Headers". `curl -sI https://equalization.rocks/tabs.js` must then show `max-age=0`. Wait four hours more, until the copies from before are out of date.
+
+Then switch the project, under Workers & Pages, the project, Settings:
 
 1. Under the build configuration, set the build command to `node tools/build-site.mjs` and the build output directory to `dist`. Leave the root directory empty.
 2. Under the variables, add `SKIP_DEPENDENCY_INSTALL` with the value `1` for both Production and Preview. The build image would otherwise run `npm clean-install` for `package-lock.json`, whose one dependency, `@web.awesome.me/webawesome-pro`, needs the private registry token that only `.dev.vars` holds. `build-site.mjs` needs no package.
