@@ -37,6 +37,7 @@ import { audioAccept } from '../../shared/accept.js';
 import { clearKills, lastKill } from '../../shared/attempts.js';
 import { getDevice, LIMITS } from '../../shared/device.js';
 import { heapOwner, setHeapOwner, withHeavyLock } from '../../shared/heavy-lock.js';
+import { WARM, paceOf, timeLeft } from '../../shared/pace.js';
 import { LS, SAMPLE_RATE } from '../contracts/constants.js';
 import { EV, emit } from '../contracts/events.js';
 import { MODELS, modelSource } from '../contracts/models.js';
@@ -211,8 +212,6 @@ const abortError = (message = 'Cancelled') => new DOMException(message, 'AbortEr
 const titleOf = (name) => String(name ?? '').replace(/\.[^./\\]*$/, '') || String(name ?? '');
 /** @param {string|null} id */
 const modelName = (id) => /** @type {any} */ (MODEL_NAMES)[id ?? ''] ?? id;
-/** @param {number} s */
-const fmtEta = (s) => (s >= 90 ? `about ${Math.round(s / 60)} min left` : `about ${Math.max(1, Math.round(s))} s left`);
 
 // ---------------------------------------------------------------------------------------------
 // ImportPipeline
@@ -1863,8 +1862,9 @@ export class ImportPipeline extends EventTarget {
       case 'separate': {
         job.segDone = d.segment;
         job.segTotal = d.segments;
-        const etaS = this.#life ? this.#paceOf(job, d) : d.etaS;
-        const eta = Number.isFinite(etaS) && d.segment < d.segments ? ` · ${fmtEta(etaS)}` : '';
+        const pace = this.#life ? paceOf(job.pace ??= { at: 0, first: 0, last: [] }, d.segments - d.segment) : { seconds: d.etaS, warm: false };
+        if (pace.warm) job.note = WARM;
+        const eta = Number.isFinite(pace.seconds) && d.segment < d.segments ? ` · ${timeLeft(pace.seconds)}` : '';
         this.#stage(job, 'separate', { state: 'running', value: d.segment, max: d.segments, label: `Segment ${d.segment} of ${d.segments}${eta}` }, { phase: d.phase });
         break;
       }
@@ -1881,25 +1881,6 @@ export class ImportPipeline extends EventTarget {
       default:
         break;
     }
-  }
-
-  /**
-   * The time left, from the last five segments, and a word about a device that got warm: phones slow down then.
-   * @param {Job} job @param {{ segment: number, segments: number }} d
-   * @returns {number|null} seconds
-   */
-  #paceOf(job, d) {
-    const pace = job.pace ??= { at: 0, first: 0, last: [] };
-    const now = performance.now();
-    const ms = pace.at && now - pace.at; // the first segment after a start or a pause has loading in its time
-    pace.at = now;
-    if (ms) {
-      pace.first ||= ms;
-      pace.last = [...pace.last, ms].slice(-5);
-      if (ms > 2 * pace.first) job.note = 'This takes longer now because the device is warm.';
-    }
-    if (!pace.last.length) return null;
-    return pace.last.reduce((a, b) => a + b) / pace.last.length / 1000 * (d.segments - d.segment);
   }
 
   /** Remove stem folders of other models (an earlier policy or a failed model) after a separation. */

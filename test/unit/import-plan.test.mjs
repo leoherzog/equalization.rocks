@@ -13,8 +13,9 @@ import { stemsForModel } from '../../js/contracts/stems.js';
 import { audioAccept } from '../../shared/accept.js';
 import { createStore } from '../../js/state/store.js';
 import { SongStore } from '../../js/storage/song-store.js';
-import { AUDIO_EXTENSIONS, checkLength, decodeFile, isAudioFile, sniffSource } from '../../js/import/decode.js';
-import { downloadQuestion, importPlan, ImportPipeline, NO_ANALYSIS } from '../../js/import/pipeline.js';
+import { checkLength, decodeFile, isAudioFile, sniffSource } from '../../js/import/decode.js';
+import { downloadQuestion, importPlan, ImportPipeline } from '../../js/import/pipeline.js';
+import { NO_ANALYSIS } from '../../js/storage/song-store.js';
 
 /** A device of a tier, on iOS unless told otherwise. */
 function device(tier, over = {}) {
@@ -46,7 +47,9 @@ describe('what a file must be', () => {
     t.after(() => setDevice(null));
     for (const tier of ['desktop', 'low']) {
       setDevice(device(tier));
-      assert.deepEqual(audioAccept().split(',').filter((x) => x.startsWith('.')).map((x) => x.slice(1)).sort(), [...AUDIO_EXTENSIONS].sort());
+      const accepted = audioAccept().split(',');
+      assert.equal(accepted[0] === 'audio/*', tier === 'desktop');
+      for (const ext of accepted.filter((x) => x !== 'audio/*')) assert.ok(isAudioFile({ name: `a${ext}`, type: '' }), ext);
     }
     assert.ok(isAudioFile({ name: 'Voice.qta', type: '' }));
     assert.ok(!isAudioFile({ name: 'notes.txt', type: 'text/plain' }));

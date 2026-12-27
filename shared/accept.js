@@ -2,14 +2,14 @@
 
 import { getDevice } from './device.js';
 
-const AUDIO_EXTENSIONS = ['.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.oga', '.opus', '.aif', '.aiff', '.qta'];
+export const AUDIO_EXTENSIONS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff', 'qta'];
 
 /**
  * The `accept` value of a picker for audio files.
  * @param {{ extra?: string[] }} [o] further extensions, such as '.zip'
  */
 export function audioAccept({ extra = [] } = {}) {
-  const extensions = [...AUDIO_EXTENSIONS, ...extra].join(',');
+  const extensions = [...AUDIO_EXTENSIONS.map((x) => `.${x}`), ...extra].join(',');
   // On iOS `audio/*` makes the Files app offer videos only.
   return getDevice().ios ? extensions : `audio/*,${extensions}`;
 }

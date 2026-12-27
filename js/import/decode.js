@@ -14,22 +14,15 @@
 // Web Audio exists only on the main thread, so decodeFile() runs there. The other exports are pure and
 // import nothing from the browser at module scope.
 
+import { AUDIO_EXTENSIONS } from '../../shared/accept.js';
 import { getDevice } from '../../shared/device.js';
+import { clock, mediaSeconds } from '../../shared/media-length.js';
 import { ADTS_RATES, MP3_RATES, framesAt, mpegSeconds } from '../../shared/mpeg-length.js';
 import { MAX_SONG_SECONDS, PCM_SCALE, SAMPLE_RATE } from '../contracts/constants.js';
 import { createPcm, pcmViews } from '../contracts/sab-layouts.js';
 import { encodeS16, quantizeS16, s16Bytes } from '../storage/pcm-file.js';
 
 /** @typedef {import('../contracts/types.js').Pcm} Pcm */
-
-/** File extensions accepted besides `audio/*` MIME types (the `#song-file` accept list, plus AIFF). */
-export const AUDIO_EXTENSIONS = Object.freeze(['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff', 'qta']);
-
-/** How long the browser may take to estimate the length of a file. */
-const METADATA_TIMEOUT_MS = 5000;
-
-/** Seconds as in "12:40". @param {number} s */
-const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
@@ -70,8 +63,7 @@ export function extensionOf(name) {
 export function isAudioFile(file) {
   const type = String(file?.type ?? '').toLowerCase();
   if (type.startsWith('audio/')) return true;
-  const ext = extensionOf(file?.name ?? '');
-  if (!AUDIO_EXTENSIONS.includes(ext)) return false;
+  if (!AUDIO_EXTENSIONS.includes(extensionOf(file?.name))) return false;
   // Some systems label .ogg/.opus/.m4a as video or application types; text types never pass.
   return !type.startsWith('text/') && !type.startsWith('image/');
 }
@@ -327,28 +319,6 @@ async function downmixToStereo(buf) {
   src.connect(mix).connect(off.destination);
   src.start();
   return off.startRendering();
-}
-
-/** An <audio> element's estimate of a file's length, or null when it cannot read the format or does not say in time. @param {Blob} file */
-function mediaSeconds(file) {
-  if (typeof Audio === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const audio = new Audio();
-    const url = URL.createObjectURL(file);
-    const finish = (/** @type {number|null} */ seconds) => {
-      clearTimeout(timer);
-      audio.onloadedmetadata = audio.onerror = null;
-      audio.removeAttribute('src'); // releases the element's decoder
-      audio.load();
-      URL.revokeObjectURL(url);
-      resolve(seconds);
-    };
-    const timer = setTimeout(() => finish(null), METADATA_TIMEOUT_MS);
-    audio.onloadedmetadata = () => finish(Number.isFinite(audio.duration) ? audio.duration : null);
-    audio.onerror = () => finish(null);
-    audio.preload = 'metadata';
-    audio.src = url;
-  });
 }
 
 /**

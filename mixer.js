@@ -13,7 +13,9 @@ import { claimMedia, ensureRunning, suspendOwn, usePlayback, watchContext } from
 import { getDevice, isCoarse } from './shared/device.js';
 import { closeLargeSong, heapOwner, holdPlaying, onPlaying, setHeapOwner, SMALL_SONG, withHeavyLock } from './shared/heavy-lock.js';
 import { lastInput } from './shared/input-mode.js';
+import { clock, mediaSeconds } from './shared/media-length.js';
 import { mpegSeconds } from './shared/mpeg-length.js';
+import { WARM, paceOf, timeLeft } from './shared/pace.js';
 import { isSliderDragging } from './shared/touch-sliders.js';
 import { holdAwake } from './shared/wake-lock.js';
 
@@ -47,8 +49,6 @@ const { handheld, limits } = getDevice();
 // before the decode too, since decodeAudioData holds the whole song as floats before it reports one. 0 = no splits.
 const SPLIT_MAX_SECONDS = limits.splitMinutes * 60;
 const SPLIT_MAX_BYTES = 2 ** 30;
-// How long an <audio> element may take to report a song's length before the decode is left to check it.
-const METADATA_TIMEOUT_MS = 3000;
 // Start waits until this much split audio lies past the position, so playback does not catch up at once.
 const SPLIT_LEAD_SECONDS = 2;
 // Strip order, rhythm section first and the catch-all last. `key` is the model's name for the stem.
@@ -122,7 +122,6 @@ const PROCESSOR_ERRORS = {
 
 const percent = (v) => `${v}%`;
 const baseName = (file) => file.name.replace(/\.[^.]*$/, '');
-const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const FORMATS = {
   gate: (v) => (v <= GATE_OFF ? 'Off' : signedDb(v)),
@@ -1178,29 +1177,6 @@ async function songSeconds(file) {
   return { seconds: await mediaSeconds(file).catch(() => null), exact: false };
 }
 
-/** An <audio> element's duration for the file, or null when it cannot read the format or does not say in time. */
-function mediaSeconds(file) {
-  return new Promise((resolve) => {
-    const audio = new Audio();
-    const url = URL.createObjectURL(file);
-    const finish = (seconds) => {
-      clearTimeout(timer);
-      audio.onloadedmetadata = audio.onerror = null;
-      // Dropping the source releases the element's decoder.
-      audio.removeAttribute('src');
-      audio.load();
-      URL.revokeObjectURL(url);
-      resolve(seconds);
-    };
-    const timer = setTimeout(() => finish(null), METADATA_TIMEOUT_MS);
-    // A stream without a known length reports Infinity.
-    audio.onloadedmetadata = () => finish(Number.isFinite(audio.duration) ? audio.duration : null);
-    audio.onerror = () => finish(null);
-    audio.preload = 'metadata';
-    audio.src = url;
-  });
-}
-
 /**
  * Decodes the song at the model's rate and folds it to two finite channels, the way mixer-worker folds tracks.
  * @returns {Promise<{channels: Float32Array[]|null, frames: number, peak: number}|null>} null when the browser cannot
@@ -1300,7 +1276,11 @@ function onSeparatorMessage(m, msg) {
       removeDownloadNotice(s);
       if (msg.phase === 'separate') {
         Object.assign(s, { segment: msg.segment, segments: msg.segments });
-        if (s.way.light) paceSplit(s);
+        if (s.way.light) {
+          const { seconds, warm } = paceOf(s.pace, s.segments - s.segment);
+          s.left = seconds ? ` · ${timeLeft(seconds)}` : '';
+          if (warm) s.warmNotice ??= notice('brand', WARM, 'circle-info');
+        }
       }
     }
     showSplitStatus(m);
@@ -1319,22 +1299,6 @@ function onSeparatorMessage(m, msg) {
   } else if (msg.type === 'error') {
     splitFailed(m, msg.code, msg.detail);
   }
-}
-
-/** The time left, from the last five segments. A phone that gets warm slows down, and is told so once. */
-function paceSplit(s) {
-  const { pace } = s;
-  const now = performance.now();
-  const ms = pace.at && now - pace.at;
-  pace.at = now;
-  if (ms) {
-    pace.first ||= ms;
-    pace.last = [...pace.last, ms].slice(-5);
-    if (ms > 2 * pace.first) s.warmNotice ??= notice('brand', 'This takes longer now because the device is warm.', 'circle-info');
-  }
-  if (!pace.last.length) return;
-  const seconds = (pace.last.reduce((sum, v) => sum + v, 0) / pace.last.length / 1000) * (s.segments - s.segment);
-  s.left = seconds ? ` · about ${seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${Math.max(1, Math.round(seconds))} s`} left` : '';
 }
 
 /**
