@@ -2,8 +2,9 @@
 //
 //  - The pickers name what a finger can do, and a phone asks before it downloads the model.
 //  - A split waits for the segment of an import that runs, and the import goes on after the split.
-//  - It rests while the page is hidden. After the system ended the page, and after a reload, it goes on at the next segment
-//    and gives the same audio.
+//  - It rests while the page is hidden. After the system ended the page, after a reload and after a lost connection it goes on
+//    at the next segment and gives the same audio. So it does after a full disk.
+//  - Before Safari 27.3 a page splits one song. An Android phone says that it is on mobile data and that it is warm.
 //  - The stems are those of WebGPU, within what ONNX Runtime's two backends differ by.
 //  - A computer without an adapter splits on the processor too, and a phone with too little memory says so.
 //
@@ -23,6 +24,7 @@ export const timeout = 420;
 const SONGS = process.env.SESSION_TESTSONGS || path.join(process.env.S || path.dirname(process.env.SESSION_PW), 'testsongs');
 const SONG = path.join(SONGS, 'short', 'mix.wav');
 const SEGMENTS = 5;
+const QUESTION = 'Splitting a song needs a 216 MB model from Hugging Face. It is downloaded once and stays on this device. Your song is never uploaded.';
 const LITTLE_MEMORY = 'This device has too little memory to split songs. Split it on a computer and open the ZIP here.';
 /**
  * How far below the mix the difference between the stems of WebGPU and of the processor stays, in dB. The processor's side is
@@ -98,14 +100,21 @@ export default async ({ page, baseURL, launch, log }) => {
     await p.waitForFunction(() => customElements.get('wa-file-input') && document.getElementById('tabs')?.active === 'mixer'
       && !document.documentElement.classList.contains('wa-cloak'), null, { timeout: 30000 });
     await p.evaluate(() => {
-      window.__split = { init: null, segments: [], times: [], done: false };
+      window.__locks = [];
+      const { request } = WakeLock.prototype;
+      WakeLock.prototype.request = async function (type) {
+        const lock = await request.call(this, type);
+        window.__locks.push(lock);
+        return lock;
+      };
+      window.__split = { workers: 0, init: null, segments: [], times: [], done: false };
       const Real = Worker;
       window.Worker = function (url, options) {
         const worker = new Real(url, options);
         if (url !== 'separation-worker.js') return worker;
         const post = worker.postMessage.bind(worker);
         worker.postMessage = (msg, transfer) => {
-          if (msg.type === 'init') window.__split.init = msg;
+          if (msg.type === 'init') Object.assign(window.__split, { init: msg, workers: window.__split.workers + 1 });
           post(msg, transfer);
         };
         worker.addEventListener('message', ({ data }) => {
@@ -122,17 +131,28 @@ export default async ({ page, baseURL, launch, log }) => {
   const pick = (p = page) => p.setInputFiles('#mx-split input[type=file]', SONG);
   const ANSWER = '#mx-empty wa-callout wa-button';
   /** Pick the song, and allow the download where the phone asks. */
-  const split = async () => {
-    await pick();
-    await page.waitForFunction((s) => document.querySelector(s) || !document.getElementById('mx-session').hidden, ANSWER, { timeout: 10000 });
-    if (await page.locator(ANSWER).count()) await tap(page, `${ANSWER}:text-is("Download")`);
+  const split = async (p = page) => {
+    await pick(p);
+    await p.waitForFunction((s) => document.querySelector(s) || !document.getElementById('mx-session').hidden, ANSWER, { timeout: 10000 });
+    if (await p.locator(ANSWER).count()) await tap(p, `${ANSWER}:text-is("Download")`);
   };
+  /** How many wake locks the page holds. */
+  const locks = (p = page) => p.evaluate(() => window.__locks.filter((lock) => !lock.released).length);
+  /** ONNX Runtime cannot be loaded, as without a network. A URL that is none logs no error. */
+  const loseEngine = (p = page) => p.evaluate(() => {
+    const key = 'equalization.rocks:ort-wasm-url';
+    const url = localStorage.getItem(key);
+    localStorage.setItem(key, 'http://');
+    window.__findEngine = () => localStorage.setItem(key, url);
+  });
+  const ENGINE_LOST = 'The stem splitter’s engine could not be loaded. Check your connection and try again.';
+  const GO_ON = '#mx-notices [variant="danger"] wa-button';
   const notices = (p = page) => p.evaluate(() => [...document.querySelectorAll('#mx-root wa-callout')].filter((c) => c.checkVisibility()).map((c) => (c.querySelector('span') ?? c).textContent.trim()));
   const segment = async (k, p = page) => {
     await p.waitForFunction((n) => window.__split.segments.includes(n) || document.querySelector('#mx-notices [variant="danger"]'), k, { timeout: 90000 });
     if (await p.locator('#mx-notices [variant="danger"]').count()) throw new Error((await notices(p)).join(' '));
   };
-  const segments = () => page.evaluate(() => window.__split.segments);
+  const segments = (p = page) => p.evaluate(() => window.__split.segments);
   const finished = async (p = page) => {
     await p.waitForFunction(() => window.__split.done && document.getElementById('mx-unpack').hidden, null, { timeout: 120000 });
     await p.waitForFunction(async () => {
@@ -161,10 +181,19 @@ export default async ({ page, baseURL, launch, log }) => {
     await selectTab(page, 'signal-chain');
     same(await page.textContent('.source-file-input span[slot="dropzone"]'), 'Choose an audio file', 'the picker of Signal Chain');
     await selectTab(page, 'mixer');
+    const chooser = page.waitForEvent('filechooser', { timeout: 5000 });
+    await tap(page, '#mx-split');
+    const picker = await chooser;
+    await page.waitForTimeout(200);
+    same(await locks(), 1, 'wake locks while the picker is open');
+    await picker.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not audio') });
+    await page.waitForSelector('#mx-empty wa-callout', { timeout: 5000 });
+    await page.waitForTimeout(200);
+    same([await notices(), await locks()], [['notes.txt is not an audio file.'], 0], 'the message and the wake locks after a file that is no song');
     await pick();
     await page.waitForSelector(ANSWER, { timeout: 10000 });
     await page.waitForTimeout(500);
-    same(await notices(), ['Splitting a song needs a 216 MB model from Hugging Face. It is downloaded once and stays on this device. Your song is never uploaded.'], 'the question');
+    same(await notices(), [QUESTION], 'the question');
     same(await page.locator(ANSWER).allTextContents(), ['Download', 'Cancel'], 'the answers');
     check(await inViewport(page, `${ANSWER} >> nth=1`) && await noSidewaysScroll(page), 'the question is out of sight');
     await tap(page, `${ANSWER}:text-is("Cancel")`);
@@ -255,7 +284,23 @@ export default async ({ page, baseURL, launch, log }) => {
     await open();
     await page.waitForSelector('#mx-last', { timeout: 5000 });
     same(await notices(), [], 'messages after the page was closed');
+    // The phone had no room to keep the model.
+    await page.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('models', { recursive: true }));
+    const before = downloads.length;
     await tap(page, '#mx-reopen');
+    await page.waitForSelector(ANSWER, { timeout: 5000 });
+    same(await notices(), [QUESTION], 'the question before it goes on');
+    await tap(page, `${ANSWER}:text-is("Cancel")`);
+    await page.waitForTimeout(200);
+    same([await notices(), await page.isVisible('#mx-reopen'), downloads.length - before], [[], true, 0], 'after Cancel, before it goes on');
+    await loseEngine();
+    await tap(page, '#mx-reopen');
+    await tap(page, `${ANSWER}:text-is("Download")`);
+    await page.waitForSelector(GO_ON, { timeout: 30000 });
+    same([await notices(), await page.locator(GO_ON).allTextContents(), await segments()],
+      [[`${ENGINE_LOST} What is already split still plays.`], ['Continue the split'], []], 'after the connection was lost');
+    await page.evaluate(() => window.__findEngine());
+    await tap(page, GO_ON);
     await finished();
     same(await segments(), [4, 5], 'segments after "Continue the split"');
     const stems = await stemsOf(page);
@@ -266,11 +311,32 @@ export default async ({ page, baseURL, launch, log }) => {
     same((await page.textContent('#mx-reopen')).trim(), 'Open the last mix', 'the offer once the song is split');
   });
 
+  await step('a full disk', async () => {
+    await open();
+    await split();
+    await segment(1);
+    const cdp = await page.context().newCDPSession(page);
+    const { origin } = new URL(baseURL);
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1e6 });
+    await page.waitForSelector(GO_ON, { timeout: 60000 });
+    same(await notices(), ['The browser ran out of storage space for the split stems, so splitting stopped. What is already split still plays. (QuotaExceededError)'], 'on a full disk');
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin });
+    await tap(page, GO_ON);
+    await finished();
+    same((await segments()).at(-1), SEGMENTS, 'the last segment once there is room');
+    if (whole) check((await stemsOf(page)).pcm.equals(whole.pcm), 'the stems after a full disk are not those of a single run');
+  });
+
   await step('a computer', async () => {
     const context = await launch({ device: 'desktop', fakes: null });
     try {
       const p = context.pages()[0] ?? await context.newPage();
       await open(p, 'webgpu');
+      const chooser = p.waitForEvent('filechooser', { timeout: 5000 });
+      await p.click('#mx-split');
+      await chooser;
+      await p.waitForTimeout(200);
+      same(await locks(p), 0, 'wake locks of a computer while the picker is open');
       await pick(p);
       await finished(p);
       same(await p.evaluate(() => window.__split.init.light), false, 'a computer with an adapter uses the light way');
@@ -285,6 +351,71 @@ export default async ({ page, baseURL, launch, log }) => {
       await segment(1, p);
       const { light, threads, maxPages } = await p.evaluate(() => window.__split.init);
       same([light, threads, maxPages, await notices(p)], [true, 4, null, []], 'a computer without an adapter');
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step('before Safari 27.3', async () => {
+    const context = await launch({ fakes: 'ios' });
+    try {
+      const p = context.pages()[0] ?? await context.newPage();
+      await p.addInitScript(() => { WebAssembly.validate = () => false; });
+      await open(p);
+      await loseEngine(p);
+      await split(p);
+      await p.waitForSelector(GO_ON, { timeout: 30000 });
+      same(await notices(p), [ENGINE_LOST], 'a split without the engine');
+      await p.evaluate(() => window.__findEngine());
+      await tap(p, GO_ON);
+      await segment(1, p);
+      await p.setInputFiles('#mx-resplit input[type=file]', SONG);
+      await p.waitForSelector('#mx-notices [variant="danger"]', { timeout: 5000 });
+      same(await notices(p), ['In this version of iOS a tab can split only once. Close this tab and open the site again.'], 'a second song');
+      await p.waitForFunction(() => window.__split.segments.includes(2), null, { timeout: 60000 });
+      same([await segments(p), await p.evaluate(() => window.__split.workers)], [[0, 1, 2], 2], 'the split that runs');
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step('an Android phone', async () => {
+    const context = await launch({ fakes: 'android' });
+    try {
+      const p = context.pages()[0] ?? await context.newPage();
+      await p.addInitScript(() => {
+        Object.defineProperty(navigator.connection, 'type', { get: () => 'cellular' });
+        const { setTimeout: real } = window;
+        window.setTimeout = (fn, ms, ...args) => {
+          if (ms !== 45000) return real(fn, ms, ...args);
+          window.__rest = () => fn(...args);
+          return 0;
+        };
+        const now = performance.now.bind(performance);
+        window.__late = 0;
+        performance.now = () => now() + window.__late;
+      });
+      await open(p);
+      await pick(p);
+      await p.waitForSelector(ANSWER, { timeout: 10000 });
+      same(await notices(p), [`${QUESTION} You are on mobile data.`], 'the question on mobile data');
+      await tap(p, `${ANSWER}:text-is("Download")`);
+      await segment(1, p);
+      const ms = await p.evaluate(() => {
+        window.__late = 60000;
+        const { times } = window.__split;
+        return times[1] - times[0];
+      });
+      await segment(2, p);
+      same(await notices(p), ['This takes longer now because the device is warm.'], 'after a segment of a minute');
+      await p.evaluate(() => window.__fakes.hide());
+      await segment(3, p);
+      await p.evaluate(() => window.__rest());
+      await p.waitForTimeout(3 * ms);
+      same((await segments(p)).at(-1), 4, 'the last segment after 45 s in the background');
+      await p.evaluate(() => window.__fakes.show());
+      await finished(p);
+      same(await notices(p), [], 'messages at the end');
     } finally {
       await context.close();
     }
